@@ -6046,37 +6046,6 @@
             }
           },
           {
-            "name": "filter[has_gpu]",
-            "in": "query",
-            "description": "Filter by GPU presence. 'true' or '1' returns only containers with GPU data; 'false' or '0' returns only containers without GPU data. Alias: `has_gpu`.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false",
-                "1",
-                "0"
-              ]
-            }
-          },
-          {
-            "name": "filter[category]",
-            "in": "query",
-            "description": "Filter by container category. Comma-separated for multiple values.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "zombie",
-                "idle",
-                "undersized",
-                "oversized",
-                "optimized"
-              ]
-            }
-          },
-          {
             "name": "true-units",
             "in": "query",
             "required": false,
@@ -6123,15 +6092,6 @@
             "schema": {
               "type": "integer",
               "minimum": 1
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "Opaque base64url cursor from a previous response's `meta.next_cursor`. When set, the server uses keyset pagination and **ignores `offset`**. See [API pagination](docs-site/pagination.md).",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           },
           {
@@ -6270,47 +6230,6 @@
             }
           },
           {
-            "name": "has_gpu",
-            "in": "query",
-            "description": "Filter by GPU presence. 'true' or '1' returns only containers with GPU data; 'false' or '0' returns only containers without GPU data.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false",
-                "1",
-                "0"
-              ]
-            }
-          },
-          {
-            "name": "gpu_model",
-            "in": "query",
-            "description": "Filter by GPU model name (case-insensitive substring match, e.g. 'A100', 'T4'). Repeatable for OR logic.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "gpu_classification",
-            "in": "query",
-            "description": "Filter by GPU workload classification (case-insensitive substring match). Repeatable for OR logic. Values: idle, underutilized, compute_bound_underutil, memory_bound, well_utilized, no_profiling.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "idle",
-                "underutilized",
-                "compute_bound_underutil",
-                "memory_bound",
-                "well_utilized",
-                "no_profiling"
-              ]
-            }
-          },
-          {
             "name": "filter[stale]",
             "in": "query",
             "description": "Filter by staleness state. Values: 'false' (default, exclude stale), 'only' (only stale), 'true' (no filter — returns both). A recommendation becomes stale when its cluster stops reporting (14 days by default, ROS_CLUSTER_LIVENESS_HOURS) or when its row stops being refreshed (ROS_STALENESS_THRESHOLD_HOURS, default 48 hours). The flat 'stale' alias is accepted.",
@@ -6324,15 +6243,6 @@
               ],
               "default": "false"
             }
-          },
-          {
-            "name": "filter[tag:environment]",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
           }
         ],
         "responses": {
@@ -6860,37 +6770,6 @@
                 }
             },
             {
-                "name": "filter[has_gpu]",
-                "in": "query",
-                "description": "Filter by GPU presence. 'true' or '1' returns only containers with GPU data; 'false' or '0' returns only containers without GPU data. Alias: `has_gpu`.",
-                "required": false,
-                "schema": {
-                    "type": "string",
-                    "enum": [
-                        "true",
-                        "false",
-                        "1",
-                        "0"
-                    ]
-                }
-            },
-            {
-                "name": "filter[category]",
-                "in": "query",
-                "description": "Filter by container category. Comma-separated for multiple values.",
-                "required": false,
-                "schema": {
-                    "type": "string",
-                    "enum": [
-                        "zombie",
-                        "idle",
-                        "undersized",
-                        "oversized",
-                        "optimized"
-                    ]
-                }
-            },
-            {
                 "name": "true-units",
                 "in": "query",
                 "required": false,
@@ -6937,15 +6816,6 @@
                 "schema": {
                     "type": "integer",
                     "minimum": 1
-                }
-            },
-            {
-                "name": "after",
-                "in": "query",
-                "description": "Opaque base64url cursor from a previous response's `meta.next_cursor`. When set, the server uses keyset pagination and **ignores `offset`**. See [API pagination](docs-site/pagination.md).",
-                "required": false,
-                "schema": {
-                    "type": "string"
                 }
             },
             {
@@ -7084,47 +6954,6 @@
                 }
             },
             {
-                "name": "has_gpu",
-                "in": "query",
-                "description": "Filter by GPU presence. 'true' or '1' returns only containers with GPU data; 'false' or '0' returns only containers without GPU data.",
-                "required": false,
-                "schema": {
-                    "type": "string",
-                    "enum": [
-                        "true",
-                        "false",
-                        "1",
-                        "0"
-                    ]
-                }
-            },
-            {
-                "name": "gpu_model",
-                "in": "query",
-                "description": "Filter by GPU model name (case-insensitive substring match, e.g. 'A100', 'T4'). Repeatable for OR logic.",
-                "required": false,
-                "schema": {
-                    "type": "string"
-                }
-            },
-            {
-                "name": "gpu_classification",
-                "in": "query",
-                "description": "Filter by GPU workload classification (case-insensitive substring match). Repeatable for OR logic. Values: idle, underutilized, compute_bound_underutil, memory_bound, well_utilized, no_profiling.",
-                "required": false,
-                "schema": {
-                    "type": "string",
-                    "enum": [
-                        "idle",
-                        "underutilized",
-                        "compute_bound_underutil",
-                        "memory_bound",
-                        "well_utilized",
-                        "no_profiling"
-                    ]
-                }
-            },
-            {
                 "name": "filter[stale]",
                 "in": "query",
                 "description": "Filter by staleness state. Values: 'false' (default, exclude stale), 'only' (only stale), 'true' (no filter — returns both). A recommendation becomes stale when its cluster stops reporting (14 days by default, ROS_CLUSTER_LIVENESS_HOURS) or when its row stops being refreshed (ROS_STALENESS_THRESHOLD_HOURS, default 48 hours). The flat 'stale' alias is accepted.",
@@ -7138,15 +6967,6 @@
                     ],
                     "default": "false"
                 }
-            },
-            {
-                "name": "filter[tag:environment]",
-                "in": "query",
-                "required": false,
-                "schema": {
-                    "type": "string"
-                },
-                "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
             },
             {
                 "name": "filter[hosted_cluster_id]",

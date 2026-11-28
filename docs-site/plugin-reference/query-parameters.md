@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-11-27
+> **Last verified:** 2026-11-28
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -337,6 +337,46 @@ is flattened into columns. Savings use `*_value` and `*_units` column pairs. Lis
 CSV exports use `RecordLimitCSV` (see [Configuration](../configuration.md)) instead of the
 default JSON page size. Nested recommendation maps (all three terms) are expanded into
 separate rows rather than embedded JSON cells.
+
+## Unsupported keys
+
+**Today a filter key no handler reads is ignored, not rejected.** `?filter[project]=payments`
+on a route that never reads `project` returns `200` with the unfiltered list, and
+`?filter[bogus]=1` does the same on every route. That is the current behaviour, so it is
+written down rather than assumed.
+
+Which keys each route accepts is checked in, one row per route, in
+[`internal/api/queryvocab/vocab.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/main/internal/api/queryvocab/vocab.go).
+A test compares that table against the router and fails if a registered route has no row, so
+the contract cannot drift silently when a route is added or renamed. A second test compares
+it against this site's OpenAPI specification: the published spec may not advertise a
+parameter the table refuses, or a client following the spec would be sent a request the
+server is documented to reject.
+
+Two properties of that table are worth stating plainly:
+
+- **Accepted does not always mean applied.** A row lists what the handler reads, but the
+  inventory over-approximates where a helper is shared between handlers. If a key is accepted
+  and has no effect, the response is what the handler does; the table does not promise
+  per-key semantics.
+- **Detail routes take response-shaping filters.** The container and namespace detail
+  endpoints accept `term` and `engine`: `term` selects which term's percentile bands the
+  response carries and `engine` selects the engine, so both shape the response instead of
+  filtering the list. They are in the table for that reason — the entry documents the key,
+  and the response semantics are the handler's. See
+  [#961](https://github.com/pgarciaq/ros-ocp-backend/issues/961).
+
+Rejecting an unknown key with `400` (naming the offending keys and the accepted set) is
+planned for phase 18; the checked-in table is the first step and changes no behaviour. Two
+rules will apply when it lands:
+
+- **Tag parameters are never rejected.** When tag data is unavailable the tag family is
+  silently ignored, and a tag key that matches nothing is an empty result. That is the
+  accepted decision in [ADR-0227](https://github.com/pgarciaq/ros-ocp-backend/blob/main/docs/adr/0227-ros-tags-enabled-master-gate-silently-disables-tag-filters.md),
+  which lists "400 on tag params when disabled" as the rejected alternative.
+- **Authorization precedes the key check.** A caller without access to the surface gets
+  `403` before any parameter is examined, so the accepted set is never disclosed to a caller
+  who could not use the route.
 
 ## Authentication
 

@@ -52,8 +52,13 @@ func BracketKey(name string) string {
 	return FilterPrefix + name + "]"
 }
 
-// filterParamNames returns flat and bracket param names for a logical filter.
-func filterParamNames(name string) []string {
+// FilterParamNames returns the flat and bracket aliases of a logical filter.
+//
+// It is exported because the route vocabulary (#961, internal/api/queryvocab)
+// must accept exactly the names this resolver reads: a gate that knew only the
+// canonical spelling would reject filter[cluster_uuid] on every route that
+// accepts filter[cluster].
+func FilterParamNames(name string) []string {
 	switch name {
 	case "cluster":
 		return []string{"cluster", "cluster_uuid"}
@@ -93,7 +98,7 @@ func mergeQueryValues(c echo.Context, names []string, useBracket bool) []string 
 
 // IncludeValues returns include-filter values from flat params and Koku bracket syntax.
 func IncludeValues(c echo.Context, name string) []string {
-	return mergeQueryValues(c, filterParamNames(name), true)
+	return mergeQueryValues(c, FilterParamNames(name), true)
 }
 
 // ExcludeValues returns exclude-filter values from exclude[name] bracket syntax.

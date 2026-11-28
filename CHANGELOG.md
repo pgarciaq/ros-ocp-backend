@@ -334,6 +334,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **The published spec stops advertising filter keys two list routes never
+  read, and every route's accepted keys are now checked in
+  ([#961](https://github.com/pgarciaq/ros-ocp-backend/issues/961)):**
+  `openapi.json` listed `filter[has_gpu]`, `filter[category]`, `has_gpu`,
+  `gpu_model`, `gpu_classification`, `filter[tag:environment]` and `after` on
+  `/recommendations/openshift/container` and `/recommendations/openshift/hcp`,
+  but neither handler reads them — the compatibility list keeps the legacy
+  query shape and the HCP list has no cursor. Because the API answers `200` to
+  an unread key, the spec described filtering that did not happen. The spec now
+  lists only what each handler reads. The accepted vocabulary itself is checked
+  in at [`internal/api/queryvocab`](internal/api/queryvocab/vocab.go), one row
+  per route; tests fail if a registered route has no row, if a row names a
+  route the server does not serve, or if the spec advertises a key the table
+  refuses. No request behaviour changes here: rejecting an unknown key is the
+  second half of #961.
+
 - **The cluster-filter contract is stated once, and the pages that
   contradicted it are corrected
   ([#952](https://github.com/pgarciaq/ros-ocp-backend/issues/952)):**
