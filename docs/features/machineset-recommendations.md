@@ -916,7 +916,13 @@ node_recommendations ─►│ instance-type   │────►│ machineset 
 ## What Tier 2 does **not** include
 
 - **Tier 3 MachineAutoscaler** min/max tuning (REQ-8c.7)
-- **PDB/affinity placement simulation** — separate research issues #709 and #710; not a Tier 2a prerequisite
+- **PDB/affinity placement simulation** — investigated separately: PDB
+  eviction in [#709](https://github.com/pgarciaq/ros-ocp-backend/issues/709),
+  placement feasibility in
+  [#710](https://github.com/pgarciaq/ros-ocp-backend/issues/710) with its
+  conclusion in
+  [placement-feasibility.md](../design/placement-feasibility.md). Neither is a
+  Tier 2a prerequisite.
 - **Clusters without a usable Machine API** — no MachineSet target; node-level recommendations remain available. BMO inventory is not a fallback.
 - **Automated apply** — advisory; see [hpa-vpa-deployment-modes.md](../architecture/hpa-vpa-deployment-modes.md)
 

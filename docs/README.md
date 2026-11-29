@@ -15,6 +15,7 @@
 | [design/vm-test-plan.md](design/vm-test-plan.md) | VM recommendations test inventory (unit, E2E, IQE) |
 | [design/java-recommendations.md](design/java-recommendations.md) | **Planned** — Java/JVM heap, GC, thread pools, non-heap OOM, MaxRAMPercentage (Phase 9) |
 | [design/network-recommendations.md](design/network-recommendations.md) | **Planned** — NetObserv integration, egress/DNS/drops, SaaS cost attribution, cross-zone v2 |
+| [design/placement-feasibility.md](design/placement-feasibility.md) | **Investigation (#710)** — what ROS can prove about post-scale-down pod placement, the constraint/data inventory, and why true placeability belongs to an operator-side pre-flight |
 | [plugin-architecture.md](../docs-site/architecture/plugin-architecture.md) | Recommendation plugin architecture — registry, traits, optional legacy Kruize path |
 | [recommendation-engines.md](architecture/recommendation-engines.md) | Plugin thresholds, percentiles, terms, and engine behavior |
 | [configurability.md](../docs-site/architecture/configurability.md) | **Environment variable reference** — all `ROS_*` vars, Settings API routes, precedence model, tuning guidance |
