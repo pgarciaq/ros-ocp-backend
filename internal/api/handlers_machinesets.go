@@ -111,24 +111,16 @@ func GetMachineSetRecommendations(c echo.Context) error {
 		})
 	}
 
-	clusterFilter := strings.TrimSpace(queryparams.FirstFilter(c, "cluster"))
-	if clusterFilter == "" {
-		clusterFilter = strings.TrimSpace(c.QueryParam("cluster_uuid"))
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] narrow
+	// the readable set (a repeat unions); before this only the first plain
+	// value was read. The SQL below scopes on this set alone.
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
 	}
-	if clusterFilter != "" {
-		// #950: union alias resolution, the #947 list contract. The SQL below
-		// scopes on this set alone: binding the raw value as a UUID would fail
-		// the Postgres cast for an alias, and for a UUID filter the resolved
-		// set is already exactly that cluster.
-		scoped, scopeErr := resolveClusterAliasScope(ctx, pool, orgID, allowedClusters, false, clusterFilter)
-		if scopeErr != nil {
-			hlog.Errorf("GetMachineSetRecommendations: resolve cluster filter: %v", scopeErr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to resolve clusters for organization",
-			})
-		}
-		if len(scoped) == 0 {
+	if clusterScope.Active() {
+		allowedClusters = applyClusterFilterScope(allowedClusters, clusterScope)
+		if len(allowedClusters) == 0 {
 			setRecommendationNoStore(c)
 			return c.JSON(http.StatusOK, model.MachineSetRecommendationListResponse{
 				Meta:  model.MachineSetRecommendationMeta{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID)},
@@ -136,7 +128,6 @@ func GetMachineSetRecommendations(c echo.Context) error {
 				Links: buildMachineSetLinks(c.Request(), 0, limit, offset),
 			})
 		}
-		allowedClusters = scoped
 	}
 
 	machinesetFilter := queryparams.FirstFilter(c, "machineset_name")

@@ -137,7 +137,13 @@ func GetPVCRecommendations(c echo.Context) error {
 
 	ctx := c.Request().Context()
 
-	filterSQL, args, argIdx, tagErr := buildPVCRecommendationFilterSQL(c, orgID, listFilters)
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
+	}
+	clusterFilterLabel := clusterScope.Label()
+
+	filterSQL, args, argIdx, tagErr := buildPVCRecommendationFilterSQL(c, orgID, listFilters, clusterScope)
 	if tagErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": tagErr.Error()})
 	}
@@ -179,7 +185,7 @@ func GetPVCRecommendations(c echo.Context) error {
 	if groupByCluster || groupByProject {
 		return getPVCRecommendationsGrouped(
 			c, ctx, pool, hlog, orgID, filterSQL, args, argIdx, limit, offset,
-			groupByCluster, listFilters.clusterFilter, listFilters.termFilter, responseFormat, cursor, hasCursor,
+			groupByCluster, clusterFilterLabel, listFilters.termFilter, responseFormat, cursor, hasCursor,
 		)
 	}
 
@@ -239,7 +245,7 @@ func GetPVCRecommendations(c echo.Context) error {
 	}
 	defer rows.Close()
 
-	storedCurrency := fetchClusterCurrency(ctx, orgID, resolveClusterFilterUUID(ctx, pool, orgID, listFilters.clusterFilter))
+	storedCurrency := fetchClusterCurrency(ctx, orgID, resolveClusterFilterUUID(ctx, pool, orgID, clusterFilterLabel))
 	userCurrency := resolveUserCurrency(ctx, orgID, storedCurrency)
 	rate := fetchExchangeRate(ctx, orgID, storedCurrency, userCurrency)
 	displayCurrency := userCurrency

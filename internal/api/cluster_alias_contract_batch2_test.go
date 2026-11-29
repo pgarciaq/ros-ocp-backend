@@ -476,8 +476,8 @@ func TestClusterAliasBatch2_QualityFamiliesNeedOnlyTheMapping(t *testing.T) {
 
 		t.Run(m.name+", exact binds the alias literally", func(t *testing.T) {
 			params := mapped(t, m.fn, "filter[exact:cluster]=Prod-East")
-			require.Contains(t, params, "c.cluster_alias = ?")
-			assert.Equal(t, []string{"Prod-East"}, params["c.cluster_alias = ?"])
+			require.Contains(t, params, "LOWER(c.cluster_alias) = LOWER(?)")
+			assert.Equal(t, []string{"Prod-East"}, params["LOWER(c.cluster_alias) = LOWER(?)"])
 		})
 	}
 }
@@ -601,7 +601,7 @@ func TestClusterAliasBatch2_PartialGrant(t *testing.T) {
 
 // TestClusterAliasBatch2_ExactAliasBindsLiterally is the end-to-end leg #968
 // was missing: the mapper-level assertion proved the mapping emitted
-// `c.cluster_alias = ?`, but nothing proved the query still carried it.
+// `LOWER(c.cluster_alias) = LOWER(?)`, but nothing proved the query still carried it.
 // `ApplyQueryParams` drops keys absent from the native allowlist with a
 // warning, so a missing atom rendered `filter[exact:cluster]=<alias>` as a
 // silent no-op — 200 with every cluster's rows (found by the 2026-11-27 live
@@ -638,7 +638,7 @@ func TestClusterAliasBatch2_ExactAliasBindsLiterally(t *testing.T) {
 			code, body := getJSON(t, app, fx.orgID, s.path, url.Values{"filter[exact:cluster]": {l.value}})
 			require.Equal(t, http.StatusOK, code, metaMessage(body))
 			require.Equal(t, l.wantRows, metaCount(body),
-				"%s: filter[exact:cluster]=%q must bind the alias literally; a count above the expectation means the applied query dropped `c.cluster_alias = ?` (the native allowlist atom) and returned every cluster's rows",
+				"%s: filter[exact:cluster]=%q must bind the alias literally; a count above the expectation means the applied query dropped `LOWER(c.cluster_alias) = LOWER(?)` (the native allowlist atom) and returned every cluster's rows",
 				s.name, l.value)
 			if l.wantCluster != "" {
 				data, _ := body["data"].([]any)

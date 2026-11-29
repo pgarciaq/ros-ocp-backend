@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -13,46 +12,13 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 )
 
-// clusterFilterPredicate builds the client cluster-filter predicate for the
-// raw-SQL readers (#790: nodes, pvcs, snapshots, quota, cluster-quota).
-//
-// Resolution matches the seven working endpoints (containers, namespaces,
-// quality, history) — parseClusterParams' shape (utils.go:337) with
-// FilterModeInclude semantics (common.go:73: ILIKE, wrapped):
-//
-//   - a UUID value binds exactly against the column (the already-working
-//     filter form, unchanged);
-//   - a non-UUID value (the cluster ALIAS the UI sends) resolves through
-//     the clusters table subquery — never against the uuid column (binding
-//     an alias there fails at Postgres cast time, SQLSTATE 22P02 → 503,
-//     the bug this fixes). The subquery is ORG-SCOPED (#790 review: the
-//     schema permits the same cluster_uuid under two tenants — #552's
-//     colliding-UUID fixtures — so an unscoped lookup would let one tenant
-//     infer another tenant's aliases; the working endpoints'
-//     parseClusterParams shares that weakness and is tracked separately)
-//     and uses ILIKE with %wrapping%, matching the include-mode filter the
-//     container endpoints apply (case-insensitive substring — Koku's
-//     contract: provider_map.py icontains on cluster_alias/cluster_id).
-//
-// Contract for unknown aliases: the subquery matches nothing → the caller
-// returns 200 + empty. No 4xx.
-//
-// The predicate AND-composes with the #752 server-scope clauses: the client
-// filter resolves which cluster the user ASKED for; the server scope bounds
-// what they may SEE. An A-only grant filtering for B's alias gets empty.
-//
-// ok is false for an empty value — the caller skips the predicate entirely.
-func clusterFilterPredicate(orgID, column, value string, argIdx int) (sql string, args []any, nextIdx int, ok bool) {
-	if value == "" {
-		return "", nil, argIdx, false
-	}
-	if _, err := uuid.Parse(value); err == nil {
-		return " AND " + column + " = $" + strconv.Itoa(argIdx), []any{value}, argIdx + 1, true
-	}
-	return " AND " + column + " IN (SELECT cluster_uuid FROM clusters WHERE org_id = $" + strconv.Itoa(argIdx) +
-			" AND cluster_alias ILIKE $" + strconv.Itoa(argIdx+1) + ")",
-		[]any{orgID, containsPattern(value)}, argIdx + 2, true
-}
+// Package-level note (#970): the raw-SQL readers' client cluster predicate now
+// lives in cluster_filter_scope.go. resolveClusterFilterScope resolves the
+// three modes once (filter[cluster] union, filter[exact:cluster],
+// exclude[cluster], repeats OR'd) and clusterFilterScopeSQL appends it, so a
+// reader must not re-read the raw filter on its own — doing that narrowed the
+// resolved set a second time and turned a repeated include back into its first
+// value.
 
 // canonicalClusterUUID returns the canonical lowercase dashed form of a UUID
 // input and whether it parses as one (#951). Every comparison that compares

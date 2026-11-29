@@ -86,7 +86,7 @@ GET /api/cost-management/v1/recommendations/openshift/workloads
 | Category | `category` | `filter[category]` | Unified node classification filter ([details](#node-utilization-filters)). Values: `idle`, `overcommitted`, `stranded_cpu`, `stranded_memory`, `underutilized`, `optimized` |
 | Recommendation type | `recommendation_type` | `filter[recommendation_type]` | Recommendation category (PVC/snapshot endpoints) |
 | Tag | `tag=key:value` (repeatable) | `filter[tag:<key>]` | Tag key filter (when tags feature enabled) |
-| Exact match | — | `filter[exact:<field>]` | Exact match instead of partial (for `cluster`, honoured on the container/namespace lists and `/history` + `/quality/*` only — see [cluster filter](#cluster-filter)) |
+| Exact match | — | `filter[exact:<field>]` | Exact match instead of partial (for `cluster`, honoured on every list and aggregate surface — see [cluster filter](#cluster-filter)) |
 | Exclude | — | `exclude[<field>]` | Exclude matching values (same cluster scope as exact) |
 | Sort | `order_by` + `order_how` | `order_by[<field>]` | Sort field; value is `asc` or `desc` |
 | Pagination | `limit` / `offset` | `limit` / `offset` | Offset pagination (most list endpoints) |
@@ -126,21 +126,46 @@ interleave two clusters. Those surfaces answer `400` with the match count and
 the way out (`pass a cluster UUID or a narrower alias`). List and aggregate
 surfaces — every other row-carrying surface — keep the union above.
 
-**`filter[exact:cluster]` and `exclude[cluster]`, and repeated values.** The
-container and namespace lists and `/history` and `/quality/*` honour all three:
-`exact` binds the alias literally, `exclude` removes a cluster whose alias
-matches the value **exactly and case-insensitively** (no substring:
-`exclude[cluster]=prod` removes only a cluster aliased `prod`, never
-`prod-east`), and a repeated `filter[cluster]` is OR'd.
+**`filter[exact:cluster]` and `exclude[cluster]`, and repeated values.** Every
+surface that accepts a cluster filter honours all three modes, and they
+compose:
 
-The raw readers read the plain single-value form and ignore the other three,
-and they split in two by what an absent plain form does. `/nodes`, `/pvcs`,
-`/snapshots`, `/snapshots/summary`, `/quota` and `/cluster-quota` answer as
-though nothing were filtered. `/gpu/timeslicing/history` and
-`/vms/{vm}/history` require a cluster, so exact-only or exclude-only answers
-`400 cluster_uuid is required`. A repeated value keeps the first on all eight.
-Send exactly one plain `filter[cluster]` value on these routes, never
-`exact`/`exclude`.
+- `filter[exact:cluster]` matches the **whole alias**, case-insensitively —
+  never a substring. `filter[exact:cluster]=prod` matches a cluster aliased
+  `prod`, never `prod-east`.
+- `exclude[cluster]` removes a cluster by UUID or whole alias, on the same
+  literal, case-insensitive rule, and then composes with an include:
+  `filter[cluster]=team-a&exclude[cluster]=team-a-backend` returns
+  `team-a-frontend` only.
+- A repeated value in any mode is OR'd: two `filter[cluster]` values return the
+  union of both, two `exclude[cluster]` values remove both.
+- A value that is both kept and dropped is a `400` on every surface — a page
+  minus itself is indistinguishable from a filter bug.
+
+An include that matches no readable cluster is the surface's empty outcome; an
+exclude that matches nothing subtracts nothing.
+
+This is one rule for **every cluster list and aggregate surface**: container,
+namespace, node, PVC, snapshot, snapshot summary, quota, cluster quota,
+machine-set, VM, GPU MIG, GPU time-slicing, fleet heatmap, savings summary
+(grouped by idle state or tag), history and quality. Before #970, twelve of
+those routes — node, PVC, snapshot, snapshot summary, quota, cluster quota,
+machine-set, VM, GPU MIG, the GPU time-slicing list, the fleet heatmap and the
+grouped savings summary — read only the first plain `filter[cluster]` value: an
+`exact`-only or `exclude`-only request answered as though nothing were
+filtered, and a repeated value kept the first.
+
+The single-object and per-cluster history routes are the exception, on purpose
+for now: they read one plain value (flat `cluster_uuid`/`cluster`, then the
+first `filter[cluster]`) and ignore `filter[exact:cluster]`, `exclude[cluster]`
+and repeats. Where a cluster is mandatory — `/node/{id}/hourly-utilization`,
+`/vm/detail`, `/vm/hourly-activity`, `/vms/{vm_name}/history`, `/pvcs/detail`,
+`/quota/detail`, `/cluster-quota/detail`, `/gpu/timeslicing/history` — an
+`exact`-only or `exclude`-only request answers `400` naming the missing
+`cluster_uuid`; on `/nodes/{node}` and `/gpu/timeslicing/{node}`, where it is
+optional, the request falls through to the unfiltered lookup across every
+granted cluster. A repeated value keeps the first. Tracked as
+[#977](https://github.com/pgarciaq/ros-ocp-backend/issues/977).
 
 **Matching semantics.** `filter[node]` is an exact, case-sensitive identifier on
 every surface, list and detail alike. `filter[gpu_model]` is a literal,

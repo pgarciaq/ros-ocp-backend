@@ -445,7 +445,7 @@ func TestClusterAliasFilter_CrossTenantCollision_CompatPaths(t *testing.T) {
 // tags) gates them on `nativeNSFilterAtoms`. The live 2026-11-27 replay hit
 // the keys path — `filter[exact:cluster]=demo-special` returned the unfiltered
 // page there while the include form narrowed correctly — because that atom
-// list lacked `c.cluster_alias = ?`.
+// list lacked a cluster-alias predicate.
 //
 // The request therefore carries filter[stale]=false (which selects the keys
 // path) and seeds org_namespace_keys, so it exercises the production path.
@@ -492,7 +492,7 @@ func TestClusterAliasFilter_NamespaceExactAliasBindsLiterally(t *testing.T) {
 
 	rows := get(t, "filter%5Bstale%5D=false&filter%5Bexact%3Acluster%5D="+aliasFilterAliasA)
 	require.Len(t, rows, 1,
-		"filter[exact:cluster]=%q must bind the alias literally on the keys path; more rows means the applied query dropped `c.cluster_alias = ?` (nativeNSFilterAtoms)", aliasFilterAliasA)
+		"filter[exact:cluster]=%q must bind the alias literally on the keys path; more rows means the applied query dropped `LOWER(c.cluster_alias) = LOWER(?)` (nativeNSFilterAtoms)", aliasFilterAliasA)
 	assert.Equal(t, testutil.TestClusterUUID, fmt.Sprint(rows[0]["cluster_uuid"]),
 		"the exact alias must return its own cluster's row")
 
@@ -569,7 +569,7 @@ func TestClusterAliasFilter_ContainerKeysExactAliasBindsLiterally(t *testing.T) 
 
 	rows := get(t, "filter%5Bexact%3Acluster%5D="+aliasFilterAliasA)
 	require.Len(t, rows, 1,
-		"filter[exact:cluster]=%q must bind the alias literally on the container keys path; more rows means the applied query dropped `c.cluster_alias = ?` (nativeRecFilterAtoms / nativeRecKeysFilterAtoms)", aliasFilterAliasA)
+		"filter[exact:cluster]=%q must bind the alias literally on the container keys path; more rows means the applied query dropped `LOWER(c.cluster_alias) = LOWER(?)` (nativeRecFilterAtoms / nativeRecKeysFilterAtoms)", aliasFilterAliasA)
 	assert.Equal(t, testutil.TestClusterUUID, fmt.Sprint(rows[0]["cluster_uuid"]),
 		"the exact alias must return its own cluster's row")
 

@@ -12,7 +12,6 @@ import (
 
 type pvcListFilters struct {
 	termFilter           string
-	clusterFilter        string
 	namespaceFilter      string
 	pvcNameFilter        string
 	typeFilter           string
@@ -47,7 +46,6 @@ func parsePVCListFilters(c echo.Context) (pvcListFilters, error) {
 
 	return pvcListFilters{
 		termFilter:           termFilter,
-		clusterFilter:        queryparams.FirstFilter(c, "cluster"),
 		namespaceFilter:      queryparams.FirstFilter(c, "project"),
 		pvcNameFilter:        pvcNameFilter,
 		typeFilter:           queryparams.FirstFilter(c, "recommendation_type"),
@@ -58,19 +56,17 @@ func parsePVCListFilters(c echo.Context) (pvcListFilters, error) {
 
 // buildPVCRecommendationFilterSQL returns WHERE clause suffix (starts with " AND term = $2")
 // and args beginning with orgID and termFilter.
-func buildPVCRecommendationFilterSQL(c echo.Context, orgID string, f pvcListFilters) (filterSQL string, args []interface{}, argIdx int, tagErr error) {
+func buildPVCRecommendationFilterSQL(c echo.Context, orgID string, f pvcListFilters, scope clusterFilterScope) (filterSQL string, args []interface{}, argIdx int, tagErr error) {
 	filterSQL = " AND term = $2"
 	args = []interface{}{orgID, f.termFilter}
 	argIdx = 3
 
-	if f.clusterFilter != "" {
-		// #790: alias values resolve through the clusters subquery; only
-		// UUIDs bind against the uuid column (pre-fix: 22P02 → 503).
-		if pred, predArgs, next, ok := clusterFilterPredicate(orgID, "cluster_uuid", f.clusterFilter, argIdx); ok {
-			filterSQL += pred
-			args = append(args, predArgs...)
-			argIdx = next
-		}
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] compose
+	// here as a row predicate; before this only the first plain value was read.
+	if predSQL, predArgs, next := clusterFilterScopeSQL(scope, "cluster_uuid", argIdx); predSQL != "" {
+		filterSQL += predSQL
+		args = append(args, predArgs...)
+		argIdx = next
 	}
 	if f.namespaceFilter != "" {
 		filterSQL += ` AND namespace = $` + strconv.Itoa(argIdx)

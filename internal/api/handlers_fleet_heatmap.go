@@ -138,10 +138,18 @@ func GetFleetHeatmap(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "invalid metric; must be 'cpu' or 'memory'"})
 	}
 
-	clusterFilter := queryparams.FirstFilter(c, "cluster")
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] are
+	// resolved once. The cache key carries the whole scope (family tags plus
+	// values, sorted), so a filtered request can never read an unfiltered entry
+	// or another filter's entry; before this only the first plain value was
+	// read and exact/exclude were dropped.
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
+	}
 
 	rbacScoped := fleetSummaryNeedsClusterFilter(userPerms)
-	cacheKey := fleetheatmap.CacheKey(orgID, rbacScoped, userPerms, metric, term, engine, clusterFilter)
+	cacheKey := fleetheatmap.CacheKey(orgID, rbacScoped, userPerms, metric, term, engine, clusterScope.Signature())
 	maxNodes := config.GetConfig().FleetHeatmapMaxNodes
 	if cached, ok := fleetheatmap.Get(cacheKey); ok {
 		// #754: node RBAC scope is applied per request on EVERY path; the
@@ -153,7 +161,7 @@ func GetFleetHeatmap(c echo.Context) error {
 	}
 
 	var allowedClusters []string
-	needsClusterFilter := fleetSummaryNeedsClusterFilter(userPerms) || clusterFilter != ""
+	needsClusterFilter := fleetSummaryNeedsClusterFilter(userPerms) || clusterScope.Active()
 
 	if needsClusterFilter {
 		allClusters, clErr := getClustersForOrg(ctx, orgID)
@@ -165,21 +173,10 @@ func GetFleetHeatmap(c echo.Context) error {
 			})
 		}
 		allowedClusters = filterClustersByRBAC(allClusters, userPerms)
-		if clusterFilter != "" {
-			// #950: union alias resolution, the #947 list contract. A filter
-			// matching nothing leaves the set empty, which the caller renders
-			// as 200 + empty — the behaviour this surface already had, now
-			// also for a value that matches.
-			scoped, scopeErr := resolveClusterAliasScope(ctx, pool, orgID, allowedClusters, false, clusterFilter)
-			if scopeErr != nil {
-				hlog.Errorf("fleet heatmap: resolve cluster filter: %v", scopeErr)
-				return c.JSON(http.StatusServiceUnavailable, echo.Map{
-					"status":  "error",
-					"message": "unable to resolve clusters for organization",
-				})
-			}
-			allowedClusters = scoped
-		}
+		// The scope narrows within the grant, never widens it. An include that
+		// matched nothing leaves the set empty, which the caller renders as
+		// 200 + empty — the behaviour this surface already had.
+		allowedClusters = applyClusterFilterScope(allowedClusters, clusterScope)
 		if len(allowedClusters) == 0 {
 			resp := FleetHeatmapResponse{
 				Meta: FleetHeatmapMeta{Count: 0, Metric: metric, Term: term, Engine: engine, DataWindow: dataWindowLabel(term), Currency: resolveListCurrencyFromRequest(c, orgID)},

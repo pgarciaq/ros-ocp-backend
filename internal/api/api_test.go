@@ -653,7 +653,7 @@ func TestParseClusterParams_OuterColumn(t *testing.T) {
 
 	clauses, vals, err = parseClusterParams("some-alias", FilterModeExact, outer, org)
 	require.NoError(t, err)
-	assert.Equal(t, []string{outer + " IN (SELECT cluster_uuid FROM clusters WHERE org_id = ? AND cluster_alias = ?)"}, clauses)
+	assert.Equal(t, []string{outer + " IN (SELECT cluster_uuid FROM clusters WHERE org_id = ? AND LOWER(cluster_alias) = LOWER(?))"}, clauses)
 	assert.Equal(t, []string{org, "some-alias"}, vals)
 
 	clauses, vals, err = parseClusterParams("some-alias", FilterModeExclude, outer, org)
@@ -805,7 +805,7 @@ func TestBuildSQLClauseWithFilterTypeMultipleParams(t *testing.T) {
 			checkClause: func(t *testing.T, clause map[string]any) {
 				assert.Len(t, clause, 2)
 				assert.Equal(t, []string{"%prod%"}, clause["clusters.cluster_alias ILIKE ? ESCAPE '\\'"])
-				assert.Equal(t, []string{"dev"}, clause["clusters.cluster_alias = ?"])
+				assert.Equal(t, []string{"dev"}, clause["LOWER(clusters.cluster_alias) = LOWER(?)"])
 			},
 		},
 		{
@@ -818,7 +818,7 @@ func TestBuildSQLClauseWithFilterTypeMultipleParams(t *testing.T) {
 			checkClause: func(t *testing.T, clause map[string]any) {
 				assert.Len(t, clause, 3)
 				assert.Equal(t, []string{"staging"}, clause["LOWER(clusters.cluster_alias) != LOWER(?)"])
-				assert.Equal(t, []string{"dev"}, clause["clusters.cluster_alias = ?"])
+				assert.Equal(t, []string{"dev"}, clause["LOWER(clusters.cluster_alias) = LOWER(?)"])
 				assert.Equal(t, []string{"%prod%"}, clause["clusters.cluster_alias ILIKE ? ESCAPE '\\'"])
 			},
 		},
@@ -876,7 +876,7 @@ func TestBuildSQLClauseWithFilterTypeMultipleParams(t *testing.T) {
 			exactVals: []string{"prod", "dev"},
 			column:    "",
 			checkClause: func(t *testing.T, clause map[string]any) {
-				key := "clusters.cluster_alias = ? OR clusters.cluster_alias = ?"
+				key := "LOWER(clusters.cluster_alias) = LOWER(?) OR LOWER(clusters.cluster_alias) = LOWER(?)"
 				assert.Contains(t, clause, key)
 				assert.Equal(t, []string{"prod", "dev"}, clause[key])
 			},

@@ -131,7 +131,6 @@ func GetClusterQuotaRecommendations(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": formatErr.Error()})
 	}
 
-	clusterFilter := queryparams.FirstFilter(c, "cluster")
 	crqFilter := queryparams.FirstFilter(c, "cluster_quota_name")
 	if crqFilter == "" {
 		crqFilter = queryparams.FirstFilter(c, "cluster_resource_quota")
@@ -149,18 +148,22 @@ func GetClusterQuotaRecommendations(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
+	}
+	clusterFilter := clusterScope.Label()
+
 	filterSQL := ""
 	args := []any{orgID}
 	argIdx := 2
 
-	if clusterFilter != "" {
-		// #790: alias values resolve through the clusters subquery; only
-		// UUIDs bind against the uuid column (pre-fix: 22P02 → 503).
-		if pred, predArgs, next, ok := clusterFilterPredicate(orgID, "cluster_uuid", clusterFilter, argIdx); ok {
-			filterSQL += pred
-			args = append(args, predArgs...)
-			argIdx = next
-		}
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] compose
+	// here as a row predicate; before this only the first plain value was read.
+	if predSQL, predArgs, next := clusterFilterScopeSQL(clusterScope, "cluster_uuid", argIdx); predSQL != "" {
+		filterSQL += predSQL
+		args = append(args, predArgs...)
+		argIdx = next
 	}
 	// #752: server-owned cluster scope (composes with the client filter).
 	{

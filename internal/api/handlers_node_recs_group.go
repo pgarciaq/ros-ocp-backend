@@ -41,7 +41,7 @@ func getGPUTSRecsGrouped(
 ) error {
 	filterSQL, args, argIdx, _, tagFilterErr := buildNodeGPUTimeslicingFilterSQL(
 		c, orgID, clusterUUIDs, userPerms,
-		clusterFilter, nodeNameFilter, gpuModelFilter, termFilter,
+		nodeNameFilter, gpuModelFilter, termFilter,
 	)
 	if tagFilterErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": tagFilterErr.Error()})

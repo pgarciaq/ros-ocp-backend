@@ -226,26 +226,35 @@ func GetFleetSavingsSummary(c echo.Context) error {
 	}
 
 	if queryparams.GroupByIdleState(c) {
-		if clusterQueryFilter := queryparams.FirstFilter(c, "cluster"); clusterQueryFilter != "" {
-			// #950: union alias resolution, the #947 list contract. The set
-			// this produces is what the grouped query scopes on, so an alias
-			// never reaches the uuid bind.
-			scoped, scopeErr := resolveClusterAliasScope(ctx, pool, orgID, clusterUUIDs, !rbacScoped, clusterQueryFilter)
-			if scopeErr != nil {
-				hlog.Errorf("fleet savings by idle_state: resolve cluster filter: %v", scopeErr)
-				return c.JSON(http.StatusServiceUnavailable, echo.Map{
-					"status":  "error",
-					"message": "unable to fetch fleet savings summary",
-				})
+		// #970: the grouped savings paths are the twelfth cluster surface.
+		// filter[cluster], filter[exact:cluster] and exclude[cluster] narrow
+		// the set the grouped query scopes on; before this only the first
+		// plain value was read. The query builders treat an empty slice as NO
+		// filter, so a zero-length result renders the grouped empty shape here.
+		clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+		if clusterScopeErr != nil {
+			return respondClusterFilterScopeError(c, clusterScopeErr, "unable to fetch fleet savings summary")
+		}
+		if clusterScope.Active() {
+			if !rbacScoped {
+				allClusters, clErr := getClustersForOrg(ctx, orgID)
+				if clErr != nil {
+					hlog.Errorf("fleet savings by idle_state: get clusters failed: %v", clErr)
+					return c.JSON(http.StatusServiceUnavailable, echo.Map{
+						"status":  "error",
+						"message": "unable to fetch fleet savings summary",
+					})
+				}
+				clusterUUIDs = allClusters
 			}
-			if len(scoped) == 0 {
+			clusterUUIDs = applyClusterFilterScope(clusterUUIDs, clusterScope)
+			if len(clusterUUIDs) == 0 {
 				setRecommendationNoStore(c)
 				return c.JSON(http.StatusOK, FleetSavingsByIdleStateResponse{
 					Data: []FleetIdleStateSavingsRow{},
 					Meta: FleetSavingsByIdleMeta{Count: 0},
 				})
 			}
-			clusterUUIDs = scoped
 		}
 		byIdle, qerr := runHeavyFleetSavingsQuery(ctx, pool, func(ctx context.Context, q db.QueryRower) (FleetSavingsByIdleStateResponse, error) {
 			return queryFleetSavingsByIdleState(ctx, q, orgID, clusterUUIDs, engineProfile, termProfile)
@@ -263,24 +272,31 @@ func GetFleetSavingsSummary(c echo.Context) error {
 
 	groupByTagKey := queryparams.GroupByTagKey(c)
 	if groupByTagKey != "" && config.TagsFeatureEnabled() {
-		if clusterQueryFilter := queryparams.FirstFilter(c, "cluster"); clusterQueryFilter != "" {
-			// #950: same union alias resolution as the idle-state grouping.
-			scoped, scopeErr := resolveClusterAliasScope(ctx, pool, orgID, clusterUUIDs, !rbacScoped, clusterQueryFilter)
-			if scopeErr != nil {
-				hlog.Errorf("fleet savings by tag: resolve cluster filter: %v", scopeErr)
-				return c.JSON(http.StatusServiceUnavailable, echo.Map{
-					"status":  "error",
-					"message": "unable to fetch fleet savings summary",
-				})
+		// #970: same three-mode resolution as the idle-state grouping.
+		clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+		if clusterScopeErr != nil {
+			return respondClusterFilterScopeError(c, clusterScopeErr, "unable to fetch fleet savings summary")
+		}
+		if clusterScope.Active() {
+			if !rbacScoped {
+				allClusters, clErr := getClustersForOrg(ctx, orgID)
+				if clErr != nil {
+					hlog.Errorf("fleet savings by tag: get clusters failed: %v", clErr)
+					return c.JSON(http.StatusServiceUnavailable, echo.Map{
+						"status":  "error",
+						"message": "unable to fetch fleet savings summary",
+					})
+				}
+				clusterUUIDs = allClusters
 			}
-			if len(scoped) == 0 {
+			clusterUUIDs = applyClusterFilterScope(clusterUUIDs, clusterScope)
+			if len(clusterUUIDs) == 0 {
 				setRecommendationNoStore(c)
 				return c.JSON(http.StatusOK, FleetSavingsByTagResponse{
 					Data: []FleetTagSavingsRow{},
 					Meta: FleetSavingsByTagMeta{Count: 0},
 				})
 			}
-			clusterUUIDs = scoped
 		}
 		namespaceFilter := queryparams.FirstFilter(c, "project")
 		byTag, qerr := runHeavyFleetSavingsQuery(ctx, pool, func(ctx context.Context, q db.QueryRower) (FleetSavingsByTagResponse, error) {

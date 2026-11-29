@@ -8,6 +8,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Every cluster list and aggregate surface honours `filter[exact:cluster]`,
+  `exclude[cluster]` and repeated values
+  ([#970](https://github.com/pgarciaq/ros-ocp-backend/issues/970)):** twelve
+  surfaces — `/nodes`, `/pvcs`, `/snapshots`, `/snapshots/summary`, `/quota`,
+  `/cluster-quota`, `/machinesets`, `/vm`, `/gpu/mig`, `/gpu/timeslicing`,
+  `/fleet-heatmap` and the grouped `/savings-summary` — applied only the first
+  plain `filter[cluster]` value. They run hand-written SQL or hand the engine a
+  set of cluster UUIDs, so they could not reuse the ORM mapper that already had
+  the three-mode contract: an `exact`-only or `exclude`-only request answered
+  `200` with the **unfiltered** page, and a repeated value kept its first
+  instead of unioning. All twelve now resolve the three modes once through a
+  shared resolver and apply the result as a SQL predicate
+  (`cluster_uuid = ANY($n::uuid[])`, so indexes still apply) or as the engine's
+  cluster set. The result composes with the caller's RBAC grant and can only
+  narrow it, and it is part of the fleet-heatmap cache key, so a filtered page
+  is never served from an unfiltered entry. `filter[exact:cluster]` is now
+  case-insensitive everywhere, matching `exclude[cluster]` (#973); an include
+  that matches no readable cluster is the surface's empty outcome, an exclude
+  that matches nothing subtracts nothing, and a value both kept and dropped is
+  the existing `400`. The ungrouped `/savings-summary` is deliberately
+  untouched (#966), and the ten single-object/per-cluster-history routes are
+  tracked separately in
+  [#977](https://github.com/pgarciaq/ros-ocp-backend/issues/977). `openapi.json`
+  now documents the three cluster parameters
+  once in `components.parameters` and references them from all twelve routes.
+
 - **`/vm` applies `filter[is_power_off_candidate]`, the filter koku-ui-ros
   already sends ([#976](https://github.com/pgarciaq/ros-ocp-backend/issues/976)):**
   the VM list exposed `metadata.is_power_off_candidate` and code **64**, and the

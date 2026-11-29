@@ -135,7 +135,7 @@ func respondNodeGPURecommendationsFromTable(
 
 	filterSQL, args, argIdx, tagFilterActive, tagFilterErr := buildNodeGPUTimeslicingFilterSQL(
 		c, orgIDStr, clusterUUIDs, userPerms,
-		clusterFilter, nodeNameFilter, gpuModelFilter, termFilter,
+		nodeNameFilter, gpuModelFilter, termFilter,
 	)
 	if tagFilterErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": tagFilterErr.Error()})
@@ -229,7 +229,7 @@ func buildNodeGPUTimeslicingFilterSQL(
 	orgID string,
 	clusterUUIDs []string,
 	userPerms map[string][]string,
-	clusterFilter, nodeNameFilter, gpuModelFilter, termFilter string,
+	nodeNameFilter, gpuModelFilter, termFilter string,
 ) (filterSQL string, args []interface{}, nextArgIdx int, tagFilterActive bool, err error) {
 	args = []interface{}{orgID}
 	argIdx := 2
@@ -239,17 +239,11 @@ func buildNodeGPUTimeslicingFilterSQL(
 		args = append(args, clusterUUIDs)
 		argIdx++
 	}
-	if clusterFilter != "" {
-		// #947: the org-scoped ILIKE predicate gives union semantics for
-		// substring aliases (koku's contract, matching the main lists); a
-		// UUID binds exact. Replaces #798's single exact-uuid bind, which
-		// forced the entry to normalize a multi-match alias to one cluster.
-		if pred, predArgs, next, ok := clusterFilterPredicate(orgID, "t.cluster_uuid", clusterFilter, argIdx); ok {
-			filterSQL += pred
-			args = append(args, predArgs...)
-			argIdx = next
-		}
-	}
+	// #970: the cluster scope is already resolved to clusterUUIDs by the
+	// caller (filter[cluster] union, filter[exact:cluster], exclude[cluster],
+	// all composed with RBAC), so this builder must not read the raw filter
+	// again: re-applying it narrowed the scope a second time and turned a
+	// repeated include back into its first value.
 	if nodeNameFilter != "" {
 		// #958: filter[node] is an exact, case-sensitive identifier on every
 		// surface (docs-site/features/node-recommendations.md). This builder

@@ -99,27 +99,19 @@ func GetNodeRecommendations(c echo.Context) error {
 
 	clusterUUIDs = filterClustersByRBAC(clusterUUIDs, userPerms)
 
-	clusterFilter := queryparams.FirstFilter(c, "cluster")
-	// #947: union semantics for substring aliases (koku's contract, matching
-	// the main lists). The multi-match resolver narrows the cluster set for
-	// BOTH downstream paths — the persisted-table filter SQL (whose
-	// clusterFilterPredicate also enforces it) and the triple-SQL digest
-	// path (which filters only by this set). The currency call sites
-	// self-resolve first-match via resolveClusterFilterUUID. An unknown
-	// alias yields an empty set (200 + count 0, the #790 contract).
-	if clusterFilter != "" {
-		matched, matchErr := resolveClusterAliasScope(ctx, pool, orgIDStr, clusterUUIDs, false, clusterFilter)
-		if matchErr != nil {
-			// #953: a failed lookup must not render as "nothing matched" —
-			// that is indistinguishable from a filter that legitimately
-			// matches no cluster (#790's 200 + count 0).
-			hlog.Errorf("GetNodeRecommendations: failed to resolve cluster filter: %v", matchErr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to resolve cluster filter",
-			})
-		}
-		clusterUUIDs = matched
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] narrow
+	// the cluster set for BOTH downstream paths — the persisted-table filter
+	// SQL and the triple-SQL digest path (which filters only by this set).
+	// Before this only the first plain value was read. An unknown alias yields
+	// an empty set (200 + count 0, the #790 contract).
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgIDStr, c)
+	if clusterScopeErr != nil {
+		// #953: a failed lookup must not render as "nothing matched".
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve cluster filter")
+	}
+	clusterFilter := clusterScope.Label()
+	if clusterScope.Active() {
+		clusterUUIDs = applyClusterFilterScope(clusterUUIDs, clusterScope)
 		if len(clusterUUIDs) == 0 {
 			setRecommendationNoStore(c)
 			return c.JSON(http.StatusOK, model.NodeRecommendationListResponse{

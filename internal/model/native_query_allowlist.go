@@ -22,6 +22,8 @@ var nativeRecFixedQueryKeys = map[string]struct{}{
 	// c.cluster_alias ILIKE ? ESCAPE '\' and their OR composites) via
 	// applyNativeClusterFilter (#968). The former exact `c.cluster_alias IN ?`
 	// key is gone: it made a UUID — and any alias substring — match nothing.
+	// Exact is now LOWER(c.cluster_alias) = LOWER(?) (#970): the whole alias,
+	// case-insensitively, one rule with exclude.
 
 	// recommendation_quality (handlers_quality.go)
 	"q.measured_at >= ?":    {},
@@ -47,7 +49,7 @@ var nativeRecFilterAtoms = map[string]struct{}{
 	"c.cluster_uuid = ?":                    {},
 	"c.cluster_uuid != ?":                   {},
 	"c.cluster_alias ILIKE ? ESCAPE '\\'":   {},
-	"c.cluster_alias = ?":                   {},
+	"LOWER(c.cluster_alias) = LOWER(?)":     {},
 	"LOWER(c.cluster_alias) != LOWER(?)":    {},
 	"rs.namespace ILIKE ? ESCAPE '\\'":      {},
 	"rs.namespace = ?":                      {},
@@ -85,7 +87,7 @@ var nativeNSFilterAtoms = map[string]struct{}{
 	"c.cluster_uuid = ?":                    {},
 	"c.cluster_uuid != ?":                   {},
 	"c.cluster_alias ILIKE ? ESCAPE '\\'":   {},
-	"c.cluster_alias = ?":                   {},
+	"LOWER(c.cluster_alias) = LOWER(?)":     {},
 	"LOWER(c.cluster_alias) != LOWER(?)":    {},
 	"ns.namespace_name ILIKE ? ESCAPE '\\'": {},
 	"ns.namespace_name = ?":                 {},

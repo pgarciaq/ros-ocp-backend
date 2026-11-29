@@ -106,7 +106,6 @@ func GetSnapshotRecommendations(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": formatErr.Error()})
 	}
 
-	clusterFilter := queryparams.FirstFilter(c, "cluster")
 	namespaceFilter := queryparams.FirstFilter(c, "project")
 	typeFilter := queryparams.FirstFilter(c, "recommendation_type")
 	// #915 Wave B: the UI's classification dropdown sends the snapshot
@@ -119,6 +118,14 @@ func GetSnapshotRecommendations(c echo.Context) error {
 	userPerms := get_user_permissions(c)
 
 	ctx := c.Request().Context()
+
+	// #970: the three-mode cluster contract resolved once and applied as a
+	// SQL predicate below (filter/exact/exclude, repeats unioned).
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
+	}
+	clusterFilter := clusterScope.Label()
 
 	filterSQL := ""
 	args := []interface{}{orgID}
@@ -140,14 +147,10 @@ func GetSnapshotRecommendations(c echo.Context) error {
 	args = append(args, rbacArgs...)
 	argIdx = rbacIdx
 
-	if clusterFilter != "" {
-		// #790: alias values resolve through the clusters subquery; only
-		// UUIDs bind against the uuid column (pre-fix: 22P02 → 503).
-		if pred, predArgs, next, ok := clusterFilterPredicate(orgID, "cluster_uuid", clusterFilter, argIdx); ok {
-			filterSQL += pred
-			args = append(args, predArgs...)
-			argIdx = next
-		}
+	if predSQL, predArgs, next := clusterFilterScopeSQL(clusterScope, "cluster_uuid", argIdx); predSQL != "" {
+		filterSQL += predSQL
+		args = append(args, predArgs...)
+		argIdx = next
 	}
 	if namespaceFilter != "" {
 		filterSQL += ` AND namespace = $` + strconv.Itoa(argIdx)

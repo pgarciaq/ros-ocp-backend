@@ -338,26 +338,23 @@ func GetVMRecommendations(c echo.Context) error {
 		})
 	}
 
-	clusterFilter := queryparams.FirstFilter(c, "cluster")
-	if clusterFilter != "" {
-		// #950: a substring alias scopes the list to every matching cluster
-		// (the #947 union contract) instead of answering 200 + empty.
-		scoped, scopeErr := resolveClusterAliasScope(ctx, pool, orgID, allowedClusters, false, clusterFilter)
-		if scopeErr != nil {
-			hlog.Errorf("GetVMRecommendations: resolve cluster filter: %v", scopeErr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to resolve clusters for organization",
-			})
-		}
-		if len(scoped) == 0 {
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] narrow
+	// the readable set (a repeat unions); before this only the first plain
+	// value was read. A substring alias still scopes to every matching cluster
+	// (the #947 union contract).
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
+	}
+	if clusterScope.Active() {
+		allowedClusters = applyClusterFilterScope(allowedClusters, clusterScope)
+		if len(allowedClusters) == 0 {
 			setRecommendationNoStore(c)
 			return c.JSON(http.StatusOK, VMRecommendationListResponse{
 				Meta: Metadata{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID)},
 				Data: []VMRecommendationItem{},
 			})
 		}
-		allowedClusters = scoped
 	}
 
 	vmGroupByField, vmGroupByErr := parseVMListGroupBy(c)

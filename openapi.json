@@ -2758,6 +2758,15 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -2854,6 +2863,15 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -2986,13 +3004,7 @@
             "description": "Sort direction."
           },
           {
-            "name": "filter[cluster]",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Cluster UUID, or a substring that scopes the list to every cluster whose UUID or display name contains it."
+            "$ref": "#/components/parameters/filter[cluster]"
           },
           {
             "name": "filter[project]",
@@ -3199,6 +3211,12 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production). Tag keys are never rejected; an unmatched key returns an empty result."
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ]
       }
@@ -3486,6 +3504,15 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -3777,14 +3804,13 @@
             }
           },
           {
-            "name": "filter[cluster]",
-            "in": "query",
-            "description": "Filter to a specific cluster UUID.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -3938,6 +3964,15 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -4022,6 +4057,15 @@
               "default": 0,
               "minimum": 0
             }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -5608,6 +5652,15 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ]
       }
@@ -5767,7 +5820,18 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ]
       }
     },
     "/recommendations/openshift/namespaces/{recommendation-id}/history": {
@@ -5877,6 +5941,15 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ]
       }
@@ -5948,6 +6021,15 @@
               "type": "string"
             },
             "description": "Group results by tag key:value"
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ]
       }
@@ -6009,7 +6091,18 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ]
       }
     },
     "/recommendations/openshift/namespace": {
@@ -7516,6 +7609,35 @@
     }
   },
   "components": {
+    "parameters": {
+      "filter[cluster]": {
+        "name": "filter[cluster]",
+        "in": "query",
+        "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
+        "required": false,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "filter[exact:cluster]": {
+        "name": "filter[exact:cluster]",
+        "in": "query",
+        "description": "Whole cluster alias, compared case-insensitively (never a substring), or a cluster UUID. A repeated value is OR'd.",
+        "required": false,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "exclude[cluster]": {
+        "name": "exclude[cluster]",
+        "in": "query",
+        "description": "Remove a cluster by UUID or whole alias (case-insensitive, never a substring). Listing the same value in `filter[cluster]` or `filter[exact:cluster]` and in `exclude[cluster]` is a 400.",
+        "required": false,
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
     "responses": {
       "SettingsWriteForbidden": {
         "description": "When RBAC is enabled, PUT/DELETE require wildcard cost-management:settings:write permission. A permission denial returns one JSON error and does not modify settings or trigger recalculation, pruning, reship, pending-state or cache changes. Platform or field environment locks can independently return 403.",

@@ -195,6 +195,15 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 
 	ctx := c.Request().Context()
 
+	// #970: the three-mode cluster contract (filter/exact/exclude, repeats
+	// unioned) is resolved once here and applied as a SQL predicate. Before
+	// this, only the first plain filter[cluster] value was read: exact and
+	// exclude answered 200 with the page unfiltered.
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
+	}
+
 	termFilterRaw := queryparams.FirstFilter(c, "term")
 	termFilter, termNormErr := queryparams.NormalizeRecommendationTermFilter(termFilterRaw)
 	if termNormErr != nil {
@@ -226,7 +235,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		})
 	}
 
-	clusterFilter := queryparams.FirstFilter(c, "cluster")
+	clusterFilter := clusterScope.Label()
 	nodeFilter := queryparams.FirstFilter(c, "node")
 	engineFilter := queryparams.FirstFilter(c, "engine")
 	categoryVals := queryparams.IncludeValues(c, "category")
@@ -249,14 +258,10 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	args := []interface{}{orgID, allowedClusters}
 	argIdx := 3
 
-	if clusterFilter != "" {
-		// #790: alias values resolve through the clusters subquery; only
-		// UUIDs bind against the uuid column (pre-fix: 22P02 → 503).
-		if pred, predArgs, next, ok := clusterFilterPredicate(orgID, "nr.cluster_uuid", clusterFilter, argIdx); ok {
-			baseFrom += pred
-			args = append(args, predArgs...)
-			argIdx = next
-		}
+	if predSQL, predArgs, next := clusterFilterScopeSQL(clusterScope, "nr.cluster_uuid", argIdx); predSQL != "" {
+		baseFrom += predSQL
+		args = append(args, predArgs...)
+		argIdx = next
 	}
 	if nodeFilter != "" {
 		baseFrom += " AND nr.node = $" + strconv.Itoa(argIdx)

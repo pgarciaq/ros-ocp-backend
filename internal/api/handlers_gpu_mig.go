@@ -59,26 +59,16 @@ func GetGPUMIGRecommendations(c echo.Context) error {
 	rbacAllowedClusters := clusterUUIDs
 	warningScope := staticTagWarningScope(userPerms, fleetSummaryNeedsClusterFilter(userPerms), rbacAllowedClusters)
 
-	clusterFilter := queryparams.FirstFilter(c, "cluster")
-	// #947: a substring alias resolves to EVERY matching cluster (union,
-	// koku's contract, matching the main lists) — the multi-match resolver
-	// intersects the org/RBAC set. An unknown alias yields an empty set
-	// (200 + empty, the #790 contract); a UUID passes through as itself.
-	// The currency layer's first-match resolution is unchanged.
-	if clusterFilter != "" {
-		matched, matchErr := resolveClusterAliasScope(ctx, pool, orgIDStr, clusterUUIDs, false, clusterFilter)
-		if matchErr != nil {
-			// #953: row-scope lookup failure is 503, never an empty list.
-			hlog.Errorf("GetGPUMIGRecommendations: failed to resolve cluster filter: %v", matchErr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to resolve cluster filter",
-			})
-		}
-		if len(matched) == 0 {
-			return emptyGPUMIGResponse(c, orgIDStr, opts)
-		}
-		clusterUUIDs = matched
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] narrow
+	// the readable set (a repeat unions); before this only the first plain
+	// value was read. A substring alias still resolves to EVERY matching
+	// cluster (the #947 union contract).
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgIDStr, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve cluster filter")
+	}
+	if clusterScope.Active() {
+		clusterUUIDs = applyClusterFilterScope(clusterUUIDs, clusterScope)
 		if len(clusterUUIDs) == 0 {
 			return emptyGPUMIGResponse(c, orgIDStr, opts)
 		}

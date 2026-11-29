@@ -119,11 +119,19 @@ func GetSnapshotSummary(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": orderErr.Error()})
 	}
 
-	clusterFilter := strings.TrimSpace(queryparams.FirstFilter(c, "cluster"))
 	namespaceFilter := strings.TrimSpace(queryparams.FirstFilter(c, "project"))
 	typeFilter := queryparams.FirstFilter(c, "recommendation_type")
 	userPerms := get_user_permissions(c)
 	ctx := c.Request().Context()
+
+	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] are
+	// resolved once and applied as a row predicate; before this only the first
+	// plain value was read, and exact-only/exclude-only answered 200 with the
+	// page unfiltered.
+	clusterScope, clusterScopeErr := resolveClusterFilterScope(ctx, pool, orgID, c)
+	if clusterScopeErr != nil {
+		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to fetch snapshot summaries")
+	}
 
 	filterSQL := ""
 	args := []interface{}{orgID}
@@ -139,35 +147,23 @@ func GetSnapshotSummary(c echo.Context) error {
 	args = append(args, rbacArgs...)
 	argIdx = rbacIdx
 
-	// resolvedClusterUUID labels the display currency. An alias is not a UUID,
-	// so it used to fall through to the org default (#790's class of bug);
-	// several matched clusters have no single currency, and the org default is
-	// the honest label for an aggregate across them.
-	resolvedClusterUUID := clusterFilter
-	if clusterFilter != "" {
-		// #963: the union alias contract. Before this, a non-UUID value was
-		// bound straight to a uuid column, so a documented filter value failed
-		// the whole request with a Postgres cast error (503).
-		scoped, scopeErr := clusterScopeForFilter(ctx, pool, orgID, userPerms, clusterFilter)
-		if scopeErr != nil {
-			hlog.Errorf("snapshot summary: resolve cluster filter: %v", scopeErr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to fetch snapshot summaries",
-			})
-		}
-		resolvedClusterUUID = ""
-		if len(scoped) == 1 {
-			resolvedClusterUUID = scoped[0]
-		}
-		if len(scoped) == 0 {
-			return emptySnapshotSummaryResponse(c, orgID, resolvedClusterUUID, limit, offset)
-		}
-		// The rows are an aggregate, so a union is representable: every
-		// matched cluster's groups are returned, each carrying cluster_uuid.
-		filterSQL += ` AND cluster_uuid = ANY($` + strconv.Itoa(argIdx) + `)`
-		args = append(args, scoped)
-		argIdx++
+	// resolvedClusterUUID labels the display currency. One readable cluster
+	// prices the page; several matched clusters (a union, or an exclude that
+	// spans them) have no single currency, so the org default is the honest
+	// label for both (the #963 rule). A single match the caller may not read
+	// is not a readable cluster either.
+	resolvedClusterUUID := ""
+	if !clusterScope.ExcludeGiven && len(clusterScope.Include) == 1 &&
+		len(filterClustersByRBAC(clusterScope.Include, userPerms)) == 1 {
+		resolvedClusterUUID = clusterScope.Include[0]
+	}
+	if clusterScope.IncludeGiven && len(clusterScope.Include) == 0 {
+		return emptySnapshotSummaryResponse(c, orgID, resolvedClusterUUID, limit, offset)
+	}
+	if predSQL, predArgs, next := clusterFilterScopeSQL(clusterScope, "cluster_uuid", argIdx); predSQL != "" {
+		filterSQL += predSQL
+		args = append(args, predArgs...)
+		argIdx = next
 	}
 
 	nsClause, nsArg, nextIdx := snapshotNamespaceFilterClause(namespaceFilter, argIdx)

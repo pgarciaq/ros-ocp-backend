@@ -139,11 +139,40 @@ func TestOpenAPISpecOnlyAdvertisesAcceptedParameters(t *testing.T) {
 			Parameters []struct {
 				Name string `json:"name"`
 				In   string `json:"in"`
+				Ref  string `json:"$ref"`
 			} `json:"parameters"`
 		} `json:"paths"`
+		Components struct {
+			Parameters map[string]struct {
+				Name string `json:"name"`
+				In   string `json:"in"`
+			} `json:"parameters"`
+		} `json:"components"`
 	}
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		t.Fatalf("parse openapi.json: %v", err)
+	}
+	// The twelve cluster list surfaces share their three cluster parameters
+	// through components.parameters (#970), so a documented parameter may be a
+	// $ref. Resolving it here keeps the gate honest: a shared entry the
+	// vocabulary refuses still fails, and an unresolvable ref is a spec bug.
+	resolveParam := func(p struct {
+		Name string `json:"name"`
+		In   string `json:"in"`
+		Ref  string `json:"$ref"`
+	}) (string, string, bool) {
+		if p.Ref == "" {
+			return p.Name, p.In, true
+		}
+		const prefix = "#/components/parameters/"
+		if !strings.HasPrefix(p.Ref, prefix) {
+			return p.Ref, "", false
+		}
+		shared, ok := spec.Components.Parameters[strings.TrimPrefix(p.Ref, prefix)]
+		if !ok {
+			return p.Ref, "", false
+		}
+		return shared.Name, shared.In, true
 	}
 
 	checked, outside := 0, 0
@@ -162,13 +191,19 @@ func TestOpenAPISpecOnlyAdvertisesAcceptedParameters(t *testing.T) {
 			}
 			checked++
 			for _, p := range op.Parameters {
-				if p.In != "" && p.In != "query" {
+				name, in, resolved := resolveParam(p)
+				if !resolved {
+					violations = append(violations, fmt.Sprintf(
+						"%s %s advertises an unresolvable $ref %q", methodUpper(method), specPath, name))
 					continue
 				}
-				if reason, accepted := ruleAccepts(rule, p.Name); !accepted {
+				if in != "" && in != "query" {
+					continue
+				}
+				if reason, accepted := ruleAccepts(rule, name); !accepted {
 					violations = append(violations, fmt.Sprintf(
 						"%s %s advertises %q, which the vocabulary refuses (%s)",
-						methodUpper(method), specPath, p.Name, reason))
+						methodUpper(method), specPath, name, reason))
 				}
 			}
 		}

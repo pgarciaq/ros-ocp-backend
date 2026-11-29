@@ -370,6 +370,14 @@ func parseClusterParams(value string, mode string, uuidColumn string, orgID stri
 		if mode == FilterModeExclude {
 			return []string{"LOWER(clusters.cluster_alias) != LOWER(?)"}, []string{value}, nil
 		}
+		if mode == FilterModeExact {
+			// #970: one rule for both literal spellings. Exact binds the whole
+			// alias case-insensitively, like exclude (#973): an alias is a
+			// display string the UI hands back, and a copied alias in another
+			// case used to filter to that exact byte spelling and answer
+			// 200 + empty — indistinguishable from a cluster with no rows.
+			return []string{"LOWER(clusters.cluster_alias) = LOWER(?)"}, []string{value}, nil
+		}
 		return []string{"clusters.cluster_alias" + modeClause.Suffix}, []string{s}, nil
 	}
 	// Alias resolves via the populated clusters table — no workload linkage
@@ -387,6 +395,11 @@ func parseClusterParams(value string, mode string, uuidColumn string, orgID stri
 		// #973: the alias comparison is case-insensitive; it stays an exact
 		// match (no substring). See the uuidColumn == "" branch above.
 		return []string{uuidCol + " NOT IN (SELECT cluster_uuid FROM clusters WHERE org_id = ? AND LOWER(cluster_alias) = LOWER(?))"},
+			[]string{orgID, value}, nil
+	}
+	if mode == FilterModeExact {
+		// #970: same whole-alias, case-insensitive rule as the legacy branch.
+		return []string{uuidCol + " IN (SELECT cluster_uuid FROM clusters WHERE org_id = ? AND LOWER(cluster_alias) = LOWER(?))"},
 			[]string{orgID, value}, nil
 	}
 	return []string{uuidCol + " IN (SELECT cluster_uuid FROM clusters WHERE org_id = ? AND cluster_alias" + modeClause.Suffix + ")"},
@@ -674,6 +687,11 @@ func parseNativeClusterParams(value string, mode string) ([]string, []string, er
 		// #973: exact, case-insensitive alias — see parseClusterParams.
 		return []string{"LOWER(c.cluster_alias) != LOWER(?)"}, []string{s}, nil
 	}
+	if mode == FilterModeExact {
+		// #970: exact is the whole alias, case-insensitively, matching
+		// exclude — see parseClusterParams.
+		return []string{"LOWER(c.cluster_alias) = LOWER(?)"}, []string{s}, nil
+	}
 	if modeClause.Wrap {
 		s = containsPattern(s)
 	}
@@ -738,12 +756,12 @@ func buildNativeModeClause(param, column, mode string, vals []string, maxLen int
 // It reuses parseNativeClusterParams, so the resolution is the one the
 // container list already applies: a UUID is an exact uuid comparison, any other
 // value is a case-insensitive alias substring, and several values are OR'd into
-// a union. Exclude negates the membership and exact binds the alias literally,
-// the modes the container list supports and the documented table promises. The
-// clauses this produces (`c.cluster_uuid = ?`, `c.cluster_alias ILIKE ?
-// ESCAPE '\'`, their negations and OR composites) are on the ADR-0169
-// allowlist by construction — which is why this is a mapping change and not a
-// new SQL key.
+// a union. Exclude negates the membership and exact binds the whole alias
+// case-insensitively (#970), the modes the container list supports and the
+// documented table promises. The clauses this produces (`c.cluster_uuid = ?`,
+// `c.cluster_alias ILIKE ? ESCAPE '\'`, `LOWER(c.cluster_alias) = LOWER(?)`,
+// their negations and OR composites) are on the ADR-0169 allowlist by
+// construction — which is why this is a mapping change and not a new SQL key.
 //
 // Union and RBAC compose: ApplyNativeRBAC bounds the same query independently,
 // so a wider match set can never widen a grant.
