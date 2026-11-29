@@ -229,8 +229,8 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "machineset_name", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/node/:id/hourly-utilization": {
-		Params:  []string{"cluster_uuid", "days"},
-		Filters: []string{"cluster", "days"},
+		Params:  []string{"cluster", "cluster_uuid", "days"},
+		Filters: []string{"cluster", "cluster_uuid", "days"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu": {Note: "fleet-wide GPU summary; no query parameters are read"},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing": {
@@ -240,12 +240,12 @@ var Routes = map[string]Rule{
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing/history": {
-		Params:  []string{"cluster_id", "cluster_uuid", "gpu_model", "limit", "node_name", "offset", "order_by", "order_how", "term"},
-		Filters: []string{"cluster", "engine", "gpu_model", "node", "term"},
+		Params:  []string{"cluster", "cluster_id", "cluster_uuid", "gpu_model", "limit", "node_name", "offset", "order_by", "order_how", "term"},
+		Filters: []string{"cluster", "cluster_uuid", "engine", "gpu_model", "node", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing/:node": {
 		Params:  []string{"cluster", "cluster_uuid", "include"},
-		Filters: []string{"cluster", "gpu_model", "term"},
+		Filters: []string{"cluster", "cluster_uuid", "gpu_model", "term"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/mig": {
@@ -261,8 +261,8 @@ var Routes = map[string]Rule{
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/pvcs/detail": {
-		Params:  []string{"cluster_uuid", "include", "namespace", "persistentvolumeclaim", "pvc_name"},
-		Filters: []string{"cluster", "project"},
+		Params:  []string{"cluster", "cluster_uuid", "include", "namespace", "persistentvolumeclaim", "pvc_name"},
+		Filters: []string{"cluster", "cluster_uuid", "project"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quota": {
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
@@ -271,8 +271,8 @@ var Routes = map[string]Rule{
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quota/detail": {
-		Params:  []string{"cluster_uuid", "include", "namespace", "quota_name"},
-		Filters: []string{"cluster", "engine", "project", "quota_name", "resource_quota_name", "term"},
+		Params:  []string{"cluster", "cluster_uuid", "include", "namespace", "quota_name"},
+		Filters: []string{"cluster", "cluster_uuid", "engine", "project", "quota_name", "resource_quota_name", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/cluster-quota": {
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
@@ -281,8 +281,8 @@ var Routes = map[string]Rule{
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/cluster-quota/detail": {
-		Params:  []string{"cluster_quota_name", "cluster_uuid", "include"},
-		Filters: []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "crq", "engine", "term"},
+		Params:  []string{"cluster", "cluster_quota_name", "cluster_uuid", "include"},
+		Filters: []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "cluster_uuid", "crq", "engine", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots": {
 		Params:  []string{"after", "format", "include", "limit", "offset", "order_by", "order_how", "source_pvc_name"},
@@ -310,19 +310,19 @@ var Routes = map[string]Rule{
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/detail": {
-		Params:  []string{"cluster_uuid", "engine", "include", "namespace", "vm_name"},
-		Filters: []string{"cluster", "term"},
+		Params:  []string{"cluster", "cluster_uuid", "engine", "include", "namespace", "vm_name"},
+		Filters: []string{"cluster", "cluster_uuid", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vms/:vm_name/history": {
-		Params:  []string{"cluster_id", "cluster_uuid", "engine", "format", "limit", "namespace", "offset", "vm_name"},
-		Filters: []string{"cluster", "project", "term"},
+		Params:  []string{"cluster", "cluster_id", "cluster_uuid", "engine", "format", "limit", "namespace", "offset", "vm_name"},
+		Filters: []string{"cluster", "cluster_uuid", "project", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/instance-types": {
 		Params: []string{"cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity": {
-		Params:  []string{"cluster_uuid", "days", "namespace", "vm_name"},
-		Filters: []string{"cluster", "days", "project", "vm_name"},
+		Params:  []string{"cluster", "cluster_uuid", "days", "namespace", "vm_name"},
+		Filters: []string{"cluster", "cluster_uuid", "days", "project", "vm_name"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp": {
 		Params:  []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},

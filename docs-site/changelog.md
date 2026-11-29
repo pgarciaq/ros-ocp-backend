@@ -8,6 +8,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The ten single-object and per-cluster history routes read the same
+  `filter[cluster]` / `filter[exact:cluster]` / `exclude[cluster]` contract as
+  every list surface
+  ([#977](https://github.com/pgarciaq/ros-ocp-backend/issues/977)):**
+  `/nodes/{node}`, `/gpu/timeslicing/{node}`,
+  `/node/{id}/hourly-utilization`, `/vm/hourly-activity`,
+  `/vms/{vm_name}/history`, `/gpu/timeslicing/history`, `/pvcs/detail`,
+  `/quota/detail`, `/cluster-quota/detail` and `/vm/detail` read one plain
+  cluster value and ignored the rest: where a cluster is mandatory an
+  `exact`-only or `exclude`-only request answered `400` naming the missing
+  `cluster_uuid`, and where it is optional it fell through to the unfiltered
+  lookup across every granted cluster; a repeated value kept the first. All ten
+  now resolve the object coordinate (flat `cluster_uuid`/`cluster`, or bracket
+  `filter[cluster_uuid]`/`filter[cluster]`) as an include in the same family,
+  so `filter[exact:cluster]` names a cluster, `exclude[cluster]` subtracts it,
+  repeats union, and a value both kept and dropped is the shared `400`. The
+  one-cluster rule now covers `/gpu/timeslicing/{node}` and
+  `/vm/hourly-activity` too and is applied **after** exclude subtraction; a
+  request that resolves to no readable cluster keeps the route's own empty
+  outcome (`404 node not found` on the two node routes, `200` with an empty
+  series or page elsewhere), never a `400`, so existence is not disclosed. The
+  GPU time-slicing live fallback now receives the narrowed set, not the whole
+  grant. `openapi.json` documents the three cluster parameters on all ten
+  routes (and fills the seven parameter lists that were empty), and the
+  `queryvocab` rows accept the bracket spellings the gate had been refusing.
+
 - **Every cluster list and aggregate surface honours `filter[exact:cluster]`,
   `exclude[cluster]` and repeated values
   ([#970](https://github.com/pgarciaq/ros-ocp-backend/issues/970)):** twelve

@@ -3227,6 +3227,44 @@
           "VM Recommendations"
         ],
         "summary": "Get VM recommendation detail with daily digests",
+        "parameters": [
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vm_name",
+            "in": "query",
+            "required": true,
+            "description": "Virtual machine name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "namespace",
+            "in": "query",
+            "required": true,
+            "description": "Kubernetes namespace.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ],
         "description": "Returns one persisted all-hours VM recommendation plus `daily_digests`. Optional sibling `daily_digests_business_hours` has the same row shape (omitted when empty; never merged into `daily_digests`). Nested `business_hours` is attached on this route only when a namespace schedule is enabled (`ProducesBusinessHoursDigests`). List, history, CSV, and group-by stay all-hours. The nested object is a **thin nest**: vCPU/GiB plus reason and notification **82** — not a copy of the full VM recommendation (no instance-type SKU, idle/abandoned/power-off, guest GPU, disk, I/O, network, parent notification array, or nested dollars). Nested `notifications` is the Kruize map (keyed by code string); parent VM `notifications` stay a JSON array.",
         "x-plugin-required": "vm",
         "responses": {
@@ -3268,6 +3306,62 @@
           "VM Recommendations"
         ],
         "summary": "Get historical VM recommendations for a workload",
+        "parameters": [
+          {
+            "name": "vm_name",
+            "in": "path",
+            "required": true,
+            "description": "Virtual machine name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "namespace",
+            "in": "query",
+            "required": true,
+            "description": "Kubernetes namespace.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "description": "Recommendation term; defaults to `short_term`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "description": "Recommendation engine.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "x-plugin-required": "vm",
         "responses": {
           "200": {
@@ -3332,6 +3426,16 @@
               "minimum": 1,
               "maximum": 90
             }
+          }
+        ,
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -5671,6 +5775,35 @@
           "Recommendations"
         ],
         "summary": "Get cluster-quota recommendation detail",
+        "parameters": [
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cluster_quota_name",
+            "in": "query",
+            "required": true,
+            "description": "ClusterResourceQuota name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -5711,6 +5844,53 @@
           "Recommendations"
         ],
         "summary": "Get GPU timeslicing recommendation history",
+        "parameters": [
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_name",
+            "in": "query",
+            "required": true,
+            "description": "Node name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "gpu_model",
+            "in": "query",
+            "required": false,
+            "description": "GPU model, literal case-insensitive substring match.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "description": "Recommendation term.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -5775,6 +5955,16 @@
               "type": "string"
             },
             "description": "Set to `explanation` to include the timeslicing explanation object on each row."
+          }
+        ,
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -5860,6 +6050,35 @@
           "Recommendations"
         ],
         "summary": "Get node hourly utilization",
+        "parameters": [
+          {
+            "name": "node-id",
+            "in": "path",
+            "required": true,
+            "description": "Node name (the URL segment is named `node-id`; it carries the node name).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -5900,6 +6119,44 @@
           "Recommendations"
         ],
         "summary": "Get PVC recommendation detail",
+        "parameters": [
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "namespace",
+            "in": "query",
+            "required": true,
+            "description": "Kubernetes namespace.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "persistentvolumeclaim",
+            "in": "query",
+            "required": true,
+            "description": "PersistentVolumeClaim name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -5960,6 +6217,44 @@
           "Recommendations"
         ],
         "summary": "Get quota recommendation detail",
+        "parameters": [
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "namespace",
+            "in": "query",
+            "required": true,
+            "description": "Kubernetes namespace.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "quota_name",
+            "in": "query",
+            "required": false,
+            "description": "ResourceQuota name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -6185,6 +6480,25 @@
             "schema": {
               "type": "string"
             }
+          }
+        ,
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": false,
+            "description": "Optional cluster UUID or alias; the flat `cluster` spelling is equivalent, and the bracket spellings `filter[cluster_uuid]` / `filter[cluster]` are accepted. Reads the same three modes as every other cluster surface (`filter[exact:cluster]`, `exclude[cluster]`, repeats); see the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {

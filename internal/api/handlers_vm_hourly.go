@@ -52,11 +52,8 @@ func GetVMHourlyActivity(c echo.Context) error {
 	userPerms := get_user_permissions(c)
 	hlog := requestLogger(c, orgID)
 
-	clusterID := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if clusterID == "" {
-		clusterID = queryparams.FirstFilter(c, "cluster")
-	}
-	if clusterID == "" {
+	clusterID := clusterIdentityValue(c)
+	if !clusterNamed(c, clusterID) {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "cluster_uuid is required"})
 	}
 
@@ -96,22 +93,29 @@ func GetVMHourlyActivity(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	allClusters, clusterErr := getClustersForOrg(ctx, orgID)
-	if clusterErr != nil {
-		hlog.Errorf("GetVMHourlyActivity: resolve clusters: %v", clusterErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+	// #977 D2: a raw membership test made an alias — the value every sibling
+	// route resolves — answer 200 with an empty series. Resolve the identity and
+	// the three filter modes instead, and keep the one-cluster rule: the series
+	// is per (cluster, vm) and its rows carry no cluster column.
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, userPerms, c)
+	if scopeErr != nil {
+		hlog.Errorf("GetVMHourlyActivity: resolve clusters: %v", scopeErr)
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	allowedClusters := filterClustersByRBAC(allClusters, userPerms)
-	if !clusterAllowed(allowedClusters, clusterID) {
+	if len(detailScope.Clusters) == 0 {
 		setRecommendationNoStore(c)
 		return c.JSON(http.StatusOK, VMHourlyActivityResponse{
 			Meta: VMHourlyActivityMeta{Count: 0, Days: days},
 			Data: []VMHourlyActivityRow{},
 		})
 	}
+	if len(detailScope.Clusters) > 1 {
+		return c.JSON(http.StatusBadRequest, echo.Map{
+			"status":  "error",
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
+		})
+	}
+	clusterID = detailScope.Clusters[0]
 
 	rows, queryErr := queryHourlyVMDigests(ctx, pool, orgID, clusterID, namespace, vmName, days)
 	if queryErr != nil {

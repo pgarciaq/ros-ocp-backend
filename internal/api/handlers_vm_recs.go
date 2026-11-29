@@ -479,16 +479,13 @@ func GetVMRecommendationDetail(c echo.Context) error {
 	orgID := xrhid.Identity.OrgID
 	hlog := requestLogger(c, orgID)
 
-	clusterUUID := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if clusterUUID == "" {
-		clusterUUID = queryparams.FirstFilter(c, "cluster")
-	}
+	clusterUUID := clusterIdentityValue(c)
 	vmName := strings.TrimSpace(c.QueryParam("vm_name"))
 	namespace := strings.TrimSpace(c.QueryParam("namespace"))
 	termRaw := queryparams.FirstFilter(c, "term")
 	engineName := strings.TrimSpace(c.QueryParam("engine"))
 
-	if clusterUUID == "" || vmName == "" || namespace == "" {
+	if !clusterNamed(c, clusterUUID) || vmName == "" || namespace == "" {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
 			"message": "cluster_uuid, vm_name, and namespace are required",
@@ -521,30 +518,28 @@ func GetVMRecommendationDetail(c echo.Context) error {
 
 	ctx := c.Request().Context()
 
-	// #967: a detail route renders one VM, so the cluster value must name
-	// exactly one readable cluster — several matches is the shared 400, not
-	// one cluster's VM picked for the caller.
-	scope, scopeErr := resolveDetailCluster(ctx, pool, orgID, get_user_permissions(c), clusterUUID)
+	// #967 + #977: a detail route renders one VM, so the resolved cluster set
+	// must name exactly one readable cluster — several matches is the shared
+	// 400, not one cluster's VM picked for the caller. The identity and the
+	// three filter modes resolve together.
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, get_user_permissions(c), c)
 	if scopeErr != nil {
 		hlog.Errorf("GetVMRecommendationDetail: resolve clusters: %v", scopeErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	if scope.Ambiguous > 1 {
+	if len(detailScope.Clusters) > 1 {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
-			"message": clusterFilterAmbiguousMessage(clusterUUID, scope.Ambiguous),
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
 		})
 	}
-	if !scope.Found {
+	if len(detailScope.Clusters) == 0 {
 		return c.JSON(http.StatusNotFound, echo.Map{
 			"status":  "not_found",
 			"message": "VM recommendation not found",
 		})
 	}
-	clusterUUID = scope.UUID
+	clusterUUID = detailScope.Clusters[0]
 
 	rec, digests, err := vm.GetVMRecommendationDetail(ctx, pool, orgID, clusterUUID, vmName, namespace, term, engineName)
 	if err != nil {

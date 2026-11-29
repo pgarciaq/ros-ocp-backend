@@ -75,49 +75,34 @@ func GetNodeUtilizationDetail(c echo.Context) error {
 	}
 
 	// #972: the bracket spellings are the documented form, and every sibling
-	// detail route reads them (handlers_node_hourly.go, the GPU time-slicing
-	// detail, pvc/quota detail, VM history). This handler used to read only the
-	// flat pair, so `filter[cluster]=<other cluster>` fell through to the
-	// unfiltered path and answered with the merged node — another cluster's
-	// object, under a 200. Keep the flat forms first: they are the spellings
-	// the existing consumers send.
-	clusterFilter := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if clusterFilter == "" {
-		clusterFilter = strings.TrimSpace(c.QueryParam("cluster"))
+	// detail route reads them. #977: all four spellings and the three filter
+	// modes go through one resolver, so filter[exact:cluster] and
+	// exclude[cluster] stop being accepted-and-ignored here. Keep the flat
+	// forms first: they are the spellings the existing consumers send.
+	clusterFilter := clusterIdentityValue(c)
+	detailScope, scopeErr := resolveDetailClusterScope(ctx, pool, orgID, allowedClusters, false, []string{clusterFilter}, c)
+	if scopeErr != nil {
+		hlog.Errorf("GetNodeUtilizationDetail: resolve cluster filter: %v", scopeErr)
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	if clusterFilter == "" {
-		clusterFilter = strings.TrimSpace(queryparams.FirstFilter(c, "cluster_uuid"))
-	}
-	if clusterFilter == "" {
-		clusterFilter = strings.TrimSpace(queryparams.FirstFilter(c, "cluster"))
-	}
-	if clusterFilter != "" {
-		// #950: the same union alias contract as the /nodes list (#790) and
-		// the GPU time-slicing detail — a substring alias scopes the node
-		// lookup to every matching cluster instead of 404-ing on a value the
-		// list accepts. A filter that resolves to no readable cluster stays
-		// an unknown node here, not an empty page.
-		scoped, scopeErr := resolveClusterAliasScope(ctx, pool, orgID, allowedClusters, false, clusterFilter)
-		if scopeErr != nil {
-			hlog.Errorf("GetNodeUtilizationDetail: resolve cluster filter: %v", scopeErr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to resolve clusters for organization",
-			})
-		}
-		if len(scoped) == 0 {
+	if detailScope.Active {
+		// A filter that resolves to no readable cluster stays an unknown node
+		// here, not an empty page.
+		if len(detailScope.Clusters) == 0 {
 			return c.JSON(http.StatusNotFound, echo.Map{"status": "error", "message": "node not found"})
 		}
 		// This route renders ONE node, so it needs one cluster: node names
 		// repeat across clusters ("worker-0"), and a merged payload would
-		// mix two clusters' rows under a single cluster_uuid.
-		if len(scoped) > 1 {
+		// mix two clusters' rows under a single cluster_uuid. Ambiguity is
+		// decided after exclude subtracts, so excluding one of two aliased
+		// clusters gives a deterministic answer.
+		if len(detailScope.Clusters) > 1 {
 			return c.JSON(http.StatusBadRequest, echo.Map{
 				"status":  "error",
-				"message": clusterFilterAmbiguousMessage(clusterFilter, len(scoped)),
+				"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
 			})
 		}
-		allowedClusters = scoped
+		allowedClusters = detailScope.Clusters
 	}
 
 	baseFrom := `
@@ -210,7 +195,11 @@ func GetNodeUtilizationDetail(c echo.Context) error {
 		engineFilter = engineFilters[0]
 	}
 
-	storedCurrency := resolveClusterCurrency(ctx, orgID, clusterFilter)
+	// #977: the label follows the same rule as the list readers — the first
+	// plain include, else the first exact value, else the identity — so a
+	// filter[exact:cluster] request labels its currency instead of silently
+	// taking the org default.
+	storedCurrency := resolveClusterCurrency(ctx, orgID, detailScope.Label)
 	userCurrency := resolveUserCurrency(ctx, orgID, storedCurrency)
 	rate := fetchExchangeRate(ctx, orgID, storedCurrency, userCurrency)
 	displayCurrency := userCurrency

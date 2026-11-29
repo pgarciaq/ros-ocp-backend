@@ -3,11 +3,16 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -147,13 +152,18 @@ func TestResolveClusterFilterUUIDs(t *testing.T) {
 	})
 }
 
-// TestResolveClusterAliasScopeGrantSemantics pins the difference between an
-// unrestricted caller and a restricted one with an EMPTY grant (#950/#753).
-// Handlers that early-return on an empty grant never reach the helper, so this
-// is the only place the distinction is exercised: emptiness must never be read
-// as "all clusters", while an unrestricted caller (org admin, no granted set)
-// still gets the union of matches.
-func TestResolveClusterAliasScopeGrantSemantics(t *testing.T) {
+// detailScopeFixture is one org with two aliased clusters, used by the
+// single-object resolver tests.
+type detailScopeFixture struct {
+	ctx   context.Context
+	pool  *pgxpool.Pool
+	orgID string
+	alpha string
+	beta  string
+}
+
+func newDetailScopeFixture(t *testing.T) detailScopeFixture {
+	t.Helper()
 	t.Setenv("RBAC_ENABLE", "false")
 	config.ResetForTest()
 	t.Cleanup(config.ResetForTest)
@@ -164,62 +174,164 @@ func TestResolveClusterAliasScopeGrantSemantics(t *testing.T) {
 		database.DB = nil
 		database.Pool = nil
 	})
-	ctx := context.Background()
 
-	orgID := "org-alias-scope-" + strings.ReplaceAll(t.Name(), "/", "-")
-	const clusterB = "99999999-9999-9999-9999-999999999999"
-	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, orgID)
+	fx := detailScopeFixture{
+		ctx:   context.Background(),
+		pool:  pool,
+		orgID: "org-detail-scope",
+		alpha: testutil.TestClusterUUID,
+		beta:  "99999999-9999-9999-9999-999999999999",
+	}
+	_, err := pool.Exec(fx.ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, fx.orgID)
 	require.NoError(t, err)
 	for _, cl := range []struct{ uuid, alias string }{
-		{testutil.TestClusterUUID, "scope-team-a"},
-		{clusterB, "scope-team-b"},
+		{fx.alpha, "detail-team-a"},
+		{fx.beta, "detail-team-b"},
 	} {
-		_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, org_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
-			VALUES (1, $2, $1, $3, 'src-scope', now()) ON CONFLICT DO NOTHING`, cl.uuid, orgID, cl.alias)
+		_, err = pool.Exec(fx.ctx, `INSERT INTO clusters (tenant_id, org_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+			VALUES (1, $2, $1, $3, 'src-detail', now()) ON CONFLICT DO NOTHING`, cl.uuid, fx.orgID, cl.alias)
 		require.NoError(t, err)
 	}
+	return fx
+}
 
-	t.Run("no filter returns the allowed set unchanged", func(t *testing.T) {
-		got, gErr := resolveClusterAliasScope(ctx, pool, orgID, []string{testutil.TestClusterUUID}, false, "")
+func detailScopeRequest(params url.Values) echo.Context {
+	req := httptest.NewRequest(http.MethodGet, "/?"+params.Encode(), nil)
+	return echo.New().NewContext(req, httptest.NewRecorder())
+}
+
+// TestResolveDetailClusterScopeModes pins the single-object resolver (#977).
+// The ten routes that render one object, or one per-cluster series, used to
+// read a single spelling — so filter[exact:cluster] and exclude[cluster] were
+// accepted by the query gate and then answered 200 with the unfiltered object.
+// The contract is the list readers': identity, filter[cluster] and
+// filter[exact:cluster] union, exclude subtracts, the grant narrows — and the
+// grant semantics the removed single-value helper carried survive the
+// refactor (#950/#753).
+func TestResolveDetailClusterScopeModes(t *testing.T) {
+	fx := newDetailScopeFixture(t)
+	resolve := func(t *testing.T, identity string, allowed []string, unrestricted bool, params url.Values) (detailClusterScope, error) {
+		t.Helper()
+		return resolveDetailClusterScope(fx.ctx, fx.pool, fx.orgID, allowed, unrestricted, []string{identity}, detailScopeRequest(params))
+	}
+	requireUserErr := func(t *testing.T, err error, want string) {
+		t.Helper()
+		var pe *ParamError
+		require.Error(t, err)
+		require.True(t, errors.As(err, &pe) && pe.UserErr, "want the client-facing 400, got %v", err)
+		assert.Contains(t, err.Error(), want)
+	}
+
+	t.Run("identity UUID binds without a cluster row when the grant is unrestricted", func(t *testing.T) {
+		// A UUID is the cluster, so an unrestricted caller needs no lookup: a
+		// cluster the `clusters` table does not list yet must still bind (#950).
+		unregistered := "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+		got, gErr := resolve(t, unregistered, nil, true, url.Values{})
 		require.NoError(t, gErr)
-		assert.Equal(t, []string{testutil.TestClusterUUID}, got)
+		assert.Equal(t, []string{unregistered}, got.Clusters)
+		assert.True(t, got.Active, "an identity-only request is an active scope")
+		assert.Equal(t, unregistered, got.Label)
 	})
 
-	t.Run("unrestricted caller gets the union of matches", func(t *testing.T) {
-		got, gErr := resolveClusterAliasScope(ctx, pool, orgID, nil, true, "scope-team")
+	t.Run("alias substring unions every match", func(t *testing.T) {
+		got, gErr := resolve(t, "detail-team", nil, true, url.Values{})
 		require.NoError(t, gErr)
-		assert.ElementsMatch(t, []string{testutil.TestClusterUUID, clusterB}, got)
+		assert.ElementsMatch(t, []string{fx.alpha, fx.beta}, got.Clusters)
+		assert.Equal(t, "detail-team", got.Label)
 	})
 
-	t.Run("restricted caller gets the intersection", func(t *testing.T) {
-		got, gErr := resolveClusterAliasScope(ctx, pool, orgID, []string{clusterB}, false, "scope-team")
+	t.Run("exact is a whole case-insensitive alias, not a substring", func(t *testing.T) {
+		one, gErr := resolve(t, "", nil, true, url.Values{"filter[exact:cluster]": {"DETAIL-TEAM-B"}})
 		require.NoError(t, gErr)
-		assert.Equal(t, []string{clusterB}, got)
+		assert.Equal(t, []string{fx.beta}, one.Clusters)
+		assert.Equal(t, "DETAIL-TEAM-B", one.Label)
+
+		substr, gErr := resolve(t, "", nil, true, url.Values{"filter[exact:cluster]": {"detail-team"}})
+		require.NoError(t, gErr)
+		assert.Empty(t, substr.Clusters, "exact binds the alias literally; no alias is called detail-team")
 	})
 
-	t.Run("restricted caller with an empty grant gets nothing", func(t *testing.T) {
-		got, gErr := resolveClusterAliasScope(ctx, pool, orgID, nil, false, "scope-team")
+	t.Run("repeated includes are OR'd, not collapsed to the first", func(t *testing.T) {
+		got, gErr := resolve(t, "", nil, true, url.Values{"filter[cluster]": {"detail-team-a", "detail-team-b"}})
 		require.NoError(t, gErr)
-		assert.Empty(t, got, "an absent grant is not unrestricted access (#753)")
+		assert.ElementsMatch(t, []string{fx.alpha, fx.beta}, got.Clusters)
 	})
 
-	t.Run("no match is an empty result, not an error", func(t *testing.T) {
-		got, gErr := resolveClusterAliasScope(ctx, pool, orgID, nil, true, "no-such-cluster")
+	t.Run("identity, exact and exclude compose into one set", func(t *testing.T) {
+		got, gErr := resolve(t, fx.alpha, nil, true, url.Values{
+			"filter[exact:cluster]": {"detail-team-b"},
+			"exclude[cluster]":      {"detail-team-a"},
+		})
 		require.NoError(t, gErr)
-		assert.Empty(t, got)
+		assert.Equal(t, []string{fx.beta}, got.Clusters)
+	})
+
+	t.Run("ambiguity is judged after exclude subtracts", func(t *testing.T) {
+		got, gErr := resolve(t, "detail-team", nil, true, url.Values{"exclude[cluster]": {"detail-team-b"}})
+		require.NoError(t, gErr)
+		assert.Equal(t, []string{fx.alpha}, got.Clusters,
+			"the alias matched two clusters; excluding one leaves a deterministic single-cluster answer")
+	})
+
+	t.Run("keeping and dropping the same value is the shared 400", func(t *testing.T) {
+		_, gErr := resolve(t, "detail-team-a", nil, true, url.Values{"exclude[cluster]": {"DETAIL-TEAM-A"}})
+		requireUserErr(t, gErr, "exclude and include cannot share values for cluster")
+	})
+
+	t.Run("exclude colliding with exact keeps the ORM path's 400", func(t *testing.T) {
+		_, gErr := resolve(t, "", nil, true, url.Values{
+			"filter[exact:cluster]": {"detail-team-a"},
+			"exclude[cluster]":      {"DETAIL-TEAM-A"},
+		})
+		requireUserErr(t, gErr, "exclude and exact cannot share values for cluster")
+	})
+
+	t.Run("restricted grant intersects the resolved set", func(t *testing.T) {
+		got, gErr := resolve(t, "detail-team", []string{fx.beta}, false, url.Values{})
+		require.NoError(t, gErr)
+		assert.Equal(t, []string{fx.beta}, got.Clusters)
+	})
+
+	t.Run("restricted caller with an empty grant reads nothing", func(t *testing.T) {
+		got, gErr := resolve(t, "detail-team", nil, false, url.Values{})
+		require.NoError(t, gErr)
+		assert.Empty(t, got.Clusters, "an absent grant is not unrestricted access (#753)")
+	})
+
+	t.Run("no match is an empty scope, not an error", func(t *testing.T) {
+		got, gErr := resolve(t, "no-such-cluster", nil, true, url.Values{})
+		require.NoError(t, gErr)
+		assert.Empty(t, got.Clusters)
+		assert.True(t, got.Active)
+	})
+
+	t.Run("label follows include, then exact, then identity", func(t *testing.T) {
+		got, gErr := resolve(t, fx.alpha, nil, true, url.Values{
+			"filter[cluster]":       {"detail-team-b"},
+			"filter[exact:cluster]": {"detail-team-a"},
+		})
+		require.NoError(t, gErr)
+		assert.Equal(t, "detail-team-b", got.Label,
+			"the currency label is the plain include, as on the list readers")
 	})
 }
 
-// TestResolveClusterAliasScopeReportsLookupFailure: the helper must surface a
-// failed lookup so its callers answer 503 instead of an empty page (#953).
-func TestResolveClusterAliasScopeReportsLookupFailure(t *testing.T) {
+// TestResolveDetailClusterScopeReportsLookupFailure: a failed lookup must be
+// reported, not flattened into "the filter matched nothing" (#953) — the caller
+// answers 503, never an empty object.
+func TestResolveDetailClusterScopeReportsLookupFailure(t *testing.T) {
+	t.Setenv("RBAC_ENABLE", "false")
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
 	dead, err := pgxpool.New(context.Background(), "postgres://u:p@127.0.0.1:1/db?connect_timeout=2")
 	require.NoError(t, err)
 	defer dead.Close()
 
-	got, gErr := resolveClusterAliasScope(context.Background(), dead, "org-1", nil, true, "team-a")
+	_, gErr := resolveDetailClusterScope(context.Background(), dead, "org-1", nil, true, nil,
+		detailScopeRequest(url.Values{"filter[cluster]": {"team-a"}}))
 	require.Error(t, gErr, "a failed lookup must not be reported as 'nothing matched' (#953)")
-	assert.Nil(t, got)
+	assert.Contains(t, gErr.Error(), "team-a",
+		"the error names the filter it failed to resolve, so the log identifies the request (#953)")
 }
 
 // TestResolveClusterFilterUUIDsReportsLookupFailure: a failed lookup must be

@@ -70,10 +70,7 @@ type clusterQuotaDetailIdentity struct {
 }
 
 func parseQuotaDetailIdentity(c echo.Context) quotaDetailIdentity {
-	cluster := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if cluster == "" {
-		cluster = queryparams.FirstFilter(c, "cluster")
-	}
+	cluster := clusterIdentityValue(c)
 	namespace := strings.TrimSpace(c.QueryParam("namespace"))
 	if namespace == "" {
 		namespace = queryparams.FirstFilter(c, "project")
@@ -89,10 +86,7 @@ func parseQuotaDetailIdentity(c echo.Context) quotaDetailIdentity {
 }
 
 func parseClusterQuotaDetailIdentity(c echo.Context) clusterQuotaDetailIdentity {
-	cluster := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if cluster == "" {
-		cluster = queryparams.FirstFilter(c, "cluster")
-	}
+	cluster := clusterIdentityValue(c)
 	name := strings.TrimSpace(c.QueryParam("cluster_quota_name"))
 	if name == "" {
 		name = queryparams.FirstFilter(c, "cluster_quota_name")
@@ -116,7 +110,7 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 	hlog := requestLogger(c, orgID)
 
 	id := parseQuotaDetailIdentity(c)
-	if id.clusterUUID == "" || id.namespace == "" {
+	if !clusterNamed(c, id.clusterUUID) || id.namespace == "" {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
 			"message": "cluster_uuid and namespace are required",
@@ -132,30 +126,28 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 
-	// #752 + #967: an out-of-scope cluster stays indistinguishable from
-	// not-found; a lookup failure is a 503; an alias naming several
-	// readable clusters is the shared 400.
-	scope, scopeErr := resolveDetailCluster(ctx, pool, orgID, get_user_permissions(c), id.clusterUUID)
+	// #752 + #967 + #977: an out-of-scope cluster stays indistinguishable from
+	// not-found; a lookup failure is a 503; an alias naming several readable
+	// clusters is the shared 400. The identity and the three filter modes
+	// resolve together.
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, get_user_permissions(c), c)
 	if scopeErr != nil {
 		hlog.Errorf("GetQuotaRecommendationDetail: resolve cluster filter: %v", scopeErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	if scope.Ambiguous > 1 {
+	if len(detailScope.Clusters) > 1 {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
-			"message": clusterFilterAmbiguousMessage(id.clusterUUID, scope.Ambiguous),
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
 		})
 	}
-	if !scope.Found {
+	if len(detailScope.Clusters) == 0 {
 		return c.JSON(http.StatusNotFound, echo.Map{
 			"status":  "error",
 			"message": "quota recommendation not found",
 		})
 	}
-	id.clusterUUID = scope.UUID
+	id.clusterUUID = detailScope.Clusters[0]
 
 	query := `
 		SELECT cluster_uuid, namespace, quota_name, recommendation_type, risk_level, headroom_basis_points,
@@ -297,7 +289,7 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 	hlog := requestLogger(c, orgID)
 
 	id := parseClusterQuotaDetailIdentity(c)
-	if id.clusterUUID == "" || id.clusterQuotaName == "" {
+	if !clusterNamed(c, id.clusterUUID) || id.clusterQuotaName == "" {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
 			"message": "cluster_uuid and cluster_quota_name are required",
@@ -313,28 +305,26 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 
-	// #752 + #967: same resolution as the quota detail route.
-	scope, scopeErr := resolveDetailCluster(ctx, pool, orgID, get_user_permissions(c), id.clusterUUID)
+	// #752 + #967 + #977: same resolution as the quota detail route, including
+	// the three filter modes.
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, get_user_permissions(c), c)
 	if scopeErr != nil {
 		hlog.Errorf("GetClusterQuotaRecommendationDetail: resolve cluster filter: %v", scopeErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	if scope.Ambiguous > 1 {
+	if len(detailScope.Clusters) > 1 {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
-			"message": clusterFilterAmbiguousMessage(id.clusterUUID, scope.Ambiguous),
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
 		})
 	}
-	if !scope.Found {
+	if len(detailScope.Clusters) == 0 {
 		return c.JSON(http.StatusNotFound, echo.Map{
 			"status":  "error",
 			"message": "cluster-quota recommendation not found",
 		})
 	}
-	id.clusterUUID = scope.UUID
+	id.clusterUUID = detailScope.Clusters[0]
 
 	query := `
 		SELECT cluster_uuid, cluster_quota_name, recommendation_type, risk_level,

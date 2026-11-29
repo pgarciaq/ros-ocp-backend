@@ -32,14 +32,11 @@ func GetNodeGPUTimeslicingRecommendationHistory(c echo.Context) error {
 	userPerms := get_user_permissions(c)
 	hlog := requestLogger(c, orgID)
 
-	clusterUUID := strings.TrimSpace(c.QueryParam("cluster_uuid"))
+	clusterUUID := clusterIdentityValue(c)
 	if clusterUUID == "" {
 		clusterUUID = strings.TrimSpace(c.QueryParam("cluster_id"))
 	}
-	if clusterUUID == "" {
-		clusterUUID = queryparams.FirstFilter(c, "cluster")
-	}
-	if clusterUUID == "" {
+	if !clusterNamed(c, clusterUUID) {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "cluster_uuid is required"})
 	}
 
@@ -89,17 +86,16 @@ func GetNodeGPUTimeslicingRecommendationHistory(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	// #964: the rows carry cluster_uuid, so this is a union surface — an alias
-	// resolving to several readable clusters returns every one of them, and a
-	// lookup failure is a 503, not an empty page (#953).
-	scopedClusters, scopeErr := clusterScopeForFilter(ctx, pool, orgID, userPerms, clusterUUID)
+	// #964 + #977: the rows carry cluster_uuid, so this is a union surface — an
+	// alias resolving to several readable clusters returns every one of them,
+	// and a lookup failure is a 503, not an empty page (#953). The three filter
+	// modes resolve with the identity, so repeats union and exclude subtracts.
+	detailScope, scopeErr := detailScopeForIdentity(ctx, pool, orgID, userPerms, clusterUUID, c)
 	if scopeErr != nil {
 		hlog.Errorf("GetNodeGPUTimeslicingRecommendationHistory: resolve cluster filter: %v", scopeErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
+	scopedClusters := detailScope.Clusters
 	if len(scopedClusters) == 0 {
 		setRecommendationNoStore(c)
 		return c.JSON(http.StatusOK, NodeGPUTimeslicingHistoryResponse{

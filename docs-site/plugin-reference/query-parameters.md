@@ -86,7 +86,7 @@ GET /api/cost-management/v1/recommendations/openshift/workloads
 | Category | `category` | `filter[category]` | Unified node classification filter ([details](#node-utilization-filters)). Values: `idle`, `overcommitted`, `stranded_cpu`, `stranded_memory`, `underutilized`, `optimized` |
 | Recommendation type | `recommendation_type` | `filter[recommendation_type]` | Recommendation category (PVC/snapshot endpoints) |
 | Tag | `tag=key:value` (repeatable) | `filter[tag:<key>]` | Tag key filter (when tags feature enabled) |
-| Exact match | — | `filter[exact:<field>]` | Exact match instead of partial (for `cluster`, honoured on every list and aggregate surface — see [cluster filter](#cluster-filter)) |
+| Exact match | — | `filter[exact:<field>]` | Exact match instead of partial (for `cluster`, honoured on every surface — list, aggregate and single-object — see [cluster filter](#cluster-filter)) |
 | Exclude | — | `exclude[<field>]` | Exclude matching values (same cluster scope as exact) |
 | Sort | `order_by` + `order_how` | `order_by[<field>]` | Sort field; value is `asc` or `desc` |
 | Pagination | `limit` / `offset` | `limit` / `offset` | Offset pagination (most list endpoints) |
@@ -116,15 +116,19 @@ thing on every surface that accepts it:
 
 **Surfaces that can render only one cluster answer `400`.** The node detail
 (`/nodes/{node}`), the per-node hourly series
-(`/node/{node}/hourly-utilization`) and the single-object detail routes
-(`/vm/detail`, `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`)
-place one object — or one series whose rows carry no cluster column — in the
-response. An alias that resolves to several readable clusters therefore has
-no truthful answer there: returning one cluster's object would show another
-cluster's data under the same name, and merging the hourly series would
-interleave two clusters. Those surfaces answer `400` with the match count and
-the way out (`pass a cluster UUID or a narrower alias`). List and aggregate
-surfaces — every other row-carrying surface — keep the union above.
+(`/node/{node}/hourly-utilization`), the GPU time-slicing detail
+(`/gpu/timeslicing/{node}`), the per-VM hourly series
+(`/vm/hourly-activity`) and the single-object detail routes (`/vm/detail`,
+`/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`) place one object — or
+one series whose rows carry no cluster column — in the response. An alias that
+resolves to several readable clusters therefore has no truthful answer there:
+returning one cluster's object would show another cluster's data under the same
+name, and merging the hourly series would interleave two clusters. Those
+surfaces answer `400` with the match count and the way out (`pass a cluster
+UUID or a narrower alias`). The rule is applied **after** `exclude[cluster]`
+subtraction, so a two-cluster alias narrowed by an exclude naming one of them
+is a one-cluster request. List and aggregate surfaces — every other
+row-carrying surface — keep the union above.
 
 **`filter[exact:cluster]` and `exclude[cluster]`, and repeated values.** Every
 surface that accepts a cluster filter honours all three modes, and they
@@ -145,7 +149,8 @@ compose:
 An include that matches no readable cluster is the surface's empty outcome; an
 exclude that matches nothing subtracts nothing.
 
-This is one rule for **every cluster list and aggregate surface**: container,
+This is one rule for **every cluster surface** — list, aggregate,
+single-object and history: container,
 namespace, node, PVC, snapshot, snapshot summary, quota, cluster quota,
 machine-set, VM, GPU MIG, GPU time-slicing, fleet heatmap, savings summary
 (grouped by idle state or tag), history and quality. Before #970, twelve of
@@ -155,16 +160,31 @@ grouped savings summary — read only the first plain `filter[cluster]` value: a
 `exact`-only or `exclude`-only request answered as though nothing were
 filtered, and a repeated value kept the first.
 
-The single-object and per-cluster history routes are the exception, on purpose
-for now: they read one plain value (flat `cluster_uuid`/`cluster`, then the
-first `filter[cluster]`) and ignore `filter[exact:cluster]`, `exclude[cluster]`
-and repeats. Where a cluster is mandatory — `/node/{id}/hourly-utilization`,
-`/vm/detail`, `/vm/hourly-activity`, `/vms/{vm_name}/history`, `/pvcs/detail`,
-`/quota/detail`, `/cluster-quota/detail`, `/gpu/timeslicing/history` — an
-`exact`-only or `exclude`-only request answers `400` naming the missing
-`cluster_uuid`; on `/nodes/{node}` and `/gpu/timeslicing/{node}`, where it is
-optional, the request falls through to the unfiltered lookup across every
-granted cluster. A repeated value keeps the first. Tracked as
+The **single-object and per-cluster history** routes read the same three modes
+and compose them identically:
+
+| Route | Cluster | Empty outcome |
+|-------|---------|---------------|
+| `/nodes/{node}` | optional | `404 node not found` |
+| `/gpu/timeslicing/{node}` | optional | `404 node not found` |
+| `/node/{id}/hourly-utilization` | required | `200` with an empty series |
+| `/vm/hourly-activity` | required | `200` with an empty series |
+| `/vms/{vm_name}/history` | required | `200` with an empty page |
+| `/gpu/timeslicing/history` | required | `200` with an empty page |
+| `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`, `/vm/detail` | required | the route's `404` |
+
+The object coordinate itself — flat `cluster_uuid` / `cluster`, or the bracket
+`filter[cluster_uuid]` / `filter[cluster]` — is an include in the same family.
+It composes with `filter[exact:cluster]`, is subtracted by `exclude[cluster]`,
+and a value kept and dropped is the same `400` as everywhere else. An
+`exact`-only value therefore names a cluster where one is mandatory, while
+`exclude[cluster]` alone does not. A request that resolves to no readable
+cluster keeps the empty outcome above — it is never a `400`, so the route does
+not disclose whether the cluster exists. Before #977 these ten read one plain
+value: an `exact`-only or `exclude`-only request either answered `400` naming
+the missing `cluster_uuid` (where one is mandatory) or fell through to the
+unfiltered lookup (where it is optional), and a repeated value kept the first.
+Tracked as
 [#977](https://github.com/pgarciaq/ros-ocp-backend/issues/977).
 
 **Matching semantics.** `filter[node]` is an exact, case-sensitive identifier on

@@ -73,31 +73,30 @@ func GetNodeGPUTimeslicingDetail(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, echo.Map{"status": "error", "message": "node not found"})
 	}
 
-	clusterFilter := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if clusterFilter == "" {
-		clusterFilter = strings.TrimSpace(c.QueryParam("cluster"))
+	// #950 kept the union alias contract for this lookup. #977 D1: this route
+	// renders ONE node, so it now takes the same one-cluster rule as
+	// /nodes/{node} instead of merging one node's rows from several clusters
+	// into a single payload — and reads the same four spellings, including
+	// filter[cluster_uuid], which it used to ignore.
+	clusterFilter := clusterIdentityValue(c)
+	detailScope, scopeErr := resolveDetailClusterScope(ctx, pool, orgID, allowedClusters, false, []string{clusterFilter}, c)
+	if scopeErr != nil {
+		hlog.Errorf("GetNodeGPUTimeslicingDetail: resolve cluster filter: %v", scopeErr)
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	if clusterFilter == "" {
-		clusterFilter = queryparams.FirstFilter(c, "cluster")
-	}
-	if clusterFilter != "" {
-		// #950: the same union alias contract as the GPU TS list (#947) — a
-		// substring alias scopes the node lookup to every matching cluster
-		// instead of 404-ing on a value the list accepts. The detail route
-		// keeps its 404: a filter that matches nothing, or only clusters the
-		// caller may not read, is an unknown node here, not an empty page.
-		scoped, scopeErr := resolveClusterAliasScope(ctx, pool, orgID, allowedClusters, false, clusterFilter)
-		if scopeErr != nil {
-			hlog.Errorf("GetNodeGPUTimeslicingDetail: resolve cluster filter: %v", scopeErr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to resolve clusters for organization",
-			})
-		}
-		if len(scoped) == 0 {
+	if detailScope.Active {
+		// A filter that matches nothing, or only clusters the caller may not
+		// read, is an unknown node here, not an empty page.
+		if len(detailScope.Clusters) == 0 {
 			return c.JSON(http.StatusNotFound, echo.Map{"status": "error", "message": "node not found"})
 		}
-		allowedClusters = scoped
+		if len(detailScope.Clusters) > 1 {
+			return c.JSON(http.StatusBadRequest, echo.Map{
+				"status":  "error",
+				"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
+			})
+		}
+		allowedClusters = detailScope.Clusters
 	}
 
 	termFilterRaw := queryparams.FirstFilter(c, "term")

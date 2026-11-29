@@ -31,14 +31,11 @@ func GetVMRecommendationHistory(c echo.Context) error {
 	userPerms := get_user_permissions(c)
 	hlog := requestLogger(c, orgID)
 
-	clusterID := strings.TrimSpace(c.QueryParam("cluster_uuid"))
+	clusterID := clusterIdentityValue(c)
 	if clusterID == "" {
 		clusterID = strings.TrimSpace(c.QueryParam("cluster_id"))
 	}
-	if clusterID == "" {
-		clusterID = queryparams.FirstFilter(c, "cluster")
-	}
-	if clusterID == "" {
+	if !clusterNamed(c, clusterID) {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "cluster_uuid is required"})
 	}
 
@@ -91,17 +88,17 @@ func GetVMRecommendationHistory(c echo.Context) error {
 
 	ctx := c.Request().Context()
 
-	// #967: history rows carry cluster_id, so this is a union surface — an
-	// alias resolving to several readable clusters returns all of them, and a
-	// lookup failure is a 503 rather than an empty page (#953).
-	scopedClusters, scopeErr := clusterScopeForFilter(ctx, pool, orgID, userPerms, clusterID)
+	// #967 + #977: history rows carry cluster_id, so this is a union surface —
+	// an alias resolving to several readable clusters returns all of them, and
+	// a lookup failure is a 503 rather than an empty page (#953). The identity
+	// and the three filter modes resolve together: repeats are OR'd and
+	// exclude[cluster] subtracts.
+	detailScope, scopeErr := detailScopeForIdentity(ctx, pool, orgID, userPerms, clusterID, c)
 	if scopeErr != nil {
 		hlog.Errorf("GetVMRecommendationHistory: resolve cluster filter: %v", scopeErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
+	scopedClusters := detailScope.Clusters
 	if len(scopedClusters) == 0 {
 		setRecommendationNoStore(c)
 		if responseFormat == listoptions.ResponseFormatCSV {

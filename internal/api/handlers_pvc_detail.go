@@ -43,10 +43,7 @@ type pvcDetailIdentity struct {
 }
 
 func parsePVCDetailIdentity(c echo.Context) pvcDetailIdentity {
-	cluster := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if cluster == "" {
-		cluster = queryparams.FirstFilter(c, "cluster")
-	}
+	cluster := clusterIdentityValue(c)
 	namespace := strings.TrimSpace(c.QueryParam("namespace"))
 	if namespace == "" {
 		namespace = queryparams.FirstFilter(c, "project")
@@ -68,7 +65,7 @@ func GetPVCRecommendationDetail(c echo.Context) error {
 	hlog := requestLogger(c, orgID)
 
 	id := parsePVCDetailIdentity(c)
-	if id.clusterUUID == "" || id.namespace == "" || id.pvcName == "" {
+	if !clusterNamed(c, id.clusterUUID) || id.namespace == "" || id.pvcName == "" {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
 			"message": "cluster_uuid, namespace, and persistentvolumeclaim are required",
@@ -85,32 +82,31 @@ func GetPVCRecommendationDetail(c echo.Context) error {
 
 	ctx := c.Request().Context()
 
-	// #752 + #967: an out-of-scope cluster is indistinguishable from
+	// #752 + #967 + #977: an out-of-scope cluster is indistinguishable from
 	// not-found (after parameter validation — 400s keep precedence), a
-	// lookup failure is a 503, and an alias naming several readable
-	// clusters is the shared 400 rather than one cluster's object picked
-	// for the caller.
-	scope, scopeErr := resolveDetailCluster(ctx, pool, orgID, get_user_permissions(c), id.clusterUUID)
+	// lookup failure is a 503, and an alias naming several readable clusters is
+	// the shared 400 rather than one cluster's object picked for the caller.
+	// The identity and the three filter modes resolve together, so
+	// filter[exact:cluster] and exclude[cluster] are no longer accepted and
+	// ignored on this route.
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, get_user_permissions(c), c)
 	if scopeErr != nil {
 		hlog.Errorf("GetPVCRecommendationDetail: resolve cluster filter: %v", scopeErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	if scope.Ambiguous > 1 {
+	if len(detailScope.Clusters) > 1 {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
-			"message": clusterFilterAmbiguousMessage(id.clusterUUID, scope.Ambiguous),
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
 		})
 	}
-	if !scope.Found {
+	if len(detailScope.Clusters) == 0 {
 		return c.JSON(http.StatusNotFound, echo.Map{
 			"status":  "not_found",
 			"message": "PVC recommendation not found",
 		})
 	}
-	id.clusterUUID = scope.UUID
+	id.clusterUUID = detailScope.Clusters[0]
 
 	termQuery := pvcRecommendationSelectSQL + `
 		FROM pvc_recommendation_sets

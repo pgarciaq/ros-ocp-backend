@@ -266,10 +266,18 @@ func TestClusterAlias_UnionEverySurface(t *testing.T) {
 	})
 
 	// The detail route keeps its 404: it is a node lookup, so a filter that
-	// resolves to no readable cluster is an unknown node there.
-	t.Run("gpu detail, alias matching the cluster that holds the node", func(t *testing.T) {
-		code, body := getJSON(t, app, fx.orgID, clusterAliasBase+"/gpu/timeslicing/gpu-node-a", clusterAliasParams("prod"))
+	// resolves to no readable cluster is an unknown node there. #977 D1: it
+	// renders ONE node, so an alias resolving to several clusters is the
+	// shared 400 rather than one node's rows merged from two clusters.
+	t.Run("gpu detail, single-cluster alias holding the node", func(t *testing.T) {
+		code, body := getJSON(t, app, fx.orgID, clusterAliasBase+"/gpu/timeslicing/gpu-node-a", clusterAliasParams("prod-east"))
 		require.Equal(t, http.StatusOK, code, metaMessage(body))
+	})
+
+	t.Run("gpu detail, alias matching several clusters", func(t *testing.T) {
+		code, body := getJSON(t, app, fx.orgID, clusterAliasBase+"/gpu/timeslicing/gpu-node-a", clusterAliasParams("prod"))
+		require.Equal(t, http.StatusBadRequest, code, "one node payload cannot merge two clusters; body: %v", body)
+		assert.Contains(t, metaMessage(body), "resolves to 2 clusters")
 	})
 
 	t.Run("gpu detail, alias matching a different cluster", func(t *testing.T) {

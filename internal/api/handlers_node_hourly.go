@@ -51,11 +51,11 @@ func GetNodeHourlyUtilization(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "node name is required in path"})
 	}
 
-	clusterID := strings.TrimSpace(c.QueryParam("cluster_uuid"))
-	if clusterID == "" {
-		clusterID = queryparams.FirstFilter(c, "cluster")
-	}
-	if clusterID == "" {
+	// #977: one resolver for all four spellings and the three filter modes, so
+	// filter[exact:cluster] and exclude[cluster] stop being accepted-and-ignored
+	// on this route.
+	clusterID := clusterIdentityValue(c)
+	if !clusterNamed(c, clusterID) {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "cluster_uuid is required"})
 	}
 
@@ -87,29 +87,28 @@ func GetNodeHourlyUtilization(c echo.Context) error {
 	// #964: the hourly series is per (cluster, node) and its rows carry no
 	// cluster column, so the filter has to name exactly one readable cluster.
 	// An alias resolving to several has no truthful answer here — merging
-	// their hours would interleave two clusters under one series.
-	scoped, scopeErr := clusterScopeForFilter(ctx, pool, orgID, userPerms, clusterID)
+	// their hours would interleave two clusters under one series. #977: the
+	// ambiguity is judged after exclude subtracts, so excluding one of two
+	// aliased clusters is a deterministic answer.
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, userPerms, c)
 	if scopeErr != nil {
 		hlog.Errorf("GetNodeHourlyUtilization: resolve cluster filter: %v", scopeErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "unable to resolve clusters for organization",
-		})
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
-	if len(scoped) == 0 {
+	if len(detailScope.Clusters) == 0 {
 		setRecommendationNoStore(c)
 		return c.JSON(http.StatusOK, NodeHourlyUtilizationResponse{
 			Meta: NodeHourlyUtilizationMeta{Count: 0, Days: days},
 			Data: []NodeHourlyUtilizationRow{},
 		})
 	}
-	if len(scoped) > 1 {
+	if len(detailScope.Clusters) > 1 {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"status":  "error",
-			"message": clusterFilterAmbiguousMessage(clusterID, len(scoped)),
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
 		})
 	}
-	clusterID = scoped[0]
+	clusterID = detailScope.Clusters[0]
 
 	rows, queryErr := queryHourlyNodeDigests(ctx, pool, orgID, clusterID, nodeName, days)
 	if queryErr != nil {

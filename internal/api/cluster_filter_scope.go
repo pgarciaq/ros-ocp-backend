@@ -81,19 +81,37 @@ func (s clusterFilterScope) Active() bool { return s.IncludeGiven || s.ExcludeGi
 //
 // A lookup failure is returned, never flattened into "no match" (#953).
 func resolveClusterFilterScope(ctx context.Context, pool *pgxpool.Pool, orgID string, c echo.Context) (clusterFilterScope, error) {
-	includeVals, err := cleanClusterFilterValues(queryparams.IncludeValues(c, "cluster"))
+	includeVals, exactVals, excludeVals, err := clusterFilterFamilies(c)
 	if err != nil {
 		return clusterFilterScope{}, err
 	}
-	exactVals, err := cleanClusterFilterValues(queryparams.ExactValues(c, "cluster"))
-	if err != nil {
-		return clusterFilterScope{}, err
-	}
-	excludeVals, err := cleanClusterFilterValues(queryparams.ExcludeValues(c, "cluster"))
-	if err != nil {
-		return clusterFilterScope{}, err
-	}
+	return resolveClusterFilterScopeValues(ctx, pool, orgID, includeVals, exactVals, excludeVals)
+}
 
+// clusterFilterFamilies reads and cleans the three client cluster filter
+// families for a request. Reading them in one place is what keeps the list
+// readers, the aggregate readers and the single-object readers on the same
+// input validation.
+func clusterFilterFamilies(c echo.Context) (includeVals, exactVals, excludeVals []string, err error) {
+	includeVals, err = cleanClusterFilterValues(queryparams.IncludeValues(c, "cluster"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	exactVals, err = cleanClusterFilterValues(queryparams.ExactValues(c, "cluster"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	excludeVals, err = cleanClusterFilterValues(queryparams.ExcludeValues(c, "cluster"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return includeVals, exactVals, excludeVals, nil
+}
+
+// resolveClusterFilterScopeValues is the resolution half, taking already-cleaned
+// values: the list readers pass the three families, the single-object readers
+// (#977) pass the request's cluster identity merged into the include family.
+func resolveClusterFilterScopeValues(ctx context.Context, pool *pgxpool.Pool, orgID string, includeVals, exactVals, excludeVals []string) (clusterFilterScope, error) {
 	var scope clusterFilterScope
 	if len(includeVals)+len(exactVals)+len(excludeVals) == 0 {
 		return scope, nil
@@ -331,4 +349,208 @@ func respondClusterFilterScopeError(c echo.Context, err error, serverMsg string)
 	}
 	log.Errorf("%s: %v", serverMsg, err)
 	return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": serverMsg})
+}
+
+// detailClusterScope is the effective cluster set of a request that names ONE
+// object (#977).
+//
+// The ten single-object and per-cluster-history routes read a single cluster
+// spelling and ignored the other two modes, so filter[exact:cluster] and
+// exclude[cluster] answered 200 with the unfiltered object — the query gate
+// accepts both keys, which made the silence worse than a rejection.
+type detailClusterScope struct {
+	// Clusters is the effective set: the identity, filter[cluster] and
+	// filter[exact:cluster] resolved and narrowed by the caller's grant, minus
+	// exclude[cluster]. Empty means the request named nothing readable; the
+	// caller renders its own empty outcome.
+	Clusters []string
+	// Label is the value the display-currency resolver takes: the first plain
+	// include, else the first exact value, else the identity — the same rule
+	// the list readers use (clusterFilterScope.label).
+	Label string
+	// Active reports whether the request named a cluster at all. False means
+	// "no cluster filter", which is NOT the same as an empty Clusters.
+	Active bool
+}
+
+// clusterIdentityValue returns the first cluster spelling the request used, in
+// the order the routes document: cluster_uuid, cluster, filter[cluster_uuid],
+// filter[cluster]. Routes call it for their required-parameter check, and the
+// detail resolver takes it as an include — so `cluster_uuid` and
+// filter[cluster] naming two different clusters is an ambiguous request, not a
+// silent preference for one of them.
+func clusterIdentityValue(c echo.Context) string {
+	for _, name := range []string{"cluster_uuid", "cluster"} {
+		if v := strings.TrimSpace(c.QueryParam(name)); v != "" {
+			return v
+		}
+	}
+	if v := strings.TrimSpace(queryparams.FirstFilter(c, "cluster_uuid")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(queryparams.FirstFilter(c, "cluster"))
+}
+
+// clusterNamed reports whether the request named a cluster to read through its
+// identity spelling, filter[cluster] or filter[exact:cluster]. The routes that
+// require a cluster use this for their 400, so a request that names it with
+// filter[exact:cluster] is not told the parameter is missing — exact is an
+// include, not a second-class spelling (#977).
+//
+// exclude[cluster] alone names nothing to read, so it does not satisfy the
+// requirement: "every cluster except X" does not identify the object.
+func clusterNamed(c echo.Context, identity string) bool {
+	if identity != "" {
+		return true
+	}
+	includeVals, exactVals, _, err := clusterFilterFamilies(c)
+	if err != nil {
+		// A malformed family is the resolver's 400 to report, not "missing".
+		return true
+	}
+	return len(includeVals)+len(exactVals) > 0
+}
+
+// resolveDetailClusterScope resolves a single-object request's cluster identity
+// together with the three filter modes into the set of clusters it may read.
+//
+// allowed/unrestricted carry the caller's grant: an unrestricted caller needs
+// no cluster-list lookup, so a UUID for a cluster whose `clusters` row is not
+// registered still binds.
+//
+// The identity is an include for the collision rule (#977 D3): naming a cluster
+// and excluding it is the kept-and-dropped bug class, not an empty object. An
+// exclude set that merely OVERLAPS the identity is subtraction, so it empties
+// the scope and the caller renders its empty outcome.
+func resolveDetailClusterScope(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	allowed []string,
+	unrestricted bool,
+	identity []string,
+	c echo.Context,
+) (detailClusterScope, error) {
+	includeVals, exactVals, excludeVals, err := clusterFilterFamilies(c)
+	if err != nil {
+		return detailClusterScope{}, err
+	}
+	identityVals, err := cleanClusterFilterValues(identity)
+	if err != nil {
+		return detailClusterScope{}, err
+	}
+
+	var scope detailClusterScope
+	if len(identityVals)+len(includeVals)+len(exactVals)+len(excludeVals) == 0 {
+		return scope, nil
+	}
+	scope.Active = true
+
+	cfg := config.GetConfig()
+	for _, family := range [][]string{identityVals, includeVals, exactVals, excludeVals} {
+		if len(family) > cfg.MaxCountPerQueryParam {
+			return detailClusterScope{}, namespaceAPIErrf(true, "too many cluster parameters, a maximum of %d is allowed", cfg.MaxCountPerQueryParam)
+		}
+	}
+	for _, ev := range excludeVals {
+		if filterValuesCollide("cluster", exactVals, ev) {
+			return detailClusterScope{}, namespaceAPIErrf(true, "exclude and exact cannot share values for cluster")
+		}
+		if filterValuesCollide("cluster", includeVals, ev) || filterValuesCollide("cluster", identityVals, ev) {
+			return detailClusterScope{}, namespaceAPIErrf(true, "exclude and include cannot share values for cluster")
+		}
+	}
+
+	fromIdentity, err := resolveClusterFilterValues(ctx, pool, orgID, identityVals, false)
+	if err != nil {
+		return detailClusterScope{}, err
+	}
+	fromInclude, err := resolveClusterFilterValues(ctx, pool, orgID, includeVals, false)
+	if err != nil {
+		return detailClusterScope{}, err
+	}
+	fromExact, err := resolveClusterFilterValues(ctx, pool, orgID, exactVals, true)
+	if err != nil {
+		return detailClusterScope{}, err
+	}
+	effective := mergeClusterUUIDs(fromIdentity, fromInclude, fromExact)
+	if !unrestricted {
+		// An absent grant is not unrestricted access (#753): intersect with the
+		// empty slice and the request reads nothing.
+		effective = intersectClusterUUIDs(allowed, effective)
+	}
+
+	excluded, err := resolveClusterFilterValues(ctx, pool, orgID, excludeVals, true)
+	if err != nil {
+		return detailClusterScope{}, err
+	}
+	scope.Clusters = subtractClusterUUIDs(effective, excluded)
+	scope.Label = firstClusterValue(includeVals)
+	if scope.Label == "" {
+		scope.Label = firstClusterValue(exactVals)
+	}
+	if scope.Label == "" {
+		scope.Label = firstClusterValue(identityVals)
+	}
+	return scope, nil
+}
+
+// detailScopeForRequest is the RBAC-aware entry point: it fetches the org's
+// clusters only when the grant actually narrows them, then delegates.
+func detailScopeForRequest(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	userPerms map[string][]string,
+	c echo.Context,
+) (detailClusterScope, error) {
+	return detailScopeForIdentity(ctx, pool, orgID, userPerms, clusterIdentityValue(c), c)
+}
+
+// detailScopeForIdentity is detailScopeForRequest with an explicit identity,
+// for the two per-cluster history routes: they also accept the legacy
+// cluster_id spelling, which no other route reads.
+func detailScopeForIdentity(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	userPerms map[string][]string,
+	identity string,
+	c echo.Context,
+) (detailClusterScope, error) {
+	unrestricted := !fleetSummaryNeedsClusterFilter(userPerms)
+	var allowed []string
+	if !unrestricted {
+		all, err := getClustersForOrg(ctx, orgID)
+		if err != nil {
+			return detailClusterScope{}, err
+		}
+		allowed = filterClustersByRBAC(all, userPerms)
+	}
+	return resolveDetailClusterScope(ctx, pool, orgID, allowed, unrestricted, []string{identity}, c)
+}
+
+func firstClusterValue(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+// subtractClusterUUIDs returns set minus drop, preserving set's order.
+func subtractClusterUUIDs(set, drop []string) []string {
+	if len(drop) == 0 {
+		return set
+	}
+	dropped := make(map[string]struct{}, len(drop))
+	for _, id := range drop {
+		dropped[id] = struct{}{}
+	}
+	out := make([]string, 0, len(set))
+	for _, id := range set {
+		if _, gone := dropped[id]; !gone {
+			out = append(out, id)
+		}
+	}
+	return out
 }
