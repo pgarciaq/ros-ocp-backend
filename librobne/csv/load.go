@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -59,6 +60,24 @@ type ErrCostOnlyInput struct {
 
 func (e *ErrCostOnlyInput) Error() string {
 	return fmt.Sprintf("cost-only CSV is not ROS container input (missing ROS columns): %s", strings.Join(e.Files, ", "))
+}
+
+// ErrAmbiguousInput means one directory holds payloads (.tar.gz/.tgz) *and*
+// their extracted CSVs. Loading both would count the same rows twice, and
+// the CLI has no basis to prefer one form, so the operator must choose
+// (#974).
+type ErrAmbiguousInput struct {
+	Dir      string
+	Payloads []string
+	CSVs     []string
+}
+
+func (e *ErrAmbiguousInput) Error() string {
+	return fmt.Sprintf(
+		"ambiguous input directory %s: holds payloads (%s) and extracted CSVs (%s); "+
+			"loading both would count the same rows twice — keep one form, or pass a single .tar.gz",
+		e.Dir, strings.Join(e.Payloads, ", "), strings.Join(e.CSVs, ", "),
+	)
 }
 
 func (r LoadResult) hasROS() bool {
@@ -183,8 +202,7 @@ func Load(path string) (LoadResult, error) {
 	if st.IsDir() {
 		return loadDir(path)
 	}
-	lower := strings.ToLower(path)
-	if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") {
+	if isTarGzName(path) {
 		return loadTarGz(path)
 	}
 	return loadFile(path)
@@ -195,28 +213,52 @@ func loadDir(dir string) (LoadResult, error) {
 	if err != nil {
 		return LoadResult{}, err
 	}
-	var out LoadResult
+	// #974: a directory of payloads is a legitimate workflow (one .tar.gz per
+	// month or per cluster, merged like tar members), but a directory holding
+	// a payload *and* its extracted CSVs cannot be loaded without counting the
+	// same rows twice — fail rather than pick one silently. Cost-only CSVs are
+	// excluded from the ambiguity check because they never load ROS rows.
+	var payloads, rosCSVs, costOnly, subdirs []string
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
 		name := e.Name()
-		if !strings.EqualFold(filepath.Ext(name), ".csv") {
+		if e.IsDir() {
+			// Not read (one level only); named in the "no ROS" error so an
+			// extracted/ subdirectory is never mistaken for an empty input.
+			subdirs = append(subdirs, name)
 			continue
 		}
+		switch {
+		case isTarGzName(name):
+			payloads = append(payloads, name)
+		case strings.EqualFold(filepath.Ext(name), ".csv"):
+			switch ClassifyFilename(name) {
+			case KindCostOnly:
+				costOnly = append(costOnly, name)
+			case KindOther:
+			default:
+				rosCSVs = append(rosCSVs, name)
+			}
+		}
+	}
+	if len(payloads) > 0 && len(rosCSVs) > 0 {
+		slices.Sort(payloads)
+		slices.Sort(rosCSVs)
+		return LoadResult{}, &ErrAmbiguousInput{Dir: dir, Payloads: payloads, CSVs: rosCSVs}
+	}
+	if len(payloads) > 0 {
+		return loadDirPayloads(dir, payloads, costOnly, subdirs)
+	}
+
+	var out LoadResult
+	skipped := skippedSubdirs(subdirs)
+	out.CostOnlySkipped = append(out.CostOnlySkipped, costOnly...)
+	for _, name := range rosCSVs {
 		kind := ClassifyFilename(name)
-		if kind == KindOther {
-			continue
-		}
 		part, err := loadFile(filepath.Join(dir, name))
 		if err != nil {
-			var cost *ErrCostOnlyInput
-			if errors.As(err, &cost) {
-				out.CostOnlySkipped = append(out.CostOnlySkipped, cost.Files...)
-				continue
-			}
 			skip, fail := skipOrFailMissingColumns(kind, err)
 			if skip {
+				skipped = append(skipped, err.Error())
 				continue
 			}
 			return LoadResult{}, fail
@@ -226,7 +268,63 @@ func loadDir(dir string) (LoadResult, error) {
 	if data, err := os.ReadFile(filepath.Join(dir, "manifest.json")); err == nil { //nolint:gosec // G304: CLI --input path, manifest sits beside the input CSVs
 		out.Manifest = parseManifest(data)
 	}
-	return finishLoad(out)
+	got, err := finishLoad(out)
+	if err != nil {
+		return LoadResult{}, nameSkipped(err, skipped)
+	}
+	return got, nil
+}
+
+// loadDirPayloads merges every payload in dir. Members of separate payloads
+// merge exactly like members of one payload, so per-month tarballs of the
+// same cluster load as one input; distinct clusters still trip the
+// single-cluster guard downstream (#974).
+func loadDirPayloads(dir string, payloads, costOnly, subdirs []string) (LoadResult, error) {
+	var out LoadResult
+	skipped := skippedSubdirs(subdirs)
+	for _, name := range payloads {
+		part, err := loadTarGz(filepath.Join(dir, name))
+		if err != nil {
+			return LoadResult{}, fmt.Errorf("%s: %w", name, err)
+		}
+		if len(part.Files) == 0 {
+			skipped = append(skipped, name+" (no ROS CSV inside)")
+		}
+		if out.Manifest == nil {
+			out.Manifest = part.Manifest
+		}
+		mergePart(&out, part)
+	}
+	out.CostOnlySkipped = append(out.CostOnlySkipped, costOnly...)
+	got, err := finishLoad(out)
+	if err != nil {
+		return LoadResult{}, nameSkipped(err, skipped)
+	}
+	return got, nil
+}
+
+// skippedSubdirs names the subdirectories the one-level loader left alone.
+func skippedSubdirs(subdirs []string) []string {
+	out := make([]string, 0, len(subdirs))
+	for _, name := range subdirs {
+		out = append(out, name+" (subdirectory; pass it directly)")
+	}
+	return out
+}
+
+// nameSkipped names the entries a directory considered but did not use, so
+// "no ROS ... CSV found" never hides a tarball or a skipped companion that
+// was right there (#974).
+func nameSkipped(err error, skipped []string) error {
+	if len(skipped) == 0 || !errors.Is(err, ErrNoROSFiles) {
+		return err
+	}
+	return fmt.Errorf("%w (skipped: %s)", err, strings.Join(skipped, "; "))
+}
+
+func isTarGzName(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz")
 }
 
 func loadFile(path string) (LoadResult, error) {

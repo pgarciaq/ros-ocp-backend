@@ -364,3 +364,132 @@ func storageCSV() string {
 		"2026-05-01 00:00:00+00:00,2026-05-01 01:00:00+00:00,production,app-pod-1,data-pvc,pv-data,gp3,10737418240,18000000000000",
 	}, "\n")
 }
+
+// #974: a directory of payloads is one input, not an empty one.
+const (
+	loadTestClusterA = "11111111-1111-1111-1111-111111111111"
+	loadTestClusterB = "22222222-2222-2222-2222-222222222222"
+)
+
+func clusterContainerCSV(clusterID string, workloads ...string) string {
+	var b strings.Builder
+	b.WriteString(niseHeader())
+	b.WriteString(",cluster_id\n")
+	for _, wl := range workloads {
+		b.WriteString(niseRow("app", wl, "2026-08-01 00:00:00 +0000 UTC", "2026-08-01 01:00:00 +0000 UTC", "0.1", "0.05"))
+		b.WriteByte(',')
+		b.WriteString(clusterID)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func TestLoad_DirectoryMergesTarballPayloads(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeGzipTar(t, filepath.Join(dir, "202608.tar.gz"), map[string]string{
+		"ros-openshift-container-202608.csv": clusterContainerCSV(loadTestClusterA, "api"),
+	})
+	writeGzipTar(t, filepath.Join(dir, "202609.tgz"), map[string]string{
+		"ros-openshift-container-202609.csv": clusterContainerCSV(loadTestClusterA, "api", "web"),
+	})
+
+	got, err := Load(dir)
+	require.NoError(t, err, "per-month payloads are a legitimate directory; they must load, not read as no ROS CSV")
+	assert.Len(t, got.Rows, 3)
+	assert.Equal(t, []string{loadTestClusterA}, UniqueClusterIDs(got.Rows))
+	assert.ElementsMatch(t,
+		[]string{"ros-openshift-container-202608.csv", "ros-openshift-container-202609.csv"}, got.Files)
+}
+
+func TestLoad_DirectoryPayloadAndExtractedCSVIsAmbiguous(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeGzipTar(t, filepath.Join(dir, "payload.tar.gz"), map[string]string{
+		"ros-openshift-container-202608.csv": clusterContainerCSV(loadTestClusterB, "api"),
+	})
+	// The same rows, already extracted. Loading both counts them twice.
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "ros-openshift-container-202608.csv"),
+		[]byte(clusterContainerCSV(loadTestClusterA, "api")), 0o600))
+
+	_, err := Load(dir)
+	var amb *ErrAmbiguousInput
+	require.ErrorAs(t, err, &amb)
+	assert.Equal(t, []string{"payload.tar.gz"}, amb.Payloads)
+	assert.Equal(t, []string{"ros-openshift-container-202608.csv"}, amb.CSVs)
+	assert.Contains(t, err.Error(), "payload.tar.gz")
+	assert.Contains(t, err.Error(), "ros-openshift-container-202608.csv")
+	assert.Contains(t, err.Error(), "twice", "the message must say why the directory cannot be read")
+}
+
+func TestLoad_DirectoryPayloadWithCostOnlyCSVIsNotAmbiguous(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeGzipTar(t, filepath.Join(dir, "payload.tar.gz"), map[string]string{
+		"ros-openshift-container-202608.csv": clusterContainerCSV(loadTestClusterA, "api"),
+	})
+	// Cost-only CSVs never load ROS rows, so they cannot double anything.
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "ocp_pod_usage.csv"), []byte("interval_start,namespace\n"), 0o600))
+
+	got, err := Load(dir)
+	require.NoError(t, err)
+	assert.Len(t, got.Rows, 1)
+	assert.Equal(t, []string{"ocp_pod_usage.csv"}, got.CostOnlySkipped)
+}
+
+func TestLoad_DirectoryNoROSInputNamesSkippedCompanion(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// A VM-PVC companion with unusable headers is skippable by contract; the
+	// resulting "no ROS CSV found" must not read as if nothing was considered.
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "ocp_ros_vm_pvc_usage.csv"), []byte("interval_start,vm_name\n"), 0o600))
+
+	_, err := Load(dir)
+	require.ErrorIs(t, err, ErrNoROSFiles)
+	assert.Contains(t, err.Error(), "ocp_ros_vm_pvc_usage.csv")
+	assert.Contains(t, err.Error(), "skipped")
+}
+
+func TestLoad_DirectoryNoROSInputNamesEmptyPayload(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeGzipTar(t, filepath.Join(dir, "empty.tar.gz"), map[string]string{
+		"README.txt": "no csv here\n",
+	})
+
+	_, err := Load(dir)
+	require.ErrorIs(t, err, ErrNoROSFiles)
+	assert.Contains(t, err.Error(), "empty.tar.gz")
+}
+
+func TestLoad_DirectoryNamesCorruptPayload(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// A payload that is not gzip must be named; with several payloads the
+	// failure otherwise cannot be traced to a file.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.tar.gz"), []byte("not a gzip stream"), 0o600))
+
+	_, err := Load(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "broken.tar.gz")
+	assert.Contains(t, err.Error(), "gzip")
+}
+
+func TestLoad_DirectoryNamesSkippedSubdirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// The loader is one level deep: data inside a subdirectory is not read.
+	// Saying so beats "no ROS CSV found" when everything sits in extracted/.
+	sub := filepath.Join(dir, "extracted")
+	require.NoError(t, os.MkdirAll(sub, 0o700))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(sub, "ocp_ros_usage.csv"),
+		[]byte(clusterContainerCSV(loadTestClusterA, "api")), 0o600))
+
+	_, err := Load(dir)
+	require.ErrorIs(t, err, ErrNoROSFiles)
+	assert.Contains(t, err.Error(), "extracted (subdirectory; pass it directly)")
+}

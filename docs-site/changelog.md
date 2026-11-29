@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`robne --input <directory>` reads whose `.tar.gz` members it used to drop,
+  and refuses a directory that holds both forms
+  ([#974](https://github.com/pgarciaq/ros-ocp-backend/issues/974)):** the
+  directory loader filtered entries to `.csv` before classifying, so a
+  directory of payloads loaded nothing from them and ended as the misleading
+  “no ROS … CSV found” — exit `1` for per-cluster tarballs, and worse, exit `0`
+  on the extracted CSVs beside a foreign-cluster tarball, which silently
+  discarded that payload. A directory of `.tar.gz` / `.tgz` payloads now merges
+  their members exactly like members of one payload: per-month tarballs of one
+  cluster load as one input, and distinct clusters trip the existing
+  single-cluster guard naming both IDs. A directory holding a payload **and**
+  its extracted CSVs is rejected with an error naming both sets, because
+  loading both would count every row twice and the CLI cannot tell which form
+  is current. Cost-only CSV siblings stay harmless (they never load ROS rows),
+  and a rejected directory now names what it considered but could not use — a
+  skipped companion CSV with its reason, a subdirectory (the loader is one
+  level deep), a payload with no ROS CSV inside, or a corrupt payload by
+  filename — instead of the bare “no ROS … CSV found”.
+
 - **`/vm` applies the three category filters its clients already send
   ([#961](https://github.com/pgarciaq/ros-ocp-backend/issues/961)):**
   `filter[is_idle]`, `filter[is_abandoned]` and `filter[is_oversized]` were

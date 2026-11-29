@@ -1,6 +1,6 @@
 # robne CLI — Standalone Offline/Batch Recommendations
 
-> **Last verified:** 2026-11-20
+> **Last verified:** 2026-11-29
 
 !!! success "Status: Phase 1, 2a, container pgdigest INSERT/SELECT, 2b stdout, 2c other-entity rec upsert, other-entity digest INSERT, other-entity Path A SELECT, snapshot stdout, business hours, Phase 3 `diff` / container `explain`, other-entity `explain`, `robne version`, and HCP fleet-capacity ([#700](https://github.com/pgarciaq/ros-ocp-backend/issues/700)) shipped"
     Parent issue: [#99](https://github.com/pgarciaq/ros-ocp-backend/issues/99).
@@ -489,8 +489,18 @@ It prints a script to stdout. Source it or install it in the usual completion di
 |--------|--------|-------|
 | Directory or `.csv` | NISE `--write-monthly --ros-ocp-info`, or unpacked operator CSVs | 1 |
 | `.tar.gz` | Operator local package (`upload_toggle: false`) or a NISE tarball | 1 |
+| Directory of `.tar.gz` / `.tgz` | One payload per month or per cluster, merged as one input ([#974](https://github.com/pgarciaq/ros-ocp-backend/issues/974)) | 1 |
 | PostgreSQL digest tables | This CLI’s `daily_container_digests` (`--input postgres://`) | **2d** ([#474](https://github.com/pgarciaq/ros-ocp-backend/issues/474)) **shipped** |
 | Prometheus JSON | Export from PromQL | Later (not 2a) |
+
+A directory may hold several payloads: their members merge exactly like members
+of one payload, so per-month tarballs of the same cluster load as one input
+while distinct clusters still trip the single-cluster guard. A directory
+holding a payload **and** its extracted CSVs is rejected
+([#974](https://github.com/pgarciaq/ros-ocp-backend/issues/974)) — loading both
+would count every row twice, and the CLI cannot tell which form is current. The
+error names both sets. Cost-only CSVs (`cm-openshift-*`, `ocp_pod_usage`) beside
+payloads stay harmless: they never load ROS rows, so they are skipped as usual.
 
 One `--input` path. Detect by filename (`DetermineCSVType`: `ocp_ros_usage` and
 `ros-openshift-container-` for containers; `ocp_ros_namespace` and
@@ -508,6 +518,12 @@ rejected with an error that names the missing ROS columns.
 Bad numeric or timestamp rows are skipped (`skipped N unparseable rows` on stderr).
 The command continues if any rows remain. If every data row in a ROS file is
 unparseable, that is an error.
+
+When a directory yields no ROS input, the error names what it considered and
+could not use — a skipped companion CSV with its reason, a subdirectory (the
+loader is one level deep; pass it directly), or a payload with no ROS CSV
+inside — so “no ROS … CSV found” is never the whole story
+([#974](https://github.com/pgarciaq/ros-ocp-backend/issues/974)).
 
 **NISE vs operator headers** can diverge by **order** (parser is name-based; missing optional names zero-fill). Operator `csvHeader()` is the contract. NISE `OCP_ROS_USAGE_COLUMN` now includes the six names from [#465](https://github.com/pgarciaq/ros-ocp-backend/issues/465) (`node_allocatable_*`, `instance_type`, `cpu_throttle_container_min`, `gpu_uuid`). NISE still emits one row per container (`gpu_uuid` = first GPU). Details: spec §4.
 
