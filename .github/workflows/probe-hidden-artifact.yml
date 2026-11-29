@@ -1,0 +1,63 @@
+name: Probe hidden-file artifact upload
+
+# TEMPORARY — #980 step 1b verification, deleted once the red/green pair has
+# been recorded on the issue.
+#
+# The question: does `actions/upload-artifact@v4` deliver files under a
+# dot-prefixed directory, or silently drop them? docs-pdf.yml uploads
+# `.docs-pdf-work/*/mmdc-logs`, and the default `include-hidden-files: false`
+# made that a no-op on three real hangs — with `if-no-files-found: ignore`
+# turning it into a green step.
+#
+# This probe reproduces the exact shape and ASSERTS, so it cannot pass
+# vacuously: `if-no-files-found: error` on the upload, and a second job that
+# downloads the artifact and greps for a sentinel the seeding step wrote.
+# `include-hidden-files` below is flipped by hand between the two runs.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Seed a recovered marker in a dot-prefixed work root
+        run: |
+          set -euo pipefail
+          d=.docs-pdf-work/probe/mmdc-logs
+          mkdir -p "$d"
+          printf 'probe-page recovered on attempt 2/3 (seed)\n' > "$d/recovered"
+          printf 'ProtocolError: Page.captureScreenshot timed out. PROBE-SENTINEL-980\n' \
+            > "$d/probe-page-attempt1.log"
+          find .docs-pdf-work -type f
+
+      - name: Upload Mermaid render logs (docs-pdf.yml's shape)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mmdc-logs-probe
+          path: .docs-pdf-work/*/mmdc-logs
+          include-hidden-files: false
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    needs: upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mmdc-logs-probe
+          path: got
+
+      - name: Assert the attempt-1 log round-tripped
+        run: |
+          set -euo pipefail
+          find got -type f
+          grep -r "PROBE-SENTINEL-980" got/ \
+            || { echo "::error::the attempt-1 log did not round-trip"; exit 1; }
+          grep -r "recovered" got/ >/dev/null \
+            || { echo "::error::the recovered marker did not round-trip"; exit 1; }
