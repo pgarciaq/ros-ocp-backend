@@ -1855,10 +1855,12 @@ formula for Tier 2a.
    topology spread, or placement and does not automatically apply changes.
    PDB and placement feasibility are investigated separately in #709 and #710.
 
-Tier 2a’s notification candidates are 88 (heterogeneous capacity), 89
-(node-count reduction recommended), and 90 (no reduction recommended under the
-current model). They are not registered catalog entries until uniqueness is
-verified and implementation adds the coordinated definitions/migration. Do
+Tier 2a’s notification candidates are 89 (node-count reduction recommended) and
+90 (no reduction recommended under the current model); the third candidate, 88,
+was claimed by the node usage plausibility gate (`NODE_USAGE_OVER_CAPACITY`,
+#890) and a heterogeneous-capacity code would need a new number. They are not
+registered catalog entries until uniqueness is verified and implementation adds
+the coordinated definitions/migration. Do
 not call a no-reduction result “optimal.”
 
 #### Tier 2b scope (part of REQ-8c.5)

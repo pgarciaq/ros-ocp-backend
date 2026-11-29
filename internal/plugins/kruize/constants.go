@@ -108,6 +108,7 @@ var NotificationsToShow = map[string]string{
 	"86": "WARNING",
 	"87": "WARNING",
 	"88": "WARNING",
+	"91": "INFO",
 }
 
 var MemoryUnitk8s = map[string]string{

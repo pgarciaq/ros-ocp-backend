@@ -509,6 +509,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **A fleet reduction is withheld when the remaining nodes cannot absorb the
+  removed nodes' pods ([#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981)):**
+  group consolidation compared summed P95 *usage* against **one** node's
+  capacity and never looked at the nodes that must carry the moved pods, so a
+  candidate set could pass the per-node pod-headroom gate while the only
+  survivor sat at 110/110 pod slots. The engine now screens each candidate
+  reduction against the survivors before claiming it: `SUM(max pods of removed
+  nodes) <= SUM(pod capacity - max pods)` and `SUM(max requests of removed
+  nodes) <= SUM(window-min allocatable - max requests)` for CPU and memory. The
+  digests' daily maxima bound the moved load from above and their window minima
+  bound survivor capacity from below, so a **pass** holds at every instant of the
+  observed window; a **failure** proves nothing, because two nodes' maxima need
+  not coincide in time, and the engine therefore keeps the largest reduction that
+  does pass instead of guessing. Only `node_count_reduction` is affected — the
+  node's right-sizing fields are untouched. Each node whose reduction was
+  withheld carries the new notification code **91**
+  (`NODE_CONSOLIDATION_BLOCKED`, migration
+  [000226](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/migrations/000226_node_consolidation_blocked_notification_code.up.sql)),
+  severity INFO, so the change is visible rather than silent. A dimension whose
+  inputs are missing (pod capacity, or requests on a node that runs pods) is
+  *unknown* and does not block: unknown must never read as infeasible. Required
+  affinity/anti-affinity, topology spread, volume binding and PDBs are still not
+  modelled — see
+  [docs/design/placement-feasibility.md](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/design/placement-feasibility.md).
+  Codes 89/90 remain reserved for Tier 2's MachineSet notifications, hence 91.
+
 - **Unknown bracket query keys are rejected with `400`
   ([#961](https://github.com/pgarciaq/ros-ocp-backend/issues/961)):** a
   `filter[...]`, `exclude[...]`, `order_by[...]` or `group_by[...]` key the

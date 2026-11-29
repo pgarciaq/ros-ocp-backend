@@ -1,6 +1,6 @@
 # Notification codes
 
-> **Last verified:** 2026-11-25
+> **Last verified:** 2026-11-29
 
 Every ROS recommendation can include **notification codes**: small integers that explain
 *why* a row looks the way it does (low confidence, idle workload, orphaned PVC, and so on).
@@ -140,6 +140,7 @@ having no actionable savings.
 | 86 | WARNING | Container | Unstable container (frequent restarts) | Investigate crash loop; cost downsize withheld while churning |
 | 87 | WARNING | Node | Node pressure (kubelet conditions observed) | Investigate Memory/Disk/PID pressure; consolidation withheld while pressured |
 | 88 | WARNING | Node | Usage exceeds allocatable capacity — implausible data ([#890](https://github.com/pgarciaq/ros-ocp-backend/issues/890)) | The reported usage cannot be real; check the producer for double-counting or misattributed pods. Sizing on the node is unreliable until the data is corrected. The code clears by itself once corrected data replaces the window |
+| 91 | INFO | Node | Fleet consolidation withheld — the remaining nodes cannot be shown to absorb this node's pods ([#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981)) | `node_count_reduction` stays `0` for this node because the surviving nodes' free CPU/memory requests or pod slots are below the candidate's daily peak. The node's right-sizing values are unaffected. Adding capacity, lowering requests, or spreading pods may make the removal provable |
 
 #### Why 1%? (code 88's tolerance)
 

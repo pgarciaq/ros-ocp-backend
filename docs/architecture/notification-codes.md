@@ -1,7 +1,7 @@
 # Notification codes reference (developer)
 
 Canonical catalog of all `notification_code_definitions` codes used by the native ROS-OCP engine.
-The catalog defines the notification codes used by the native ROS-OCP engine, currently spanning codes 1–88 (including **SPARSE_DATA**, code 77, **NODE_BH_NOT_PEAK_SAFE**, code 79, **GPU_BH_OFFICE_WINDOW**, code 80, **GPU_TS_BH_CLUSTER_WINDOW**, code 81, **VM_BH_OFFICE_WINDOW**, code 82, **NODE_HOSTED_SCOPE**, code 83, **UNSTABLE_CONTAINER**, code 86, and **NODE_PRESSURE**, code 87, and **NODE_USAGE_OVER_CAPACITY**, code 88). Code **78** is not in Definitions.
+The catalog defines the notification codes used by the native ROS-OCP engine, currently spanning codes 1–91 (including **SPARSE_DATA**, code 77, **NODE_BH_NOT_PEAK_SAFE**, code 79, **GPU_BH_OFFICE_WINDOW**, code 80, **GPU_TS_BH_CLUSTER_WINDOW**, code 81, **VM_BH_OFFICE_WINDOW**, code 82, **NODE_HOSTED_SCOPE**, code 83, **UNSTABLE_CONTAINER**, code 86, **NODE_PRESSURE**, code 87, **NODE_USAGE_OVER_CAPACITY**, code 88, and **NODE_CONSOLIDATION_BLOCKED**, code 91). Codes **78**, **89** and **90** are not in Definitions (89/90 are the planned Tier 2 MachineSet notifications).
 For operator-facing explanations and remediation steps, see
 [`docs-site/architecture/notification-codes.md`](../../docs-site/architecture/notification-codes.md)
 (published on the developer site under **Architecture → Notification Codes**).
@@ -55,7 +55,7 @@ When adding a code:
 
 ---
 
-## Master table (codes 1–83, except 78)
+## Master table (codes 1–91, except 78, 89, 90)
 
 Severity in DB/API mapping is `INFO` | `WARNING` | `CRITICAL` (uppercase in `Definitions`).
 VM JSONB uses lowercase equivalents.
@@ -137,6 +137,7 @@ VM recommendations do not emit code **25**; when `ROS_SAVINGS_ESTIMATES_ENABLED=
 | 86 | `UNSTABLE_CONTAINER` | WARNING | Container | Yes | [`EvaluateNotificationsWithThresholds`](../../librobne/container/notifications.go) — `restart_count_sum` ≥ crash threshold (default 3) in term window; cost downsize withheld while churning |
 | 87 | `NODE_PRESSURE` | WARNING | Node | Yes | [`classifyNode`](../../librobne/node/recommend.go) — worst `PressureState` > 0 across window days; consolidation removal withheld while pressured |
 | 88 | `NODE_USAGE_OVER_CAPACITY` | WARNING | Node | Yes | [`classifyNode`](../../librobne/node/recommend.go) — p95 usage > stored allocatable + 1% tolerance (#890); implausible producer data (double-counting / misattribution). Usage-only: requests-over-allocatable is legitimate overcommit and not gated; no stored allocatable → no check. Self-clears (codes replaced per run). Threshold rationale: docs-site/architecture/notification-codes.md §Why 1% |
+| 91 | `NODE_CONSOLIDATION_BLOCKED` | INFO | Node | Yes | [`assignGroupNodeCountReduction`](../../librobne/node/recommend.go) — survivor capacity screen (#981) withheld this node's `node_count_reduction`: the remaining group nodes' window-minimum allocatable minus window-maximum requests, or their free pod slots, cannot cover the candidate's daily peak. Unproven, not proven infeasible (#710) — the sizing fields are untouched. 89/90 stay reserved for Tier 2 |
 | 83 | `NODE_HOSTED_SCOPE` | INFO | Node | Yes | [`RecommendNodes`](../../librobne/node/recommend.go) — hosted-topology node recs only, workers-only scope annotation (W0 #402) |
 
 ---
@@ -190,6 +191,7 @@ Emitter: [`EvaluateNamespaceNotificationsWithThresholds`](../../librobne/namespa
 | 76 | `NotifNodeFleetConsolidation` | Fleet consolidation assigned `node_count_reduction` for this node |
 | 87 | `NotifNodePressure` | [`classifyNode`](../../librobne/node/recommend.go) — worst `PressureState` > 0 across window days; consolidation removal withheld while pressured |
 | 88 | `NotifNodeUsageOverCapacity` | [`classifyNode`](../../librobne/node/recommend.go) — p95 usage > stored allocatable × 1.01 (#890 plausibility gate; rationale on the public codes page) |
+| 91 | `NotifNodeConsolidationBlocked` | [`assignGroupNodeCountReduction`](../../librobne/node/recommend.go) — the survivor capacity screen (#981) withheld this node's `node_count_reduction`; a missing pod capacity or requests value makes a dimension unknown and does **not** block |
 | 79 | `NotifNodeBHNotPeakSafe` | Nested `business_hours` sizing on node **detail** engines — overnight spikes outside the cluster schedule are excluded. Not on list or parent engine maps. Reason-only insufficient-data blocks omit 79. Optimizations UI ([#493](https://github.com/pgarciaq/ros-ocp-backend/issues/493)): nest `message` on the Peak hours card only |
 | 4, 14–17, 23–24 | — | Reserved (14–17 MachineAutoscaler Tier 3; **75** reserved for future minReplicas) |
 

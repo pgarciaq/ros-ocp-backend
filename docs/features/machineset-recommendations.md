@@ -191,14 +191,45 @@ depends on topology and workloads. The engine MUST NOT emit
 `recommended_node_count = 0`.
 
 **No-reduction case:** When `excess = 0` (all member nodes have
-`node_count_reduction = 0` — healthy/utilized, or consolidation blocked by
-pod headroom gate), then `recommended_node_count = current_node_count`. Emit
+`node_count_reduction = 0` — healthy/utilized, or consolidation withheld by the
+per-node pod headroom gate or by the group survivor capacity screen below), then
+`recommended_node_count = current_node_count`. Emit
 planned notification **90** (`MACHINESET_NO_REDUCTION_RECOMMENDED`) only when
 the data gate passes. This means no reduction is recommended under the current
 model; it does not claim the MachineSet is globally “optimal.”
 
 **Scale-down case:** When `recommended_node_count < current_node_count`, emit
 planned notification **89** (`MACHINESET_SCALE_DOWN_RECOMMENDED`).
+
+#### Engine-side gate: survivor capacity screen
+
+Tier 2a inherits `node_count_reduction` from the node engine, and the node engine
+will not claim a reduction the remaining nodes cannot be shown to absorb
+([#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981), analysis in
+[placement-feasibility.md](../design/placement-feasibility.md)). For each fleet
+group the engine now checks, before assigning any reduction:
+
+```
+slots:     SUM(max pods of removed nodes)
+             <= SUM(pod capacity - max pods) over surviving nodes
+quantity:  SUM(max requests of removed nodes)
+             <= SUM(window-min allocatable - max requests) over surviving nodes
+```
+
+for CPU and memory, using the digests' daily maxima as an upper bound on the
+moved load and window minima as a lower bound on survivor capacity. A **pass**
+holds at every instant of the observed window; a **failure** proves nothing (two
+nodes' maxima need not coincide) and is therefore treated as *unproven*, so the
+engine keeps the largest reduction that does pass and marks each node whose
+reduction was withheld with notification **91**
+(`NODE_CONSOLIDATION_BLOCKED`, [migration 000226](../../migrations/000226_node_consolidation_blocked_notification_code.up.sql)).
+A dimension whose inputs are missing (pod capacity, requests on a node that runs
+pods) is *unknown* and does not block — unknown must never read as infeasible.
+
+Consequences for Tier 2a: `excess` can be smaller than the raw P95 arithmetic
+suggests, and `recommended_node_count` is therefore conservative. The screen does
+not model required affinity, topology spread, volume binding, or PDBs — those
+remain the operator's pre-flight concern (#709, #710).
 
 #### Relationship to Tier 1 list API (today)
 
@@ -701,7 +732,7 @@ default (extend `MachineSetCursor`).
 | AC-6 | Detail returns member nodes + 30-day history | API test: `GET .../machinesets/{name}?cluster_uuid=...` |
 | AC-7 | Confidence = min(member) | Unit test with mixed confidence members |
 | AC-8 | Heterogeneous detection at >10% variance | Unit test: mixed capacities |
-| AC-9 | Candidate notifications 88/89/90 emitted after uniqueness is verified | Engine/catalog test matrix |
+| AC-9 | Candidate notifications emitted after uniqueness is verified — **88 is taken** (`NODE_USAGE_OVER_CAPACITY`, #890); 89/90 remain available, 91 went to `NODE_CONSOLIDATION_BLOCKED` (#981) | Engine/catalog test matrix |
 | AC-10 | List filters `recommendation_type`, `order_by` | API integration tests |
 | AC-11 | CSV export unchanged | Existing CSV test passes against table-backed list |
 | AC-12 | Machine API absent vs. RBAC/read failure are distinguishable; neither yields a target | KMO/ingestion contract tests |
@@ -711,7 +742,7 @@ default (extend `MachineSetCursor`).
 ### Tier 2a — Implementation checklist
 
 1. Migration: `machineset_recommendations` + `machineset_recommendation_history`
-2. Migration: register planned notification codes 88, 89, 90 after cross-consumer uniqueness verification
+2. Migration: register the remaining planned notification codes (89, 90) after cross-consumer uniqueness verification — verify each number against `notification_code_definitions` first, not against this list
 3. `internal/plugins/machineset/` — Phase 3 plugin
 4. Replica + confidence + heterogeneous logic
 5. Retry-safe history writer keyed by source snapshot identity and recommendation fingerprint

@@ -67,6 +67,15 @@ const (
 	// each run, so it disappears once sane data replaces the window.
 	// Threshold rationale: docs-site/architecture/notification-codes.md (#890).
 	NotifNodeUsageOverCapacity int16 = 88
+	// NotifNodeConsolidationBlocked is 91 (#981): the node was a fleet-reduction
+	// candidate, but the nodes that would remain cannot absorb its pods' daily
+	// peak requests or pod slots, so node_count_reduction is withheld. A daily
+	// maximum is an upper bound and a daily minimum a lower bound, so the screen
+	// proves a fit when it passes; a failure only means the fit is unproven
+	// (#710), which is why this withholds instead of asserting infeasibility.
+	// 89 and 90 are skipped: they are reserved for Tier 2's MachineSet
+	// notifications (machineset-recommendations.md), which were never registered.
+	NotifNodeConsolidationBlocked int16 = 91
 )
 
 // NotificationThresholds holds notification evaluation thresholds derived from sizing settings.

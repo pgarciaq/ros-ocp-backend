@@ -43,6 +43,13 @@ type nodeClassification struct {
 	maxCPURequestsMC      int64
 	maxMemRequestsKiB     int64
 	EMAImbalanceBP        int32
+	// Window extremes used by the survivor capacity screen (#981). A daily
+	// maximum bounds a node's load from above and a daily minimum bounds its
+	// capacity from below, so pairing them yields bounds valid at every instant
+	// of the window — unlike the P95 usage the sizing math uses.
+	minCPUAllocMC  int64
+	minMemAllocKiB int64
+	minPodCapacity int64
 }
 
 // RecommendNodes evaluates node-level utilization signals from daily digest data.
@@ -244,6 +251,9 @@ func classifyNode(node string, days []DigestRow, cfg RecConfig, nodeSettings Thr
 		maxPodCapacity      int64
 		maxCPUUsageP95MC    int64
 		maxMemUsageP95KiB   int64
+		minCPUAllocMC       int64
+		minMemAllocKiB      int64
+		minPodCapacity      int64
 	)
 	cpuMeans := make([]float64, 0, len(days))
 	imbalances := make([]float64, 0, len(days))
@@ -334,6 +344,18 @@ func classifyNode(node string, days []DigestRow, cfg RecConfig, nodeSettings Thr
 		if d.PodCapacity > maxPodCapacity {
 			maxPodCapacity = d.PodCapacity
 		}
+		// Window minima for the survivor capacity screen (#981). Both are taken
+		// only from days that reported the value, so an old producer that omits
+		// pod capacity leaves the screen unevaluable rather than zero.
+		if allocCPU > 0 && (minCPUAllocMC == 0 || allocCPU < minCPUAllocMC) {
+			minCPUAllocMC = allocCPU
+		}
+		if allocMem > 0 && (minMemAllocKiB == 0 || allocMem < minMemAllocKiB) {
+			minMemAllocKiB = allocMem
+		}
+		if d.PodCapacity > 0 && (minPodCapacity == 0 || d.PodCapacity < minPodCapacity) {
+			minPodCapacity = d.PodCapacity
+		}
 		if class.MachineSetName == "" && d.MachineSetName != "" {
 			class.MachineSetName = d.MachineSetName
 		}
@@ -368,6 +390,9 @@ func classifyNode(node string, days []DigestRow, cfg RecConfig, nodeSettings Thr
 	class.maxMemUsageP95KiB = maxMemUsageP95KiB
 	class.maxCPURequestsMC = maxRequests
 	class.maxMemRequestsKiB = maxMemReqs
+	class.minCPUAllocMC = minCPUAllocMC
+	class.minMemAllocKiB = minMemAllocKiB
+	class.minPodCapacity = minPodCapacity
 	class.validDays = len(days)
 
 	if totalWeight == 0 {
@@ -818,16 +843,32 @@ func assignGroupNodeCountReduction(
 		return 0
 	}
 
-	groupReduction := computeGroupNodeCountReduction(eligible, recs, classes, eng.TargetUtilization)
-	if groupReduction <= 0 {
-		return 0
-	}
-
+	// Removal order (least utilized first) is fixed before the reduction is
+	// computed, so the capacity screen evaluates exactly the nodes the
+	// assignment step below will mark (#981).
 	sort.Slice(eligible, func(a, b int) bool {
 		utilA := nodeUnderutilScore(classes[recs[eligible[a]].Node])
 		utilB := nodeUnderutilScore(classes[recs[eligible[b]].Node])
 		return utilA < utilB
 	})
+
+	groupReduction := computeGroupNodeCountReduction(eligible, recs, classes, eng.TargetUtilization)
+	if groupReduction <= 0 {
+		return 0
+	}
+
+	if capped := capReductionToSurvivorCapacity(groupReduction, indices, eligible, recs, classes); capped < groupReduction {
+		// The nodes that would have been removed but are kept because the
+		// remaining nodes cannot absorb their pods keep no reduction — and say
+		// so, instead of silently reporting a smaller number.
+		for _, i := range eligible[capped:groupReduction] {
+			recs[i].NotificationCodes = types.AppendUnique(recs[i].NotificationCodes, types.NotifNodeConsolidationBlocked)
+		}
+		groupReduction = capped
+	}
+	if groupReduction <= 0 {
+		return 0
+	}
 
 	assigned := 0
 	for _, i := range eligible {
@@ -842,6 +883,103 @@ func assignGroupNodeCountReduction(
 
 func nodeUnderutilScore(class nodeClassification) float32 {
 	return max(class.CPUUtilP95, class.MemUtilP95)
+}
+
+// capReductionToSurvivorCapacity lowers a fleet reduction to the largest value
+// the nodes that remain can absorb (#981).
+//
+// A reduction is claimed only when the moved load fits the survivors' free
+// capacity throughout the observed window. Both sides use window extremes in the
+// conservative direction — a removed node's daily maximum requests bounds its
+// load from above, and a survivor's window-minimum allocatable minus its
+// window-maximum requests bounds its free capacity from below — so a pass holds
+// at every instant of the window. A failure is NOT proof of infeasibility: two
+// nodes' maxima need not coincide in time, and a survivor overcommit that
+// disappears with the removal can even make a larger reduction fit. The screen
+// therefore withholds an unproven reduction rather than correcting it.
+//
+// Group-wide survivors only. A node that is the sole member of its fleet group
+// (binary consolidation) has no known survivor set, so it is out of reach here.
+func capReductionToSurvivorCapacity(reduction int, groupIndices, ranked []int, recs []Rec, classes map[string]nodeClassification) int {
+	for r := reduction; r >= 1; r-- {
+		if survivorsAbsorbRemovedLoad(ranked[:r], groupIndices, recs, classes) {
+			return r
+		}
+	}
+	return 0
+}
+
+// survivorsAbsorbRemovedLoad reports whether the nodes left after removing the
+// given candidates can carry those candidates' pods. Each dimension (CPU,
+// memory, pod slots) is checked only when every node involved reported what it
+// needs; an unknown dimension does not block, because unknown must never read as
+// infeasible — that would delete valid recommendations cluster-wide (#981).
+func survivorsAbsorbRemovedLoad(removed, groupIndices []int, recs []Rec, classes map[string]nodeClassification) bool {
+	removedSet := make(map[int]struct{}, len(removed))
+	for _, i := range removed {
+		removedSet[i] = struct{}{}
+	}
+
+	var movedCPU, movedMem, movedPods int64
+	cpuKnown, memKnown, podsKnown := true, true, true
+	for _, i := range removed {
+		class := classes[recs[i].Node]
+		if !nodeRequestsReported(class.maxCPURequestsMC, class) {
+			cpuKnown = false
+		}
+		if !nodeRequestsReported(class.maxMemRequestsKiB, class) {
+			memKnown = false
+		}
+		if class.minPodCapacity <= 0 {
+			podsKnown = false
+		}
+		movedCPU += class.maxCPURequestsMC
+		movedMem += class.maxMemRequestsKiB
+		movedPods += class.PodCount
+	}
+
+	var freeCPU, freeMem, freePods int64
+	for _, i := range groupIndices {
+		if _, ok := removedSet[i]; ok {
+			continue
+		}
+		class := classes[recs[i].Node]
+		if class.minCPUAllocMC > 0 && nodeRequestsReported(class.maxCPURequestsMC, class) {
+			freeCPU += class.minCPUAllocMC - class.maxCPURequestsMC
+		} else {
+			cpuKnown = false
+		}
+		if class.minMemAllocKiB > 0 && nodeRequestsReported(class.maxMemRequestsKiB, class) {
+			freeMem += class.minMemAllocKiB - class.maxMemRequestsKiB
+		} else {
+			memKnown = false
+		}
+		if class.minPodCapacity > 0 {
+			freePods += class.minPodCapacity - class.PodCount
+		} else {
+			podsKnown = false
+		}
+	}
+
+	if cpuKnown && movedCPU > freeCPU {
+		return false
+	}
+	if memKnown && movedMem > freeMem {
+		return false
+	}
+	if podsKnown && movedPods > freePods {
+		return false
+	}
+	return true
+}
+
+// nodeRequestsReported reports whether a node's summed requests are a fact
+// rather than missing data. A non-zero value is a fact; zero is a fact only when
+// the node was observed with pod capacity and genuinely runs no pods. An observed
+// node carrying pods but reporting no requests means the producer omitted them,
+// which leaves any capacity statement unsound — including a "they fit" one.
+func nodeRequestsReported(requests int64, class nodeClassification) bool {
+	return requests > 0 || (class.minPodCapacity > 0 && class.PodCount == 0)
 }
 
 // computeGroupNodeCountReduction estimates how many nodes can be removed from a homogeneous group.

@@ -1,6 +1,6 @@
 # Node Consolidation & Right-Sizing
 
-> **Last verified:** 2026-10-30
+> **Last verified:** 2026-11-29
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/nodes`  
@@ -196,7 +196,7 @@ Tier 1 fleet consolidation is **intended for human review**, not unattended or a
 ### What Tier 1 does
 
 - Computes **`node_count_reduction`** per node (and fleet sums when nodes share a MachineSet, `instance_type`, or capacity bucket)
-- Bases consolidation on **aggregate P95 CPU/memory utilization** vs engine target (80% cost / 55% performance)
+- Bases consolidation on **aggregate P95 CPU/memory utilization** vs engine target (80% cost / 55% performance), then screens the surviving nodes' free slots and requests before claiming the reduction
 - Groups nodes by **MachineSet** when `machineset_name` is on digests, else **`instance_type`**, else **allocatable capacity bucket** (~10% tolerance)
 - Exposes **`GET .../machinesets`** to roll up savings by MachineSet for platform review
 
@@ -212,10 +212,25 @@ When capacity is known and headroom falls below **`pod_headroom_consolidation_ga
 
 Notification **74** fires when headroom is below **`pod_headroom_notification_threshold`** (default **0.10**). The consolidation gate must be ≥ the notification threshold.
 
+### Safety gate: survivor capacity
+
+The headroom gate above asks whether *one candidate* has room to give up. It does not ask whether the nodes that **remain** can take the pods that move — and the per-group math compares summed P95 usage against a single node's capacity, never against the survivors. Since [#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981) the engine screens that before claiming a group reduction:
+
+```
+slots:     SUM(max pods of removed nodes)
+             <= SUM(pod_capacity - max pods) over surviving nodes
+requests:  SUM(max requests of removed nodes)
+             <= SUM(window-min allocatable - max requests) over surviving nodes
+```
+
+with `requests` checked for CPU and memory independently. The digests' **daily maxima** bound the moved load from above and their **window minima** bound survivor capacity from below, so a **pass holds at every instant of the observed window**. A **failure proves nothing** — two nodes' maxima need not coincide in time — so the engine does not assert infeasibility: it keeps the largest reduction that does pass and withholds the rest, marking each node whose reduction was withheld with notification **91** (`NODE_CONSOLIDATION_BLOCKED`, INFO). Only `node_count_reduction` is affected; the node's right-sizing values are unchanged.
+
+A dimension whose inputs are missing is **unknown** and does not block: absent `pod_capacity` (older producers) or absent requests on a node that runs no pods simply skips that dimension. Unknown must never read as infeasible. Binary (single-node fleet group) consolidation is outside the screen's reach, because there is no survivor set to check against.
+
 ### What Tier 1 does not do
 
 - **PodDisruptionBudgets** — no min-available or max-unavailable checks
-- **Scheduling feasibility** — no simulation of taints, tolerations, affinity, DaemonSet placement, or zone spread
+- **Placement proof** — the survivor capacity screen is a totals check over stored digests, not a scheduler simulation. It does not evaluate taints, tolerations, affinity/anti-affinity, DaemonSet placement, volume binding, or zone spread. A pass means *no total-capacity obstruction found* — never “placeable”.
 - **MachineSet counts** — the operator does not yet emit a MachineSet API snapshot for desired `.spec.replicas`, observed, and available Machine counts (required for Tier 2a).
 
 This scope matches **industry-standard advisory consolidation**: AWS Compute Optimizer, Kubecost, and CAST AI (among others) recommend rightsizing and fleet reduction without PDB or scheduling simulation. Customers apply changes manually after operational review.

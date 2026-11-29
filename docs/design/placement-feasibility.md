@@ -1,6 +1,8 @@
 # Placement Feasibility for MachineSet Scale-Down (Investigation)
 
-**Status:** Investigation complete — recommendation in [§9](#9-recommendation)
+**Status:** Investigation complete — recommendation in [§9](#9-recommendation).
+**Follow-up landed:** Option B (the survivor capacity screen) shipped in
+[#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981).
 **Issue:** [#710](https://github.com/pgarciaq/ros-ocp-backend/issues/710)
 **Last updated:** 2026-11-29
 **Related:** [#709](https://github.com/pgarciaq/ros-ocp-backend/issues/709) (PDB eviction feasibility) ·
@@ -236,7 +238,7 @@ slots), so it is the regression test to land with any implementation.
 | Option | Content | Cost | Verdict |
 |---|---|---|---|
 | **A. Status quo + honest wording** | keep the aggregate gate; stop calling the output a placement verdict | documentation only | necessary but insufficient — Gap A is a case a totals screen would reject and the gate cannot see |
-| **B. Totals screen only** | add the survivor slot and request totals screen ahead of `computeGroupNodeCountReduction`; a failure withholds the consolidation claim, not the node recommendation; no new collection | small; data already in `daily_node_digests` | **recommended first increment** |
+| **B. Totals screen only** | add the survivor slot and request totals screen ahead of `computeGroupNodeCountReduction`; a failure withholds the consolidation claim, not the node recommendation; no new collection | small; data already in `daily_node_digests` | **shipped** — [#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981): `capReductionToSurvivorCapacity` in `librobne/node/recommend.go`, notification 91 |
 | **C. B + cheap constraints** | add `zone`/`region` (existing `kube_node_labels` scrape) and taints (`kube_node_spec_taint`) to the ROS node CSV; add domain-coverage and taint checks | medium; producer column work coordinated with koku/NISE, plus digest + engine | good second increment, only if a consumer needs multi-zone correctness |
 | **D. B/C + pod-spec API read** | `nodeSelector`, required affinity/anti-affinity, tolerations, priority from one pods `list` per cycle | larger; new RBAC check, new payload, new digest; point-in-time semantics that the daily digest cannot represent honestly | defer until demand; the operator is the better place for a live check |
 | **E. Full scheduler simulation in ROS** | reproduce filtering, scoring, preemption, volume binding, extenders | very large, and still wrong at apply time | **not recommended** |
@@ -255,6 +257,12 @@ stale simulation would compete with that and lose.
    from data already stored, with scenario 2 as the regression test. Its
    failure withholds `node_count_reduction` only, and the wording stays
    "no total-capacity obstruction found" — never "placeable".
+   **Landed in [#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981)**:
+   `capReductionToSurvivorCapacity` keeps the largest reduction the remainder
+   can absorb, withholds the rest, and marks each withheld node with
+   `NODE_CONSOLIDATION_BLOCKED` (code 91, migration 000226). Scenario 2 is
+   `TestRecommendNodes_WithholdConsolidationWhenSurvivorPodSlotsFull`; the
+   missing-capacity case pins that an unevaluable dimension does not block.
 2. **Do not simulate affinity in ROS.** Model availability as tri-state and let
    unmodelled constraints yield `unknown` + a "placement constraints not
    evaluated" caveat on the recommendation, rather than a guessed verdict.
