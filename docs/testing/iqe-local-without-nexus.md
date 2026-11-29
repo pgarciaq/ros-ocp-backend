@@ -413,10 +413,11 @@ podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-con
   /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_cluster_filter_matrix.py
 ```
 
-Validated live 2026-11-29 on `469acf25`: **32 passed, 1 skipped**. The pass
+Validated live 2026-11-29 on `469acf25`: **33 passed, 1 skipped**. The pass
 count is per leg, not a blanket claim — the file covers node identity
 (#958), literal user values and the single wildcard (#957), one term
-vocabulary and its shared 400 (#959), the alias union on the snapshot summary
+vocabulary and its shared 400 — on the list surfaces *and* on the detail,
+history and savings routes (#959) — the alias union on the snapshot summary
 (#963), the GPU history union and the one-cluster hourly rule (#964), the
 detail family and VM history (#967), `filter[exact:cluster]` binding the whole
 alias on the six F1 readers (#968/#969), and the `exclude`/`exact` collision.
