@@ -286,6 +286,12 @@ func GetVMRecommendations(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
 	}
+	// #976: koku-ui-ros sends is_power_off_candidate and no handler read it, so
+	// the VM toolbar filter was a silent no-op. Wire it like its three siblings.
+	isPowerOffCandidate, err := parseVMRecBoolFilter(c, "is_power_off_candidate")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
+	}
 
 	engineFilter := queryparams.FirstFilter(c, "engine")
 	if engineFilter != "" && engineFilter != "cost" && engineFilter != "performance" {
@@ -363,27 +369,28 @@ func GetVMRecommendations(c echo.Context) error {
 	}
 
 	filters := vm.VMRecommendationFilters{
-		ClusterUUIDs:       allowedClusters,
-		Namespace:          queryparams.FirstFilter(c, "project"),
-		VMName:             queryparams.FirstFilter(c, "vm_name"),
-		Node:               queryparams.FirstFilter(c, "node"),
-		Term:               vmTerm,
-		Engine:             engineFilter,
-		Confidence:         confidenceFilter,
-		GuestAgentDetected: guestAgentDetected,
-		Categories:         categoryFilter,
-		IsIdle:             isIdle,
-		IsAbandoned:        isAbandoned,
-		IsOversized:        isOversized,
-		IsNetworkBound:     isNetworkBound,
-		HasGPU:             hasGPU,
-		GPUClassification:  queryparams.FirstFilter(c, "gpu_classification"),
-		GuestOS:            queryparams.FirstFilter(c, "guest_os"),
-		OrderBy:            orderByKey,
-		OrderDesc:          orderHow == listoptions.OrderDesc,
-		Limit:              limit,
-		Offset:             offset,
-		UseKeyset:          hasVMCursor,
+		ClusterUUIDs:        allowedClusters,
+		Namespace:           queryparams.FirstFilter(c, "project"),
+		VMName:              queryparams.FirstFilter(c, "vm_name"),
+		Node:                queryparams.FirstFilter(c, "node"),
+		Term:                vmTerm,
+		Engine:              engineFilter,
+		Confidence:          confidenceFilter,
+		GuestAgentDetected:  guestAgentDetected,
+		Categories:          categoryFilter,
+		IsIdle:              isIdle,
+		IsAbandoned:         isAbandoned,
+		IsOversized:         isOversized,
+		IsPowerOffCandidate: isPowerOffCandidate,
+		IsNetworkBound:      isNetworkBound,
+		HasGPU:              hasGPU,
+		GPUClassification:   queryparams.FirstFilter(c, "gpu_classification"),
+		GuestOS:             queryparams.FirstFilter(c, "guest_os"),
+		OrderBy:             orderByKey,
+		OrderDesc:           orderHow == listoptions.OrderDesc,
+		Limit:               limit,
+		Offset:              offset,
+		UseKeyset:           hasVMCursor,
 		KeysetCursor: vm.VMListCursor{
 			ClusterUUID: vmCursor.ClusterUUID,
 			VMName:      vmCursor.VMName,

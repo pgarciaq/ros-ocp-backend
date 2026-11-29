@@ -303,7 +303,8 @@ var Routes = map[string]Rule{
 		Filters: []string{
 			"category", "cluster", "confidence", "engine", "guest_agent_detected",
 			"gpu_classification", "guest_os", "has_gpu", "is_abandoned", "is_idle",
-			"is_network_bound", "is_oversized", "node", "project", "term", "vm_name",
+			"is_network_bound", "is_oversized", "is_power_off_candidate", "node", "project",
+			"term", "vm_name",
 		},
 		GroupBy: []string{"cluster", "namespace", "project"},
 		Tags:    true,

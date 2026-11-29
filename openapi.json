@@ -3161,6 +3161,19 @@
             "description": "Only VMs that are (true) or are not (false) oversized. Mirrors the is_oversized metadata boolean: true is exactly category=oversized."
           },
           {
+            "name": "filter[is_power_off_candidate]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "Only VMs that are (true) or are not (false) power-off candidates. Mirrors the is_power_off_candidate metadata boolean: true is exactly category=power_off_candidate."
+          },
+          {
             "name": "filter[gpu_classification]",
             "in": "query",
             "required": false,

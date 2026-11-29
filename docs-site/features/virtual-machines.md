@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-11-29
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -479,7 +479,8 @@ GET /api/cost-management/v1/recommendations/openshift/vm
 | `filter[term]` | `short_term`, `medium_term`, `long_term` (or `short` / `medium` / `long`); case-insensitive, unknown value is a `400` |
 | `filter[engine]` | `cost` or `performance` |
 | `filter[confidence]` | `high`, `moderate`, `low` |
-| `filter[is_idle]` / `filter[is_abandoned]` / `filter[is_oversized]` | Boolean |
+| `filter[is_idle]` / `filter[is_abandoned]` / `filter[is_oversized]` | Boolean — `true` is exactly the matching `category`, `false` is the complement |
+| `filter[is_power_off_candidate]` | Boolean — periodic-idle VMs eligible for scheduled power-off (code **64**) |
 | `filter[is_network_bound]` | Boolean — network-saturated VMs eligible for **n1** |
 | `filter[guest_os]` | Case-insensitive substring (comma-separated OR) |
 | `filter[guest_agent_detected]` | Boolean |
@@ -505,6 +506,7 @@ GET /api/cost-management/v1/recommendations/openshift/vm
           "is_idle": false,
           "is_abandoned": false,
           "is_oversized": true,
+          "is_power_off_candidate": false,
           "is_network_bound": false,
           "is_redundant_placement": false,
           "has_shared_storage": false,

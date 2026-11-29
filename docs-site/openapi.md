@@ -1,6 +1,6 @@
 # API Specification
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-11-29
 
 The ROS-OCP Backend API is documented using the OpenAPI 3.0 specification.
 
@@ -137,7 +137,7 @@ The `vm` plugin exposes list, detail, history, and instance-type endpoints docum
 
 **List filters:** `filter[cluster]`, `filter[namespace]` / `filter[project]`, `filter[vm_name]`,
 `filter[term]`, `filter[engine]`, `filter[is_idle]`, `filter[is_abandoned]`, `filter[is_oversized]`,
-`filter[has_gpu]`, `filter[is_network_bound]`, `filter[guest_os]`, `filter[tag:<key>]` (when tags enabled).
+`filter[is_power_off_candidate]`, `filter[has_gpu]`, `filter[is_network_bound]`, `filter[guest_os]`, `filter[tag:<key>]` (when tags enabled).
 
 **Savings:** `savings` is `{value, units}` when rates exist at ingestion, or JSON **`null`** when
 `ROS_SAVINGS_ESTIMATES_ENABLED=false` or Masu has no rates — VMs do **not** emit notification code **25**.

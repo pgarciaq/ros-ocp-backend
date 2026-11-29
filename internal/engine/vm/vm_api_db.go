@@ -27,23 +27,25 @@ type VMRecommendationFilters struct {
 	Confidence         string
 	GuestAgentDetected *bool
 	Categories         []string // filter[category]=idle,oversized
-	// IsIdle, IsAbandoned and IsOversized filter on the derived category the API
-	// already exposes as metadata booleans: is_idle <=> category = 'idle', and so
-	// on. false matches every other category (#961).
-	IsIdle            *bool
-	IsAbandoned       *bool
-	IsOversized       *bool
-	IsNetworkBound    *bool
-	HasGPU            *bool
-	GPUClassification string // comma-separated list
-	GuestOS           string // comma-separated substrings (case-insensitive)
-	OrderBy           string
-	OrderDesc         bool
-	Limit             int
-	Offset            int
-	UseKeyset         bool
-	KeysetCursor      VMListCursor
-	TagFilters        []model.TagFilter
+	// IsIdle, IsAbandoned, IsOversized and IsPowerOffCandidate filter on the
+	// derived category the API already exposes as metadata booleans:
+	// is_idle <=> category = 'idle', and so on. false matches every other
+	// category (#961, #976).
+	IsIdle              *bool
+	IsAbandoned         *bool
+	IsOversized         *bool
+	IsPowerOffCandidate *bool
+	IsNetworkBound      *bool
+	HasGPU              *bool
+	GPUClassification   string // comma-separated list
+	GuestOS             string // comma-separated substrings (case-insensitive)
+	OrderBy             string
+	OrderDesc           bool
+	Limit               int
+	Offset              int
+	UseKeyset           bool
+	KeysetCursor        VMListCursor
+	TagFilters          []model.TagFilter
 }
 
 var vmRecOrderColumns = map[string]string{
@@ -388,9 +390,10 @@ func buildVMRecWhere(orgID string, filters VMRecommendationFilters) (string, []a
 		args = append(args, filters.Categories)
 		argIdx++
 	}
-	// is_idle / is_abandoned / is_oversized mirror the metadata booleans the API
-	// derives from category (vmDeriveMetadataBooleans), so the filter and the
-	// response field can never disagree.
+	// is_idle / is_abandoned / is_oversized / is_power_off_candidate mirror the
+	// metadata booleans the API derives from category
+	// (vmDeriveMetadataBooleans), so the filter and the response field can never
+	// disagree.
 	for _, cat := range []struct {
 		category string
 		want     *bool
@@ -398,6 +401,7 @@ func buildVMRecWhere(orgID string, filters VMRecommendationFilters) (string, []a
 		{model.VMCategoryIdle, filters.IsIdle},
 		{model.VMCategoryAbandoned, filters.IsAbandoned},
 		{model.VMCategoryOversized, filters.IsOversized},
+		{model.VMCategoryPowerOffCandidate, filters.IsPowerOffCandidate},
 	} {
 		if cat.want == nil {
 			continue

@@ -1,6 +1,6 @@
 # VM (OpenShift Virtualization)
 
-> **Last verified:** 2026-09-14
+> **Last verified:** 2026-11-29
 
 Package: [`internal/plugins/vm`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/vm)
 
@@ -71,7 +71,8 @@ GET /api/cost-management/v1/recommendations/openshift/instance-types?cluster_uui
 | `GET .../instance-types` | Cluster instancetypes, preferences, and matching metadata (`cluster_uuid` required) |
 | `GET .../quality/vms` | VM recommendation quality metrics (stability, adoption, saturation days); `?format=csv` supported — see [Recommendation History & Quality](../features/history-and-quality.md#quality) |
 
-List filters include `filter[cluster]`, `filter[project]` / `filter[namespace]`, `filter[vm_name]`, `filter[engine]`, `filter[term]`, `filter[is_idle]`, `filter[is_abandoned]`, `filter[has_gpu]`, `filter[tag:<key>]` (when `ROS_TAGS_ENABLED=true`), and others. Routes return **404** when the `vm` plugin is disabled (i.e., listed in `ROS_DISABLED_PLUGINS`).
+List filters include `filter[cluster]`, `filter[project]` / `filter[namespace]`, `filter[vm_name]`, `filter[engine]`, `filter[term]`, `filter[is_idle]`, `filter[is_abandoned]`,
+`filter[is_oversized]`, `filter[is_power_off_candidate]`, `filter[has_gpu]`, `filter[tag:<key>]` (when `ROS_TAGS_ENABLED=true`), and others. Routes return **404** when the `vm` plugin is disabled (i.e., listed in `ROS_DISABLED_PLUGINS`).
 
 ### Idle and abandoned
 
@@ -80,7 +81,7 @@ List filters include `filter[cluster]`, `filter[project]` / `filter[namespace]`,
 | `is_idle` | **18** | Negligible CPU/memory activity across the term window |
 | `is_abandoned` | **43** | Powered off or unscheduled for an extended period (default ≥ 14 days) |
 
-List filters: `filter[is_idle]=true`, `filter[is_abandoned]=true`. Abandoned supersedes idle for classification.
+List filters: `filter[is_idle]=true`, `filter[is_abandoned]=true`. Abandoned supersedes idle for classification. `filter[is_oversized]` and `filter[is_power_off_candidate]` narrow the same way — `true` is exactly that `category`, `false` is the complement.
 
 ### CSV export
 

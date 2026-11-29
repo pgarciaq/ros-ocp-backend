@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`/vm` applies `filter[is_power_off_candidate]`, the filter koku-ui-ros
+  already sends ([#976](https://github.com/pgarciaq/ros-ocp-backend/issues/976)):**
+  the VM list exposed `metadata.is_power_off_candidate` and code **64**, and the
+  UI's “Power-off candidate” toolbar filter sent the parameter, but no handler
+  or engine clause read it — the filter answered the unfiltered page. It now
+  narrows on `category = 'power_off_candidate'` (`true`) or its complement
+  (`false`), matching `is_idle` / `is_abandoned` / `is_oversized`, and a
+  non-boolean value is the same `400`. The flat spelling
+  (`?is_power_off_candidate=true`) works as well as the bracket form, so the UI
+  needed no change; `openapi.json` and the `queryvocab` row carry the key, so
+  the #961 gate admits it instead of answering `400`.
+
 - **`robne --input <directory>` reads whose `.tar.gz` members it used to drop,
   and refuses a directory that holds both forms
   ([#974](https://github.com/pgarciaq/ros-ocp-backend/issues/974)):** the

@@ -643,3 +643,115 @@ func TestVMList_Filter_CategoryBooleans(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "is_idle")
 }
+
+// TestVMList_Filter_PowerOffCandidate is the #976 regression: koku-ui-ros sends
+// the bare is_power_off_candidate parameter, and no handler or engine filter
+// read it, so the "Power-off candidate" toolbar filter answered the unfiltered
+// page. The row stays in the fixture set beside the three sibling categories so
+// a filter wired to the wrong category cannot pass.
+func TestVMList_Filter_PowerOffCandidate(t *testing.T) {
+	orgID := "org-vm-poweroff-filter-" + uuid.New().String()[:8]
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	config.ResetForTest()
+	t.Setenv("ROS_ENABLED_PLUGINS", "")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	_ = config.GetConfig()
+
+	seedVMRecCluster(t, orgID)
+
+	clusterID := uuid.MustParse(testutil.TestClusterUUID)
+	now := time.Now().UTC()
+	base := model.VMRecommendation{
+		OrgID:                orgID,
+		ClusterUUID:          clusterID,
+		Namespace:            "poweroff-ns",
+		GuestOS:              "linux",
+		CurrentVCPU:          4,
+		CurrentMemoryGiB:     8,
+		RecommendedVCPU:      2,
+		RecommendedMemoryGiB: 4,
+		Confidence:           "high",
+		Term:                 "medium_term",
+		Engine:               "cost",
+		LastRecommendedAt:    now,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+	}
+	rows := []model.VMRecommendation{}
+	for name, category := range map[string]string{
+		"poweroff-vm":  model.VMCategoryPowerOffCandidate,
+		"idle-vm":      model.VMCategoryIdle,
+		"oversized-vm": model.VMCategoryOversized,
+		"sized-vm":     model.VMCategoryOptimized,
+	} {
+		vmRec := base
+		vmRec.VMName = name
+		vmRec.Category = category
+		rows = append(rows, vmRec)
+	}
+	require.NoError(t, vm.PersistVMRecommendations(context.Background(), pool, rows, nil))
+
+	app := echo.New()
+	v1 := app.Group("/api/cost-management/v1")
+	v1.Use(ros_middleware.Identity)
+	v1.GET("/recommendations/openshift/vm", api.GetVMRecommendations)
+
+	type listResponse struct {
+		Meta struct {
+			Count int `json:"count"`
+		} `json:"meta"`
+		Data []struct {
+			VMName   string `json:"vm_name"`
+			Metadata struct {
+				IsPowerOffCandidate bool `json:"is_power_off_candidate"`
+			} `json:"metadata"`
+		} `json:"data"`
+	}
+	fetch := func(t *testing.T, query string) listResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/cost-management/v1/recommendations/openshift/vm?"+query+"&limit=20", nil)
+		req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp listResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp
+	}
+
+	// Both spellings select exactly the power-off row: the bracket form the API
+	// documents and the flat one koku-ui-ros sends today.
+	for _, query := range []string{
+		"filter[is_power_off_candidate]=true",
+		"is_power_off_candidate=true",
+	} {
+		t.Run(query, func(t *testing.T) {
+			resp := fetch(t, query)
+			assert.Equal(t, 1, resp.Meta.Count)
+			require.Len(t, resp.Data, 1)
+			assert.Equal(t, "poweroff-vm", resp.Data[0].VMName)
+			assert.True(t, resp.Data[0].Metadata.IsPowerOffCandidate)
+		})
+	}
+
+	// false is the complement, not the same set: three of the four rows survive.
+	resp := fetch(t, "filter[is_power_off_candidate]=false")
+	assert.Equal(t, 3, resp.Meta.Count)
+	require.Len(t, resp.Data, 3)
+	for _, row := range resp.Data {
+		assert.False(t, row.Metadata.IsPowerOffCandidate, "false returned %s", row.VMName)
+	}
+
+	// A non-boolean value is the sibling 400, naming the parameter.
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/vm?filter[is_power_off_candidate]=perhaps&limit=20", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "is_power_off_candidate")
+}
