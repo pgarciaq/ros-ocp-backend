@@ -1371,6 +1371,7 @@ benchmark reports).
 | Topic | Behavior |
 |-------|----------|
 | Mermaid format | **PNG**, not SVG — Mermaid SVGs often use HTML `foreignObject` that WeasyPrint cannot paint (blank diagrams). |
+| Intermittent Mermaid screenshot hang | Chrome's `Page.captureScreenshot` sometimes never answers. Retried for that signature only (120 s per attempt, 3 attempts), and every attempt's output is uploaded when a job fails **or** recovers, so a green run still yields the hung attempt's log. Measured **10 hangs in 15 runs** (2026-11-28 → 11-29), each recovered on attempt 2; a hang on attempt 2 still fails the book, and `publish` then serves the previous release. The hung attempt's log is nothing but the `ProtocolError` traceback — a successful render logs 0 bytes — so the stop is the CDP screenshot reply, not parse or page load. Whether eleven cold-started Chrome processes are the trigger is **untested** (#960, #980). |
 | Tall diagrams | Height-capped and **allowed to break** across pages. Do **not** set `break-inside: avoid` on tall `img`/`svg`/`figure` — WeasyPrint can **silently drop all following content** when an unbreakable box is taller than one page. |
 | Tall tables / long code | Allowed to split across pages; table headers repeat when the engine supports `thead { display: table-header-group }`. Individual rows try to stay together. |
 | Wide tables | May still overflow or wrap awkwardly; landscape-only pages are out of scope. |
