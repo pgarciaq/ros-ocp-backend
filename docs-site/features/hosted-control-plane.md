@@ -1,6 +1,6 @@
 # Hosted Control Plane Recommendations
 
-> **Last verified:** 2026-11-12
+> **Last verified:** 2026-11-29
 
 !!! success "Status: Shipped"
     Per-hosted-cluster rightsizing for OpenShift HyperShift control planes:
@@ -108,10 +108,14 @@ separately-labeled reference:
 
 - **`GET /recommendations/openshift/hcp/fleet-capacity`** — the latest
   snapshot **per authorized management cluster** (the card-list discovery
-  surface); `filter[cluster_uuid]` narrows to one cluster.
+  surface). The cluster filter narrows the set with the same three modes as
+  every other cluster surface: a UUID binds one cluster, an alias returns the
+  union of every match, `filter[exact:cluster]` binds the whole alias and
+  `exclude[cluster]` subtracts.
 - **`GET .../fleet-capacity/history?filter[cluster_uuid]=…`** — the
-  newest-first per-cluster trend (the cluster filter is required), with
-  `limit`/`offset` pagination.
+  newest-first per-cluster trend. Naming one cluster is required and the value
+  must resolve to **exactly one** readable cluster (an ambiguous alias is a
+  `400` with the match count), with `limit`/`offset` pagination.
 
 Each row carries five scenarios (`request`, `low_qps`, `average_qps`,
 `medium_qps`, `high_qps`) with limiting-resource attribution and serve-time

@@ -638,15 +638,6 @@ func enrichVMRecPreferenceMetadata(ctx context.Context, pool *pgxpool.Pool, orgI
 	}
 }
 
-func clusterAllowed(allowed []string, clusterUUID string) bool {
-	for _, u := range allowed {
-		if u == clusterUUID {
-			return true
-		}
-	}
-	return false
-}
-
 func vmRecToAPIItem(r model.VMRecommendation) VMRecommendationItem {
 	isIdle, isAbandoned, isPowerOffCandidate, isOversized := vmDeriveMetadataBooleans(r.Category)
 

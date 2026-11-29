@@ -3,15 +3,12 @@ package api
 import (
 	"context"
 	"net/http"
-	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
-	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	hcpcapacity "github.com/redhatinsights/ros-ocp-backend/librobne/hcp"
@@ -21,10 +18,12 @@ import (
 //
 // GET /recommendations/openshift/hcp/fleet-capacity — latest snapshot per
 // authorized cluster (the UI card-list discovery surface); the cluster
-// filter is optional and narrows to exactly that cluster.
+// filter is optional and, being a set-shaped list, returns the union of every
+// matching cluster (#965).
 // GET /recommendations/openshift/hcp/fleet-capacity/history — ordered
-// per-cluster trend; the single-cluster filter is required (GPU
-// time-slicing/VM history pattern).
+// per-cluster trend; naming one cluster is required and the value must
+// resolve to exactly one readable cluster (GPU time-slicing/VM history
+// pattern).
 //
 // Authorization: org identity binds org_id; cluster RBAC runs before any
 // data read via filterClustersByRBAC over getClustersForOrg (the
@@ -87,19 +86,6 @@ type hcpCapacityRowResponse struct {
 	Scenarios                 []hcpCapacityScenarioResponse `json:"scenarios"`
 	MCEReferences             map[string]*int64             `json:"mce_references"`
 	Warnings                  hcpCapacityWarnings           `json:"warnings"`
-}
-
-// hcpCapacityClusterParam accepts the bare cluster_uuid query param plus
-// the filter[cluster_uuid] and filter[cluster] spellings — all resolve
-// identically (existing alias machinery, VM-history precedent).
-func hcpCapacityClusterParam(c echo.Context) string {
-	if v := strings.TrimSpace(c.QueryParam("cluster_uuid")); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(queryparams.FirstFilter(c, "cluster_uuid")); v != "" {
-		return v
-	}
-	return strings.TrimSpace(queryparams.FirstFilter(c, "cluster"))
 }
 
 // buildHCPCapacityRow derives the serving row from the stored snapshot
@@ -275,48 +261,54 @@ func GetHCPCapacityLatest(c echo.Context) error {
 	hlog := requestLogger(c, orgID)
 	ctx := c.Request().Context()
 
-	clusterParam := hcpCapacityClusterParam(c)
-	if clusterParam != "" {
-		if _, err := uuid.Parse(clusterParam); err != nil {
-			return hcpCapacityErr(c, http.StatusBadRequest, "invalid cluster_uuid")
-		}
-	}
-
 	pool := database.GetPool()
 	if pool == nil {
 		return hcpCapacityErr(c, http.StatusServiceUnavailable, "database connection unavailable")
+	}
+
+	// #965: a set-shaped list renders one row per cluster, so the cluster
+	// filter takes the list contract — the four identity spellings resolve as
+	// an include, filter[exact:cluster] binds the whole alias, exclude[cluster]
+	// subtracts, repeated values union, and a value both kept and dropped is
+	// the shared 400. Before this the route read three spellings and compared
+	// them byte-for-byte against the grant, so `exact` and `exclude` answered
+	// 200 with the unfiltered set.
+	includeVals, exactVals, excludeVals, familyErr := clusterFilterFamilies(c)
+	if familyErr != nil {
+		return respondClusterFilterScopeError(c, familyErr, "unable to resolve clusters for organization")
+	}
+	// The identity spelling (cluster_uuid, cluster, filter[cluster_uuid]) is an
+	// include, exactly as the single-object resolver treats it — so naming a
+	// cluster and excluding it is the kept-and-dropped 400, not a silent
+	// preference for one of the two.
+	if identity := clusterIdentityValue(c); identity != "" {
+		identityVals, idErr := cleanClusterFilterValues([]string{identity})
+		if idErr != nil {
+			return respondClusterFilterScopeError(c, idErr, "unable to resolve clusters for organization")
+		}
+		includeVals = append(identityVals, includeVals...)
+	}
+	clusterScope, scopeErr := resolveClusterFilterScopeValues(ctx, pool, orgID, includeVals, exactVals, excludeVals)
+	if scopeErr != nil {
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
 	allowed, err := hcpCapacityAllowedClusters(ctx, orgID, userPerms)
 	if err != nil {
 		hlog.Errorf("GetHCPCapacityLatest: resolve clusters: %v", err)
 		return hcpCapacityErr(c, http.StatusServiceUnavailable, "unable to resolve clusters for organization")
 	}
+	clusters := applyClusterFilterScope(allowed, clusterScope)
 
 	setRecommendationNoStore(c)
-	var snapshots []model.HCPCapacitySnapshot
-	if clusterParam != "" {
-		if !clusterAllowed(allowed, clusterParam) {
-			// Non-disclosing: an unauthorized (or nonexistent) cluster is
-			// indistinguishable — 200-empty.
-			return c.JSON(http.StatusOK, CollectionResponse([]hcpCapacityRowResponse{}, c.Request(), 0, 0, 0))
-		}
-		snap, err := model.GetLatestHCPCapacity(ctx, pool, orgID, clusterParam)
-		if err != nil {
-			hlog.Errorf("GetHCPCapacityLatest: query: %v", err)
-			return hcpCapacityErr(c, http.StatusInternalServerError, "unable to fetch records from database")
-		}
-		if snap != nil {
-			snapshots = []model.HCPCapacitySnapshot{*snap}
-		}
-	} else {
-		if len(allowed) == 0 {
-			return c.JSON(http.StatusOK, CollectionResponse([]hcpCapacityRowResponse{}, c.Request(), 0, 0, 0))
-		}
-		snapshots, err = model.ListLatestHCPCapacity(ctx, pool, orgID, allowed)
-		if err != nil {
-			hlog.Errorf("GetHCPCapacityLatest: list query: %v", err)
-			return hcpCapacityErr(c, http.StatusInternalServerError, "unable to fetch records from database")
-		}
+	if len(clusters) == 0 {
+		// Non-disclosing: an unauthorized (or nonexistent) cluster is
+		// indistinguishable — 200-empty.
+		return c.JSON(http.StatusOK, CollectionResponse([]hcpCapacityRowResponse{}, c.Request(), 0, 0, 0))
+	}
+	snapshots, err := model.ListLatestHCPCapacity(ctx, pool, orgID, clusters)
+	if err != nil {
+		hlog.Errorf("GetHCPCapacityLatest: list query: %v", err)
+		return hcpCapacityErr(c, http.StatusInternalServerError, "unable to fetch records from database")
 	}
 
 	now := time.Now().UTC()
@@ -339,12 +331,14 @@ func GetHCPCapacityHistory(c echo.Context) error {
 	hlog := requestLogger(c, orgID)
 	ctx := c.Request().Context()
 
-	clusterParam := hcpCapacityClusterParam(c)
-	if clusterParam == "" {
-		return hcpCapacityErr(c, http.StatusBadRequest, "filter[cluster_uuid] is required: history is a per-cluster trend")
-	}
-	if _, err := uuid.Parse(clusterParam); err != nil {
-		return hcpCapacityErr(c, http.StatusBadRequest, "invalid cluster_uuid")
+	// #965: history renders one cluster's trend whose rows carry no cluster
+	// column, so it takes the one-cluster rule every other per-cluster history
+	// route uses. filter[exact:cluster] is an include (naming it is naming the
+	// cluster), exclude[cluster] subtracts, and an ambiguous alias is the
+	// shared 400 rather than one cluster's trend picked for the caller.
+	identity := clusterIdentityValue(c)
+	if !clusterNamed(c, identity) {
+		return hcpCapacityErr(c, http.StatusBadRequest, "cluster_uuid is required")
 	}
 	limit, offset, pageErr := listoptions.ParsePagination(c, 20)
 	if pageErr != nil {
@@ -355,18 +349,25 @@ func GetHCPCapacityHistory(c echo.Context) error {
 	if pool == nil {
 		return hcpCapacityErr(c, http.StatusServiceUnavailable, "database connection unavailable")
 	}
-	allowed, err := hcpCapacityAllowedClusters(ctx, orgID, userPerms)
-	if err != nil {
-		hlog.Errorf("GetHCPCapacityHistory: resolve clusters: %v", err)
-		return hcpCapacityErr(c, http.StatusServiceUnavailable, "unable to resolve clusters for organization")
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, userPerms, c)
+	if scopeErr != nil {
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
+	}
+	if len(detailScope.Clusters) > 1 {
+		return c.JSON(http.StatusBadRequest, echo.Map{
+			"status":  "error",
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
+		})
 	}
 
 	setRecommendationNoStore(c)
-	if !clusterAllowed(allowed, clusterParam) {
+	if len(detailScope.Clusters) == 0 {
+		// Non-disclosing: an unauthorized (or nonexistent) cluster is
+		// indistinguishable — 200-empty.
 		return c.JSON(http.StatusOK, CollectionResponse([]hcpCapacityRowResponse{}, c.Request(), 0, limit, offset))
 	}
 
-	snapshots, total, err := model.GetHCPCapacityHistory(ctx, pool, orgID, clusterParam, limit, offset)
+	snapshots, total, err := model.GetHCPCapacityHistory(ctx, pool, orgID, detailScope.Clusters[0], limit, offset)
 	if err != nil {
 		hlog.Errorf("GetHCPCapacityHistory: query: %v", err)
 		return hcpCapacityErr(c, http.StatusInternalServerError, "unable to fetch records from database")

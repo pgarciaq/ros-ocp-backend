@@ -118,7 +118,9 @@ thing on every surface that accepts it:
 (`/nodes/{node}`), the per-node hourly series
 (`/node/{node}/hourly-utilization`), the GPU time-slicing detail
 (`/gpu/timeslicing/{node}`), the per-VM hourly series
-(`/vm/hourly-activity`) and the single-object detail routes (`/vm/detail`,
+(`/vm/hourly-activity`), the HCP per-cluster history
+(`/hcp/fleet-capacity/history`) and the single-object detail routes
+(`/vm/detail`,
 `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`) place one object — or
 one series whose rows carry no cluster column — in the response. An alias that
 resolves to several readable clusters therefore has no truthful answer there:
@@ -153,7 +155,8 @@ This is one rule for **every cluster surface** — list, aggregate,
 single-object and history: container,
 namespace, node, PVC, snapshot, snapshot summary, quota, cluster quota,
 machine-set, VM, GPU MIG, GPU time-slicing, fleet heatmap, savings summary
-(grouped by idle state or tag), history and quality. Before #970, twelve of
+(grouped by idle state or tag), HCP fleet-capacity and its per-cluster
+history, history and quality. Before #970, twelve of
 those routes — node, PVC, snapshot, snapshot summary, quota, cluster quota,
 machine-set, VM, GPU MIG, the GPU time-slicing list, the fleet heatmap and the
 grouped savings summary — read only the first plain `filter[cluster]` value: an
@@ -181,6 +184,7 @@ and compose them identically:
 | `/node/{id}/hourly-utilization` | required | `200` with an empty series |
 | `/vm/hourly-activity` | required | `200` with an empty series |
 | `/vms/{vm_name}/history` | required | `200` with an empty page |
+| `/hcp/fleet-capacity/history` | required | `200` with an empty page |
 | `/gpu/timeslicing/history` | required | `200` with an empty page |
 | `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`, `/vm/detail` | required | the route's `404` |
 
@@ -197,6 +201,16 @@ the missing `cluster_uuid` (where one is mandatory) or fell through to the
 unfiltered lookup (where it is optional), and a repeated value kept the first.
 Tracked as
 [#977](https://github.com/pgarciaq/ros-ocp-backend/issues/977).
+
+The two HCP fleet-capacity routes joined the same contract in
+[#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965): the list
+(`/hcp/fleet-capacity`) renders one row per cluster and returns the union of
+every match, while its history (`/hcp/fleet-capacity/history`) is the
+one-cluster surface in the table above. Before #965 they read three spellings
+and compared the value byte-for-byte against the grant, so an alias was a
+`400`, `filter[exact:cluster]` and `exclude[cluster]` were ignored, and a valid
+but non-canonical UUID (uppercase, braced, `urn:uuid:`) passed validation and
+then matched nothing.
 
 **Matching semantics.** `filter[node]` is an exact, case-sensitive identifier on
 every surface, list and detail alike. `filter[gpu_model]` is a literal,

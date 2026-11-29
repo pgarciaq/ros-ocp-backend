@@ -8,6 +8,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Both HCP fleet-capacity routes read the three-mode cluster filter
+  ([#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965)):**
+  `/recommendations/openshift/hcp/fleet-capacity` and its
+  `/hcp/fleet-capacity/history` accepted flat `cluster_uuid`,
+  `filter[cluster_uuid]` and `filter[cluster]` only, validated the value with a
+  UUID parse, and compared it byte-for-byte against the RBAC grant. An alias
+  was therefore a `400 invalid cluster_uuid`; `filter[exact:cluster]` and
+  `exclude[cluster]` were ignored (the list returned the unfiltered set); a
+  repeated value kept the first; and a valid but non-canonical UUID (uppercase,
+  braced, `urn:uuid:`) passed validation and then failed the grant comparison,
+  answering an empty `200` for a cluster the caller may read. Both routes now
+  resolve the cluster identity (flat `cluster_uuid`/`cluster` or bracket
+  `filter[cluster_uuid]`/`filter[cluster]`) as an include in the same family as
+  `filter[exact:cluster]` and `exclude[cluster]`: the **list** renders one row
+  per cluster, so an alias returns the union of every match, `exact` binds the
+  whole alias, `exclude` subtracts, repeats union, and a value both kept and
+  dropped is the shared `400`; **history** is a per-cluster trend, so it takes
+  the one-cluster rule — an ambiguous alias is a `400` with the match count,
+  applied after `exclude` subtraction, and a request resolving to no readable
+  cluster stays a non-disclosing `200` with an empty page. The routes now read
+  the grant through the same resolver as every other cluster surface, so an
+  ungranted cluster remains non-disclosing (`200`, empty data) rather than an
+  error. `openapi.json` documents the three cluster parameters on both routes
+  and the `queryvocab` rows list `cluster` as a read parameter.
+
 - **The ten single-object and per-cluster history routes read the same
   `filter[cluster]` / `filter[exact:cluster]` / `exclude[cluster]` contract as
   every list surface

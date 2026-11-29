@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,9 +136,9 @@ func hcpCapGET(t *testing.T, e *echo.Echo, orgID, path string) (int, map[string]
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	var body map[string]interface{}
-	if rec.Code == http.StatusOK {
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), "body: %s", rec.Body.String())
-	}
+	// Error responses are JSON objects too (status/message), and the filter
+	// contract tests read those messages, so decode unconditionally.
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	return rec.Code, body
 }
 
@@ -323,13 +324,18 @@ func TestHCPCapacityHistory_RequiresClusterAndOrders(t *testing.T) {
 
 	e := setupHCPCapEcho(t, nil)
 
-	// History is a per-cluster trend: the single-cluster filter is required.
+	// History is a per-cluster trend: naming one cluster is required, and a
+	// value that matches nothing readable is an empty page, not a 400 (#965 —
+	// an alias that resolves to nothing is the same outcome as an ungranted
+	// cluster, matching every other per-cluster history route).
 	code, _ := hcpCapGET(t, e, orgID, hcpCapBase+"/history")
 	assert.Equal(t, http.StatusBadRequest, code, "history without cluster filter must 400")
-	code, _ = hcpCapGET(t, e, orgID, hcpCapBase+"/history?filter[cluster_uuid]=not-a-uuid")
-	assert.Equal(t, http.StatusBadRequest, code, "invalid UUID must 400")
+	code, body := hcpCapGET(t, e, orgID, hcpCapBase+"/history?filter[cluster_uuid]=not-a-uuid")
+	require.Equal(t, http.StatusOK, code, "unknown alias")
+	assert.Empty(t, hcpCapData(t, body), "unknown alias is an empty page")
+	assert.Equal(t, float64(0), body["meta"].(map[string]interface{})["count"])
 
-	code, body := hcpCapGET(t, e, orgID,
+	code, body = hcpCapGET(t, e, orgID,
 		hcpCapBase+"/history?filter[cluster_uuid]="+testutil.TestClusterUUID+"&limit=2&offset=0")
 	require.Equal(t, http.StatusOK, code)
 	rows := hcpCapData(t, body)
@@ -344,6 +350,206 @@ func TestHCPCapacityHistory_RequiresClusterAndOrders(t *testing.T) {
 		hcpCapBase+"/history?filter[cluster]="+testutil.TestClusterUUID+"&limit=10&offset=0")
 	require.Equal(t, http.StatusOK, code)
 	require.Len(t, hcpCapData(t, body), 3)
+}
+
+func hcpCapSetAlias(t *testing.T, orgID, clusterUUID, alias string) {
+	t.Helper()
+	_, err := database.GetPool().Exec(context.Background(),
+		`UPDATE clusters SET cluster_alias = $3 WHERE tenant_id = $1 AND cluster_uuid = $2`,
+		hcpCapAccountID(orgID), clusterUUID, alias)
+	require.NoError(t, err)
+}
+
+func hcpCapRowClusters(t *testing.T, body map[string]interface{}) []string {
+	t.Helper()
+	rows := hcpCapData(t, body)
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row["cluster_uuid"].(string))
+	}
+	return out
+}
+
+// TestHCPCapacityLatest_FilterModes pins #965's set-shaped contract on the
+// list route: exact binds the whole alias, exclude subtracts, repeats union,
+// a value both kept and dropped is the shared 400, and a valid but
+// non-canonical UUID resolves to the same cluster as its canonical form.
+func TestHCPCapacityLatest_FilterModes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	orgID := "org-hcp-cap-modes"
+	// Lettered UUIDs: an all-digit fixture cannot distinguish a canonicalised
+	// value from a case-sensitive one, so the non-canonical spelling would pass
+	// for the wrong reason.
+	const (
+		hexEast = "aaaaaaaa-1111-1111-1111-111111111111"
+		hexWest = "bbbbbbbb-2222-2222-2222-222222222222"
+	)
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+	hcpCapCleanup(t, orgID)
+	t.Cleanup(func() { hcpCapCleanup(t, orgID) })
+
+	seedHCPCapCluster(t, orgID, hexEast)
+	seedHCPCapCluster(t, orgID, hexWest)
+	hcpCapSetAlias(t, orgID, hexEast, "probe-east")
+	hcpCapSetAlias(t, orgID, hexWest, "probe-west")
+	seedHCPCapRow(t, orgID, hexEast, "2026-10-25T14:59:59Z")
+	seedHCPCapRow(t, orgID, hexWest, "2026-10-25T14:59:59Z")
+
+	e := setupHCPCapEcho(t, nil)
+
+	t.Run("exact binds the whole alias", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"?filter[exact:cluster]=probe-east")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.Equal(t, []string{hexEast}, hcpCapRowClusters(t, body),
+			"exact is whole-alias equality: `probe` must not match probe-east here")
+	})
+
+	t.Run("exclude subtracts by uuid and by alias", func(t *testing.T) {
+		for _, q := range []string{
+			"?exclude[cluster]=" + hexEast,
+			"?exclude[cluster]=probe-east",
+		} {
+			code, body := hcpCapGET(t, e, orgID, hcpCapBase+q)
+			require.Equal(t, http.StatusOK, code, "query %s: %v", q, body)
+			assert.Equal(t, []string{hexWest}, hcpCapRowClusters(t, body),
+				"query %s: the excluded cluster must not come back", q)
+		}
+	})
+
+	t.Run("alias substring unions every match", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"?filter[cluster]=probe")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.ElementsMatch(t, []string{hexEast, hexWest}, hcpCapRowClusters(t, body))
+	})
+
+	t.Run("repeated values union", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID,
+			hcpCapBase+"?filter[cluster]=probe-east&filter[cluster]=probe-west")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.ElementsMatch(t, []string{hexEast, hexWest}, hcpCapRowClusters(t, body))
+	})
+
+	t.Run("kept-and-dropped is the shared 400", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID,
+			hcpCapBase+"?filter[exact:cluster]=probe-east&exclude[cluster]=probe-east")
+		require.Equal(t, http.StatusBadRequest, code, "%v", body)
+		assert.Contains(t, body["message"], "exclude and")
+	})
+
+	t.Run("unknown alias is an empty page", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"?filter[cluster]=no-such-cluster")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.Empty(t, hcpCapRowClusters(t, body))
+		assert.Equal(t, float64(0), body["meta"].(map[string]interface{})["count"])
+	})
+
+	t.Run("non-canonical uuid spellings resolve to the same cluster", func(t *testing.T) {
+		// uuid.Parse accepts the uppercase, braced and urn:uuid: forms; the old
+		// code validated with it and then compared the client's bytes with the
+		// canonical grant, so every one of these answered an empty 200.
+		for _, spelling := range []string{
+			strings.ToUpper(hexEast),
+			"{" + hexEast + "}",
+			"urn:uuid:" + hexEast,
+		} {
+			code, body := hcpCapGET(t, e, orgID, hcpCapBase+"?filter[cluster_uuid]="+spelling)
+			require.Equal(t, http.StatusOK, code, "spelling %s: %v", spelling, body)
+			assert.Equal(t, []string{hexEast}, hcpCapRowClusters(t, body),
+				"spelling %s is the same UUID, not an unknown cluster", spelling)
+		}
+	})
+}
+
+// TestHCPCapacityHistory_OneClusterRule pins #965's one-cluster contract on
+// the history route: an ambiguous alias is the shared 400, exact is an
+// include, exclude subtracts before the one-cluster test, and the empty
+// outcomes stay 200-empty.
+func TestHCPCapacityHistory_OneClusterRule(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	orgID := "org-hcp-cap-one"
+	const (
+		hexEast = "aaaaaaaa-1111-1111-1111-111111111111"
+		hexWest = "bbbbbbbb-2222-2222-2222-222222222222"
+	)
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+	hcpCapCleanup(t, orgID)
+	t.Cleanup(func() { hcpCapCleanup(t, orgID) })
+
+	seedHCPCapCluster(t, orgID, hexEast)
+	seedHCPCapCluster(t, orgID, hexWest)
+	hcpCapSetAlias(t, orgID, hexEast, "trend-east")
+	hcpCapSetAlias(t, orgID, hexWest, "trend-west")
+	seedHCPCapRow(t, orgID, hexEast, "2026-10-25T12:59:59Z")
+	seedHCPCapRow(t, orgID, hexEast, "2026-10-25T13:59:59Z")
+	seedHCPCapRow(t, orgID, hexEast, "2026-10-25T14:59:59Z")
+	seedHCPCapRow(t, orgID, hexWest, "2026-10-25T14:59:59Z")
+
+	e := setupHCPCapEcho(t, nil)
+
+	t.Run("ambiguous alias is the shared 400", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"/history?filter[cluster]=trend")
+		require.Equal(t, http.StatusBadRequest, code, "%v", body)
+		assert.Contains(t, body["message"], "resolves to 2 clusters")
+	})
+
+	t.Run("one-match alias serves that cluster's trend", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"/history?filter[cluster]=trend-east")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		rows := hcpCapData(t, body)
+		require.Len(t, rows, 3)
+		assert.Equal(t, "2026-10-25T14:59:59Z", rows[0]["observed_at"], "newest first")
+	})
+
+	t.Run("exact-only names the cluster", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"/history?filter[exact:cluster]=trend-east")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.Len(t, hcpCapData(t, body), 3, "exact is an include, not a missing parameter")
+	})
+
+	t.Run("exclude subtracts before the one-cluster test", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID,
+			hcpCapBase+"/history?filter[cluster]=trend&exclude[cluster]=trend-east")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		rows := hcpCapData(t, body)
+		require.Len(t, rows, 1)
+		assert.Equal(t, hexWest, rows[0]["cluster_uuid"])
+	})
+
+	t.Run("excluding every match is an empty page", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID,
+			hcpCapBase+"/history?filter[cluster]=trend&exclude[cluster]=trend-east&exclude[cluster]=trend-west")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.Empty(t, hcpCapData(t, body))
+		assert.Equal(t, float64(0), body["meta"].(map[string]interface{})["count"])
+	})
+
+	t.Run("unknown alias is an empty page", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"/history?filter[cluster]=no-such-cluster")
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.Empty(t, hcpCapData(t, body))
+	})
+
+	t.Run("non-canonical uuid serves the same trend", func(t *testing.T) {
+		upper := strings.ToUpper(hexEast)
+		code, body := hcpCapGET(t, e, orgID, hcpCapBase+"/history?cluster_uuid="+upper)
+		require.Equal(t, http.StatusOK, code, "%v", body)
+		assert.Len(t, hcpCapData(t, body), 3)
+	})
+
+	t.Run("kept-and-dropped is the shared 400", func(t *testing.T) {
+		code, body := hcpCapGET(t, e, orgID,
+			hcpCapBase+"/history?filter[exact:cluster]=trend-east&exclude[cluster]=trend-east")
+		require.Equal(t, http.StatusBadRequest, code, "%v", body)
+		assert.Contains(t, body["message"], "exclude and exact")
+	})
 }
 
 func TestHCPCapacityHistory_RBACAndCrossOrgNonDisclosing(t *testing.T) {

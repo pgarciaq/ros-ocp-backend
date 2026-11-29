@@ -1,6 +1,6 @@
 # hcp
 
-> **Last verified:** 2026-10-27
+> **Last verified:** 2026-11-29
 
 Package: [`internal/plugins/hcp`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/hcp)
 
@@ -28,7 +28,7 @@ it as capacity history rows via `internal/ingestion`.
 | CSVIngestor | Yes — claims the `hcp-capacity` CSV type; rows are parsed and persisted as history by `internal/ingestion` (shared parser with the robne CLI, `librobne/csv`) |
 | IngestHook | Yes — observes `container` rows after ingestion (`AfterIngest`) |
 | HistoryRetentionProvider | Yes — declares `hcp_capacity_history`; swept by the core history sweep at the days cutoff by construction ([#701](https://github.com/pgarciaq/ros-ocp-backend/issues/701)) |
-| APIProvider | Yes — registers the dedicated HCP surface: `GET /recommendations/openshift/hcp`, `GET .../hcp/:recommendation-id`, plus the fleet-capacity endpoints `GET .../hcp/fleet-capacity` (latest per authorized management cluster) and `GET .../hcp/fleet-capacity/history` (per-cluster trend). Routes are absent under Kruize or when disabled |
+| APIProvider | Yes — registers the dedicated HCP surface: `GET /recommendations/openshift/hcp`, `GET .../hcp/:recommendation-id`, plus the fleet-capacity endpoints `GET .../hcp/fleet-capacity` (latest per authorized management cluster; the cluster filter returns the union of every match) and `GET .../hcp/fleet-capacity/history` (per-cluster trend; the cluster must resolve to exactly one). Both read the three-mode cluster filter contract ([#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965)). Routes are absent under Kruize or when disabled |
 | TermProvider | Yes — short/medium/long windows via `DefaultTerms`, `MaxWindowDays` 90 |
 
 ## Observability

@@ -2,12 +2,10 @@ package model
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -98,23 +96,6 @@ func scanHCPCapacityInto(row interface{ Scan(dest ...any) error }, s *HCPCapacit
 		&s.MediumQPSMaxHCs, &s.MediumQPSLimitingResource,
 		&s.HighQPSMaxHCs, &s.HighQPSLimitingResource,
 	)
-}
-
-// GetLatestHCPCapacity returns the newest snapshot for one org+cluster, or
-// nil when none exists (never another org's row — org_id is in the key).
-func GetLatestHCPCapacity(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) (*HCPCapacitySnapshot, error) {
-	s := &HCPCapacitySnapshot{}
-	err := scanHCPCapacityInto(pool.QueryRow(ctx,
-		`SELECT `+hcpCapacityColumnList+` FROM hcp_capacity_history
-		WHERE org_id = $1 AND cluster_uuid = $2
-		ORDER BY observed_at DESC LIMIT 1`, orgID, clusterUUID), s)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s, nil
 }
 
 // ListLatestHCPCapacity returns the newest snapshot per cluster for the

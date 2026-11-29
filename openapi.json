@@ -7108,38 +7108,26 @@
         ],
         "summary": "Get HCP fleet-capacity latest snapshots",
         "x-plugin-required": "hcp",
-        "description": "Latest W4 fleet-capacity snapshot per authorized cluster (requires the hcp plugin). Without a cluster filter, returns exactly one row per cluster (the card-list discovery surface); filter[cluster_uuid] (or the equivalent filter[cluster] / bare cluster_uuid spellings) narrows to exactly that cluster. Rows carry the five native published-sizing scenarios (request, low_qps, average_qps, medium_qps, high_qps) with serve-time headroom (null when occupancy, worker placement, or average QPS is unknown; withheld when pressure is affirmed), optional same-scenario MCE reference gauges (null = absent, never zero), sample age, HC/placement completeness, pressure state, and source versions. Warnings: stale (age over 2x the row's own max(collection_interval_minutes, upload_cycle_minutes)), below_version_floor (known ocp_version under 4.17 - data still served, never suppressed), pressured (headroom withheld), pressure_unknown, mce_may_be_stale (MCE references frozen across the freshness window while native inputs moved). Unauthorized or unknown clusters are non-disclosing: 200 with empty data.",
+        "description": "Latest W4 fleet-capacity snapshot per authorized cluster (requires the hcp plugin). Without a cluster filter, returns exactly one row per cluster (the card-list discovery surface). The cluster filter narrows that set: a UUID binds one cluster, an alias returns the union of every matching cluster, filter[exact:cluster] binds the whole alias, exclude[cluster] subtracts, and a repeated value unions - the same three modes as every other cluster surface. Rows carry the five native published-sizing scenarios (request, low_qps, average_qps, medium_qps, high_qps) with serve-time headroom (null when occupancy, worker placement, or average QPS is unknown; withheld when pressure is affirmed), optional same-scenario MCE reference gauges (null = absent, never zero), sample age, HC/placement completeness, pressure state, and source versions. Warnings: stale (age over 2x the row's own max(collection_interval_minutes, upload_cycle_minutes)), below_version_floor (known ocp_version under 4.17 - data still served, never suppressed), pressured (headroom withheld), pressure_unknown, mce_may_be_stale (MCE references frozen across the freshness window while native inputs moved). Unauthorized or unknown clusters are non-disclosing: 200 with empty data.",
         "operationId": "getHCPCapacityLatest",
         "parameters": [
           {
             "name": "cluster_uuid",
             "in": "query",
-            "description": "Optional: narrow to one management cluster (bare spelling).",
+            "description": "Optional cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. This route renders one row per cluster, so an alias returns the union of every matching cluster's row; it reads the same three modes as every other cluster surface (`filter[exact:cluster]`, `exclude[cluster]`, repeats). See the cluster filter contract.",
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             },
             "required": false
           },
           {
-            "name": "filter[cluster_uuid]",
-            "in": "query",
-            "description": "Optional: narrow to one management cluster.",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": false
+            "$ref": "#/components/parameters/filter[cluster]"
           },
           {
-            "name": "filter[cluster]",
-            "in": "query",
-            "description": "Optional: cluster filter spelling alias; resolves identically to filter[cluster_uuid].",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": false
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           }
         ],
         "responses": {
@@ -7154,7 +7142,7 @@
             }
           },
           "400": {
-            "description": "Bad request, e.g. invalid cluster_uuid"
+            "description": "Bad request: a value both kept and dropped, or too many cluster parameters"
           },
           "401": {
             "description": "User is not authorized"
@@ -7172,28 +7160,26 @@
         ],
         "summary": "Get HCP fleet-capacity history for one cluster",
         "x-plugin-required": "hcp",
-        "description": "Ordered (newest-first) W4 fleet-capacity snapshots for a single management cluster (requires the hcp plugin). The single-cluster filter is required: history is a per-cluster trend (GPU time-slicing / VM history pattern). Rows have the same shape as the latest endpoint; the mce_may_be_stale caution is a latest-snapshot property and is omitted here. Same non-disclosing authorization: unauthorized or unknown clusters return 200 with empty data.",
+        "description": "Ordered (newest-first) W4 fleet-capacity snapshots for a single management cluster (requires the hcp plugin). Naming one cluster is required, and the value must resolve to exactly one readable cluster: an ambiguous alias is a 400 with the match count and the way out (GPU time-slicing / VM history pattern). Rows have the same shape as the latest endpoint; the mce_may_be_stale caution is a latest-snapshot property and is omitted here. Same non-disclosing authorization: unauthorized or unknown clusters return 200 with empty data.",
         "operationId": "getHCPCapacityHistory",
         "parameters": [
           {
-            "name": "filter[cluster_uuid]",
+            "name": "cluster_uuid",
             "in": "query",
-            "description": "Required: the management cluster whose trend to read.",
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. The route renders one cluster's trend, so the value must resolve to exactly one readable cluster: an ambiguous alias is a 400 with the match count and the way out, applied after `exclude[cluster]` subtraction. Composes with `filter[exact:cluster]`; see the cluster filter contract.",
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "type": "string"
             },
             "required": true
           },
           {
-            "name": "filter[cluster]",
-            "in": "query",
-            "description": "Cluster filter spelling alias; resolves identically to filter[cluster_uuid].",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": false
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
           },
           {
             "name": "limit",
@@ -7228,7 +7214,7 @@
             }
           },
           "400": {
-            "description": "Bad request: missing or invalid cluster filter, or invalid pagination"
+            "description": "Bad request: no cluster named, an alias resolving to more than one readable cluster, a value both kept and dropped, or invalid pagination"
           },
           "401": {
             "description": "User is not authorized"

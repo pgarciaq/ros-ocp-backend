@@ -60,10 +60,10 @@ func TestHCPCapacityModel_LatestHistoryOrgIsolation(t *testing.T) {
 	seedHCPCapacityRow(t, pool, orgA, "2026-10-25T14:59:59Z")
 	seedHCPCapacityRow(t, pool, orgB, "2026-10-25T15:59:59Z")
 
-	latest, err := GetLatestHCPCapacity(ctx, pool, orgA, clusterUUID)
+	latest, err := ListLatestHCPCapacity(ctx, pool, orgA, []string{clusterUUID})
 	require.NoError(t, err)
-	require.NotNil(t, latest)
-	assert.Equal(t, "2026-10-25T14:59:59Z", latest.ObservedAt.UTC().Format(time.RFC3339),
+	require.Len(t, latest, 1, "one row per requested cluster")
+	assert.Equal(t, "2026-10-25T14:59:59Z", latest[0].ObservedAt.UTC().Format(time.RFC3339),
 		"latest must be the newest observed_at for this org+cluster")
 
 	history, total, err := GetHCPCapacityHistory(ctx, pool, orgA, clusterUUID, 10, 0)
@@ -73,13 +73,13 @@ func TestHCPCapacityModel_LatestHistoryOrgIsolation(t *testing.T) {
 	assert.True(t, history[0].ObservedAt.After(history[1].ObservedAt), "history is newest-first")
 
 	// Org isolation: same cluster UUID, different org — a different row set.
-	latestB, err := GetLatestHCPCapacity(ctx, pool, orgB, clusterUUID)
+	latestB, err := ListLatestHCPCapacity(ctx, pool, orgB, []string{clusterUUID})
 	require.NoError(t, err)
-	require.NotNil(t, latestB)
-	assert.Equal(t, "2026-10-25T15:59:59Z", latestB.ObservedAt.UTC().Format(time.RFC3339))
+	require.Len(t, latestB, 1)
+	assert.Equal(t, "2026-10-25T15:59:59Z", latestB[0].ObservedAt.UTC().Format(time.RFC3339))
 
 	// Absent org+cluster reads as no data, never an error and never another org's row.
-	none, err := GetLatestHCPCapacity(ctx, pool, "org-hcp-cap-none", clusterUUID)
+	none, err := ListLatestHCPCapacity(ctx, pool, "org-hcp-cap-none", []string{clusterUUID})
 	require.NoError(t, err)
-	assert.Nil(t, none)
+	assert.Empty(t, none)
 }

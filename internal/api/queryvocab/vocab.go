@@ -330,11 +330,11 @@ var Routes = map[string]Rule{
 		GroupBy: []string{"hosted_cluster_id", "namespace"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/fleet-capacity": {
-		Params:  []string{"cluster_uuid"},
+		Params:  []string{"cluster", "cluster_uuid"},
 		Filters: []string{"cluster", "cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/fleet-capacity/history": {
-		Params:  []string{"cluster_uuid", "limit", "offset"},
+		Params:  []string{"cluster", "cluster_uuid", "limit", "offset"},
 		Filters: []string{"cluster", "cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/advisories": {Note: "advisory catalog; no query parameters are read"},
