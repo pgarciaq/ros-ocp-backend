@@ -15,6 +15,12 @@ name: Probe hidden-file artifact upload
 # `include-hidden-files` below is flipped by hand between the two runs.
 on:
   workflow_dispatch:
+  # `gh workflow run` resolves the file against the default branch, so a
+  # dispatch-only trigger cannot be fired from a phase branch. Pushing to this
+  # file is the trigger: the red run and the green run are the two commits.
+  push:
+    paths:
+      - '.github/workflows/probe-hidden-artifact.yml'
 
 permissions:
   contents: read
