@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The fleet heatmap keys its cache per cluster filter, not per two spellings
+  that look alike
+  ([#984](https://github.com/pgarciaq/ros-ocp-backend/issues/984)):**
+  `filter[cluster]`, `filter[exact:cluster]` and `exclude[cluster]` were joined
+  into the cache-key fragment with unescaped `|` and `=`, so a value containing
+  those characters was indistinguishable from the next family's tag:
+  `filter[cluster]=a&exclude[cluster]=b` and `filter[cluster]=a|exclude=b`
+  produced the same key. A request whose filter matched nothing — documented to
+  render an empty `200` — could therefore be served another filter's heatmap for
+  as long as the entry lived (five minutes by default). The fragment is now a
+  `sha256` digest of the three value sets, so no value can impersonate a
+  delimiter, while the key stays independent of parameter order. Both requests
+  are in the same org under the same cluster grant, so nothing crossed a tenant
+  or an RBAC boundary; the fix removes the wrong answer, not a leak.
+
 - **The published PDF books survive the intermittent Mermaid screenshot hang
   ([#960](https://github.com/pgarciaq/ros-ocp-backend/issues/960)):**
   `docs-pdf.yml` failed in roughly one run in three when Chrome's

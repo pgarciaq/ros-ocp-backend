@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -46,11 +49,19 @@ type clusterFilterScope struct {
 	// outcome, not an empty page.
 	ExcludeGiven bool
 
-	// signature is a cache key fragment built from the raw values (sorted, so
-	// parameter order does not split entries). Entries are keyed per spelling,
-	// not per resolved set: two spellings for the same clusters can carry
-	// different currency labels, so sharing would risk serving one request's
-	// currency under the other's. Two different filters never share.
+	// signature is a cache key fragment: a digest of the three raw value sets
+	// (sorted, so parameter order does not split entries). Entries are keyed per
+	// spelling, not per resolved set: two spellings for the same clusters can
+	// carry different currency labels, so sharing would risk serving one
+	// request's currency under the other's. Distinct filters never share a
+	// signature (#984).
+	//
+	// It is over the value *set*, while label below is order-sensitive, so the
+	// two must not be paired: a cache keyed by signature must derive anything
+	// order-dependent from the resolved set, as the fleet heatmap does via
+	// resolveFleetCurrency. Label stays request-ordered on purpose — changing
+	// which value wins changes the displayed currency on the six uncached
+	// surfaces that read it, which is a behaviour change of its own.
 	signature string
 	// label is the value handed to the display-currency resolver: the first
 	// plain filter[cluster] value, else the first exact one. An exclude-only
@@ -260,25 +271,53 @@ func mergeClusterUUIDs(sets ...[]string) []string {
 	return out
 }
 
+// clusterFilterSignature builds the cache key fragment for a client cluster
+// filter, or "" when nothing was filtered.
+//
+// The three families are hashed rather than concatenated (#984): a delimiter
+// join cannot separate its own delimiters from characters inside a value, so
+// filter[cluster]=a&exclude[cluster]=b and filter[cluster]=a|exclude=b produced
+// one key, and the second request could be served the first's cached payload.
+// Encoding the families as a struct and hashing it removes that ambiguity
+// without adding a character policy on cluster values — cleanClusterFilterValues
+// deliberately keeps its permissive policy, because the ORM path owns the
+// RFC1123 rule and tightening it here would 400 requests that work today.
+//
+// Values are sorted so parameter order does not split entries: the key is over
+// the value *set*, not the request order. That is why a cache must not pair
+// this signature with Label(), which is order-sensitive (see the field comment).
+//
+// The full digest is used, not a truncated prefix like fleetsummary.CacheKey's
+// sum[:8]: there is no key-length pressure here (entries are in-process, 253
+// bytes at most per value), and injectivity over (include, exact, exclude) is
+// the property this function is supposed to have — a 64-bit prefix would trade
+// it for a birthday bound nothing asked for.
 func clusterFilterSignature(include, exact, exclude []string) string {
-	var b strings.Builder
-	write := func(tag string, vals []string) {
-		if len(vals) == 0 {
-			return
-		}
-		if b.Len() > 0 {
-			b.WriteByte('|')
-		}
-		sorted := append([]string(nil), vals...)
-		sort.Strings(sorted)
-		b.WriteString(tag)
-		b.WriteByte('=')
-		b.WriteString(strings.Join(sorted, ","))
+	if len(include)+len(exact)+len(exclude) == 0 {
+		return ""
 	}
-	write("include", include)
-	write("exact", exact)
-	write("exclude", exclude)
-	return b.String()
+	families := struct {
+		Include []string `json:"include,omitempty"`
+		Exact   []string `json:"exact,omitempty"`
+		Exclude []string `json:"exclude,omitempty"`
+	}{
+		Include: sortedClone(include),
+		Exact:   sortedClone(exact),
+		Exclude: sortedClone(exclude),
+	}
+	b, _ := json.Marshal(families) // cannot fail for a struct of []string; same handling as fleetsummary.CacheKey
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// sortedClone returns a sorted copy, leaving the caller's slice untouched.
+func sortedClone(vals []string) []string {
+	if len(vals) == 0 {
+		return nil
+	}
+	out := append([]string(nil), vals...)
+	sort.Strings(out)
+	return out
 }
 
 // applyClusterFilterScope narrows an RBAC-resolved cluster set: intersect the
