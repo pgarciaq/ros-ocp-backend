@@ -160,6 +160,17 @@ grouped savings summary — read only the first plain `filter[cluster]` value: a
 `exact`-only or `exclude`-only request answered as though nothing were
 filtered, and a repeated value kept the first.
 
+**One exception: the ungrouped savings summary.** `GET .../savings-summary`
+without `group_by` always aggregates every RBAC-visible cluster: it ignores
+`filter[cluster]`, `filter[exact:cluster]`, `exclude[cluster]` and
+`filter[project]`. That is deliberate — the route answers the fleet question,
+and its cached entry is keyed on the org, the RBAC grant, the engine and the
+term, with no cluster dimension. The payload is still per-cluster:
+`by_cluster[]` carries `cluster_uuid`, `cluster_alias`,
+`estimated_monthly_savings` and `has_cost_data` for each granted cluster, which
+is the scoped answer. The grouped shapes (`group_by[idle_state]`,
+`group_by[tag:key]`) apply the rule above.
+
 The **single-object and per-cluster history** routes read the same three modes
 and compose them identically:
 
