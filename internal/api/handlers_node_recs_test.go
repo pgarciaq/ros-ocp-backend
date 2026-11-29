@@ -38,12 +38,14 @@ func TestFilterNodeRecs_ByNodeName(t *testing.T) {
 	assert.Equal(t, "gpu-worker-1", result[0].NodeName)
 }
 
-func TestFilterNodeRecs_ByNodeNameCaseInsensitive(t *testing.T) {
+func TestFilterNodeRecs_ByNodeNameIsCaseSensitive(t *testing.T) {
 	recs := []model.NodeGPURecommendation{
 		{NodeName: "GPU-Worker-1", GPUModel: "T4"},
 	}
 	result := filterNodeRecs(recs, "gpu-worker-1", "", "")
-	assert.Len(t, result, 1)
+	assert.Empty(t, result,
+		"the node name is a case-sensitive identifier on every surface (#958); this helper serves the "+
+			"detail route's live fallback and must not rescue a case variant (#982)")
 }
 
 func TestFilterNodeRecs_ByGPUModel(t *testing.T) {

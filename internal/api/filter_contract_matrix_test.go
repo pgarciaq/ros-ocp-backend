@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,6 +55,7 @@ func filterMatrixEcho() *echo.Echo {
 type filterMatrixFixture struct {
 	orgID     string
 	clusterID string
+	pool      *pgxpool.Pool
 }
 
 // seedFilterMatrixFixture creates one org with deliberately adversarial
@@ -177,7 +179,7 @@ func seedFilterMatrixFixture(t *testing.T) filterMatrixFixture {
 		orgID, testutil.TestClusterUUID)
 	require.NoError(t, err)
 
-	return filterMatrixFixture{orgID: orgID, clusterID: testutil.TestClusterUUID}
+	return filterMatrixFixture{orgID: orgID, clusterID: testutil.TestClusterUUID, pool: pool}
 }
 
 // getJSON performs an authenticated request against the matrix app and returns
@@ -251,6 +253,49 @@ func TestFilterNodeCase_OneRuleEverywhere(t *testing.T) {
 
 		code, _ = getJSON(t, app, fx.orgID, filterMatrixBase+"/gpu/timeslicing/node-ros-a", nil)
 		require.Equal(t, http.StatusNotFound, code, "a case variant must 404 on the detail route too")
+	})
+
+	// #982: when the persisted lookup misses, the detail route falls back to the
+	// live digest path, which filtered the node name with strings.EqualFold — so
+	// a case variant answered 200 here while every other surface is exact. The
+	// persisted rows above cannot see it: they are found or not found by SQL
+	// before the fallback runs. Seed digests for a node with no persisted row,
+	// so the fallback is what serves it.
+	t.Run("gpu timeslicing detail live fallback", func(t *testing.T) {
+		day := time.Now().UTC().Truncate(24 * time.Hour)
+		for i := 0; i < 7; i++ {
+			testutil.SeedGPUDigest(t, fx.pool, testutil.GPUDigestRow{
+				OrgID:               fx.orgID,
+				IntervalStart:       day.AddDate(0, 0, -i),
+				ClusterUUID:         fx.clusterID,
+				Namespace:           "gpu-live-ns",
+				Workload:            "live-only-workload",
+				WorkloadType:        "deployment",
+				ContainerName:       "live-only-container",
+				GPUModelName:        "Tesla T4",
+				NodeName:            "live-only-node",
+				FBUsageMinMiB:       400,
+				FBUsageMaxMiB:       600,
+				FBUsageAvgMiB:       512,
+				TensorPipeActiveMin: 0.05,
+				TensorPipeActiveMax: 0.15,
+				TensorPipeActiveAvg: 0.10,
+				DRAMActiveMin:       0.05,
+				DRAMActiveMax:       0.15,
+				DRAMActiveAvg:       0.10,
+				SMActiveMin:         0.05,
+				SMActiveMax:         0.15,
+				SMActiveAvg:         0.10,
+			})
+		}
+
+		code, body := getJSON(t, app, fx.orgID, filterMatrixBase+"/gpu/timeslicing/live-only-node", nil)
+		require.Equal(t, http.StatusOK, code,
+			"the live fallback must serve the stored spelling, or the case assertion below cannot see the bug: %s", metaMessage(body))
+
+		code, body = getJSON(t, app, fx.orgID, filterMatrixBase+"/gpu/timeslicing/Live-Only-Node", nil)
+		require.Equal(t, http.StatusNotFound, code,
+			"a case variant must not be rescued by the live fallback; node identity is exact on every GPU surface (#958, #982): %s", metaMessage(body))
 	})
 }
 

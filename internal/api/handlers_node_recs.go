@@ -543,7 +543,11 @@ func filterNodeRecs(recs []model.NodeGPURecommendation, nodeName, gpuModel, term
 	}
 	filtered := make([]model.NodeGPURecommendation, 0, len(recs))
 	for _, r := range recs {
-		if nodeName != "" && !strings.EqualFold(r.NodeName, nodeName) {
+		// Node identity is exact and case-sensitive on every surface (#958).
+		// The term below stays case-insensitive on purpose: that is the term
+		// vocabulary (#959), not an identifier. gpu_model stays a
+		// case-insensitive substring (#957).
+		if nodeName != "" && r.NodeName != nodeName {
 			continue
 		}
 		if gpuModel != "" && !strings.Contains(strings.ToLower(r.GPUModel), strings.ToLower(gpuModel)) {
