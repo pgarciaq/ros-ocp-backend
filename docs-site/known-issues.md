@@ -37,7 +37,6 @@ This is **not** a full feature-status matrix.
 | Page ordering can reorder across DST boundaries | A timestamp text-cast in the page sort can mis-order results in a DST-transition week | Low — [#851](https://github.com/pgarciaq/ros-ocp-backend/issues/851) |
 | Populated downgrades refuse over duplicate rows | Rolling back migrations on a database whose data the older contract cannot hold now fails with remediation guidance instead of silently deleting | By design — the rollback safety policy ([#846](https://github.com/pgarciaq/ros-ocp-backend/issues/846); see the upgrade runbook) |
 | Tag grain differs from Cost Management | Multi-value tags collapse to one value; the DB mode reads a per-run tag snapshot; tag warnings scope by cluster while Koku scopes by project/node too | Medium — [#814](https://github.com/pgarciaq/ros-ocp-backend/issues/814), [#815](https://github.com/pgarciaq/ros-ocp-backend/issues/815), [#834](https://github.com/pgarciaq/ros-ocp-backend/issues/834) |
-| GPU time-slicing detail accepts a case-variant node name | On a target that holds per-node digests, `GET .../gpu/timeslicing/{node}` matches the node case-insensitively, while `/nodes/{node}` and every list surface are exact (#958) — a name that works here 404s elsewhere | Low — [#982](https://github.com/pgarciaq/ros-ocp-backend/issues/982) |
 
 ---
 

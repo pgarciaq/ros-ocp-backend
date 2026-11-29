@@ -413,10 +413,10 @@ podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-con
   /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_cluster_filter_matrix.py
 ```
 
-Validated live 2026-11-29 on `469acf25`: the matrix alone **32 passed, 1
-skipped** (33 legs); with the reconciled `test_filters.py` collision leg in the
-same run, **33 passed, 1 skipped**. The pass count is per leg, not a blanket
-claim — the file covers node identity
+Validated live 2026-11-29: on `469acf25` the matrix alone ran **32 passed, 1
+skipped** (33 legs); after #982 landed it is **33 passed, 0 skipped** (123s),
+and the reconciled `test_filters.py` collision leg passes in the same run. The
+pass count is per leg, not a blanket claim — the file covers node identity
 (#958), literal user values and the single wildcard (#957), one term
 vocabulary and its shared 400 — on the list surfaces *and* on the detail,
 history and savings routes (#959) — the alias union on the snapshot summary
@@ -424,13 +424,14 @@ history and savings routes (#959) — the alias union on the snapshot summary
 detail family and VM history (#967), `filter[exact:cluster]` binding the whole
 alias on the six F1 readers (#968/#969), and the `exclude`/`exact` collision.
 
-**The skip is a product defect, not a fixture gap:**
-`test_958_gpu_detail_case_variant_with_digests_is_404` is skipped against
-pgarciaq/ros-ocp-backend#982 — the GPU detail's live fallback still compares
-the node name case-insensitively, so a target that holds per-node digests
-answers 200 for a case variant. Unskip it when #982 lands; the seeded
-GPU-node legs cannot see it because the fixture seeds a persisted row, not
-digests.
+**The former skip is a fixed product defect, kept as a regression pin.**
+`test_958_gpu_detail_case_variant_with_digests_is_404` covers the GPU detail's
+live fallback, which runs only when the persisted lookup misses — so it needs a
+node that exists *only* as digests (the fixture clones one
+`gpu_container_digests` row per cluster at today's midnight). Against the
+pre-#982 image it fails with `got 200`; against the fix it passes. Keep the
+seed when resyncing: without a digest for that node the leg would pass
+vacuously.
 
 A surface whose table holds nothing to clone is skipped with a named reason,
 never silently passed; resync the seed SQL when a migration touches any table
