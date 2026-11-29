@@ -365,6 +365,74 @@ the previous tag `branch-202611261759`: `%` matched the fixture pair,
 `_` matched the `-` in the alias, and an uppercase UUID returned rows on
 `/nodes` while the GPU surfaces returned none.
 
+## The cluster-filter matrix — batch E + batch G across the gateway (#962 + #971)
+
+`test_cluster_filter_matrix.py` is the IQE counterpart to the in-repo matrices
+(`internal/api/filter_contract_matrix_test.go`,
+`cluster_filter_modes_matrix_test.go`, `cluster_filter_detail_matrix_test.go`).
+The in-repo pin runs handlers against real PostgreSQL with a **mocked** RBAC
+layer and an org_admin identity; this file crosses the deployed gateway and
+resolves a **real** RBAC grant, which is the drift class #911 keeps finding.
+
+It seeds its own four clusters per run (two sharing a `prod` substring, one
+mixed-case alias, one the partial grant may not read) and clones one real row
+per surface onto each — so it needs the #949 setup above: **DB port-forward,
+`IQE_ROS_DB_DSN`, psycopg2-binary**.
+
+Two more pieces are needed for this file:
+
+1. **The gateway and a JWT.** The gateway derives identity from its own
+   Keycloak token and **ignores** a client-supplied `x-rh-identity` (verified
+   live 2026-11-29: a bogus `org_id` header still returned the JWT org's
+   rows). Mint one with the operator client-credentials grant:
+   ```bash
+   oc port-forward -n keycloak svc/keycloak-service 18080:8080
+   oc get secret keycloak-client-secret-cost-management-operator -n keycloak \
+     -o jsonpath='{.data.CLIENT_SECRET}' | base64 -d
+   oc port-forward -n cost-onprem svc/cost-onprem-gateway 18488:80
+   ```
+   Export `IQE_ROS_KEYCLOAK_TOKEN_URL` (the realm's token endpoint),
+   `IQE_ROS_OPERATOR_CLIENT_SECRET`, and `IQE_ROS_GATEWAY_URL`. A pre-minted
+   token works too (`IQE_ROS_GATEWAY_TOKEN`), which is what a run with no
+   Keycloak forward needs.
+2. **The ros-api forward for the RBAC legs.** `18484` (above) — the per-run
+   service account's `x-rh-identity` cannot be carried through the gateway, so
+   the partial-grant legs call ros-api directly. The grant is still real (RBAC
+   API, `RBAC_API_URL`), so the leg exercises the identity→cluster resolution
+   the in-repo mocks cannot.
+
+```bash
+podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
+  -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false \
+  -e RBAC_API_URL=http://127.0.0.1:18485 \
+  -e IQE_ROS_DB_DSN=postgresql://ros_user@127.0.0.1:15433/costonprem_ros \
+  -e IQE_ROS_GATEWAY_URL=http://127.0.0.1:18488 \
+  -e IQE_ROS_KEYCLOAK_TOKEN_URL=http://127.0.0.1:18080/realms/cost-management/protocol/openid-connect/token \
+  -e IQE_ROS_OPERATOR_CLIENT_SECRET=<secret> \
+  <runner> /iqe_venv/bin/iqe tests plugin ros_ocp \
+  /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_cluster_filter_matrix.py
+```
+
+Validated live 2026-11-29 on `469acf25`: **32 passed, 1 skipped**. The pass
+count is per leg, not a blanket claim — the file covers node identity
+(#958), literal user values and the single wildcard (#957), one term
+vocabulary and its shared 400 (#959), the alias union on the snapshot summary
+(#963), the GPU history union and the one-cluster hourly rule (#964), the
+detail family and VM history (#967), `filter[exact:cluster]` binding the whole
+alias on the six F1 readers (#968/#969), and the `exclude`/`exact` collision.
+
+**The skip is a product defect, not a fixture gap:**
+`test_958_gpu_detail_case_variant_with_digests_is_404` is skipped against
+pgarciaq/ros-ocp-backend#982 — the GPU detail's live fallback still compares
+the node name case-insensitively, so a target that holds per-node digests
+answers 200 for a case variant. Unskip it when #982 lands; the seeded
+GPU-node legs cannot see it because the fixture seeds a persisted row, not
+digests.
+
+A surface whose table holds nothing to clone is skipped with a named reason,
+never silently passed; resync the seed SQL when a migration touches any table
+listed in the file's `_ROW_SEEDS` / `_EXPLICIT_SEEDS`.
+
 ## Running cost_management-plugin tests (the koku-api base)
 
 The cost_management plugin's package conftest has session-scoped autouse
