@@ -148,6 +148,12 @@ jobs:
         with:
           name: mmdc-logs-${{ matrix.section }}
           path: .docs-pdf-work/*/mmdc-logs
+          # Load-bearing, not cosmetic: the work root is dot-prefixed, and
+          # upload-artifact drops every hidden path by default. Without this the
+          # step runs, reports success, and uploads nothing — which is what it
+          # did on three real hangs before the flag existed (#980). Pinned by
+          # TestUploadMermaidLogsIncludesHiddenFiles.
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
 

@@ -45,7 +45,7 @@ jobs:
         with:
           name: mmdc-logs-probe
           path: .docs-pdf-work/*/mmdc-logs
-          include-hidden-files: false
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
