@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The published PDF books survive the intermittent Mermaid screenshot hang
+  ([#960](https://github.com/pgarciaq/ros-ocp-backend/issues/960)):**
+  `docs-pdf.yml` failed in roughly one run in three when Chrome's
+  `Page.captureScreenshot` never answered, and because the `publish` job needs
+  the build matrix, a hang left the rolling `docs-pdf` release serving the
+  previous books. Raising puppeteer's `protocolTimeout` from its 180 s default
+  to 600 s only moved the failure from 189 s to 602 s, which established the
+  call as a deadlock rather than a slow render — the same page renders in 3–23 s
+  when it succeeds. The per-attempt cap is now 120 s and **only** the timeout
+  signature is retried, up to three attempts, so a Mermaid parse error, a missing
+  browser or a missing input still fails on the first attempt. Each attempt's
+  combined output is kept under
+  `.docs-pdf-work/<section>/mmdc-logs/` and uploaded when the job fails. The
+  puppeteer config is generated once with
+  `protocolTimeout` from `DOCS_PDF_MERMAID_TIMEOUT_MS` and
+  `executablePath` set only when a system Chrome exists, so the two former
+  branches cannot drift; the checked-in `scripts/docs-pdf/puppeteer.json`, which
+  the script never read, is removed rather than left as a misleading answer to
+  the issue's own title.
+
 - **Both HCP fleet-capacity routes read the three-mode cluster filter
   ([#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965)):**
   `/recommendations/openshift/hcp/fleet-capacity` and its
