@@ -92,6 +92,11 @@ func TestRetryCommand(t *testing.T) {
 		body, err := os.ReadFile(filepath.Join(logDir, "page-attempt1.log")) //nolint:gosec // G304: test temp dir
 		require.NoError(t, err)
 		assert.Contains(t, string(body), "rendered perfectly")
+		// #980: the workflow uploads this directory whenever a recovery marker
+		// exists, so a clean run must not leave one — otherwise every green job
+		// uploads artifacts and the signal is worthless.
+		_, err = os.Stat(filepath.Join(logDir, "recovered"))
+		assert.True(t, os.IsNotExist(err), "no marker without a recovery")
 	})
 
 	t.Run("retries the timeout signature and recovers", func(t *testing.T) {
@@ -106,10 +111,16 @@ func TestRetryCommand(t *testing.T) {
 		assert.Contains(t, stderr, "recovered on attempt 2/3")
 		entries, err := os.ReadDir(logDir)
 		require.NoError(t, err)
-		require.Len(t, entries, 2)
+		require.Len(t, entries, 3, "two logs plus the recovery marker")
 		first, err := os.ReadFile(filepath.Join(logDir, "page-attempt1.log")) //nolint:gosec // G304: test temp dir
 		require.NoError(t, err)
 		assert.Contains(t, string(first), "ProtocolError", "the failed attempt's log is what the workflow uploads")
+		// #980: without this marker the green run uploads nothing and the
+		// attempt-1 log above is lost, which is why the deadlock has never been
+		// caught in the act.
+		marker, err := os.ReadFile(filepath.Join(logDir, "recovered")) //nolint:gosec // G304: test temp dir
+		require.NoError(t, err, "a recovery must be visible to the workflow")
+		assert.Contains(t, string(marker), "page recovered on attempt 2/3")
 	})
 
 	t.Run("does not retry a parse error", func(t *testing.T) {

@@ -21,8 +21,10 @@
 #                    --retry-pattern ERE [--pause SECONDS] -- command [args...]
 #
 # Every attempt's combined stdout+stderr goes to DIR/NAME-attemptK.log, which
-# is what the workflow uploads when the job fails. Exit status is 0 on the
-# first success, otherwise the last attempt's status.
+# is what the workflow uploads when the job fails. A recovery also appends a
+# line to DIR/recovered (#980), so a GREEN job that survived a hang uploads its
+# logs too — the attempt that hung is the only evidence of the deadlock. Exit
+# status is 0 on the first success, otherwise the last attempt's status.
 
 set -uo pipefail   # no -e: a failed attempt is data, not the end of the script
 
@@ -71,6 +73,14 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
   if [[ $status -eq 0 ]]; then
     if [[ $attempt -gt 1 ]]; then
       echo "  retry_command: $label recovered on attempt $attempt/$attempts" >&2
+      # #980: a recovery turns the job green, and a green job uploaded nothing
+      # before this marker existed — so the log of the attempt that HUNG, the
+      # only evidence of the deadlock, died with the runner. One line per
+      # recovery, next to the per-attempt logs; the workflow uploads the
+      # directory when this file exists.
+      printf '%s recovered on attempt %s/%s (%s)\n' \
+        "$label" "$attempt" "$attempts" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        >> "$log_dir/recovered"
     fi
     exit 0
   fi

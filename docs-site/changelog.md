@@ -20,7 +20,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   signature is retried, up to three attempts, so a Mermaid parse error, a missing
   browser or a missing input still fails on the first attempt. Each attempt's
   combined output is kept under
-  `.docs-pdf-work/<section>/mmdc-logs/` and uploaded when the job fails. The
+  `.docs-pdf-work/<section>/mmdc-logs/` and uploaded when the job fails — and,
+  since [#980](https://github.com/pgarciaq/ros-ocp-backend/issues/980), also when
+  a retry **recovered**: the marker it leaves makes a green job publish the log
+  of the attempt that hung, which is the only evidence of the deadlock. The
   puppeteer config is generated once with
   `protocolTimeout` from `DOCS_PDF_MERMAID_TIMEOUT_MS` and
   `executablePath` set only when a system Chrome exists, so the two former
