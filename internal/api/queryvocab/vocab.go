@@ -1,11 +1,10 @@
 // Package queryvocab is the checked-in route -> query vocabulary for the
 // versioned recommendation API.
 //
-// Until the unknown-key gate lands (#961), the API answers 200 to a filter key
-// no handler reads: ?filter[project]=x on a route that never reads "project"
-// returns the unfiltered list. This package is the written-down contract that
-// makes such a key observable, so the gate can reject it and the docs can state
-// what each route accepts.
+// The gate (internal/api/middleware.QueryKeyGate) rejects a bracket query key a
+// matched route does not list here, with a 400 naming the offending keys and the
+// set the route accepts (#961). This package is the written-down contract that
+// makes such a key observable.
 //
 // The table is authored, not derived. Handlers read keys four ways (filter
 // mappers, bespoke parsers, shared helpers, and direct c.QueryParam /
@@ -16,10 +15,12 @@
 //   - Completeness in the accept direction: a key the code reads must not be
 //     missing, or enforcement would reject a working request. The inventory
 //     over-approximates by construction (a helper shared by two handlers
-//     contributes its keys to both), which is the safe direction.
-//   - Exactness in the reject direction is NOT proven. An entry may accept a
-//     key the handler ignores. That is deliberate: it keeps clients working,
-//     and the docs say so rather than promising per-key semantics.
+//     contributes its keys to both), which is the safe direction. The source
+//     test in internal/api derives the reads from the handler call graph and
+//     fails when a row omits a key, so this direction is checked, not asserted.
+//   - Exactness in the reject direction is NOT proven. An entry may list a key
+//     the handler ignores. That is deliberate: it keeps clients working, and
+//     the docs say so rather than promising per-key semantics.
 //
 // Lookup misses fail open at request time: a route with no entry is not
 // checked. The coverage test is what keeps the table in step with the router.
@@ -159,7 +160,14 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "engine", "snapshot_name", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/workload-types": {Note: "static metadata; no query parameters are read"},
-	"GET /api/cost-management/v1/recommendations/openshift/fleet-summary":  {Note: "fleet aggregate, RBAC-scoped; no query parameters are read"},
+	"GET /api/cost-management/v1/recommendations/openshift/notification-codes": {
+		Filters: []string{"plugin"},
+		Note:    "reference table served before the identity middleware; filter[plugin] narrows by plugin",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/openapi.json": {
+		Note: "serves the OpenAPI document; no query parameters are read",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/fleet-summary": {Note: "fleet aggregate, RBAC-scoped; no query parameters are read"},
 	"GET /api/cost-management/v1/recommendations/openshift/savings-summary": {
 		Params:  []string{"format"},
 		Filters: []string{"cluster", "engine", "project", "term"},
@@ -291,8 +299,12 @@ var Routes = map[string]Rule{
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots/cost-by-type": {Note: "aggregate over the caller's snapshots; no query parameters are read"},
 	"GET /api/cost-management/v1/recommendations/openshift/vm": {
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"category", "cluster", "confidence", "engine", "gpu_classification", "guest_os", "node", "project", "term", "vm_name"},
+		Params: []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters: []string{
+			"category", "cluster", "confidence", "engine", "guest_agent_detected",
+			"gpu_classification", "guest_os", "has_gpu", "is_abandoned", "is_idle",
+			"is_network_bound", "is_oversized", "node", "project", "term", "vm_name",
+		},
 		GroupBy: []string{"cluster", "namespace", "project"},
 		Tags:    true,
 	},

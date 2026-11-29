@@ -271,6 +271,21 @@ func GetVMRecommendations(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
 	}
+	// #961: the VM list documented these three as filters in IQE but never read
+	// them, so they answered every VM. They mirror the category-derived metadata
+	// booleans, so is_idle=true is exactly category=idle.
+	isIdle, err := parseVMRecBoolFilter(c, "is_idle")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
+	}
+	isAbandoned, err := parseVMRecBoolFilter(c, "is_abandoned")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
+	}
+	isOversized, err := parseVMRecBoolFilter(c, "is_oversized")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
+	}
 
 	engineFilter := queryparams.FirstFilter(c, "engine")
 	if engineFilter != "" && engineFilter != "cost" && engineFilter != "performance" {
@@ -357,6 +372,9 @@ func GetVMRecommendations(c echo.Context) error {
 		Confidence:         confidenceFilter,
 		GuestAgentDetected: guestAgentDetected,
 		Categories:         categoryFilter,
+		IsIdle:             isIdle,
+		IsAbandoned:        isAbandoned,
+		IsOversized:        isOversized,
 		IsNetworkBound:     isNetworkBound,
 		HasGPU:             hasGPU,
 		GPUClassification:  queryparams.FirstFilter(c, "gpu_classification"),

@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`/vm` applies the three category filters its clients already send
+  ([#961](https://github.com/pgarciaq/ros-ocp-backend/issues/961)):**
+  `filter[is_idle]`, `filter[is_abandoned]` and `filter[is_oversized]` were
+  documented, exercised by IQE and mapped by koku-ui-ros, but the list handler
+  read none of them — every request returned every VM, so `is_idle=true`
+  answered with abandoned and oversized rows too. They now narrow on the
+  category the response derives the same metadata boolean from (`is_idle=true`
+  is exactly `category=idle`; `false` is the complement), and a non-boolean
+  value answers the same `400` as `is_network_bound`. The flat spellings the UI
+  sends (`?is_idle=true`) work as well as the bracket form. The audit that
+  preceded the gate also found `/vm` missing `guest_agent_detected`, `has_gpu`
+  and `is_network_bound` from its accepted keys — keys the handler has always
+  read — which enforcement would have turned into `400`s; the row is corrected.
+
 - **`/nodes/{node}` reads the documented `filter[cluster]` spelling
   ([#972](https://github.com/pgarciaq/ros-ocp-backend/issues/972)):** the node
   detail handler read only the flat `cluster_uuid` / `cluster` pair, so the
@@ -347,8 +361,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in at [`internal/api/queryvocab`](internal/api/queryvocab/vocab.go), one row
   per route; tests fail if a registered route has no row, if a row names a
   route the server does not serve, or if the spec advertises a key the table
-  refuses. No request behaviour changes here: rejecting an unknown key is the
-  second half of #961.
+  refuses. That change shipped no request behaviour; rejecting an unknown key is
+  the second half of #961, under Changed.
 
 - **The cluster-filter contract is stated once, and the pages that
   contradicted it are corrected
@@ -363,6 +377,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   entry above is narrowed to the two lists it actually changed.
 
 ### Changed
+
+- **Unknown bracket query keys are rejected with `400`
+  ([#961](https://github.com/pgarciaq/ros-ocp-backend/issues/961)):** a
+  `filter[...]`, `exclude[...]`, `order_by[...]` or `group_by[...]` key the
+  matched route does not read now answers `400` naming the offending keys and
+  the set the route accepts, instead of the unfiltered `200` it returned before.
+  Enabled by default; no feature flag. Tag keys are never rejected
+  ([ADR-0227](docs/adr/0227-ros-tags-enabled-master-gate-silently-disables-tag-filters.md)),
+  `exclude[x]` and `filter[exact:x]` are accepted exactly where `filter[x]` is,
+  and values stay the handler's own `400` with its own message. Bare top-level
+  parameters and flat legacy aliases keep today's silent ignore. The gate keys
+  on the registered route pattern, runs after RBAC so an unauthorized caller
+  still sees `403` rather than the accepted set, and fails open for a route with
+  no vocabulary row. Two v1 routes answer before the identity middleware
+  (`notification-codes`, the served `openapi.json`) and carry the gate per
+  route, so the single documented `filter[plugin]` outside the group is covered
+  too. A census over the registered routes and a source test over the handler
+  call graph keep the table from drifting; both were mutation-checked.
 
 - **Multi-value tags now match every value Koku reports ([#814](https://github.com/pgarciaq/ros-ocp-backend/issues/814)):**
   Koku's tag sync builder now emits the full sorted value union per namespace

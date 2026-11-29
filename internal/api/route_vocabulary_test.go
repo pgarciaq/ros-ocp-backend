@@ -31,6 +31,9 @@ func registeredV1Routes(t *testing.T) map[string]bool {
 	engine.InitThresholdDefaults(config.GetConfig())
 
 	e := echo.New()
+	// The pre-auth v1 routes are registered outside the v1 group; include them or
+	// their rows would read as stale and a new one would escape the census.
+	RegisterPreAuthRoutes(e)
 	v1 := e.Group("/api/cost-management/v1")
 	RegisterV1Routes(v1, nil)
 

@@ -144,6 +144,21 @@ func registerBusinessHoursRouteGuards(v1 *echo.Group) {
 	v1.DELETE("/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace", bh404)
 }
 
+// RegisterPreAuthRoutes mounts the v1 routes that answer before the identity
+// middleware, where there is no org context to scope them to: the served
+// OpenAPI document and the notification-code reference table.
+//
+// They are the only v1 routes outside the v1 group, so they would escape the
+// group's query-key gate. Each carries the gate per route instead (#961);
+// otherwise filter[plugin] — a key the reference table does read — would be the
+// one documented bracket filter the unknown-key contract does not cover.
+func RegisterPreAuthRoutes(app *echo.Echo) {
+	app.GET("/api/cost-management/v1/recommendations/openshift/openapi.json",
+		ServeFilteredOpenAPI, ros_middleware.QueryKeyGate())
+	app.GET("/api/cost-management/v1/recommendations/openshift/notification-codes",
+		GetNotificationCodes, ros_middleware.QueryKeyGate())
+}
+
 // StartAPIServer runs the REST API and Prometheus metrics listener until ctx is cancelled,
 // then shuts both down gracefully.
 func StartAPIServer(ctx context.Context) {
@@ -197,10 +212,7 @@ func StartAPIServer(ctx context.Context) {
 	app.GET("/status", GetAppStatus)
 	app.GET("/healthz", GetHealthz)
 	app.GET("/readyz", GetReadyz)
-	app.GET("/api/cost-management/v1/recommendations/openshift/openapi.json", ServeFilteredOpenAPI)
-
-	// Reference data — registered before v1 identity middleware (no org context required).
-	app.GET("/api/cost-management/v1/recommendations/openshift/notification-codes", GetNotificationCodes)
+	RegisterPreAuthRoutes(app)
 
 	// Internal routes (no identity/RBAC middleware). Tag sync is gated by ROS_TAGS_ENABLED in handler.
 	internal := app.Group("/api/cost-management/v1/internal")
@@ -221,6 +233,9 @@ func StartAPIServer(ctx context.Context) {
 	if cfg.RBACEnabled {
 		v1.Use(ros_middleware.Rbac)
 	}
+	// Query-key gate last (#961): RBAC answers first, so an unauthorized caller
+	// learns nothing about a route's accepted keys.
+	v1.Use(ros_middleware.QueryKeyGate())
 
 	RegisterV1Routes(v1, reship.DefaultTriggerer())
 	// The business-hours reship poller is a background service, not routing, so it

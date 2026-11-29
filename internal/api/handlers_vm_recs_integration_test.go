@@ -517,3 +517,129 @@ func TestVMDetail_Success_WithGPUDevices(t *testing.T) {
 	require.NotEmpty(t, body.DailyDigests)
 	assert.Len(t, body.DailyDigests[0].GPUDevices, 2)
 }
+
+// TestVMList_Filter_CategoryBooleans is the #961 regression for
+// filter[is_idle], filter[is_abandoned] and filter[is_oversized] on /vm.
+//
+// Before this, the handler read none of the three: every request returned every
+// VM, so filter[is_idle]=true answered with abandoned and oversized rows too.
+// Fixtures use four distinct categories so a filter wired to the wrong category
+// cannot pass, and each case asserts both the count and the surviving row.
+func TestVMList_Filter_CategoryBooleans(t *testing.T) {
+	orgID := "org-vm-flag-filters-" + uuid.New().String()[:8]
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	config.ResetForTest()
+	t.Setenv("ROS_ENABLED_PLUGINS", "")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	_ = config.GetConfig()
+
+	seedVMRecCluster(t, orgID)
+
+	clusterID := uuid.MustParse(testutil.TestClusterUUID)
+	now := time.Now().UTC()
+	base := model.VMRecommendation{
+		OrgID:                orgID,
+		ClusterUUID:          clusterID,
+		Namespace:            "flags-ns",
+		GuestOS:              "linux",
+		CurrentVCPU:          4,
+		CurrentMemoryGiB:     8,
+		RecommendedVCPU:      2,
+		RecommendedMemoryGiB: 4,
+		Confidence:           "high",
+		Term:                 "medium_term",
+		Engine:               "cost",
+		LastRecommendedAt:    now,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+	}
+	rows := []model.VMRecommendation{}
+	for name, category := range map[string]string{
+		"idle-vm":      model.VMCategoryIdle,
+		"abandoned-vm": model.VMCategoryAbandoned,
+		"oversized-vm": model.VMCategoryOversized,
+		"sized-vm":     model.VMCategoryOptimized,
+	} {
+		vmRec := base
+		vmRec.VMName = name
+		vmRec.Category = category
+		rows = append(rows, vmRec)
+	}
+	require.NoError(t, vm.PersistVMRecommendations(context.Background(), pool, rows, nil))
+
+	app := echo.New()
+	v1 := app.Group("/api/cost-management/v1")
+	v1.Use(ros_middleware.Identity)
+	v1.GET("/recommendations/openshift/vm", api.GetVMRecommendations)
+
+	type listResponse struct {
+		Meta struct {
+			Count int `json:"count"`
+		} `json:"meta"`
+		Data []struct {
+			VMName   string `json:"vm_name"`
+			Metadata struct {
+				IsIdle      bool `json:"is_idle"`
+				IsAbandoned bool `json:"is_abandoned"`
+				IsOversized bool `json:"is_oversized"`
+			} `json:"metadata"`
+		} `json:"data"`
+	}
+	fetch := func(query string) listResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/cost-management/v1/recommendations/openshift/vm?"+query+"&limit=20", nil)
+		req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp listResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp
+	}
+
+	cases := []struct {
+		query    string
+		wantName string
+		assert   func(t *testing.T, row listResponse)
+	}{
+		{"filter[is_idle]=true", "idle-vm", func(t *testing.T, r listResponse) {
+			assert.True(t, r.Data[0].Metadata.IsIdle)
+		}},
+		{"filter[is_abandoned]=true", "abandoned-vm", func(t *testing.T, r listResponse) {
+			assert.True(t, r.Data[0].Metadata.IsAbandoned)
+		}},
+		{"filter[is_oversized]=true", "oversized-vm", func(t *testing.T, r listResponse) {
+			assert.True(t, r.Data[0].Metadata.IsOversized)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			resp := fetch(tc.query)
+			assert.Equal(t, 1, resp.Meta.Count)
+			require.Len(t, resp.Data, 1)
+			assert.Equal(t, tc.wantName, resp.Data[0].VMName)
+			tc.assert(t, resp)
+		})
+	}
+
+	// false is the complement, not a no-op: three of the four rows survive.
+	resp := fetch("filter[is_idle]=false")
+	assert.Equal(t, 3, resp.Meta.Count)
+	require.Len(t, resp.Data, 3)
+	for _, row := range resp.Data {
+		assert.False(t, row.Metadata.IsIdle, "is_idle=false returned %s", row.VMName)
+	}
+
+	// A non-boolean value is a 400, matching the sibling boolean filters.
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/vm?filter[is_idle]=sometimes&limit=20", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "is_idle")
+}

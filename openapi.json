@@ -2903,13 +2903,289 @@
         },
         "parameters": [
           {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "default": "json"
+            },
+            "description": "Response format. CSV export is supported for the VM list; filters and ordering apply to the export."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 100
+            },
+            "description": "Maximum number of records to return."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            },
+            "description": "Number of records to skip."
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Keyset pagination cursor from the previous response's meta.next_page.after. A sort change discards a stale cursor and restarts from page 1."
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "vm_name",
+                "namespace",
+                "current_vcpu",
+                "current_memory_gib",
+                "guest_os",
+                "recommended_vcpu",
+                "recommended_memory_gib",
+                "category",
+                "confidence",
+                "last_recommended_at",
+                "estimated_monthly_savings"
+              ],
+              "default": "vm_name"
+            },
+            "description": "Field to order results by. `category` orders by the category name; `estimated_monthly_savings` orders by the savings amount."
+          },
+          {
+            "name": "order_how",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            },
+            "description": "Sort direction."
+          },
+          {
+            "name": "filter[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cluster UUID, or a substring that scopes the list to every cluster whose UUID or display name contains it."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Namespace (project) the VM runs in."
+          },
+          {
+            "name": "filter[vm_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact VM name."
+          },
+          {
+            "name": "filter[node]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Node the VM currently runs on."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Recommendation engine. When omitted, both cost and performance rows are returned."
+          },
+          {
+            "name": "filter[confidence]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "high",
+                "moderate",
+                "low"
+              ]
+            },
+            "description": "Recommendation confidence."
+          },
+          {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Recommendation term. Accepts short, medium, long (short_term and the other *_term spellings are aliases)."
+          },
+          {
+            "name": "filter[category]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "abandoned",
+                "power_off_candidate",
+                "idle",
+                "oversized",
+                "undersized",
+                "optimized"
+              ]
+            },
+            "description": "Filter by VM category, comma-separated for multiple values. Invalid values are rejected with 400."
+          },
+          {
+            "name": "filter[guest_agent_detected]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "Only VMs whose guest agent was (true) or was not (false) detected."
+          },
+          {
+            "name": "filter[has_gpu]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "Only VMs with (true) or without (false) a GPU."
+          },
+          {
+            "name": "filter[is_network_bound]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "Only VMs whose workload is (true) or is not (false) network-bound."
+          },
+          {
+            "name": "filter[is_idle]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "Only VMs that are (true) or are not (false) idle. Mirrors the is_idle metadata boolean: true is exactly category=idle."
+          },
+          {
+            "name": "filter[is_abandoned]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "Only VMs that are (true) or are not (false) abandoned. Mirrors the is_abandoned metadata boolean: true is exactly category=abandoned."
+          },
+          {
+            "name": "filter[is_oversized]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "description": "Only VMs that are (true) or are not (false) oversized. Mirrors the is_oversized metadata boolean: true is exactly category=oversized."
+          },
+          {
+            "name": "filter[gpu_classification]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "GPU classification, comma-separated for multiple values."
+          },
+          {
+            "name": "filter[guest_os]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Guest OS substring, comma-separated for multiple values (case-insensitive, ORed)."
+          },
+          {
             "name": "filter[tag:environment]",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string"
             },
-            "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+            "description": "Filter by tag key:value (example: filter[tag:environment]=production). Tag keys are never rejected; an unmatched key returns an empty result."
           }
         ]
       }
