@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The goleak gates ignore the expirable cache janitor in both of its resting
+  states
+  ([#987](https://github.com/pgarciaq/ros-ocp-backend/issues/987)):**
+  every gate named the janitor by its *top* function
+  (`IgnoreTopFunction(...expirable.NewLRU[...].func1)`), which matches only
+  while it is parked on its ticker. Once a bucket has to wait for its entries to
+  expire the top frame is `time.Sleep` and the ignore misses, so `internal/api`
+  failed at package end — CI run 46304121169 attempt 1 did after 162.6 s while
+  attempt 2 on the same SHA passed. The goroutine can never exit (`done` is
+  never closed, `Purge()` does not close it, `Close()` is commented out
+  upstream), so the only question is which frame to name:
+  `IgnoreAnyFunction` on the goroutine body covers both states, whereas
+  `deleteExpired` — the method that sleeps — appears only while sleeping and
+  would lose the ticker state. The same wrong option sat in all ten gates, not
+  just the two that had failed. `internal/testutil` now captures the janitor in
+  both states and fails when any gate's ignore does not name a frame present in
+  both, so an upstream rename (the name carries Go's `[...]` type elision) or a
+  new gate fails a test instead of bringing the flake back.
+
 - **The fleet heatmap keys its cache per cluster filter, not per two spellings
   that look alike
   ([#984](https://github.com/pgarciaq/ros-ocp-backend/issues/984)):**
