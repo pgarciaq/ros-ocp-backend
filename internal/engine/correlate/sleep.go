@@ -141,6 +141,12 @@ type sleepWorkloadDay struct {
 	// a fully-observed sibling cannot mask an under-observed one.
 	bhObservedHours  int16
 	offObservedHours int16
+	// offHourP75Max (#835): the workload-grain SUM of the per-container-day
+	// hour-grain activity statistic. The p95 leg above catches activity
+	// spread over the window; this one catches a single busy hour per day
+	// (and a rotation fleet that spreads its active hour across containers).
+	// Either at/above the outside floor vetoes the day's sleep advice.
+	offHourP75Max int64
 	// scheduleAttested (#831): every container row of the workload-day
 	// carries the currently resolved schedule's fingerprint.
 	scheduleAttested bool
@@ -165,7 +171,8 @@ func loadSleepEvidence(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 	rows, err := pool.Query(ctx, `
 		SELECT bucket_date::text, namespace, workload,
 			SUM(bh_cpu_p50_mc), COUNT(bh_cpu_p50_mc),
-			SUM(off_cpu_p95_mc), COUNT(off_cpu_p95_mc), COUNT(*),
+			SUM(off_cpu_p95_mc), COUNT(off_cpu_p95_mc),
+			SUM(off_hour_p75_max_mc), COUNT(off_hour_p75_max_mc), COUNT(*),
 			MIN(COALESCE(bh_observed_hours, 0)), MIN(COALESCE(off_observed_hours, 0)),
 			NOT bool_or(schedule_fingerprint IS DISTINCT FROM $5)
 		FROM hcp_sleep_evidence
@@ -180,11 +187,11 @@ func loadSleepEvidence(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 	out := map[string]map[sleepKey]*sleepWorkloadDay{}
 	for rows.Next() {
 		var day, ns, wl string
-		var bhTotal, offTotal *int64
-		var bhN, offN, totalN int64
+		var bhTotal, offTotal, hourTotal *int64
+		var bhN, offN, hourN, totalN int64
 		var bhHours, offHours *int16
 		var attested bool
-		if err := rows.Scan(&day, &ns, &wl, &bhTotal, &bhN, &offTotal, &offN, &totalN, &bhHours, &offHours, &attested); err != nil {
+		if err := rows.Scan(&day, &ns, &wl, &bhTotal, &bhN, &offTotal, &offN, &hourTotal, &hourN, &totalN, &bhHours, &offHours, &attested); err != nil {
 			return nil, fmt.Errorf("scan sleep evidence: %w", err)
 		}
 		if out[day] == nil {
@@ -204,12 +211,18 @@ func loadSleepEvidence(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 		}
 		if offTotal != nil {
 			d.offCPU = *offTotal
+			if hourTotal != nil {
+				d.offHourP75Max = *hourTotal
+			}
 			// #826 review (partial migration): the leg is measured only
 			// when EVERY container row of the workload-day carries a p95 —
 			// a migrated quiet sibling must not mask a legacy row's
 			// hidden activity (COUNT(p95) < COUNT(*) reads unmeasured →
-			// the #761 gate → unknown day).
-			if offN > 0 && offN == totalN {
+			// the #761 gate → unknown day). #835 carries the same rule for
+			// the hour statistic, one column over: a pre-#835 row has the
+			// p95 but no hour value, and a silent 0 would keep the old miss
+			// alive through the transition, so it reads unmeasured too.
+			if offN > 0 && offN == totalN && hourN == totalN {
 				d.offMeasured = true
 			}
 		}
@@ -249,7 +262,7 @@ func loadSleepEvidence(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 // vacuous there, and off-window activity still vetoes. Partition with the
 // zombie rule holds by construction: idle-always matches zombie, never
 // this.
-func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowStart, windowEnd time.Time, bhFloor, outsideFloor int64, minCoverageFrac float64, sched *sleepSchedule, syncedExact map[string]bool, syncedPrefixes []string) (bhPeak, outsidePeak int64, match, known bool) {
+func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowStart, windowEnd time.Time, bhFloor, outsideFloor int64, minCoverageFrac float64, sched *sleepSchedule, syncedExact map[string]bool, syncedPrefixes []string) (bhPeak, outsidePeak, outsideHourPeak int64, match, known bool) {
 	// The bhschedule form of the resolved schedule: the identical rule
 	// the ingestion writer's leg split applies (#827 review — the
 	// possible-hours derivation must classify with the writer, never a
@@ -269,7 +282,7 @@ func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowSt
 		key := d.UTC().Format("2006-01-02")
 		rows, ok := days[key]
 		if !ok {
-			return 0, 0, false, false
+			return 0, 0, 0, false, false
 		}
 		// #845: applicability derives from the classified possible hours
 		// — the same classification the writer's leg split applies — not
@@ -338,7 +351,7 @@ func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowSt
 				// shape), so the off-hours split is unknowable — unknown,
 				// never zero-activity (ADR-0348 §5, workload grain).
 				if isZombieUserNamespace(k.ns, syncedExact, syncedPrefixes) {
-					return 0, 0, false, false
+					return 0, 0, 0, false, false
 				}
 				continue // system workload: leg shape irrelevant
 			}
@@ -352,10 +365,10 @@ func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowSt
 			// hours must not read as complete coverage). System
 			// workloads don't gate: they carry no user-activity evidence.
 			if dayApplicable && int(r.bhObservedHours) < minBHHours {
-				return 0, 0, false, false
+				return 0, 0, 0, false, false
 			}
 			if int(r.offObservedHours) < minOffHours {
-				return 0, 0, false, false
+				return 0, 0, 0, false, false
 			}
 			// #831: the split-schedule attestation gate — a USER workload
 			// whose evidence was split under a different window than the
@@ -365,7 +378,7 @@ func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowSt
 			// answer (the owner-approved silence-over-wrong trade: no new
 			// advice until re-ingestion rewrites the evidence).
 			if !r.scheduleAttested {
-				return 0, 0, false, false
+				return 0, 0, 0, false, false
 			}
 			// #760 (V15-10) + #826 (V16-02): the off-window p95 sum is the
 			// direct outside-BH measure — never all-minus-bh percentile
@@ -379,21 +392,31 @@ func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowSt
 			if outside > outsidePeak {
 				outsidePeak = outside
 			}
+			if r.offHourP75Max > outsideHourPeak {
+				outsideHourPeak = r.offHourP75Max
+			}
 			if r.bhCPU >= bhFloor {
 				dayBHActive = true
 			}
-			if outside >= outsideFloor {
-				return 0, 0, false, true
+			// #835: the hour-grain leg — one busy hour per day, or a
+			// rotation fleet whose busy hours land on different containers,
+			// stays under the p95 leg by construction. Either statistic at
+			// or above the outside floor is activity in the hours the
+			// advice would sleep away; neither subsumes the other (two
+			// isolated samples in two different hours sit below both — the
+			// deliberate single-sample-noise boundary).
+			if outside >= outsideFloor || r.offHourP75Max >= outsideFloor {
+				return bhPeak, outsidePeak, outsideHourPeak, false, true
 			}
 		}
 		if !covered {
-			return 0, 0, false, false
+			return 0, 0, 0, false, false
 		}
 		if dayApplicable && !dayBHActive {
-			return 0, 0, false, true
+			return 0, 0, 0, false, true
 		}
 	}
-	return bhPeak, outsidePeak, true, true
+	return bhPeak, outsidePeak, outsideHourPeak, true, true
 }
 
 // loadHCWorkerNodes sums the latest spec_replicas per pool for the HC from
@@ -416,13 +439,14 @@ func loadHCWorkerNodes(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 
 // writeSleepAdvisory upserts one sleep-candidate advisory, mirroring the
 // zombie write semantics (in-place daily refresh, expiry sweep shared).
-func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, bhPeak, outsidePeak int64, sched *sleepSchedule, workerNodes int, windowStart, windowEnd time.Time, p Policy) error {
+func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, bhPeak, outsidePeak, outsideHourPeak int64, sched *sleepSchedule, workerNodes int, windowStart, windowEnd time.Time, p Policy) error {
 	reclaim := float64(workerNodes) * sched.weeklyOutsideHours()
 	signals := []string{
 		"hc:" + hcID,
 		"declared_tier:" + hcTierNonProd,
 		fmt.Sprintf("bh_active_peak_mc:%d", bhPeak),
 		fmt.Sprintf("outside_bh_peak_mc:%d", outsidePeak),
+		fmt.Sprintf("outside_bh_hour_p75_max_mc:%d", outsideHourPeak),
 		"bh_schedule:" + sched.describe(),
 		fmt.Sprintf("worker_nodes:%d", workerNodes),
 		fmt.Sprintf("reclaim_node_hours_per_week:%.0f", reclaim),
@@ -471,7 +495,7 @@ func evaluateSleepForHC(ctx context.Context, pool *pgxpool.Pool, c zombieCandida
 		return false, err
 	}
 	syncedExact, syncedPrefixes := loadSyncedPlatformSet(ctx, pool, c.orgID)
-	bhPeak, outsidePeak, match, known := evalSleepSignature(signature, windowStart, windowEnd,
+	bhPeak, outsidePeak, outsideHourPeak, match, known := evalSleepSignature(signature, windowStart, windowEnd,
 		int64(p.SleepBHActivityFloorMC), int64(p.SleepOutsideBHIdleFloorMC), p.SleepMinCoverageFrac, sched, syncedExact, syncedPrefixes)
 	if !known || !match {
 		return false, nil
@@ -480,7 +504,7 @@ func evaluateSleepForHC(ctx context.Context, pool *pgxpool.Pool, c zombieCandida
 	if err != nil {
 		return false, err
 	}
-	if err := writeSleepAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, bhPeak, outsidePeak, sched, workerNodes, windowStart, windowEnd, p); err != nil {
+	if err := writeSleepAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, bhPeak, outsidePeak, outsideHourPeak, sched, workerNodes, windowStart, windowEnd, p); err != nil {
 		return false, err
 	}
 	return true, nil

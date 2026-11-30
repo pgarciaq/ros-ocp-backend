@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
+	libdigest "github.com/redhatinsights/ros-ocp-backend/librobne/digest"
 )
 
 // maxSleepEvidenceBatch mirrors pgdigest's batch cap.
@@ -32,6 +33,17 @@ type sleepEvidenceRow struct {
 	// work reads p50=0); the house convention for CPU-usage activity
 	// evidence is p95 (#747's identical zombie-rule migration).
 	OffCPUP95MC *int64
+	// OffHourP75MaxMC is the hour-grain activity statistic (#835): the
+	// maximum, over the day's off-window hours, of that hour's nearest-
+	// lower-rank p75. The p95 leg above catches activity spread over more
+	// than ~1/16 of the window's samples, so one busy hour per day reads
+	// p95 = 0 at both cadences; an hour counts here when most of it is
+	// active (2 of 4 samples at the 15-minute production cadence, the
+	// recorded rule; a 1-sample hour's p75 is that observation, so hourly
+	// CSVs stay meaningful). The STATISTIC is stored rather than a count of
+	// active hours, so a floor change cannot silently invalidate rows; the
+	// evaluator compares it to the same floor as the p95 leg.
+	OffHourP75MaxMC *int64
 	// Observed-hour coverage per leg (#827): the count of distinct UTC
 	// hour buckets with at least one sample. Two observed hours per day
 	// must not read as complete evidence over an unobserved window.
@@ -103,6 +115,8 @@ func buildSleepEvidenceRows(grouped map[DigestKey][]metricSample, cache *bhsched
 			row.OffCPUP50MC = &v
 			v95 := cpuUsageP95MC(offWindow)
 			row.OffCPUP95MC = &v95
+			hp := maxHourP75MC(offWindow)
+			row.OffHourP75MaxMC = &hp
 			oh := int16(distinctHours(offWindow)) //nolint:gosec // G115: distinct UTC hour buckets, ≤24 by construction
 			row.OffObservedHours = &oh
 		}
@@ -158,6 +172,29 @@ func cpuUsageP95MC(samples []metricSample) int64 {
 	return ComputeDigest(values).P95
 }
 
+// maxHourP75MC is the #835 hour-grain activity statistic: bucket the day's
+// samples by UTC hour, take each hour's nearest-lower-rank p75 (the same
+// percentile core as every other digest statistic), and keep the maximum.
+// Hour-of-day suffices — the group is one container-day, like distinctHours.
+// The map is bounded at 24 entries and each bucket sorts at most one hour of
+// samples, so the cost rides the per-container-day loop the writer already
+// runs.
+func maxHourP75MC(samples []metricSample) int64 {
+	byHour := make(map[int][]int64, len(samples)/4+1)
+	for _, s := range samples {
+		h := s.IntervalStart.UTC().Hour()
+		byHour[h] = append(byHour[h], s.CPUUsageMC)
+	}
+	var max int64
+	for _, values := range byHour {
+		sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+		if v := libdigest.PercentileFromSorted(values, 0.75); v > max {
+			max = v
+		}
+	}
+	return max
+}
+
 // cpuUsageP50MC is the CPU-usage p50 through the digest machinery's own
 // percentile core (ComputeDigest) — the same math the full digest uses for
 // that exact column, one field instead of six (the evidence needs no other
@@ -187,18 +224,19 @@ func upsertSleepEvidenceOnSender(ctx context.Context, sender pgxBatchSender, gro
 			INSERT INTO hcp_sleep_evidence (
 				org_id, cluster_uuid, namespace, workload, workload_type,
 				container_name, bucket_date, bh_cpu_p50_mc, off_cpu_p50_mc, off_cpu_p95_mc,
-				bh_observed_hours, off_observed_hours, schedule_fingerprint
-			) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+				off_hour_p75_max_mc, bh_observed_hours, off_observed_hours, schedule_fingerprint
+			) VALUES ($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 			ON CONFLICT (org_id, cluster_uuid, namespace, workload, workload_type, container_name, bucket_date)
 			DO UPDATE SET bh_cpu_p50_mc = EXCLUDED.bh_cpu_p50_mc,
 				off_cpu_p50_mc = EXCLUDED.off_cpu_p50_mc,
 				off_cpu_p95_mc = EXCLUDED.off_cpu_p95_mc,
+				off_hour_p75_max_mc = EXCLUDED.off_hour_p75_max_mc,
 				bh_observed_hours = EXCLUDED.bh_observed_hours,
 				off_observed_hours = EXCLUDED.off_observed_hours,
 				schedule_fingerprint = EXCLUDED.schedule_fingerprint`,
 			r.OrgID, r.ClusterUUID, r.Namespace, r.Workload, r.WorkloadType,
 			r.ContainerName, r.BucketDate, r.BHCPUP50MC, r.OffCPUP50MC, r.OffCPUP95MC,
-			r.BHObservedHours, r.OffObservedHours, r.ScheduleFingerprint)
+			r.OffHourP75MaxMC, r.BHObservedHours, r.OffObservedHours, r.ScheduleFingerprint)
 		queued++
 		if queued >= maxSleepEvidenceBatch {
 			if err := flushQueuedBatch(ctx, sender, batch, queued); err != nil {

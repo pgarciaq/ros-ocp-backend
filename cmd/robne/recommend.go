@@ -1123,6 +1123,10 @@ func loadBusinessHoursDigests(fl *fileLoad, csvLoaded csv.LoadResult) error {
 	if err != nil {
 		return err
 	}
+	// #835: the per-container-day hour-grain activity statistic rides the
+	// off leg — the same value the server writer computes at ingestion, so
+	// the CSV path, the DB write and the server evidence agree.
+	csv.AttachHourP75Max(offLegs, csvLoaded.Rows, offWindow)
 	fl.sleepBHLegs = bhLegs
 	fl.sleepOffLegs = offLegs
 	// #827: per-container-day observed hours — computed once from the raw

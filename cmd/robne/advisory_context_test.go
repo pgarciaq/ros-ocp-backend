@@ -26,6 +26,15 @@ const csvTimeFmt = "2006-01-02 15:04:05 +0000 UTC"
 // nodepool CSV), returning their directories.
 func writeAdvisoryFixture(t *testing.T, tier string) (guestDir, mgmtDir string) {
 	t.Helper()
+	return writeAdvisoryFixtureOff(t, tier, nil)
+}
+
+// writeAdvisoryFixtureOff is writeAdvisoryFixture with a per-off-hour CPU
+// override (#835): offCPU maps an off-window hour to its usage in cores;
+// nil keeps the quiet-night default. One busy hour per day is the shape the
+// p95 leg cannot see.
+func writeAdvisoryFixtureOff(t *testing.T, tier string, offCPU func(h int) string) (guestDir, mgmtDir string) {
+	t.Helper()
 	root := t.TempDir()
 	guestDir = filepath.Join(root, "guest")
 	mgmtDir = filepath.Join(root, "mgmt")
@@ -56,7 +65,11 @@ func writeAdvisoryFixture(t *testing.T, tier string) (guestDir, mgmtDir string) 
 		// present, fully observed, and below the 10mC outside-idle
 		// floor (quiet nights).
 		for _, h := range append([]int{0, 1, 2, 3, 4, 5, 6, 7, 8}, []int{17, 18, 19, 20, 21, 22, 23}...) {
-			rows += "2026-10-01 00:00:00 +0000 UTC,2026-11-01 00:00:00 +0000 UTC,2026-10-" + pad2(day) + " " + pad2(h) + ":00:00 +0000 UTC,2026-10-" + pad2(day) + " " + pad2(h) + ":30:00 +0000 UTC,c0,demo-app-pod,web,ReplicaSet,web,deployment,demo-app,quay.io/example/app:latest,worker-0,i-0,8,33554432000,250,7.5,32212254720,0,m5.xlarge,workers,worker,0.0005,0.0005,0.002,0.002,0.001,0.0008,0.0015,0.001,0,0,0,0,1073741824,1073741824,1127428915,1127428915,268435456,241591910,322122547,268435456,255013683,228170137,295279001,255013683,0,0,1,1,1,,,,,,,,,,,,,,,\n"
+			usage := "0.001"
+			if offCPU != nil {
+				usage = offCPU(h)
+			}
+			rows += "2026-10-01 00:00:00 +0000 UTC,2026-11-01 00:00:00 +0000 UTC,2026-10-" + pad2(day) + " " + pad2(h) + ":00:00 +0000 UTC,2026-10-" + pad2(day) + " " + pad2(h) + ":30:00 +0000 UTC,c0,demo-app-pod,web,ReplicaSet,web,deployment,demo-app,quay.io/example/app:latest,worker-0,i-0,8,33554432000,250,7.5,32212254720,0,m5.xlarge,workers,worker," + usage + "," + usage + "," + usage + "," + usage + "," + usage + "," + usage + "," + usage + "," + usage + ",0,0,0,0,1073741824,1073741824,1127428915,1127428915,268435456,241591910,322122547,268435456,255013683,228170137,295279001,255013683,0,0,1,1,1,,,,,,,,,,,,,,,\n"
 		}
 
 	}
@@ -107,6 +120,37 @@ func TestComputeSleepAdvisory_AssemblyFires(t *testing.T) {
 	assert.Equal(t, "high", adv.Confidence)
 	assert.Equal(t, "non-prod", adv.Details["declared_tier"])
 	assert.Equal(t, 2, adv.Details["worker_node_count"])
+}
+
+// TestComputeSleepAdvisory_HourGrainOffActivityVetoes is #835's CLI-mode
+// parity proof: one busy off hour per day (200m) is one of sixteen hourly
+// samples — under the p95 index, so the p95 leg reads 0 and the advisory
+// used to fire. The hour statistic carries that hour and must veto.
+func TestComputeSleepAdvisory_HourGrainOffActivityVetoes(t *testing.T) {
+	guestDir, mgmtDir := writeAdvisoryFixtureOff(t, "non-prod", func(h int) string {
+		if h == 20 {
+			return "0.2"
+		}
+		return "0.001"
+	})
+	cfgPath := filepath.Join(t.TempDir(), "adv.yaml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`business_hours:
+  enabled: true
+  timezone: UTC
+  days: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+  start_time: "09:00"
+  end_time: "17:00"
+`), 0o600))
+	f := commonFlags{
+		inputs:       []string{guestDir, mgmtDir},
+		configPath:   cfgPath,
+		noUserConfig: true,
+		now:          "2026-10-30T00:00:00Z",
+	}
+	result, err := executeRecommend(f)
+	require.NoError(t, err)
+	assert.Empty(t, result.HCPAdvisories,
+		"a workload busy for one off hour per day must not be advised to sleep — the p95 leg cannot see it, the hour statistic must")
 }
 
 func TestComputeSleepAdvisory_UnlabeledContextIsSilent(t *testing.T) {

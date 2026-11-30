@@ -1409,6 +1409,82 @@ func TestWriteReadSleepEvidenceHoursRoundTrip(t *testing.T) {
 	assert.Equal(t, int16(2), byContainer["c0"].OffHours)
 }
 
+// TestSleepEvidenceHourP75_ReadRouting is #835's cold-start contract at the
+// CLI read: a row with the p95 but no hour statistic predates #835 and must
+// route to the legacy slice (present but UNMEASURED) so the workload-day
+// cannot be advised from evidence that never carried the statistic; a row
+// with both carries the hour value into the digest the advisory sums.
+func TestSleepEvidenceHourP75_ReadRouting(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	org := "pgdigest-835-routing"
+	cluster := "dddddddd-2222-2222-2222-222222222222"
+	day := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
+	const fp = "fp-835"
+
+	// c0: measured under #835 (p95 quiet, one busy off hour).
+	_, err := pool.Exec(ctx, `
+		INSERT INTO hcp_sleep_evidence (
+			org_id, cluster_uuid, namespace, workload, workload_type,
+			container_name, bucket_date, bh_cpu_p50_mc, off_cpu_p50_mc, off_cpu_p95_mc,
+			off_hour_p75_max_mc, schedule_fingerprint
+		) VALUES ($1,$2::uuid,$3,$4,'Deployment','c0',$5,$6,$7,$8,$9,$10)`,
+		org, cluster, "demo-app", "web", day, int64(300), int64(0), int64(0), int64(2000), fp)
+	require.NoError(t, err)
+	// c1: the pre-#835 shape — p95 present, hour NULL.
+	_, err = pool.Exec(ctx, `
+		INSERT INTO hcp_sleep_evidence (
+			org_id, cluster_uuid, namespace, workload, workload_type,
+			container_name, bucket_date, bh_cpu_p50_mc, off_cpu_p50_mc, off_cpu_p95_mc,
+			schedule_fingerprint
+		) VALUES ($1,$2::uuid,$3,$4,'Deployment','c1',$5,$6,$7,$8,$9)`,
+		org, cluster, "demo-app", "web", day, int64(300), int64(0), int64(0), fp)
+	require.NoError(t, err)
+
+	_, off, legacy, _, err := pgdigest.ReadSleepEvidence(ctx, pool, org, cluster,
+		day.AddDate(0, 0, -1), day.AddDate(0, 0, 1), fp)
+	require.NoError(t, err)
+	require.Len(t, off, 1, "only the row carrying the hour statistic is measured")
+	assert.Equal(t, "c0", off[0].Key.ContainerName)
+	assert.Equal(t, int64(2000), off[0].Row.CPUUsageHourP75MaxMC,
+		"the hour statistic must ride the off leg into the advisory")
+	require.Len(t, legacy, 1, "a p95 without the hour statistic is present-but-unmeasured")
+	assert.Equal(t, "c1", legacy[0].Key.ContainerName)
+
+	// Workload grain: the legacy sibling makes the workload-day
+	// unmeasured, so the busy hour on c0 cannot be summed over a day the
+	// evidence cannot vouch for.
+	sums := advisory.SleepSumsAll(nil, off, legacy)
+	d := sums[day.Format("2006-01-02")][advisory.DayKey{NS: "demo-app", WL: "web"}]
+	assert.False(t, d.OffMeasured, "a legacy sibling keeps the workload-day's off leg unmeasured")
+}
+
+// TestWriteReadSleepEvidenceHourP75RoundTrip pins the CLI DB-mode write
+// (#835): the hour statistic must ride the same upsert as the p95, because
+// a write without it would leave NULL evidence the read treats as
+// unmeasured — the advisory would go silent for the CLI's own fresh data.
+func TestWriteReadSleepEvidenceHourP75RoundTrip(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	org := "pgdigest-835-write"
+	cluster := "dddddddd-3333-3333-3333-333333333333"
+	day := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
+	mk := func(hourP75 int64) []types.KeyedDigest {
+		return []types.KeyedDigest{{
+			Key: types.ContainerKey{Namespace: "demo-app", Workload: "web", WorkloadType: "Deployment", ContainerName: "c0"},
+			Row: types.DigestRow{BucketDate: day, CPUUsageP50MC: 0, CPUUsageP95MC: 0, CPUUsageHourP75MaxMC: hourP75},
+		}}
+	}
+	require.NoError(t, pgdigest.WriteSleepEvidence(ctx, pool, org, cluster, nil, mk(3500), nil, "fp-835w"))
+	_, off, legacy, _, err := pgdigest.ReadSleepEvidence(ctx, pool, org, cluster,
+		day.AddDate(0, 0, -1), day.AddDate(0, 0, 1), "fp-835w")
+	require.NoError(t, err)
+	assert.Empty(t, legacy, "the CLI write must not produce a legacy row")
+	require.Len(t, off, 1)
+	assert.Equal(t, int64(3500), off[0].Row.CPUUsageHourP75MaxMC,
+		"the hour statistic must round-trip through the DB mode's own write and read")
+}
+
 // TestSleepAttestationParity_StalePlatformRow is #847's RED (the close
 // criterion): user workload evidence complete and attested to the
 // current schedule, one platform-namespace row stale — the offline

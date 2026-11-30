@@ -46,6 +46,12 @@ type DigestRow struct {
 	DesiredReplicas   int64
 	AvailableReplicas int64
 	CPUUsageCVBP      *int64 // coefficient of variation in basis points, nil if unavailable
+
+	// CPUUsageHourP75MaxMC is #835's hour-grain activity statistic for the
+	// off-window leg: the maximum, over the day's off-window hours, of that
+	// hour's nearest-lower-rank p75. Zero on the BH leg and on rows read
+	// before the column existed.
+	CPUUsageHourP75MaxMC int64
 }
 
 // CPURec holds both cost and performance CPU recommendations for a container.

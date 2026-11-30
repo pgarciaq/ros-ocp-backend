@@ -43,6 +43,11 @@ type sleepDay struct {
 	// (the historical fixtures' semantics); set explicitly when the test
 	// pins that the predicate consumes the p95 column, not the p50.
 	offP95 *int64
+	// offHourP75 seeds the #835 hour-grain activity statistic: nil mirrors
+	// the off leg's p95 (a workload busy across the window is also busy in
+	// at least one of its hours); set explicitly to pin the case where the
+	// two statistics disagree — the defect #835 closes.
+	offHourP75 *int64
 }
 
 func sleepWindow() (start, end time.Time) {
@@ -90,6 +95,7 @@ func seedSleepEvidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, or
 				v := w.bh
 				bh = &v
 			}
+			var offHourP75 *int64
 			if !w.offAbsent {
 				v := w.off
 				off = &v
@@ -98,6 +104,12 @@ func seedSleepEvidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, or
 				off95 = &v
 				if w.offP95 != nil {
 					off95 = w.offP95
+				}
+				// #835: the hour statistic mirrors the p95 leg unless the
+				// test pins the split (p95 quiet, one busy hour).
+				offHourP75 = off95
+				if w.offHourP75 != nil {
+					offHourP75 = w.offHourP75
 				}
 			}
 			// #827: full observation coverage — the 09:00–17:00 schedule
@@ -117,16 +129,17 @@ func seedSleepEvidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, or
 				INSERT INTO hcp_sleep_evidence (
 					org_id, cluster_uuid, namespace, workload, workload_type,
 					container_name, bucket_date, bh_cpu_p50_mc, off_cpu_p50_mc, off_cpu_p95_mc,
-					bh_observed_hours, off_observed_hours, schedule_fingerprint
-				) VALUES ($1,$2,$3,$4,'Deployment','c0',$5,$6,$7,$8,$9,$10,$11)
+					off_hour_p75_max_mc, bh_observed_hours, off_observed_hours, schedule_fingerprint
+				) VALUES ($1,$2,$3,$4,'Deployment','c0',$5,$6,$7,$8,$9,$10,$11,$12)
 				ON CONFLICT (org_id, cluster_uuid, namespace, workload, workload_type, container_name, bucket_date)
 				DO UPDATE SET bh_cpu_p50_mc = EXCLUDED.bh_cpu_p50_mc,
 					off_cpu_p50_mc = EXCLUDED.off_cpu_p50_mc,
 					off_cpu_p95_mc = EXCLUDED.off_cpu_p95_mc,
+					off_hour_p75_max_mc = EXCLUDED.off_hour_p75_max_mc,
 					bh_observed_hours = EXCLUDED.bh_observed_hours,
 					off_observed_hours = EXCLUDED.off_observed_hours,
 					schedule_fingerprint = EXCLUDED.schedule_fingerprint`,
-				orgID, hc, k.ns, k.wl, day, bh, off, off95, bhH, offH, fixtureFingerprint())
+				orgID, hc, k.ns, k.wl, day, bh, off, off95, offHourP75, bhH, offH, fixtureFingerprint())
 			require.NoError(t, err)
 		}
 	}
@@ -358,17 +371,17 @@ func TestSleepCandidate_NonDefaultFloors(t *testing.T) {
 	days := mkDays(300, 50)
 
 	// Default-order floors: BH-active (300 >= 10) but outside 50 >= 10 breaks.
-	_, _, match, known := evalSleepSignature(days, start, end, 10, 10, 0.5, nil, nil, nil)
+	_, _, _, match, known := evalSleepSignature(days, start, end, 10, 10, 0.5, nil, nil, nil)
 	assert.True(t, known)
 	assert.False(t, match, "outside 50 must break the signature at floor 10")
 
 	// Non-default outside floor 100: outside 50 < 100, BH 300 >= 10 → match.
-	_, _, match, known = evalSleepSignature(days, start, end, 10, 100, 0.5, nil, nil, nil)
+	_, _, _, match, known = evalSleepSignature(days, start, end, 10, 100, 0.5, nil, nil, nil)
 	assert.True(t, known)
 	assert.True(t, match, "non-default outside floor must admit outside 50")
 
 	// Non-default BH floor 500: 300 < 500 → not active in hours.
-	_, _, match, known = evalSleepSignature(days, start, end, 500, 100, 0.5, nil, nil, nil)
+	_, _, _, match, known = evalSleepSignature(days, start, end, 500, 100, 0.5, nil, nil, nil)
 	assert.True(t, known)
 	assert.False(t, match, "non-default BH floor must reject activity 300")
 }
@@ -615,6 +628,35 @@ func TestSleepCandidate_WeekendActivityVetoes(t *testing.T) {
 	assert.Empty(t, sleepAdvisories(t, ctx, pool, org))
 }
 
+// TestSleepCandidate_WeekendSingleBusyHourVetoes is #835's single-container
+// one-hour-per-day repro in the reachable shape (#835 C2): a Mon–Fri
+// schedule's weekend carries off-only evidence, so the BH-activity
+// requirement is vacuous and the off leg decides. One busy off hour on a
+// single Saturday (2000m among fifteen quiet hours) reads p95 = 0 — the
+// workload was advised to sleep while running an hour every weekend day.
+func TestSleepCandidate_WeekendSingleBusyHourVetoes(t *testing.T) {
+	org := testutil.TestOrgID + "-s-835-wkend-hour"
+	spec := weekdayProducerHosted(300, 0)
+	start, _ := sleepWindow()
+	tagged := false
+	for i := 0; i < 14; i++ {
+		if !tagged && start.AddDate(0, 0, i).UTC().Weekday() == time.Saturday {
+			// Off leg stays 0 (the p95 misses the hour); the hour
+			// statistic carries it.
+			spec[i][nswl{"demo-app", "web"}] = sleepDay{off: 0, bhAbsent: true, offHourP75: ptr(int64(2000))}
+			tagged = true
+		}
+	}
+	require.True(t, tagged, "the 14-day window must contain a Saturday")
+	pool := sleepFixture(t, org, sHC3, hcTierNonProd, spec, -1, true)
+	ctx := context.Background()
+	fired, err := RunSleepCandidateCycle(ctx, pool)
+	require.NoError(t, err)
+	assert.Equal(t, 0, fired,
+		"a single busy off hour on a weekend day must veto — the p95 leg reads 0, the hour statistic must not")
+	assert.Empty(t, sleepAdvisories(t, ctx, pool, org))
+}
+
 // v16NightBurstCSV builds 14 days of hourly container rows: 300m during
 // 09:00-17:00 and 2000m from 00:00-06:00 — #826's night-burst shape. The
 // off-window p50 is 0 (10 of 16 off-hours idle) while the p95 is 2000.
@@ -744,6 +786,43 @@ func TestSleepCandidate_PredicateReadsOffP95(t *testing.T) {
 	assert.Empty(t, sleepAdvisories(t, ctx, pool, org))
 }
 
+// TestSleepSignature_HourGrainActivityVetoes (#835): the hour-grain leg is
+// a second, independent veto. A workload idle outside by the p95 leg (0)
+// but busy for one hour (2000m) must break the signature — and the peak
+// ride the return value for the evidence strings.
+func TestSleepSignature_HourGrainActivityVetoes(t *testing.T) {
+	_, end := sleepWindow()
+	start := end.AddDate(0, 0, -2)
+	mk := func(off95, hourP75 int64) map[string]map[sleepKey]*sleepWorkloadDay {
+		days := map[string]map[sleepKey]*sleepWorkloadDay{}
+		for d := start; d.Before(end); d = d.AddDate(0, 0, 1) {
+			days[d.Format("2006-01-02")] = map[sleepKey]*sleepWorkloadDay{
+				{"demo-app", "web"}: {
+					bhCPU: 300, offCPU: off95, offHourP75Max: hourP75,
+					bhMeasured: true, offMeasured: true,
+					bhObservedHours: 0, offObservedHours: 24, scheduleAttested: true,
+				},
+			}
+		}
+		return days
+	}
+
+	_, _, hourPeak, match, known := evalSleepSignature(mk(0, 0), start, end, 10, 10, 0.5, nil, nil, nil)
+	assert.True(t, known)
+	assert.True(t, match, "control: quiet off hours still fire")
+	assert.Equal(t, int64(0), hourPeak)
+
+	_, _, hourPeak, match, known = evalSleepSignature(mk(0, 2000), start, end, 10, 10, 0.5, nil, nil, nil)
+	assert.True(t, known)
+	assert.False(t, match, "one busy off hour (2000m) must veto even though p95 reads 0")
+	assert.Equal(t, int64(2000), hourPeak, "the peak rides the return value for the evidence strings")
+
+	// The floor applies to the hour statistic exactly as to the p95 leg.
+	_, _, _, match, known = evalSleepSignature(mk(0, 2000), start, end, 10, 5000, 0.5, nil, nil, nil)
+	assert.True(t, known)
+	assert.True(t, match, "a floor above the busy hour admits it — the statistic is stored, the floor is policy")
+}
+
 // TestSleepCandidate_PartialMigrationReadsUnknown (#826 review F1): a
 // workload-day whose containers are SPLIT between migrated rows (p95 set,
 // quiet) and legacy rows (p95 NULL, off-p50 carrying the activity) must
@@ -761,11 +840,11 @@ func TestSleepCandidate_PartialMigrationReadsUnknown(t *testing.T) {
 	for i := 0; i < 14; i++ {
 		day := start.AddDate(0, 0, i).Format("2006-01-02")
 		// The quiet BH-active web workload (both legs measured).
-		seedEvidenceRow(t, ctx, pool, org, day, "web", "c0", ptr(int64(300)), ptr(int64(0)), ptr(int64(0)), 8, 16)
+		seedEvidenceRow(t, ctx, pool, org, day, "web", "c0", ptr(int64(300)), ptr(int64(0)), ptr(int64(0)), ptr(int64(0)), 8, 16)
 		// The split workload: c0 migrated and quiet, c1 legacy with its
 		// activity living only in the pre-#826 p50 column.
-		seedEvidenceRow(t, ctx, pool, org, day, "rotator", "c0", ptr(int64(50)), ptr(int64(0)), ptr(int64(0)), 8, 16)
-		seedEvidenceRow(t, ctx, pool, org, day, "rotator", "c1", ptr(int64(50)), ptr(int64(2000)), nil, 8, 16)
+		seedEvidenceRow(t, ctx, pool, org, day, "rotator", "c0", ptr(int64(50)), ptr(int64(0)), ptr(int64(0)), ptr(int64(0)), 8, 16)
+		seedEvidenceRow(t, ctx, pool, org, day, "rotator", "c1", ptr(int64(50)), ptr(int64(2000)), nil, nil, 8, 16)
 	}
 	fired, err := RunSleepCandidateCycle(ctx, pool)
 	require.NoError(t, err)
@@ -787,11 +866,88 @@ func TestSleepCandidate_LegacyRowsReadUnknown(t *testing.T) {
 	seedNodepoolRollup(t, ctx, pool, org, sHC1)
 	for i := 0; i < 14; i++ {
 		day := start.AddDate(0, 0, i).Format("2006-01-02")
-		seedEvidenceRow(t, ctx, pool, org, day, "web", "c0", ptr(int64(300)), ptr(int64(0)), nil, 8, 16)
+		seedEvidenceRow(t, ctx, pool, org, day, "web", "c0", ptr(int64(300)), ptr(int64(0)), nil, nil, 8, 16)
 	}
 	fired, err := RunSleepCandidateCycle(ctx, pool)
 	require.NoError(t, err)
 	assert.Equal(t, 0, fired, "legacy rows (no p95) must read unknown — cold-start silence, never zero-activity")
+	assert.Empty(t, sleepAdvisories(t, ctx, pool, org))
+}
+
+// TestSleepCandidate_LegacyHourStatisticReadsUnknown (#835, cold start): a
+// row written before the hour statistic existed has the p95 but no
+// off_hour_p75_max_mc. Reading that NULL as zero would keep the old miss
+// alive through the transition, so the off leg must read UNMEASURED — the
+// #761 gate, the #826 partial-migration rule one column over.
+func TestSleepCandidate_LegacyHourStatisticReadsUnknown(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	org := testutil.TestOrgID + "-s-835-legacy"
+	start, _ := sleepWindow()
+	seedSleepScheduleRow(t, ctx, pool, org, sHC1)
+	seedSleepSnapshot(t, ctx, pool, org, sHC1, hcTierNonProd, time.Now().UTC().Add(-time.Hour))
+	seedNodepoolRollup(t, ctx, pool, org, sHC1)
+	for i := 0; i < 14; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		// p95 present, hour statistic NULL: the pre-#835 shape.
+		seedEvidenceRow(t, ctx, pool, org, day, "web", "c0", ptr(int64(300)), ptr(int64(0)), ptr(int64(0)), nil, 8, 16)
+	}
+	fired, err := RunSleepCandidateCycle(ctx, pool)
+	require.NoError(t, err)
+	assert.Equal(t, 0, fired,
+		"a row without the hour statistic must read unmeasured — silence, never stale quiet")
+}
+
+// TestSleepCandidate_HourGrainEvidenceVetoes (#835, end to end through the
+// loader): rows whose p95 is 0 but whose hour statistic is 2000 must not
+// fire — the column is read, aggregated at workload grain and vetoed.
+func TestSleepCandidate_HourGrainEvidenceVetoes(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	org := testutil.TestOrgID + "-s-835-veto"
+	start, _ := sleepWindow()
+	seedSleepScheduleRow(t, ctx, pool, org, sHC1)
+	seedSleepSnapshot(t, ctx, pool, org, sHC1, hcTierNonProd, time.Now().UTC().Add(-time.Hour))
+	seedNodepoolRollup(t, ctx, pool, org, sHC1)
+	for i := 0; i < 14; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		// The p95 leg sees 0 (the busy hour is 4 of 64 samples); the hour
+		// statistic carries it.
+		seedEvidenceRow(t, ctx, pool, org, day, "web", "c0", ptr(int64(300)), ptr(int64(0)), ptr(int64(0)), ptr(int64(2000)), 8, 16)
+	}
+	fired, err := RunSleepCandidateCycle(ctx, pool)
+	require.NoError(t, err)
+	assert.Equal(t, 0, fired,
+		"a workload busy for an off hour must not be advised to sleep — p95 0, hour statistic 2000")
+	assert.Empty(t, sleepAdvisories(t, ctx, pool, org))
+}
+
+// TestSleepCandidate_RotationFleetVetoes is #835's 16-container repro at
+// the server evaluator: one workload's containers each busy for a different
+// off-window hour. Every per-container p95 is 0, so the workload-day sums to
+// 0 and the advice fired; the workload ran all night. The hour statistic
+// sums across containers, so the day is active. The BH-active anchor is
+// required (#835 C1) — without it the day routes to idle-always.
+func TestSleepCandidate_RotationFleetVetoes(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	org := testutil.TestOrgID + "-s-835-rot"
+	start, _ := sleepWindow()
+	seedSleepScheduleRow(t, ctx, pool, org, sHC1)
+	seedSleepSnapshot(t, ctx, pool, org, sHC1, hcTierNonProd, time.Now().UTC().Add(-time.Hour))
+	seedNodepoolRollup(t, ctx, pool, org, sHC1)
+	for i := 0; i < 14; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		seedEvidenceRow(t, ctx, pool, org, day, "web", "c0", ptr(int64(300)), ptr(int64(0)), ptr(int64(0)), ptr(int64(0)), 8, 16)
+		for c := 0; c < 16; c++ {
+			seedEvidenceRow(t, ctx, pool, org, day, "rotator", fmt.Sprintf("c%02d", c),
+				ptr(int64(300)), ptr(int64(0)), ptr(int64(0)), ptr(int64(2000)), 8, 16)
+		}
+	}
+	fired, err := RunSleepCandidateCycle(ctx, pool)
+	require.NoError(t, err)
+	assert.Equal(t, 0, fired,
+		"a fleet busy in every off hour must veto even though no container's p95 sees more than an hour")
 	assert.Empty(t, sleepAdvisories(t, ctx, pool, org))
 }
 
@@ -806,7 +962,7 @@ func seedSleepScheduleRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	}))
 }
 
-func seedEvidenceRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID, day, wl, cn string, bhP50, offP50, offP95 *int64, bhHours, offHours int16) { //nolint:unparam // bhHours pinned at full coverage by design — the #826 fixtures isolate the p95 rules from the coverage gate
+func seedEvidenceRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID, day, wl, cn string, bhP50, offP50, offP95, offHourP75 *int64, bhHours, offHours int16) { //nolint:unparam // bhHours pinned at full coverage by design — the #826 fixtures isolate the p95 rules from the coverage gate
 	t.Helper()
 	// #827 review (test isolation): the hours default to FULL coverage in
 	// the #826 fixtures so those tests isolate the p95 rules — with NULL
@@ -816,16 +972,17 @@ func seedEvidenceRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgI
 		INSERT INTO hcp_sleep_evidence (
 			org_id, cluster_uuid, namespace, workload, workload_type,
 			container_name, bucket_date, bh_cpu_p50_mc, off_cpu_p50_mc, off_cpu_p95_mc,
-			bh_observed_hours, off_observed_hours, schedule_fingerprint
-		) VALUES ($1,$2,$3,$4,'Deployment',$5,$6,$7,$8,$9,$10,$11,$12)
+			off_hour_p75_max_mc, bh_observed_hours, off_observed_hours, schedule_fingerprint
+		) VALUES ($1,$2,$3,$4,'Deployment',$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		ON CONFLICT (org_id, cluster_uuid, namespace, workload, workload_type, container_name, bucket_date)
 		DO UPDATE SET bh_cpu_p50_mc = EXCLUDED.bh_cpu_p50_mc,
 			off_cpu_p50_mc = EXCLUDED.off_cpu_p50_mc,
 			off_cpu_p95_mc = EXCLUDED.off_cpu_p95_mc,
+			off_hour_p75_max_mc = EXCLUDED.off_hour_p75_max_mc,
 			bh_observed_hours = EXCLUDED.bh_observed_hours,
 			off_observed_hours = EXCLUDED.off_observed_hours,
 			schedule_fingerprint = EXCLUDED.schedule_fingerprint`,
-		orgID, sHC1, "demo-app", wl, cn, day, bhP50, offP50, offP95, bhHours, offHours, fixtureFingerprint7Day())
+		orgID, sHC1, "demo-app", wl, cn, day, bhP50, offP50, offP95, offHourP75, bhHours, offHours, fixtureFingerprint7Day())
 	require.NoError(t, err)
 }
 
@@ -1359,16 +1516,17 @@ func seedShiftedSleepEvidence(t *testing.T, ctx context.Context, pool *pgxpool.P
 				INSERT INTO hcp_sleep_evidence (
 					org_id, cluster_uuid, namespace, workload, workload_type,
 					container_name, bucket_date, bh_cpu_p50_mc, off_cpu_p50_mc, off_cpu_p95_mc,
-					bh_observed_hours, off_observed_hours, schedule_fingerprint
-				) VALUES ($1,$2,$3,$4,'Deployment','c0',$5,$6,$7,$8,$9,$10,$11)
+					off_hour_p75_max_mc, bh_observed_hours, off_observed_hours, schedule_fingerprint
+				) VALUES ($1,$2,$3,$4,'Deployment','c0',$5,$6,$7,$8,$9,$10,$11,$12)
 				ON CONFLICT (org_id, cluster_uuid, namespace, workload, workload_type, container_name, bucket_date)
 				DO UPDATE SET bh_cpu_p50_mc = EXCLUDED.bh_cpu_p50_mc,
 					off_cpu_p50_mc = EXCLUDED.off_cpu_p50_mc,
 					off_cpu_p95_mc = EXCLUDED.off_cpu_p95_mc,
+					off_hour_p75_max_mc = EXCLUDED.off_hour_p75_max_mc,
 					bh_observed_hours = EXCLUDED.bh_observed_hours,
 					off_observed_hours = EXCLUDED.off_observed_hours,
 					schedule_fingerprint = EXCLUDED.schedule_fingerprint`,
-				orgID, hc, r.ns, r.wl, day.Format("2006-01-02"), bh, off, off95, bhH, offH, fingerprint)
+				orgID, hc, r.ns, r.wl, day.Format("2006-01-02"), bh, off, off95, off95, bhH, offH, fingerprint)
 			require.NoError(t, err)
 		}
 	}
@@ -1453,7 +1611,7 @@ func TestEvalSleepSignature_NilScheduleOffOnlyNeverMatches(t *testing.T) {
 			},
 		}
 	}
-	_, _, match, known := evalSleepSignature(days, start, end, 10, 10, 0.5, nil, nil, nil)
+	_, _, _, match, known := evalSleepSignature(days, start, end, 10, 10, 0.5, nil, nil, nil)
 	assert.False(t, match, "a nil schedule must never match — the BH gates stay on")
 	assert.False(t, known, "off-only user evidence under a nil schedule reads unknown, not zero-activity")
 }

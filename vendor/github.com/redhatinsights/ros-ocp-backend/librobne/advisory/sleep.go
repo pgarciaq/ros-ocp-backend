@@ -65,6 +65,11 @@ type DaySum struct {
 	Off         int64
 	BHMeasured  bool
 	OffMeasured bool
+	// OffHourP75Max is the SUM over the workload's container-days of #835's
+	// hour-grain activity statistic. The p95 leg above catches activity
+	// spread over the window; this one catches a single busy hour per day
+	// (and a rotation fleet spreading its busy hours across containers).
+	OffHourP75Max int64
 }
 
 // SleepSums groups the two evidence-leg digest sets into per-(day, ns,
@@ -97,6 +102,7 @@ func SleepSumsAll(bh, off, offLegacy []types.KeyedDigest) map[string]map[DayKey]
 				d.BHMeasured = true
 			} else {
 				d.Off += kd.Row.CPUUsageP95MC
+				d.OffHourP75Max += kd.Row.CPUUsageHourP75MaxMC
 				d.OffMeasured = true
 			}
 			out[day][k] = d
@@ -150,8 +156,13 @@ var (
 // SleepEvidence is the typed evidence on a fired advisory (#717's details
 // mapping; the raw strings ride Evidence for provenance).
 type SleepEvidence struct {
-	BHActivePeakMC          int64
-	OutsidePeakMC           int64
+	BHActivePeakMC int64
+	OutsidePeakMC  int64
+	// OutsideHourPeakMC is #835's hour-grain statistic: the largest
+	// workload-day sum of the per-container busy-hour p75. Below the
+	// outside floor whenever an advisory fires (it is a veto); reported as
+	// raw provenance so a reader can tell the leg was evaluated.
+	OutsideHourPeakMC       int64
 	WorkerNodes             int
 	ReclaimNodeHoursPerWeek float64
 }
@@ -327,10 +338,19 @@ func SleepCandidateWithCoverage(hcID, tier string, sums map[string]map[DayKey]Da
 			if outside > ev.OutsidePeakMC {
 				ev.OutsidePeakMC = outside
 			}
+			if r.OffHourP75Max > ev.OutsideHourPeakMC {
+				ev.OutsideHourPeakMC = r.OffHourP75Max
+			}
 			if r.BH >= pol.BHActivityFloorMC {
 				dayBHActive = true
 			}
-			if outside >= pol.OutsideBHIdleFloorMC {
+			// #835: the hour-grain leg — one busy hour per day, or a
+			// rotation fleet whose busy hours land on different containers,
+			// stays under the p95 leg by construction. Either statistic at
+			// or above the outside floor is activity in the hours the
+			// advice would sleep away. Neither subsumes the other: two
+			// isolated samples in two different hours sit below both.
+			if outside >= pol.OutsideBHIdleFloorMC || r.OffHourP75Max >= pol.OutsideBHIdleFloorMC {
 				return nil // overnight activity breaks the signature
 			}
 		}
@@ -395,6 +415,7 @@ func sleepEvidenceStrings(ev SleepEvidence, sched bhschedule.Schedule) []string 
 	return []string{
 		fmt.Sprintf("bh_active_peak_mc:%d", ev.BHActivePeakMC),
 		fmt.Sprintf("outside_bh_peak_mc:%d", ev.OutsidePeakMC),
+		fmt.Sprintf("outside_bh_hour_p75_max_mc:%d", ev.OutsideHourPeakMC),
 		fmt.Sprintf("bh_schedule:%s %s-%s %s", strings.Join(sched.Days, ","), sched.StartTime, sched.EndTime, sched.Timezone),
 		fmt.Sprintf("worker_nodes:%d", ev.WorkerNodes),
 		fmt.Sprintf("reclaim_node_hours_per_week:%.0f", ev.ReclaimNodeHoursPerWeek),

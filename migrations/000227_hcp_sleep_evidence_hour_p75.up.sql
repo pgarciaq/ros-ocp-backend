@@ -1,0 +1,29 @@
+-- #835 (V16-05): an hour-grain activity statistic for the sleep advisory.
+--
+-- The off leg's per-container p95 (#826) catches any activity present in
+-- more than ~1/16 of the window's samples, so a workload busy for a single
+-- hour per day reads p95 = 0 at both cadences (16 hourly samples: 1/16
+-- misses; 64 fifteen-minute samples: 4/64 misses). A fleet rotating one
+-- active hour per container also sums to 0 while the workload is busy
+-- throughout the off-window.
+--
+-- off_hour_p75_max_mc is the maximum over the day's off-window hours of the
+-- nearest-lower-rank p75 of that hour's samples: the hour counts as active
+-- when most of it is. At the 15-minute production cadence (four samples per
+-- hour) that is the recorded "at least two of four"; at one sample per hour
+-- it degrades to that hour's only observation rather than reading the
+-- series permanently quiet (the CLI accepts either cadence).
+--
+-- The STATISTIC is stored, not a count of active hours: a count would bake
+-- the per-org SleepOutsideBHIdleFloorMC into the evidence, so a floor change
+-- would silently invalidate rows (the #831 lesson, one level down). The
+-- evaluator sums the column over the workload's container rows and vetoes at
+-- the same floor, exactly like the p95 leg; the two gates are ORed because
+-- neither subsumes the other (two isolated samples in two different hours
+-- sit below both — the deliberate single-sample-noise boundary).
+--
+-- NULL = not computed (pre-#835 rows, or a container with no off-window
+-- samples): the off leg then reads unmeasured and the #761 gate makes the
+-- day unknown — the established cold-start trade, bounded by the 14-day
+-- window and closable by reship_ros.
+ALTER TABLE hcp_sleep_evidence ADD COLUMN off_hour_p75_max_mc BIGINT;

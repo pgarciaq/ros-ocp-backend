@@ -22,7 +22,7 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-const latestMigrationVersion uint = 226
+const latestMigrationVersion uint = 227
 
 // openDedicatedTestGORM gives migration tests a GORM handle bound to their
 // private container pool. OpenTestGORM is intentionally process-singleton and
