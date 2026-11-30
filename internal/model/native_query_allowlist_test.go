@@ -60,6 +60,7 @@ func TestNativeQueryAllowlist_MapNativeQueryParameters(t *testing.T) {
 		"start_date":              {"2025-01-15"},
 		"end_date":                {"2025-01-20"},
 		"filter[term]":            {"short_term"},
+		"exclude[term]":           {"long_term"},
 	}
 	c := echoCtxGET(query)
 	params, err := api.MapNativeQueryParameters(c)
@@ -84,6 +85,7 @@ func TestNativeQueryAllowlist_MapNativeNamespaceQueryParameters(t *testing.T) {
 		"project":               {"team-a", "team-b"},
 		"exclude[project]":      {"kube-public"},
 		"filter[exact:project]": {"exact-ns"},
+		"exclude[term]":         {"long_term"},
 		"start_date":            {"2025-02-01"},
 		"end_date":              {"2025-02-10"},
 	}

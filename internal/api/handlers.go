@@ -406,11 +406,17 @@ func MapNativeQueryParameters(c echo.Context) (map[string]interface{}, error) {
 		filterErrs = append(filterErrs, err)
 	}
 
-	// Term filter
-	if terms, termErr := queryparams.NormalizeTermFilterValues(c); termErr != nil {
+	// Term filter: selecting and subtracting families bind separately (#997).
+	// Merging them made exclude[term] the positive selection.
+	if terms, excludedTerms, termErr := queryparams.NormalizeTermFilters(c); termErr != nil {
 		filterErrs = append(filterErrs, termErr)
-	} else if len(terms) > 0 {
-		queryParams["rs.term IN ?"] = terms
+	} else {
+		if len(terms) > 0 {
+			queryParams["rs.term IN ?"] = terms
+		}
+		if len(excludedTerms) > 0 {
+			queryParams["rs.term NOT IN ?"] = excludedTerms
+		}
 	}
 
 	// Category filter (includes activity states: zombie, idle)

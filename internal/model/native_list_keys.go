@@ -37,6 +37,7 @@ var nativeRecDetailOnlyQueryKeys = map[string]struct{}{
 	"rs.idle_state IN ?":         {},
 	"rs.gpu_idle_state IN ?":     {},
 	"rs.term IN ?":               {},
+	"rs.term NOT IN ?":           {},
 	// #841 (branch review): accepted-but-dropped filters — these are
 	// recommendation-dependent predicates and were classified into NEITHER
 	// leg, so the keys remapper logged "skipping unknown query key" and

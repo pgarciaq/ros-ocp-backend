@@ -113,7 +113,12 @@ func ExactValues(c echo.Context, name string) []string {
 	return SplitCommaValues(c.QueryParams()[key])
 }
 
-// AllFilterValues merges include, exact, and exclude values for validation (e.g. workload_type enum).
+// AllFilterValues merges include, exact, and exclude values for whole-family
+// validation only (e.g. accepting every spelling of an enum). Never bind the
+// result as a predicate: an excluded value must stay subtractive (#997).
+//
+// Deprecated for term: use NormalizeTermFilters, which returns the selecting
+// and subtracting families separately.
 func AllFilterValues(c echo.Context, name string) []string {
 	return append(append(IncludeValues(c, name), ExactValues(c, name)...), ExcludeValues(c, name)...)
 }
@@ -334,26 +339,56 @@ func NormalizeRecommendationTermFilter(raw string) (dbTerm string, err error) {
 	}
 }
 
-// TermFilterValues returns every filter[term] value on the request (bracket
-// and flat syntax, include/exact/exclude forms), trimmed and de-duplicated by
-// IncludeValues. It does not validate; use NormalizeTermFilterValues at a
-// request boundary.
-func TermFilterValues(c echo.Context) []string { return AllFilterValues(c, "term") }
+// TermFilterValues returns the selecting filter[term] values — flat, bracket
+// and exact forms — trimmed and de-duplicated by IncludeValues/ExactValues.
+// It does not validate; use NormalizeTermFilterValues at a request boundary.
+//
+// Exclude values are deliberately absent: an excluded term must never become
+// a positive selection (#997). Use TermExcludeFilterValues for the
+// subtractive family.
+func TermFilterValues(c echo.Context) []string {
+	return append(IncludeValues(c, "term"), ExactValues(c, "term")...)
+}
+
+// TermExcludeFilterValues returns the subtractive exclude[term] values.
+func TermExcludeFilterValues(c echo.Context) []string { return ExcludeValues(c, "term") }
 
 // IncludeTermFilterValues returns the include-form filter[term] values only
 // (flat and bracket, no exact/exclude). Projection and ordering read this
 // shape: an excluded term must never become a positive selection.
 func IncludeTermFilterValues(c echo.Context) []string { return IncludeValues(c, "term") }
 
+// NormalizeTermFilters validates every filter[term] family and returns the
+// distinct DB spellings (short, medium, long) of the selecting family
+// (include + exact) and the subtracting family (exclude), each in request
+// order. Empty results mean that family was not supplied.
+//
+// Callers bind the two families separately — `term IN ?` and `term NOT IN ?`.
+// Returning them together is deliberate: merging them is the #997 defect, and
+// a caller that needs one family cannot get the other by accident.
+func NormalizeTermFilters(c echo.Context) (selecting, excluded []string, err error) {
+	selecting, err = NormalizeTermFilterValuesFrom(TermFilterValues(c))
+	if err != nil {
+		return nil, nil, err
+	}
+	excluded, err = NormalizeTermFilterValuesFrom(TermExcludeFilterValues(c))
+	if err != nil {
+		return nil, nil, err
+	}
+	return selecting, excluded, nil
+}
+
 // NormalizeTermFilterValues validates every filter[term] value on the request
-// and returns the distinct DB spellings (short, medium, long) in request
-// order. An empty result means no term filter was supplied.
+// (including exclude, so an unknown value is still a 400) and returns the
+// distinct DB spellings of the *selecting* family in request order. An empty
+// result means no term filter selects a term.
 //
 // Every surface that accepts filter[term] must call this (or
 // NormalizeRecommendationTermFilter for its single-value form): an unknown
 // term must be a 400 with the shared message, not a silent empty list (#959).
 func NormalizeTermFilterValues(c echo.Context) ([]string, error) {
-	return NormalizeTermFilterValuesFrom(TermFilterValues(c))
+	selecting, _, err := NormalizeTermFilters(c)
+	return selecting, err
 }
 
 // NormalizeTermFilterValuesFrom validates and normalises an explicit list of

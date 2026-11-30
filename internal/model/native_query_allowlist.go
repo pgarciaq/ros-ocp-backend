@@ -15,6 +15,7 @@ var nativeRecFixedQueryKeys = map[string]struct{}{
 	"rs.gpu_idle_state IN ?":     {},
 	"rs.engine IN ?":             {},
 	"rs.term IN ?":               {},
+	"rs.term NOT IN ?":           {},
 	"rs.category IN ?":           {},
 
 	// recommendation_quality / recommendation_history cluster filter emits the
@@ -79,6 +80,7 @@ var nativeNSFixedQueryKeys = map[string]struct{}{
 	"ns.stale = ?":                {},
 	"ns.engine IN ?":              {},
 	"ns.term IN ?":                {},
+	"ns.term NOT IN ?":            {},
 	"ns.idle_state IN ?":          {},
 	"ns.category IN ?":            {},
 }

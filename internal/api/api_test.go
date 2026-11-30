@@ -204,6 +204,30 @@ func TestMapNativeQueryParametersFilterClauses(t *testing.T) {
 				assert.Equal(t, []string{"not-a-real-type"}, result["LOWER("+workloadTypeCol+") = ?"])
 			},
 		},
+		{
+			// #997: exclude[term] is a subtraction. Before the fix the exclude
+			// family was merged into AllFilterValues and bound as the positive
+			// selection, so this request returned exactly the rows it asked to
+			// be rid of.
+			name:        "term exclude is a subtraction, not a positive selection",
+			queryParams: map[string][]string{"exclude[term]": {"long_term"}},
+			checkResult: func(t *testing.T, result map[string]interface{}) {
+				assert.Equal(t, []string{"long"}, result["rs.term NOT IN ?"])
+				assert.Nil(t, result["rs.term IN ?"],
+					"an excluded term must never bind as a positive IN")
+			},
+		},
+		{
+			name: "term include and exclude compose",
+			queryParams: map[string][]string{
+				"filter[term]":  {"short_term", "medium_term"},
+				"exclude[term]": {"medium_term"},
+			},
+			checkResult: func(t *testing.T, result map[string]interface{}) {
+				assert.Equal(t, []string{"short", "medium"}, result["rs.term IN ?"])
+				assert.Equal(t, []string{"medium"}, result["rs.term NOT IN ?"])
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -231,6 +255,37 @@ func TestMapNativeQueryParametersFilterClauses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMapNativeNamespaceQueryParameters_TermExclude(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/?exclude%5Bterm%5D=long_term", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	result, err := MapNativeNamespaceQueryParameters(c)
+	require.NoError(t, err)
+	// #997: the namespace list binds the same merged term list as the
+	// container list; an excluded term is a subtraction, never a selection.
+	assert.Equal(t, []string{"long"}, result["ns.term NOT IN ?"])
+	assert.Nil(t, result["ns.term IN ?"],
+		"an excluded term must never bind as a positive IN")
+}
+
+func TestNormalizedTermFilterIgnoresExclude(t *testing.T) {
+	// #997: meta.min_data_days follows the term the rows are projected from.
+	// An exclude value selects nothing, so it must not set that term.
+	excludeOnly := echo.New().NewContext(
+		httptest.NewRequest(http.MethodGet, "/?exclude%5Bterm%5D=long_term", nil),
+		httptest.NewRecorder(),
+	)
+	assert.Equal(t, "", normalizedTermFilter(excludeOnly))
+
+	include := echo.New().NewContext(
+		httptest.NewRequest(http.MethodGet, "/?filter%5Bterm%5D=long_term", nil),
+		httptest.NewRecorder(),
+	)
+	assert.Equal(t, "long", normalizedTermFilter(include))
 }
 
 func TestMapHistoryQueryParameters_ProjectFilterAlias(t *testing.T) {

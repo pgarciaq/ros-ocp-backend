@@ -34,6 +34,7 @@ var nativeNSDetailOnlyQueryKeys = map[string]struct{}{
 	"ns.stale = ?":                {},
 	"ns.engine IN ?":              {},
 	"ns.term IN ?":                {},
+	"ns.term NOT IN ?":            {},
 	"ns.idle_state IN ?":          {},
 	// #841 (branch review): accepted-but-dropped — detail-only under
 	// #842's eligibility machinery.

@@ -966,13 +966,19 @@ func MapNativeNamespaceQueryParameters(c echo.Context) (map[string]interface{}, 
 		errs = append(errs, err)
 	}
 
-	termVals, termErr := queryparams.NormalizeTermFilterValues(c)
+	// Term filter: selecting and subtracting families bind separately (#997).
+	terms, excludedTerms, termErr := queryparams.NormalizeTermFilters(c)
 	if termErr != nil {
 		// User input: mark it so the fallback handler surfaces the shared
 		// message instead of the generic parse error (#959).
 		errs = append(errs, namespaceAPIErrf(true, "%v", termErr))
-	} else if len(termVals) > 0 {
-		queryParams["ns.term IN ?"] = termVals
+	} else {
+		if len(terms) > 0 {
+			queryParams["ns.term IN ?"] = terms
+		}
+		if len(excludedTerms) > 0 {
+			queryParams["ns.term NOT IN ?"] = excludedTerms
+		}
 	}
 
 	// Category filter (includes activity states: zombie, idle)

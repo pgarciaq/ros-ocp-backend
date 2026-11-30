@@ -39,7 +39,9 @@ type routeSource struct {
 var helperFilterReads = map[string][]string{
 	"TermFilterValues":                {"term"},
 	"IncludeTermFilterValues":         {"term"},
+	"TermExcludeFilterValues":         {"term"},
 	"NormalizeTermFilterValues":       {"term"},
+	"NormalizeTermFilters":            {"term"},
 	"RecommendationCategoryFilter":    {"category"},
 	"ClassificationFilterValues":      {"classification"},
 	"CollectEngineFilterValues":       {"engine"},
