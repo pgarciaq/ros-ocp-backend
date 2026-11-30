@@ -232,8 +232,9 @@ release note.
   `epic:*`, `security`, `native-engine`, `ingestion` where the surface calls for it). The V20 tracker
   #995 stays open until the P1 set is dispositioned.
 - **Review artifacts** are `docs/audit/v20/` (per-slice read logs, per-leg findings JSONL, the 250-row
-  merge table, the four refutation logs, the adjudication ledger) and `docs/plans/v20-full-delta-review.md`.
-  Tooling is committed as `8f3b8e7f`; the artifacts are untracked pending approval.
+  merge table, the four refutation logs, the adjudication ledger, `coverage.md`) and
+  `docs/plans/v20-full-delta-review.md`. Tooling is committed as `8f3b8e7f` (slices, validator, merge)
+  and `c0f9a9c6` (the coverage gate); the artifacts and this document are committed together.
 - **#994 remains the open question** and should be resolved before the next koku-ui rebase: the
   expose/consumption lists disagree in both directions, so the fix is one generated list checked from the
   consuming side, not two hand-kept lists kept in sync.
