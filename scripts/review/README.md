@@ -18,6 +18,7 @@ scripts/review/slice-diff.sh S09             # the pinned diff for one slice
 
 python3 scripts/review/validate-findings.py docs/audit/v20/findings
 python3 scripts/review/merge-findings.py docs/audit/v20/findings --out docs/audit/v20/merge.md
+python3 scripts/review/coverage.py          # gate: every merged claim is recorded in an issue or comment
 
 go test ./scripts/ -run 'TestValidateFindings|TestMergeFindings|TestSlices|TestSlicesCoverage|TestSliceDiff'
 ```
