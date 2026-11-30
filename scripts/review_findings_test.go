@@ -17,12 +17,17 @@ import (
 // agent can fake compliance (a line that does not exist, "reproduced" with no
 // reproduction, a file that belongs to another slice) all fail.
 
-// The V20 review's pinned range (scripts/review/slices.py PINS). The tests in
+// The V20 review's pinned ranges (scripts/review/slices.py PINS). The tests in
 // this file resolve files and diffs at these revisions, so they need the
-// history in which the revisions exist.
+// history in which the revisions exist — both repositories, for coverage.
 const (
-	v20Base = "9632aa16d75a907d003b2ed73ce0c782aa10fcc3"
-	v20Head = "1a5a9e4e8268934c87b91058e48f751906e1c39e"
+	v20Base    = "9632aa16d75a907d003b2ed73ce0c782aa10fcc3"
+	v20Head    = "1a5a9e4e8268934c87b91058e48f751906e1c39e"
+	kokuUIBase = "2b167201c5e99d31708da70728e250cd7202b572"
+	kokuUIHead = "a909df3f3540226393744f5cc4730efe40f2c387"
+
+	fullHistoryFix    = "fetch full history (git fetch --unshallow, or actions/checkout fetch-depth: 0)"
+	kokuUICheckoutFix = "fetch the pinned koku-ui commits into a sibling checkout (CI: build.yml's koku-ui pins step)"
 )
 
 func reviewRoot(t *testing.T) string {
@@ -32,21 +37,25 @@ func reviewRoot(t *testing.T) string {
 	return root
 }
 
-// requireReviewHistory fails — it never skips — when the pinned range is
-// absent from this clone, and names the fix. A shallow checkout (git clone
-// --depth 1, actions/checkout's default) is the usual cause; before this
-// guard the tests surfaced it as a Python traceback from slices.py, two
-// layers down and indistinguishable from a real finding (#995).
-func requireReviewHistory(t *testing.T) {
+// requireRevisions fails — it never skips — when a pinned revision is absent
+// from dir, and names the fix. A shallow clone (git clone --depth 1,
+// actions/checkout's default) or a missing sibling checkout is the usual
+// cause; before this guard the tests surfaced it as a Python traceback from
+// slices.py, two layers down and indistinguishable from a real finding
+// (#995). The assertions themselves stay in force.
+func requireRevisions(t *testing.T, dir, fix string, revs ...string) {
 	t.Helper()
-	root := reviewRoot(t)
-	for _, rev := range []string{v20Base, v20Head} {
-		cmd := exec.Command("git", "-C", root, "cat-file", "-e", rev) //nolint:gosec // G204: fixed revision, no shell
+	for _, rev := range revs {
+		cmd := exec.Command("git", "-C", dir, "cat-file", "-e", rev) //nolint:gosec // G204: fixed revision, no shell
 		if err := cmd.Run(); err != nil {
-			t.Fatalf("review history unavailable: %s is missing from this clone — fetch full history "+
-				"(git fetch --unshallow, or actions/checkout fetch-depth: 0): %v", rev, err)
+			t.Fatalf("pinned revision %s is not in %s — %s: %v", rev, dir, fix, err)
 		}
 	}
+}
+
+func requireReviewHistory(t *testing.T) {
+	t.Helper()
+	requireRevisions(t, reviewRoot(t), fullHistoryFix, v20Base, v20Head)
 }
 
 func runValidator(t *testing.T, records ...map[string]any) (string, error) {
@@ -186,6 +195,7 @@ func TestSlicesCoverage_EveryChangedFileResolves(t *testing.T) {
 	}
 	root := reviewRoot(t)
 	requireReviewHistory(t)
+	requireRevisions(t, filepath.Join(filepath.Dir(root), "koku-ui"), kokuUICheckoutFix, kokuUIBase, kokuUIHead)
 	cmd := exec.Command("python3", filepath.Join(root, "scripts", "review", "slices.py"), "coverage") //nolint:gosec // G204: the repo's own slice resolver
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
