@@ -17,6 +17,14 @@ import (
 // agent can fake compliance (a line that does not exist, "reproduced" with no
 // reproduction, a file that belongs to another slice) all fail.
 
+// The V20 review's pinned range (scripts/review/slices.py PINS). The tests in
+// this file resolve files and diffs at these revisions, so they need the
+// history in which the revisions exist.
+const (
+	v20Base = "9632aa16d75a907d003b2ed73ce0c782aa10fcc3"
+	v20Head = "1a5a9e4e8268934c87b91058e48f751906e1c39e"
+)
+
 func reviewRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join(".."))
@@ -24,9 +32,27 @@ func reviewRoot(t *testing.T) string {
 	return root
 }
 
+// requireReviewHistory fails — it never skips — when the pinned range is
+// absent from this clone, and names the fix. A shallow checkout (git clone
+// --depth 1, actions/checkout's default) is the usual cause; before this
+// guard the tests surfaced it as a Python traceback from slices.py, two
+// layers down and indistinguishable from a real finding (#995).
+func requireReviewHistory(t *testing.T) {
+	t.Helper()
+	root := reviewRoot(t)
+	for _, rev := range []string{v20Base, v20Head} {
+		cmd := exec.Command("git", "-C", root, "cat-file", "-e", rev) //nolint:gosec // G204: fixed revision, no shell
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("review history unavailable: %s is missing from this clone — fetch full history "+
+				"(git fetch --unshallow, or actions/checkout fetch-depth: 0): %v", rev, err)
+		}
+	}
+}
+
 func runValidator(t *testing.T, records ...map[string]any) (string, error) {
 	t.Helper()
 	root := reviewRoot(t)
+	requireReviewHistory(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "S09.jsonl")
 	f, err := os.Create(path) //nolint:gosec // G304: fixture in the test's own temp dir
@@ -159,6 +185,7 @@ func TestSlicesCoverage_EveryChangedFileResolves(t *testing.T) {
 		t.Skip("coverage walks the pinned diff of two repositories")
 	}
 	root := reviewRoot(t)
+	requireReviewHistory(t)
 	cmd := exec.Command("python3", filepath.Join(root, "scripts", "review", "slices.py"), "coverage") //nolint:gosec // G204: the repo's own slice resolver
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
@@ -171,6 +198,7 @@ func TestSliceDiff_PinnedRangeCoversOnlyTheSlice(t *testing.T) {
 		t.Skip("slice diff walks the pinned range")
 	}
 	root := reviewRoot(t)
+	requireReviewHistory(t)
 	script := filepath.Join(root, "scripts", "review", "slice-diff.sh")
 	require.NoError(t, os.Chmod(script, 0o755)) //nolint:gosec // G302: the script must be executable
 

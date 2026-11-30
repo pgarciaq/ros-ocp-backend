@@ -12,6 +12,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # The review-tooling tests resolve the V20 pinned range
+          # (9632aa16..1a5a9e4e) against real history; the default shallow
+          # clone lacks both revisions and fails six tests in ./scripts.
+          # Same reason docs-drift.yml fetches full history.
+          fetch-depth: 0
       - name: Install Go
         uses: actions/setup-go@v5
         with:
