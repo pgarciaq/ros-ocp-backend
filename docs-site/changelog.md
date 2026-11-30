@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`exclude[term]` subtracts instead of selecting
+  ([#997](https://github.com/pgarciaq/ros-ocp-backend/issues/997)):**
+  the term filter merged the include, exact and exclude families into one
+  list and bound it as `term IN (…)`, so `exclude[term]=long_term` returned
+  exactly the long-term rows the client asked to be rid of — the inverse of
+  the documented "Exclude matching values", on both the container and
+  namespace lists. Selecting (`filter[term]`, `filter[exact:term]`) and
+  subtracting (`exclude[term]`) now bind separately (`term IN` /
+  `term NOT IN`), an excluded term no longer sets `meta.min_data_days`, and
+  an unknown value in any family is still the shared `400`.
+
 - **The sleep advisory no longer misses one-busy-hour days or rotation
   fleets ([#835](https://github.com/pgarciaq/ros-ocp-backend/issues/835)):**
   the off-window veto read a per-container p95, which by construction
