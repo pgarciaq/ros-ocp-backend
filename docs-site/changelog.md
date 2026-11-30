@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The sleep advisory no longer misses one-busy-hour days or rotation
+  fleets ([#835](https://github.com/pgarciaq/ros-ocp-backend/issues/835)):**
+  the off-window veto read a per-container p95, which by construction
+  catches activity only when it covers more than ~1/16 of the window's
+  samples — a workload busy for one hour per day reads 0 at both cadences,
+  and sixteen containers each busy for a different off-window hour sum to 0
+  while the workload runs all night. Both shapes produced high-confidence
+  "safe to sleep" advice. The evidence now also carries
+  `off_hour_p75_max_mc` (migration 000227), the maximum over the day's
+  off-window hours of that hour's nearest-lower-rank p75 — an hour counts
+  when most of it is active (two of four samples at the 15-minute
+  production cadence; the sole observation at hourly cadence), so a single
+  sample never carries one — and the evaluator vetoes when either the p95
+  sum or the hour-statistic sum reaches the same outside floor. Server
+  ingestion, the robne CSV path and the CLI's DB write compute the same
+  statistic. Pre-#835 rows read unmeasured (the #761 gate, as after every
+  evidence-column addition) until re-ingestion, and the advisory evidence
+  gains `outside_bh_hour_p75_max_mc:N`. See ADR-0348 §5.
+
 - **The goleak gates ignore the expirable cache janitor in both of its resting
   states
   ([#987](https://github.com/pgarciaq/ros-ocp-backend/issues/987)):**
