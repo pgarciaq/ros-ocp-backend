@@ -170,23 +170,22 @@ func TestSmallintArray_RoundTrip(t *testing.T) {
 }
 
 func TestNativeContainerSortExpr_LastReported(t *testing.T) {
-	expr, filter := nativeContainerSortExpr("clusters.last_reported_at")
+	expr, pin := nativeContainerSortExpr("clusters.last_reported_at")
 	if expr != "c.last_reported_at" {
 		t.Errorf("sort expr = %q, want c.last_reported_at", expr)
 	}
-	if filter != "" {
-		t.Errorf("filter = %q, want empty", filter)
+	if pin != nil {
+		t.Errorf("pin = %+v, want nil", pin)
 	}
 }
 
 func TestNativeContainerSortExpr_Variation(t *testing.T) {
-	expr, filter := nativeContainerSortExpr("recommendation_sets.cpu_variation_short_cost_pct")
+	expr, pin := nativeContainerSortExpr("recommendation_sets.cpu_variation_short_cost_pct")
 	if expr != "rs.variation_cpu_request_pct" {
 		t.Errorf("sort expr = %q, want rs.variation_cpu_request_pct", expr)
 	}
-	wantFilter := "rs.term = 'short' AND rs.engine = 'cost'"
-	if filter != wantFilter {
-		t.Errorf("filter = %q, want %q", filter, wantFilter)
+	if pin == nil || pin.Term != "short" || pin.Engine != "cost" {
+		t.Errorf("pin = %+v, want term=short engine=cost", pin)
 	}
 }
 

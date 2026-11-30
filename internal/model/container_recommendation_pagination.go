@@ -9,7 +9,7 @@ import (
 )
 
 // nativeContainerPageSortExpr returns the ORDER BY expression for container list pagination.
-func nativeContainerPageSortExpr(orderByDBCol string) (sortExpr string, rsFilter string) {
+func nativeContainerPageSortExpr(orderByDBCol string) (sortExpr string, pin *variationPin) {
 	return nativeContainerSortExpr(orderByDBCol)
 }
 

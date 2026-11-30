@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Sorting by a per-term variation column no longer hides rows
+  ([#996](https://github.com/pgarciaq/ros-ocp-backend/issues/996)):**
+  a `*_variation_*` `order_by` names the term/engine row its sort value comes
+  from, and the container and namespace lists applied that pin as a `WHERE` on
+  the left-joined recommendation rows — `NULL = 'short'` is not true, so the
+  left join behaved as an inner join and every workload without that term (the
+  engine skips terms with insufficient data) vanished from all pages while
+  `meta.count` still included it. The pin now lives in the join's `ON` clause,
+  and the stale-inclusive namespace selector reads it through a `CASE` sort
+  value, so such rows stay in the list ordered with the other nulls. The same
+  selector now reads the row the alias names instead of the
+  term/engine-ascending-first row, and the stale-inclusive namespace list no
+  longer errors on `order_by=<variation>`.
+
 - **`exclude[term]` subtracts instead of selecting
   ([#997](https://github.com/pgarciaq/ros-ocp-backend/issues/997)):**
   the term filter merged the include, exact and exclude families into one

@@ -181,9 +181,15 @@ func getNativeNamespaceRecommendationsDistinct(db *gorm.DB, orgID string, opts l
 	// #844 review P2: apply the alias translation to the DISTINCT path
 	// too — stale-inclusive requests (filter[stale]=true/only) bypass
 	// the keys path and sort legacy columns here.
-	sortExpr, nsSortFilter := nativeNSSortExpr(opts.OrderBy)
-	if nsSortFilter != "" {
-		query = query.Where(nsSortFilter)
+	sortExpr, pin := nativeNSSortExpr(opts.OrderBy)
+	pageSortExpr := sortExpr
+	if pin != nil {
+		// #996: this path cannot filter rows (it must keep namespaces
+		// the count includes), so the pin becomes a CASE on the page
+		// selector: the pinned row's value, NULL for a namespace without
+		// it. Both the detail leg and the page selector now serve every
+		// counted namespace.
+		pageSortExpr = pin.caseExpr("ns", sortExpr)
 	}
 	orderHow := opts.OrderHow
 	if orderHow == "" {
@@ -193,7 +199,7 @@ func getNativeNamespaceRecommendationsDistinct(db *gorm.DB, orgID string, opts l
 	distinctNS := db.Table("namespace_recommendation_sets ns").
 		Select(fmt.Sprintf(
 			"DISTINCT ON (ns.cluster_uuid, ns.namespace_name) ns.cluster_uuid, ns.namespace_name, (%s) AS ros_ns_page_sort_raw, (%s)::text AS ros_ns_page_sort",
-			sortExpr, sortExpr,
+			pageSortExpr, pageSortExpr,
 		)).
 		Joins(`JOIN clusters c ON c.cluster_uuid = ns.cluster_uuid AND c.org_id = ?`, orgID).
 		Where("ns.org_id = ?", orgID).
@@ -203,7 +209,11 @@ func getNativeNamespaceRecommendationsDistinct(db *gorm.DB, orgID string, opts l
 	if tagFilters := TagFiltersFromParams(queryParams); len(tagFilters) > 0 {
 		distinctNS = ApplyTagFiltersToClusterNamespace(distinctNS, orgID, tagFilters, "ns.cluster_uuid", "ns.namespace_name")
 	}
-	distinctNS = distinctNS.Order(nativeNSDistinctOnOrder())
+	distinctOrderExpr := ""
+	if pin != nil {
+		distinctOrderExpr = pageSortExpr
+	}
+	distinctNS = distinctNS.Order(nativeNSDistinctOnOrder(distinctOrderExpr, orderHow))
 
 	countDistinct := db.Table("(?) AS dn", distinctNS).
 		Select("dn.cluster_uuid, dn.namespace_name")

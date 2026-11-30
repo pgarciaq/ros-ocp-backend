@@ -28,14 +28,13 @@ var nsVariationTermSuffix = map[string]string{
 	"long":   "long",
 }
 
-// nativeNSSortExpr returns the ORDER BY expression and an optional ns
-// WHERE clause (term+engine) for per-term variation sorts on native
-// relational rows (#844 — mirrors the container's
-// nativeContainerSortExpr). The legacy sort aliases
+// nativeNSSortExpr returns the ORDER BY expression and, for per-term variation
+// sorts, the term/engine row the sort value must come from (#844 mirrors the
+// container's nativeContainerSortExpr). The legacy sort aliases
 // (cpu_request_current, cpu_variation_short_cost, etc.) target columns
 // the native writer never populates; this translates them to the
 // native columns, selecting the term/engine row the alias encodes.
-func nativeNSSortExpr(orderByDBCol string) (sortExpr string, nsFilter string) {
+func nativeNSSortExpr(orderByDBCol string) (sortExpr string, pin *variationPin) {
 	if orderByDBCol == "" {
 		orderByDBCol = listoptions.DefaultNsRecsDBColumn
 	}
@@ -48,17 +47,17 @@ func nativeNSSortExpr(orderByDBCol string) (sortExpr string, nsFilter string) {
 			if resource == "memory" {
 				pctCol = "ns.variation_memory_request_pct"
 			}
-			return pctCol, fmt.Sprintf("nrs.term = '%s' AND nrs.engine = '%s'", term, engine)
+			return pctCol, &variationPin{Term: term, Engine: engine}
 		}
 		switch apiKey {
 		case "cpu_request_current":
-			return "ns.current_cpu_request_millicores", ""
+			return "ns.current_cpu_request_millicores", nil
 		case "memory_request_current":
-			return "ns.current_memory_request_kib", ""
+			return "ns.current_memory_request_kib", nil
 		}
 		break
 	}
-	return remapNativeNSOrderBy(orderByDBCol), ""
+	return remapNativeNSOrderBy(orderByDBCol), nil
 }
 
 func nsVariationOrderByParts(apiKey string) (term, engine, resource string, ok bool) {
@@ -76,10 +75,22 @@ func nsVariationOrderByParts(apiKey string) (term, engine, resource string, ok b
 // for namespace pages. #923: the DISTINCT ON row selection picks the same row
 // the detail collapse displays — the term/engine-ASC-first row among the
 // projection-filtered rows — so the sort key is the value the response
-// shows, not the extreme across all term/engine rows. The distinctNS query
-// already carries the request's term/engine predicates (applyNSQueryParams).
-func nativeNSDistinctOnOrder() string {
-	return "ns.cluster_uuid, ns.namespace_name, ns.term ASC, ns.engine ASC"
+// shows, not the extreme across all term/engine rows.
+//
+// #996: when the order-by names a term/engine (a variation alias), the caller
+// passes the pin's CASE expression as sortExpr. Ordering by it first, NULLS
+// LAST, puts the pinned row ahead of its siblings on either direction, so
+// DISTINCT ON picks it and the namespace's sort value comes from the row the
+// alias encodes. A namespace without that row keeps a NULL sort value; it is
+// not filtered out. An empty sortExpr keeps the #923 selector unchanged.
+func nativeNSDistinctOnOrder(sortExpr, orderHow string) string {
+	if sortExpr == "" {
+		return "ns.cluster_uuid, ns.namespace_name, ns.term ASC, ns.engine ASC"
+	}
+	return fmt.Sprintf(
+		"ns.cluster_uuid, ns.namespace_name, %s %s NULLS LAST, ns.term ASC, ns.engine ASC",
+		sortExpr, orderHow,
+	)
 }
 
 // nativeNSPageOrder orders the paginated namespace key subquery (must match keyset seek).

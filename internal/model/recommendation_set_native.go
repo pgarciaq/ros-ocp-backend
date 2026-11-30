@@ -53,9 +53,9 @@ func nativeContainerOrderHow(orderHow string) string {
 	return orderHow
 }
 
-// nativeContainerSortExpr returns the ORDER BY expression and an optional rs WHERE clause
-// (term+engine) for per-term variation sorts on native relational rows.
-func nativeContainerSortExpr(orderByDBCol string) (sortExpr string, rsFilter string) {
+// nativeContainerSortExpr returns the ORDER BY expression and, for per-term
+// variation sorts, the term/engine row the sort value must come from.
+func nativeContainerSortExpr(orderByDBCol string) (sortExpr string, pin *variationPin) {
 	if orderByDBCol == "" {
 		orderByDBCol = listoptions.DefaultContainerRecsDBColumn
 	}
@@ -68,17 +68,17 @@ func nativeContainerSortExpr(orderByDBCol string) (sortExpr string, rsFilter str
 			if resource == "memory" {
 				pctCol = "rs.variation_memory_request_pct"
 			}
-			return pctCol, fmt.Sprintf("rs.term = '%s' AND rs.engine = '%s'", term, engine)
+			return pctCol, &variationPin{Term: term, Engine: engine}
 		}
 		switch apiKey {
 		case "cpu_request_current":
-			return "rs.current_cpu_request_millicores", ""
+			return "rs.current_cpu_request_millicores", nil
 		case "memory_request_current":
-			return "rs.current_memory_request_kib", ""
+			return "rs.current_memory_request_kib", nil
 		}
 		break
 	}
-	return remapNativeContainerOrderBy(orderByDBCol), ""
+	return remapNativeContainerOrderBy(orderByDBCol), nil
 }
 
 func nativeVariationOrderByParts(apiKey string) (term, engine, resource string, ok bool) {
@@ -393,7 +393,9 @@ func buildNativeContainerKeysPageQuery(
 	keysParams map[string]interface{},
 	queryParams map[string]interface{},
 	userPerms map[string][]string,
-	sortExpr, sortFilter, orderHow string,
+	sortExpr string,
+	pin *variationPin,
+	orderHow string,
 ) *gorm.DB {
 	pageKeys := db.Table("org_container_keys ock").
 		Joins("JOIN clusters c ON c.cluster_uuid = ock.cluster_uuid AND c.org_id = ?", orgID).
@@ -408,21 +410,21 @@ func buildNativeContainerKeysPageQuery(
 	pageSortExpr := sortExpr
 	if keysOnlySort {
 		pageSortExpr = remapSortExprToOrgKeys(sortExpr)
+	} else if pin != nil {
+		// #996: the term/engine pin belongs in the LEFT JOIN's ON clause.
+		// Applied as a WHERE it evaluated to NULL for containers without
+		// the pinned row, turning the LEFT JOIN the #850 review added into
+		// an inner join: the container vanished from every page while the
+		// count (which never receives the pin) kept it.
+		leftJoin := strings.Replace(nativeContainerRSJoin, "JOIN", "LEFT JOIN", 1)
+		onClause, onArgs := pin.onClause("rs")
+		pageKeys = pageKeys.Joins(leftJoin+" AND "+onClause, onArgs...)
 	} else {
-		if sortFilter != "" {
-			// #850 review P2: LEFT JOIN keeps containers lacking the
-			// selected term (the engine skips terms without enough data;
-			// an inner join drops them while the count includes them).
-			leftJoin := strings.Replace(nativeContainerRSJoin, "JOIN", "LEFT JOIN", 1)
-			pageKeys = pageKeys.Joins(leftJoin)
-			pageKeys = pageKeys.Where(sortFilter)
-		} else {
-			pageKeys = pageKeys.Joins(nativeContainerRSJoin)
-		}
+		pageKeys = pageKeys.Joins(nativeContainerRSJoin)
 	}
 
 	selectPrefix := ""
-	if !keysOnlySort && sortFilter == "" {
+	if !keysOnlySort && pin == nil {
 		selectPrefix = "DISTINCT ON (ock.cluster_uuid, ock.namespace, ock.workload, ock.workload_type, ock.container_name) "
 	}
 	pageKeys = pageKeys.Select(fmt.Sprintf(
@@ -430,7 +432,7 @@ func buildNativeContainerKeysPageQuery(
 		selectPrefix, pageSortTextExpr(pageSortExpr),
 	))
 
-	if keysOnlySort || sortFilter != "" {
+	if keysOnlySort || pin != nil {
 		pageKeys = pageKeys.Order(nativeContainerKeysPageOrder(pageSortExpr, orderHow))
 		pageKeys = applyNativeContainerKeysPageSeek(pageKeys, opts, pageSortExpr)
 	} else {
@@ -491,7 +493,7 @@ func getNativeRecommendationsFromOrgKeys(gdb *gorm.DB, orgID string, opts listop
 	}
 	pageLimit := limit + 1
 
-	sortExpr, sortFilter := nativeContainerPageSortExpr(opts.OrderBy)
+	sortExpr, pin := nativeContainerPageSortExpr(opts.OrderBy)
 	orderHow := nativeContainerOrderHow(opts.OrderHow)
 
 	countQuery := db.Table("org_container_keys ock").
@@ -509,7 +511,7 @@ func getNativeRecommendationsFromOrgKeys(gdb *gorm.DB, orgID string, opts listop
 	// and HasNext reports no continuation while matches remain.
 	countQuery = applyNativeContainerDetailEligibility(countQuery, detailParams)
 
-	pageKeysQuery := buildNativeContainerKeysPageQuery(db, orgID, opts, keysParams, queryParams, userPerms, sortExpr, sortFilter, orderHow)
+	pageKeysQuery := buildNativeContainerKeysPageQuery(db, orgID, opts, keysParams, queryParams, userPerms, sortExpr, pin, orderHow)
 	pageKeysQuery = applyNativeContainerDetailEligibility(pageKeysQuery, detailParams)
 	numSort := isNumericPageSort(sortExpr)
 
@@ -588,7 +590,7 @@ func getNativeRecommendationsDistinct(gdb *gorm.DB, orgID string, opts listoptio
 	}
 	pageLimit := limit + 1
 
-	sortExpr, sortFilter := nativeContainerPageSortExpr(opts.OrderBy)
+	sortExpr, pin := nativeContainerPageSortExpr(opts.OrderBy)
 	orderHow := nativeContainerOrderHow(opts.OrderHow)
 	numSort := isNumericPageSort(sortExpr)
 
@@ -601,8 +603,13 @@ func getNativeRecommendationsDistinct(gdb *gorm.DB, orgID string, opts listoptio
 		Where("rs.org_id = ?", orgID)
 	distinctSubquery = ApplyNativeRBAC(distinctSubquery, userPerms)
 	distinctSubquery = ApplyQueryParams(distinctSubquery, queryParams)
-	if sortFilter != "" {
-		distinctSubquery = distinctSubquery.Where(sortFilter)
+	// This path selects from recommendation_sets itself, so the pin is a
+	// plain predicate and the count/page pair already agree (#996 does not
+	// apply here). Its DISTINCT ON row selection still reads the extreme
+	// term/engine row instead of the pinned one — V20-LEG1-S13-04, tracked
+	// separately.
+	if pin != nil {
+		distinctSubquery = distinctSubquery.Where("rs.term = ? AND rs.engine = ?", pin.Term, pin.Engine)
 	}
 	distinctSubquery = distinctSubquery.Order(nativeContainerDistinctOnOrder(sortExpr, orderHow))
 	distinctSubquery = applyNativeContainerPageSeek(distinctSubquery, opts, sortExpr)

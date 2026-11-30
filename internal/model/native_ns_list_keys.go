@@ -272,7 +272,7 @@ func getNativeNamespaceRecommendationsFromOrgKeys(
 	}
 	pageLimit := limit + 1
 
-	sortExpr, nsSortFilter := nativeNSSortExpr(opts.OrderBy)
+	sortExpr, nsPin := nativeNSSortExpr(opts.OrderBy)
 	orderHow := opts.OrderHow
 	if orderHow == "" {
 		orderHow = listoptions.OrderDesc
@@ -308,16 +308,15 @@ func getNativeNamespaceRecommendationsFromOrgKeys(
 	if keysOnlySort {
 		pageSortExpr = remapNSSortExprToOrgKeys(sortExpr)
 	} else {
-		if nsSortFilter != "" {
-			// #844: the variation aliases encode a term/engine — the
-			// sort value comes from the matching row. A LEFT JOIN keeps
-			// namespaces lacking the selected term (sorted as NULL —
-			// the review's P2: the engine legitimately skips terms with
-			// insufficient data; an inner join would drop them while
-			// the count includes them).
+		if nsPin != nil {
+			// #996: the pin belongs in the LEFT JOIN's ON clause. Applied
+			// as a WHERE it evaluated to NULL for namespaces without the
+			// pinned row, turning the LEFT JOIN the #844 review added into
+			// an inner join: the namespace vanished from every page while
+			// the count (which never receives the pin) kept it.
 			leftJoin := strings.Replace(nativeNSKeysNRSJoin, "JOIN", "LEFT JOIN", 1)
-			pageKeys = pageKeys.Joins(leftJoin)
-			pageKeys = pageKeys.Where(nsSortFilter)
+			onClause, onArgs := nsPin.onClause("nrs")
+			pageKeys = pageKeys.Joins(leftJoin+" AND "+onClause, onArgs...)
 		} else {
 			pageKeys = pageKeys.Joins(nativeNSKeysNRSJoin)
 			pageKeys = applyNSProjectionToSortJoin(pageKeys, queryParams)

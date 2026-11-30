@@ -1,6 +1,6 @@
 # Container Right-Sizing
 
-> **Last verified:** 2026-11-23
+> **Last verified:** 2026-11-30
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift` (list),
@@ -279,6 +279,10 @@ Default: `last_reported` descending.
 | `memory_variation_medium_performance` | Medium-term performance memory variation (%) |
 | `memory_variation_long_cost` | Long-term cost memory variation (%) |
 | `memory_variation_long_performance` | Long-term performance memory variation (%) |
+
+Each `*_variation_*` sort reads only the term/engine row it names. A container
+without that row stays in the list with a null sort value — ordered with the
+other nulls — instead of dropping out of the pages or the total.
 
 ### Keyset pagination
 

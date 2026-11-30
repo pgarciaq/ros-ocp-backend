@@ -1,6 +1,6 @@
 # Namespace Recommendations
 
-> **Last verified:** 2026-11-23
+> **Last verified:** 2026-11-30
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/namespaces` (list),
@@ -109,6 +109,10 @@ Legacy aliases (deprecated): `GET .../openshift/namespace/recommendations`,
 | `filter[tag:<key>]` | OpenShift label filter (`ROS_TAGS_ENABLED=true`) |
 | `order_by` / `order_how` | Sort (e.g. `project`, `cluster`, `last_reported`, variation fields) |
 | `limit` / `offset` | Pagination (default limit 100, max 1000) |
+
+Sorting by a `*_variation_*` field reads only the term/engine row it names: a
+namespace without that row stays in the list with a null sort value — ordered
+with the other nulls — instead of dropping out of the pages or the total.
 
 ### History
 

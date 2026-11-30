@@ -573,3 +573,149 @@ func TestGetNativeNamespaceRecommendations_NullAnchorASCContinuation(t *testing.
 	assert.Equal(t, "ns-a", p3.Results[0].Project)
 	assert.False(t, p3.HasNext)
 }
+
+// TestGetNativeNamespaceRecommendations_VariationSortKeepsTermlessNamespaces is
+// #996's namespace-keys RED: the keys path LEFT JOINs
+// namespace_recommendation_sets and then applied the term/engine pin as a
+// WHERE, so a namespace without the pinned row was filtered like an inner join
+// and dropped from every page while meta.count kept it.
+func TestGetNativeNamespaceRecommendations_VariationSortKeepsTermlessNamespaces(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	database.DB = testutil.OpenTestGORM(pool)
+	t.Cleanup(func() { database.DB = nil })
+
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, testutil.TestOrgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'test-cluster', 'src-1', now()) ON CONFLICT DO NOTHING`, testutil.TestClusterUUID)
+	require.NoError(t, err)
+
+	// ns-unpinned has no short/cost row (the engine skips terms with
+	// insufficient data); ns-pinned-a's sibling term carries a value that
+	// would outrank both pinned namespaces if the selector read it.
+	var recs []namespace.NamespaceRec
+	for _, spec := range []struct{ ns, term string }{
+		{"ns-pinned-a", "short"},
+		{"ns-pinned-a", "medium"},
+		{"ns-pinned-b", "short"},
+		{"ns-unpinned", "long"},
+	} {
+		recs = append(recs, namespace.NamespaceRec{
+			OrgID:           testutil.TestOrgID,
+			ClusterUUID:     testutil.TestClusterUUID,
+			Namespace:       spec.ns,
+			Term:            spec.term,
+			Engine:          "cost",
+			RecCPURequestMC: 100,
+		})
+	}
+	require.NoError(t, engine.WriteNamespaceRecommendations(ctx, pool, recs))
+	require.NoError(t, model.RefreshOrgNamespaceKeys(ctx, pool, testutil.TestOrgID))
+
+	setVariation := func(ns, term string, pct float64) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `UPDATE namespace_recommendation_sets SET variation_cpu_request_pct = $1
+			WHERE namespace_name = $2 AND org_id = $3 AND term = $4 AND engine = 'cost'`,
+			pct, ns, testutil.TestOrgID, term)
+		require.NoError(t, err)
+	}
+	setVariation("ns-pinned-a", "short", 50)
+	setVariation("ns-pinned-a", "medium", 90) // the alias does not name this row
+	setVariation("ns-pinned-b", "short", 70)
+	setVariation("ns-unpinned", "long", 60)
+
+	queryParams := map[string]interface{}{"ns.stale = ?": false}
+	opts := listoptions.ListOptions{
+		Limit:    10,
+		OrderBy:  "namespace_recommendation_sets.cpu_variation_short_cost_pct",
+		OrderHow: listoptions.OrderDesc,
+	}
+	page, err := model.GetNativeNamespaceRecommendations(testutil.TestOrgID, opts, queryParams, map[string][]string{"*": {}}, money.DefaultCurrency)
+	require.NoError(t, err)
+
+	require.Equal(t, 3, page.Count, "the count keeps every namespace (control)")
+	require.Len(t, page.Results, 3,
+		"sorting by short-term variation must not drop the namespace that has no short/cost row — its sort value is NULL, not a reason to hide it (#996)")
+	assert.Equal(t, []string{"ns-pinned-b", "ns-pinned-a", "ns-unpinned"}, projectOrder(page.Results),
+		"the short/cost values order the pinned namespaces (b 70, a 50); reading a's medium sibling (90) would put a first, and the namespace without the pinned row must sort last on NULL (#996)")
+	assert.False(t, page.HasNext)
+}
+
+// TestGetNativeNamespaceRecommendations_StaleInclusiveVariationSortFollowsPin
+// is #996's namespace-DISTINCT RED (V20 S13-05): a stale-inclusive request
+// bypasses the keys path, and the variation alias's term/engine pin never
+// reached the page selector — the page order came from a different row than
+// the alias names (and the detail leg dropped namespaces the count kept).
+func TestGetNativeNamespaceRecommendations_StaleInclusiveVariationSortFollowsPin(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	database.DB = testutil.OpenTestGORM(pool)
+	t.Cleanup(func() { database.DB = nil })
+
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, testutil.TestOrgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'test-cluster', 'src-1', now()) ON CONFLICT DO NOTHING`, testutil.TestClusterUUID)
+	require.NoError(t, err)
+
+	var recs []namespace.NamespaceRec
+	for _, spec := range []struct{ ns, term string }{
+		{"ns-pinned-a", "short"},
+		{"ns-pinned-a", "long"},
+		{"ns-pinned-b", "short"},
+		{"ns-unpinned", "medium"},
+	} {
+		recs = append(recs, namespace.NamespaceRec{
+			OrgID:           testutil.TestOrgID,
+			ClusterUUID:     testutil.TestClusterUUID,
+			Namespace:       spec.ns,
+			Term:            spec.term,
+			Engine:          "cost",
+			RecCPURequestMC: 100,
+		})
+	}
+	require.NoError(t, engine.WriteNamespaceRecommendations(ctx, pool, recs))
+	require.NoError(t, model.RefreshOrgNamespaceKeys(ctx, pool, testutil.TestOrgID))
+
+	setVariation := func(ns, term string, pct float64) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `UPDATE namespace_recommendation_sets SET variation_cpu_request_pct = $1
+			WHERE namespace_name = $2 AND org_id = $3 AND term = $4 AND engine = 'cost'`,
+			pct, ns, testutil.TestOrgID, term)
+		require.NoError(t, err)
+	}
+	// ns-pinned-a: short/cost 50 (the alias's row) while its long/cost
+	// sibling carries the extreme 90 — the row a selector that ignores the
+	// pin picks (the DESC extreme and the term/engine-ASC-first row alike).
+	setVariation("ns-pinned-a", "short", 50)
+	setVariation("ns-pinned-a", "long", 90)
+	setVariation("ns-pinned-b", "short", 70)
+	setVariation("ns-unpinned", "medium", 60)
+
+	// filter[stale]=true adds no stale predicate, which routes the request
+	// through the DISTINCT path instead of the org_keys one (S13-05).
+	queryParams := map[string]interface{}{}
+	opts := listoptions.ListOptions{
+		Limit:    10,
+		OrderBy:  "namespace_recommendation_sets.cpu_variation_short_cost_pct",
+		OrderHow: listoptions.OrderDesc,
+	}
+	page, err := model.GetNativeNamespaceRecommendations(testutil.TestOrgID, opts, queryParams, map[string][]string{"*": {}}, money.DefaultCurrency)
+	require.NoError(t, err)
+
+	require.Equal(t, 3, page.Count, "the count keeps every namespace (control)")
+	require.Len(t, page.Results, 3,
+		"a stale-inclusive variation sort must serve every counted namespace (#996)")
+	assert.Equal(t, []string{"ns-pinned-b", "ns-pinned-a", "ns-unpinned"}, projectOrder(page.Results),
+		"the page selector must read short/cost (b 70, a 50), not a's long/cost extreme (90); an unpinned namespace sorts last on NULL (#996)")
+}
+
+// projectOrder maps namespace results to their project names.
+func projectOrder(results []model.NativeNamespaceResult) []string {
+	order := make([]string, 0, len(results))
+	for _, r := range results {
+		order = append(order, r.Project)
+	}
+	return order
+}

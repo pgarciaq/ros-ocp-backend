@@ -960,3 +960,72 @@ func TestGetNativeRecommendations_VariationSortProductionTerms(t *testing.T) {
 	assert.Equal(t, "ns-high", page.Results[0].Project,
 		"the cost row's variation (90) must sort first — the filter selects the cost row (#852)")
 }
+
+// TestGetNativeRecommendations_VariationSortKeepsTermlessContainers is #996's
+// RED: the variation alias pins a term/engine row, but the page query applied
+// that pin as a WHERE on LEFT-JOINed recommendation_sets columns — NULL for a
+// container without the pinned row, so the LEFT JOIN behaved as an inner join
+// and the container vanished from every page while meta.count kept it.
+// The sort value must instead be NULL and the container still be served.
+func TestGetNativeRecommendations_VariationSortKeepsTermlessContainers(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	setupNativeListGormDB(t, pool)
+	seedNativeListCluster(t, pool, testutil.TestClusterUUID, "test-cluster")
+
+	// ns-unpinned has no short/cost row (the engine skips terms with
+	// insufficient data); ns-pinned-a's sibling term carries a value that
+	// would outrank both pinned containers if the selector read it.
+	var recs []engine.ContainerRec
+	for _, spec := range []struct{ ns, term string }{
+		{"ns-pinned-a", "short"},
+		{"ns-pinned-a", "long"},
+		{"ns-pinned-b", "short"},
+		{"ns-unpinned", "medium"},
+	} {
+		recs = append(recs, engine.ContainerRec{
+			OrgID:           testutil.TestOrgID,
+			ClusterUUID:     testutil.TestClusterUUID,
+			Namespace:       spec.ns,
+			Workload:        "web",
+			WorkloadType:    testutil.TestWorkloadType,
+			ContainerName:   "c0",
+			Term:            spec.term,
+			Engine:          "cost",
+			RecCPURequestMC: 100,
+		})
+	}
+	require.NoError(t, engine.WriteRecommendationsAndRefreshOrg(ctx, pool, recs))
+
+	setVariation := func(ns, term string, pct float64) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `UPDATE recommendation_sets SET variation_cpu_request_pct = $1
+			WHERE namespace = $2 AND org_id = $3 AND term = $4 AND engine = 'cost'`,
+			pct, ns, testutil.TestOrgID, term)
+		require.NoError(t, err)
+	}
+	setVariation("ns-pinned-a", "short", 50)
+	setVariation("ns-pinned-a", "long", 90) // the alias does not name this row
+	setVariation("ns-pinned-b", "short", 70)
+	setVariation("ns-unpinned", "medium", 60)
+
+	queryParams := map[string]interface{}{"rs.stale = ?": false}
+	opts := listoptions.ListOptions{
+		Limit:    10,
+		OrderBy:  "recommendation_sets.cpu_variation_short_cost_pct",
+		OrderHow: listoptions.OrderDesc,
+	}
+	page, err := model.GetNativeRecommendations(testutil.TestOrgID, opts, queryParams, map[string][]string{"*": {}}, money.DefaultCurrency)
+	require.NoError(t, err)
+
+	require.Equal(t, 3, page.Count, "the count keeps every container (control)")
+	require.Len(t, page.Results, 3,
+		"sorting by short-term variation must not drop the container that has no short/cost row — its sort value is NULL, not a reason to hide it (#996)")
+	got := make([]string, 0, len(page.Results))
+	for _, r := range page.Results {
+		got = append(got, r.Project)
+	}
+	assert.Equal(t, []string{"ns-pinned-b", "ns-pinned-a", "ns-unpinned"}, got,
+		"the short/cost values order the pinned containers (b 70, a 50); reading a's long sibling (90) would put a first, and the container without the pinned row must sort last on NULL (#996)")
+	assert.False(t, page.HasNext)
+}
