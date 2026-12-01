@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Operator-formatted VM rows ingest instead of being silently discarded
+  ([#999](https://github.com/pgarciaq/ros-ocp-backend/issues/999)):**
+  the collector writes every Prometheus value with
+  `strconv.FormatFloat(v, 'f', 6, 64)`, so its integer columns arrive as
+  `0.000000`; the parser read `restart_count`, `gpu_max_slices` (both the
+  usage and the GPU-device companion CSV) with `strconv.ParseInt`, rejected
+  every row, and the file still completed — VM recommendations were computed
+  from nothing, with only a warning in the log. Those columns now accept a
+  decimal value when it is integral and in range, and reject a fractional or
+  out-of-range one rather than truncating. A usage file where *every* row was
+  rejected is now an error that names the row count and the first rejection
+  (an empty file stays a no-op), so the next format drift fails loudly
+  instead of looking like an idle cluster.
+
 - **Sorting by a per-term variation column no longer hides rows
   ([#996](https://github.com/pgarciaq/ros-ocp-backend/issues/996)):**
   a `*_variation_*` `order_by` names the term/engine row its sort value comes

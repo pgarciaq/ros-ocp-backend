@@ -162,3 +162,49 @@ func TestVMParseCSVRows_TimestampFormats(t *testing.T) {
 		assert.Equal(t, 12, rows[0].IntervalStart.UTC().Hour())
 	})
 }
+
+// #999: the operator writes every Prometheus value with
+// strconv.FormatFloat(v, 'f', 6, 64), so restart_count arrives as "0.000000".
+// The server compiled the strict ParseInt parser, skipped every row, and still
+// completed the file, so VM recommendations were computed from nothing.
+func TestVMParseCSVRows_OperatorFloatFormattedIntegers(t *testing.T) {
+	header := vmCSVHeader() + ",restart_count,gpu_count,gpu_model,gpu_max_slices"
+	row := "2026-05-01T12:00:00Z,2026-05-01T12:15:00Z,web-vm,production,worker-1,linux," +
+		"1500.000000,2000.000000,4000.000000,1048576.000000,2097152.000000,1572864.000000," +
+		"107374182400.000000,53687091200.000000,107374182400.000000,120.000000,80.000000," +
+		"1048576.000000,524288.000000,0.000000,1,A100,8.000000"
+
+	rows, err := ParseVMCSVRows(strings.NewReader(header + "\n" + row + "\n"))
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "an operator-formatted VM row must survive ingest")
+	require.NotNil(t, rows[0].RestartCount)
+	assert.Equal(t, int32(0), *rows[0].RestartCount)
+	require.NotNil(t, rows[0].GPUMaxSlices)
+	assert.Equal(t, int32(8), *rows[0].GPUMaxSlices)
+}
+
+// #999: the parser tolerated rows it could not read and still reported
+// success, so a format mismatch (every operator row) looked like an empty
+// cluster. A file where every row was rejected is now an error naming the
+// count and the first rejection; an empty file stays a no-op.
+func TestVMParseCSVRows_AllRowsRejectedIsAnError(t *testing.T) {
+	header := vmCSVHeader() + ",restart_count"
+	rows := "2026-05-01T12:00:00Z,2026-05-01T12:15:00Z,web-vm,production,worker-1,linux," +
+		"1500,2000,4000,1048576,2097152,1572864,107374182400,53687091200,107374182400," +
+		"120,80,1048576,524288,not-a-number\n" +
+		"2026-05-01T12:15:00Z,2026-05-01T12:30:00Z,db-vm,apps,worker-2,linux," +
+		"500,1000,2000,524288,1048576,,10737418240,,,,,,also-not\n"
+
+	_, err := ParseVMCSVRows(strings.NewReader(header + "\n" + rows))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "parsed 0 rows")
+	assert.Contains(t, err.Error(), "2 row(s)")
+	assert.Contains(t, err.Error(), "line 2")
+	assert.Contains(t, err.Error(), "strconv")
+}
+
+func TestVMParseCSVRows_HeaderOnlyIsStillANoOp(t *testing.T) {
+	rows, err := ParseVMCSVRows(strings.NewReader(vmCSVHeader() + "\n"))
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+}

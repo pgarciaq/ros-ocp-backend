@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -272,11 +271,13 @@ func parseVMGPUDeviceRecord(record []string, idx vmGPUDeviceHeaderIdx) (VMGPURow
 	}
 	row.MIGProfile = cell(record, idx.migProfile)
 	if v := cell(record, idx.maxSlices); v != "" {
-		n, err := strconv.ParseInt(v, 10, 32)
+		n, err := parseOptionalInt32(v)
 		if err != nil {
 			return row, err
 		}
-		row.MaxSlices = int32(n)
+		if n != nil {
+			row.MaxSlices = *n
+		}
 	}
 	return row, nil
 }

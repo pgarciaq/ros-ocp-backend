@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -290,6 +291,15 @@ func vmColumnPresent(idx vmHeaderIdx, col string) bool {
 	}
 }
 
+// VMScan reports what one ForEachVM/ScanVM pass did with the rows it read:
+// how many rows were accepted, how many were skipped as malformed, and the
+// first rejection (nil when nothing was skipped).
+type VMScan struct {
+	Parsed    int
+	Skipped   int
+	FirstSkip error
+}
+
 // ForEachVM parses a ROS VM usage CSV one record at a time without retaining
 // the full file. Empty vm_name or namespace rows and bad timestamps/numbers
 // are skipped (counted in skipped). Structural CSV errors still fail. ctx is
@@ -298,6 +308,13 @@ func vmColumnPresent(idx vmHeaderIdx, col string) bool {
 //
 // The operator must not import this package (ADR-0305).
 func ForEachVM(ctx context.Context, r io.Reader, fn func(VMRow) error) (skipped int, err error) {
+	scan, err := ScanVM(ctx, r, fn)
+	return scan.Skipped, err
+}
+
+// ScanVM is ForEachVM plus the counts and the first rejection, so a caller can
+// tell "the file was empty" from "every row was rejected" (#999).
+func ScanVM(ctx context.Context, r io.Reader, fn func(VMRow) error) (scan VMScan, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -307,41 +324,43 @@ func ForEachVM(ctx context.Context, r io.Reader, fn func(VMRow) error) (skipped 
 	header, err := reader.Read()
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return 0, nil
+			return scan, nil
 		}
-		return 0, fmt.Errorf("reading header: %w", err)
+		return scan, fmt.Errorf("reading header: %w", err)
 	}
 	idx, err := buildVMColumnIndex(header)
 	if err != nil {
-		return 0, err
+		return scan, err
 	}
-	accepted := 0
 	lineNum := 1
 	for {
 		record, err := reader.Read()
 		if errors.Is(err, io.EOF) {
-			return skipped, nil
+			return scan, nil
 		}
 		if err != nil {
-			return skipped, fmt.Errorf("reading line %d: %w", lineNum+1, err)
+			return scan, fmt.Errorf("reading line %d: %w", lineNum+1, err)
 		}
 		lineNum++
 		row, parseErr := parseVMRecord(record, idx)
-		if parseErr != nil {
-			skipped++
-			continue
+		if parseErr == nil && (row.VMName == "" || row.Namespace == "") {
+			parseErr = errors.New("missing vm_name or namespace")
 		}
-		if row.VMName == "" || row.Namespace == "" {
-			skipped++
+		if parseErr != nil {
+			parseErr = fmt.Errorf("line %d: %w", lineNum, parseErr)
+			scan.Skipped++
+			if scan.FirstSkip == nil {
+				scan.FirstSkip = parseErr
+			}
 			continue
 		}
 		if err := fn(row); err != nil {
-			return skipped, err
+			return scan, err
 		}
-		accepted++
-		if accepted%10000 == 0 {
+		scan.Parsed++
+		if scan.Parsed%10000 == 0 {
 			if err := ctx.Err(); err != nil {
-				return skipped, err
+				return scan, err
 			}
 		}
 	}
@@ -553,6 +572,12 @@ func parseOptionalFloatValue(s string) (float64, error) {
 	return *v, nil
 }
 
+// parseOptionalInt32 parses an optional non-negative 32-bit integer. The
+// collector formats every Prometheus value with
+// strconv.FormatFloat(v, 'f', 6, 64), so integer columns such as
+// restart_count and gpu_max_slices arrive as "0.000000" (#999). A decimal
+// value is accepted when it is integral and in range; anything else is
+// rejected, so a genuinely fractional count never silently truncates.
 func parseOptionalInt32(s string) (*int32, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -560,7 +585,17 @@ func parseOptionalInt32(s string) (*int32, error) {
 	}
 	v, err := strconv.ParseInt(s, 10, 32)
 	if err != nil {
-		return nil, err
+		f, ferr := strconv.ParseFloat(s, 64)
+		if ferr != nil {
+			return nil, err
+		}
+		if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
+			return nil, fmt.Errorf("not an integer: %q", s)
+		}
+		if f < 0 || f > math.MaxInt32 {
+			return nil, fmt.Errorf("out of range: %q", s)
+		}
+		v = int64(f)
 	}
 	if v < 0 {
 		return nil, fmt.Errorf("negative value %d", v)
