@@ -20,7 +20,7 @@ python3 scripts/review/validate-findings.py docs/audit/v20/findings
 python3 scripts/review/merge-findings.py docs/audit/v20/findings --out docs/audit/v20/merge.md
 python3 scripts/review/coverage.py          # gate: every merged claim is recorded in an issue or comment
 
-go test ./scripts/ -run 'TestValidateFindings|TestMergeFindings|TestSlices|TestSlicesCoverage|TestSliceDiff'
+go test ./scripts/ -run 'TestValidateFindings|TestMergeFindings|TestSlices|TestSlicesCoverage|TestSliceDiff|TestReportAppendix'
 ```
 
 ## Pinned revisions
@@ -65,6 +65,28 @@ A refutation is the same record shape with `"verification": "refuted"` and
 `merge-findings.py` groups claims by `(same file, line ±5, claim-token
 Jaccard ≥ 0.30)` or `(same file, Jaccard ≥ 0.65)` and emits three buckets:
 found by 2+ legs, contested, found once. Dedupe is by claim, never by vote.
+
+## Report appendix
+
+Every earlier adversarial review in `docs/audit/` listed its findings inside the
+document. V20's 250 findings are filed across 89 issues, so instead of a second
+hand-kept table `report_appendix.py` projects two appendices from the artifacts
+that are already generated and already gated — `merge.md` (§3) supplies the claim
+text and locations, `coverage.md` (§1, §2) supplies the issue rows and mapping:
+
+* **Appendix A** — one row per issue, with the ids it fixes
+* **Appendix B** — one row per claim, with its `file:line` and the adjudicated
+  text, so an id from Appendix A resolves inside the report
+
+```bash
+python3 scripts/review/report_appendix.py          # gate: the block matches the artifacts
+python3 scripts/review/report_appendix.py --write  # regenerate the block in place
+```
+
+The block is delimited by `<!-- report-appendix:begin -->` / `:end` and is not
+edited by hand. The gate fails on a claim dropped from the report, an edited row
+or claim sentence, a report without the block, a `merge.md` row `coverage.md`
+never mapped, and a claim that moves from one issue to another.
 
 ## Two deviations from the approved plan
 

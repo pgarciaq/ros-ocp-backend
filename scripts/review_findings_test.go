@@ -220,3 +220,152 @@ func TestSliceDiff_PinnedRangeCoversOnlyTheSlice(t *testing.T) {
 	require.Contains(t, string(out), "internal/engine/compat")
 	require.NotContains(t, string(out), "+++ b/internal/api/")
 }
+
+// The V20 report is the artifact a reader reaches for, and — unlike every
+// earlier adversarial review in docs/audit/ — it carried no per-finding list
+// inside it: the 250 findings lived in merge.md, coverage.md and the tracker,
+// so the document read as if its P1 table were the whole set. Appendix A
+// projects all 89 issues and their claim ids from those two artifacts, and
+// these tests keep the projection from drifting: an edit inside the block, a
+// claim that moves between issues, or a new merge row all fail here. The check
+// is offline by design, so CI runs it without a token.
+func TestReportAppendix_MatchesTheArtifacts(t *testing.T) {
+	root := reviewRoot(t)
+	cmd := exec.Command("python3", filepath.Join(root, "scripts", "review", "report_appendix.py")) //nolint:gosec // G204: the repo's own generator, check mode
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "the report's appendix is stale: %s", out)
+	require.Contains(t, string(out), "250 claims, 89 issues")
+}
+
+// A hand edit inside the block is the failure mode the generator exists to
+// prevent: the appendix must not become a second, silently stale table.
+func TestReportAppendix_FailsWhenAClaimIsDroppedFromTheReport(t *testing.T) {
+	root := reviewRoot(t)
+	report := filepath.Join(t.TempDir(), "report.md")
+	text, err := os.ReadFile(filepath.Join(root, "docs", "audit", "adversarial-review-v20-2026-11-30.md")) //nolint:gosec // G304: repo artifact under test
+	require.NoError(t, err)
+	// S13-05 is the last claim in the #996 row, so the comma precedes it: dropping
+	// this keeps the row well-formed and leaves the omission as the only defect.
+	const dropped = ", `V20-LEG1-S13-05`"
+	require.Contains(t, string(text), dropped, "fixture assumption: the claim is in the appendix")
+	mutated := strings.Replace(string(text), dropped, "", 1)
+	require.NoError(t, os.WriteFile(report, []byte(mutated), 0o600)) //nolint:gosec // G306: fixture in the test's own temp dir
+
+	out, err := runAppendixCheck(t, root, report)
+	require.Error(t, err, "a claim missing from the report must fail the check: %s", out)
+	require.Contains(t, out, "MISSING FROM REPORT V20-LEG1-S13-05")
+	require.Contains(t, out, "report_appendix.py --write")
+}
+
+// The same rule applies to prose: a row whose claim set is right but whose text
+// was edited by hand still diverges from coverage.md, and must be reported.
+func TestReportAppendix_FailsWhenARowIsEdited(t *testing.T) {
+	root := reviewRoot(t)
+	report := filepath.Join(t.TempDir(), "report.md")
+	text, err := os.ReadFile(filepath.Join(root, "docs", "audit", "adversarial-review-v20-2026-11-30.md")) //nolint:gosec // G304: repo artifact under test
+	require.NoError(t, err)
+	const title = "| Container/namespace list: variation sorts drop rows the count still keeps |"
+	require.Contains(t, string(text), title, "fixture assumption: the #996 row is in the appendix")
+	mutated := strings.Replace(string(text), title, "| An edited title |", 1)
+	require.NoError(t, os.WriteFile(report, []byte(mutated), 0o600)) //nolint:gosec // G306: fixture in the test's own temp dir
+
+	out, err := runAppendixCheck(t, root, report)
+	require.Error(t, err, "an edited row must fail the check: %s", out)
+	require.Contains(t, out, "every id is named the right number of times")
+}
+
+func runAppendixCheck(t *testing.T, root, report string) (string, error) {
+	t.Helper()
+	return runAppendix(t, root, "--report", report)
+}
+
+func runAppendix(t *testing.T, root string, args ...string) (string, error) {
+	t.Helper()
+	argv := append([]string{filepath.Join(root, "scripts", "review", "report_appendix.py")}, args...)
+	cmd := exec.Command("python3", argv...) //nolint:gosec // G204: the repo's own generator, check mode
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// mutatedCopy writes a mutated copy of a repo artifact into the test's temp dir,
+// so a drift check can be exercised without touching the tracked file.
+func mutatedCopy(t *testing.T, src, name string, mutate func(string) string) string {
+	t.Helper()
+	text, err := os.ReadFile(src) //nolint:gosec // G304: repo artifact under test
+	require.NoError(t, err)
+	out := mutate(string(text))
+	require.NotEqual(t, string(text), out, "fixture assumption: the mutation must change the artifact")
+	dst := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(dst, []byte(out), 0o600)) //nolint:gosec // G306: fixture in the test's own temp dir
+	return dst
+}
+
+// The pre-fix state: the report simply had no appendix, so a reader who expected
+// the findings inside the document found counts and P1 prose. That is the state
+// this generator must refuse to call current.
+func TestReportAppendix_FailsWhenTheReportHasNoAppendix(t *testing.T) {
+	root := reviewRoot(t)
+	const end = "<!-- report-appendix:end -->"
+	report := mutatedCopy(t, filepath.Join(root, "docs", "audit", "adversarial-review-v20-2026-11-30.md"), "report.md", func(text string) string {
+		begin := strings.Index(text, "<!-- report-appendix:begin")
+		finish := strings.Index(text, end)
+		require.Greater(t, begin, 0, "fixture assumption: the appendix is in the report")
+		require.Greater(t, finish, begin)
+		return text[:begin] + text[finish+len(end):]
+	})
+
+	out, err := runAppendix(t, root, "--report", report)
+	require.Error(t, err, "a report without the appendix must fail the check: %s", out)
+	require.Contains(t, out, "appendix markers missing or out of order")
+}
+
+// A new merge.md row that coverage.md never mapped is the drift the appendix
+// would otherwise swallow: the claim exists in the denominator but no §2 row
+// points at an issue, so the issue list would silently under-report.
+func TestReportAppendix_FailsWhenAMergeRowHasNoMapping(t *testing.T) {
+	root := reviewRoot(t)
+	const unfiled = "| V20-LEG1-S99-01 | S99 | P3 | `internal/api/x.go:1` | 1 (glm-5-3) | a claim nobody filed |"
+	merge := mutatedCopy(t, filepath.Join(root, "docs", "audit", "v20", "merge.md"), "merge.md", func(text string) string {
+		return text + unfiled + "\n"
+	})
+
+	out, err := runAppendix(t, root, "--merge", merge)
+	require.Error(t, err, "an unmapped merge row must fail the check: %s", out)
+	require.Contains(t, out, "no coverage.md §2 mapping")
+	require.Contains(t, out, "V20-LEG1-S99-01")
+}
+
+// A claim that moves to another issue changes which row lists it: the claim set
+// still matches, so only the rendered text differs — and the check must say so
+// rather than pass on a set comparison.
+func TestReportAppendix_FailsWhenAClaimMovesToAnotherIssue(t *testing.T) {
+	root := reviewRoot(t)
+	const from = "| `V20-LEG1-S02-01` | P1 | S02 | #997 |"
+	const to = "| `V20-LEG1-S02-01` | P1 | S02 | #998 |"
+	coverage := mutatedCopy(t, filepath.Join(root, "docs", "audit", "v20", "coverage.md"), "coverage.md", func(text string) string {
+		require.Contains(t, text, from, "fixture assumption: #997 owns S02-01")
+		return strings.Replace(text, from, to, 1)
+	})
+
+	out, err := runAppendix(t, root, "--coverage", coverage)
+	require.Error(t, err, "a moved claim must fail the check: %s", out)
+	require.Contains(t, out, "every id is named the right number of times")
+}
+
+// Appendix B exists so the report answers "what does this id say" on its own;
+// that only holds if its claim text is the adjudicated text. A hand edit to one
+// sentence leaves every id in place, so only the text comparison can catch it.
+func TestReportAppendix_FailsWhenAClaimTextIsEdited(t *testing.T) {
+	root := reviewRoot(t)
+	const from = "render scalprum's 'Error loading component' instead of content"
+	report := mutatedCopy(t, filepath.Join(root, "docs", "audit", "adversarial-review-v20-2026-11-30.md"), "report.md", func(text string) string {
+		require.Contains(t, text, from, "fixture assumption: the K5-01 claim is in Appendix B")
+		return strings.Replace(text, from, "render an empty panel", 1)
+	})
+
+	out, err := runAppendix(t, root, "--report", report)
+	require.Error(t, err, "an edited claim must fail the check: %s", out)
+	require.Contains(t, out, "every id is named the right number of times")
+}
