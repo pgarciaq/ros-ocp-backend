@@ -19,6 +19,7 @@ import (
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugins/hcp"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest"
 )
 
 // W4 fleet-capacity API tests (#392). Fixtures seed hcp_capacity_history
@@ -68,7 +69,14 @@ func seedHCPCapRow(t *testing.T, orgID, clusterUUID, observedAt string) {
 	t.Helper()
 	ctx := context.Background()
 	pool := database.GetPool()
-	_, err := pool.Exec(ctx, `
+	// hcp_capacity_history is monthly-partitioned; production ingest creates the
+	// row's own partition at write time (EnsureHCPCapacityPartitions), the raw
+	// fixture INSERT must do the same or it fails once the migration's rolling
+	// window has moved past the pinned fixture month (#1085).
+	observed, err := time.Parse(time.RFC3339, observedAt)
+	require.NoError(t, err)
+	require.NoError(t, pgdigest.EnsureRangePartition(ctx, pool, "hcp_capacity_history", observed))
+	_, err = pool.Exec(ctx, `
 		INSERT INTO hcp_capacity_history (
 			observed_at, org_id, cluster_uuid, mce_sampled_at,
 			operator_version, ocp_version, mce_version, native_model_version,

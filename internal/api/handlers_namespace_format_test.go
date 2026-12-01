@@ -139,13 +139,17 @@ func TestNamespaceFallback_Seeded_CSVServes200(t *testing.T) {
 	seedNativeNamespace(t, ctx, pool)
 	app := mountNamespaceFallback()
 
+	// The seeded series ends yesterday, which the list's month-to-date default
+	// window excludes on the 1st of a month; pin the window so the assertion
+	// stays about CSV routing, not about the calendar (#1085).
+	startDate := testutil.BaseDate.Format("2006-01-02")
 	for _, tc := range []struct {
 		name string
 		path string
 		hdr  map[string]string
 	}{
-		{"accept header", "/api/cost-management/v1/recommendations/openshift/namespaces", map[string]string{"Accept": "text/csv"}},
-		{"format param", "/api/cost-management/v1/recommendations/openshift/namespaces?format=csv", map[string]string{}},
+		{"accept header", "/api/cost-management/v1/recommendations/openshift/namespaces?start_date=" + startDate, map[string]string{"Accept": "text/csv"}},
+		{"format param", "/api/cost-management/v1/recommendations/openshift/namespaces?format=csv&start_date=" + startDate, map[string]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)

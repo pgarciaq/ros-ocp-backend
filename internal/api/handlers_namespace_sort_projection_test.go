@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
@@ -57,6 +58,10 @@ func TestNamespaceSavingsSortMatchesDisplayedValues(t *testing.T) {
 		{"ns-sort-stable", "short", 50000},
 	}
 	for _, r := range rows {
+		// Clamp the window to the month-to-date default the list applies: on the
+		// 1st of a month "yesterday" is outside it and both rows vanish (#1085).
+		end := monthToDateRecent(24 * time.Hour)
+		start := end.AddDate(0, 0, -7)
 		_, err := pool.Exec(ctx, `
 			INSERT INTO namespace_recommendation_sets (
 				org_id, cluster_uuid, namespace_name, term, engine, stale,
@@ -73,10 +78,11 @@ func TestNamespaceSavingsSortMatchesDisplayedValues(t *testing.T) {
 				4000, 8000, 8388608, 16777216,
 				5000, 10000, 10485760, 20971520,
 				-10, -10, -10, -10,
-				0.9, '{}', NOW() - interval '8 days', NOW() - interval '1 day', NOW(),
+				0.9, '{}', $6, $7, NOW(),
 				$5
 			)`,
 			testutil.TestOrgID, testutil.TestClusterUUID, r.namespace, r.term, r.savings,
+			start, end,
 		)
 		require.NoError(t, err)
 	}

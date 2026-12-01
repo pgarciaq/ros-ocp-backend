@@ -10,11 +10,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest"
 )
 
 func seedHCPCapacityRow(t *testing.T, pool *pgxpool.Pool, orgID, observedAt string) {
 	t.Helper()
-	_, err := pool.Exec(context.Background(), `
+	ctx := context.Background()
+	// hcp_capacity_history is monthly-partitioned; production ingest creates the
+	// row's own partition at write time (EnsureHCPCapacityPartitions), the raw
+	// fixture INSERT must do the same or it fails once the migration's rolling
+	// window has moved past the pinned fixture month (#1085).
+	observed, parseErr := time.Parse(time.RFC3339, observedAt)
+	require.NoError(t, parseErr)
+	require.NoError(t, pgdigest.EnsureRangePartition(ctx, pool, "hcp_capacity_history", observed))
+	_, err := pool.Exec(ctx, `
 		INSERT INTO hcp_capacity_history (
 			observed_at, org_id, cluster_uuid, operator_version, ocp_version, mce_version,
 			native_model_version, collection_interval_minutes, upload_cycle_minutes,

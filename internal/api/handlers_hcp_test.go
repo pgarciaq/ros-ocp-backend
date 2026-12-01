@@ -175,9 +175,10 @@ func TestHCPList_ClusterAliasFromClustersTable(t *testing.T) {
 		) VALUES ($1, $2, $3, 'orphan-wl', 'deployment', 'orphan-wl',
 			'short', 'cost', false, now(),
 			'88888888-8888-8888-8888-888888888888',
-			now() - interval '25 hours', now() - interval '1 hour')
+			$4, $5)
 		ON CONFLICT DO NOTHING`,
-		orgID, orphanUUID, orphanNS)
+		orgID, orphanUUID, orphanNS,
+		monthToDateRecent(25*time.Hour), monthToDateRecent(time.Hour))
 	require.NoError(t, err)
 
 	e := hcpTestEcho(nil)
@@ -439,10 +440,11 @@ func TestHCPList_GroupBySavingsSumsPinnedRows(t *testing.T) {
 				estimated_savings_cents
 			) VALUES ($1, $2, $3, $4, 'deployment', $4, $7, $8, false, now(), $5,
 				$6,
-				now() - interval '25 hours', now() - interval '1 hour', 100, 1024, $9)
+				$10, $11, 100, 1024, $9)
 			ON CONFLICT (org_id, cluster_uuid, namespace, workload, workload_type, container_name, term, engine)
 			DO UPDATE SET estimated_savings_cents = EXCLUDED.estimated_savings_cents`,
-			orgID, hcpTestMC1, hcpTestNS1, "coredns", hcpTestHC1, "88888888-8888-8888-8888-888888888888", te[0], te[1], 100000)
+			orgID, hcpTestMC1, hcpTestNS1, "coredns", hcpTestHC1, "88888888-8888-8888-8888-888888888888", te[0], te[1], 100000,
+			monthToDateRecent(25*time.Hour), monthToDateRecent(time.Hour))
 		require.NoError(t, err)
 	}
 
@@ -514,13 +516,14 @@ func hcpSeedRec(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID, cl
 				rec_cpu_request_millicores, rec_memory_request_kib,
 				estimated_savings_cents
 			) VALUES ($1, $2, $3, $4, 'deployment', $4, $7, $8, false, now(), NULLIF($5, ''), $6,
-				now() - interval '25 hours', now() - interval '1 hour', 100, 1024, $9)
+				$10, $11, 100, 1024, $9)
 			ON CONFLICT (org_id, cluster_uuid, namespace, workload, workload_type, container_name, term, engine)
 			DO UPDATE SET hosted_cluster_id = EXCLUDED.hosted_cluster_id,
 				monitoring_start_time = EXCLUDED.monitoring_start_time,
 				monitoring_end_time = EXCLUDED.monitoring_end_time,
 				estimated_savings_cents = EXCLUDED.estimated_savings_cents`,
-			orgID, clusterUUID, namespace, workload, hc, containerID, te[0], te[1], savingsCents)
+			orgID, clusterUUID, namespace, workload, hc, containerID, te[0], te[1], savingsCents,
+			monthToDateRecent(25*time.Hour), monthToDateRecent(time.Hour))
 		require.NoError(t, err)
 	}
 }
