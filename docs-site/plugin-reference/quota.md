@@ -1,6 +1,6 @@
 # quota
 
-> **Last verified:** 2026-09-14
+> **Last verified:** 2026-12-01
 
 Package: [`internal/plugins/quota`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/quota)
 
@@ -73,7 +73,10 @@ the JSON list.
 When `RBAC_ENABLE=true`, the list endpoint scopes results to clusters the caller may read
 (`openshift.cluster` permission). `filter[cluster]` for an unknown or unauthorized cluster
 UUID returns **200** with an empty `data` array (not 403), consistent with other ROS list APIs.
-Project-level filtering uses `openshift.project` where configured.
+`openshift.project` grants scope these namespace-grain results — list, `group_by`, CSV, detail
+and trend — to the caller's namespaces, composing with the cluster scope and `filter[project]`.
+`/cluster-quota` is cluster-grain instead: a project grant does not imply its parent cluster, so
+an identity with no `openshift.cluster` grant gets no rows there.
 
 ResourceQuota recommendations are **persisted** with `term=medium` and `engine=cost` container
 aggregates. List and detail endpoints accept optional `filter[term]` / `filter[engine]` (or flat

@@ -65,3 +65,33 @@ func readerClusterAllowed(c echo.Context, cluster string) bool {
 	}
 	return len(filterClustersByRBAC([]string{cluster}, userPerms)) > 0
 }
+
+// readerProjectAllowed reports whether the caller's server-owned project
+// scope admits the given namespace (#998) — the namespace-grain counterpart
+// of readerClusterAllowed, used by resolved detail and trend paths that have
+// already pinned one namespace. Out-of-scope is indistinguishable from
+// not-found, the same convention as the cluster scope above.
+func readerProjectAllowed(c echo.Context, namespace string) bool {
+	allowed, scoped := dataProjectScope(get_user_permissions(c))
+	if !scoped {
+		return true
+	}
+	return utils.StringInSlice(namespace, allowed)
+}
+
+// clusterGrainDeniedForProjectOnly reports whether the caller holds a project
+// scope but no cluster grant at all (#998). Cluster-grain rows aggregate every
+// namespace on the cluster — and carry the cluster's whole namespace list — so
+// a project grant does not imply its parent cluster: widening one to the other
+// would expose the rest of the cluster, the widening this predicate prevents.
+// Project-only identities therefore get no cluster-grain data, which is also
+// Koku's lattice (no openshift.cluster grant, no cluster-grain access; #753)
+// and the #789 grain split. Handlers pick their own empty shape: SQL readers
+// append `AND 1 = 0`, resolved detail paths return their not-found response.
+func clusterGrainDeniedForProjectOnly(userPerms map[string][]string) bool {
+	if _, projectScoped := dataProjectScope(userPerms); !projectScoped {
+		return false
+	}
+	clusterPerms, ok := userPerms["openshift.cluster"]
+	return !ok || len(clusterPerms) == 0
+}

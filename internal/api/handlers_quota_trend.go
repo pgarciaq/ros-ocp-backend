@@ -79,6 +79,14 @@ func GetQuotaTrend(c echo.Context) error {
 			"message": "quota recommendation not found",
 		})
 	}
+	// #998: the trend is namespace-grain, so the resolved key must also be
+	// inside the caller's project scope — same not-found shape.
+	if !readerProjectAllowed(c, key.Namespace) {
+		return c.JSON(http.StatusNotFound, echo.Map{
+			"status":  "not_found",
+			"message": "quota recommendation not found",
+		})
+	}
 
 	startDate, endDate, err := parseQuotaTrendDateRange(c)
 	if err != nil {

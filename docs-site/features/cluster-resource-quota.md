@@ -1,6 +1,6 @@
 # ClusterResourceQuota Recommendations
 
-> **Last verified:** 2026-09-17
+> **Last verified:** 2026-12-01
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/cluster-quota/`  
@@ -366,6 +366,16 @@ Track alongside namespace quota extended-resource work in
 [quota-recommendations.md — Roadmap](quota-recommendations.md#roadmap--future-work).
 
 ---
+
+## RBAC grain
+
+**ClusterResourceQuota recommendations are cluster-grain and stay cluster-grain.** A CRQ row
+aggregates every namespace its selector covers and carries that namespace list, so a project
+grant does not imply its parent cluster: with `RBAC_ENABLE=true`, an identity holding
+`openshift.project` but no `openshift.cluster` grant gets an empty list and a `404` on detail,
+rather than a cluster-wide row. Callers with a cluster grant are unaffected, and
+`openshift.project` does not narrow this surface — use the namespace-grain
+[ResourceQuota recommendations](quota-recommendations.md#rbac), which do narrow by project.
 
 ## Related documentation
 

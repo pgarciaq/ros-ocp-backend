@@ -149,6 +149,16 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 	}
 	id.clusterUUID = detailScope.Clusters[0]
 
+	// #998: quotas are namespace-grain, so the requested namespace must also
+	// be inside the caller's project scope; out-of-scope stays
+	// indistinguishable from not-found (the #752 convention).
+	if !readerProjectAllowed(c, id.namespace) {
+		return c.JSON(http.StatusNotFound, echo.Map{
+			"status":  "error",
+			"message": "quota recommendation not found",
+		})
+	}
+
 	query := `
 		SELECT cluster_uuid, namespace, quota_name, recommendation_type, risk_level, headroom_basis_points,
 			cpu_request_hard_millicores, cpu_limit_hard_millicores,
@@ -325,6 +335,16 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 		})
 	}
 	id.clusterUUID = detailScope.Clusters[0]
+
+	// #998: cluster-grain rows aggregate every namespace on the cluster, so a
+	// project-only identity gets no cluster-quota detail — same decision as the
+	// list, expressed as not-found.
+	if clusterGrainDeniedForProjectOnly(get_user_permissions(c)) {
+		return c.JSON(http.StatusNotFound, echo.Map{
+			"status":  "error",
+			"message": "cluster-quota recommendation not found",
+		})
+	}
 
 	query := `
 		SELECT cluster_uuid, cluster_quota_name, recommendation_type, risk_level,

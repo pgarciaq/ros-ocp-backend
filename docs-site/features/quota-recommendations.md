@@ -1,6 +1,6 @@
 # ResourceQuota Recommendations
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-12-01
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/quota/`  
@@ -218,6 +218,18 @@ When `RBAC_ENABLE=true`, list results are scoped to clusters the caller may read
 (`openshift.cluster` permission). `filter[cluster]` for a cluster UUID that is unknown or not
 authorized returns **HTTP 200** with an empty `data` array (not 403), matching other ROS list
 endpoints.
+
+**Quota rows are namespace-grain, so `openshift.project` grants also narrow them** — the same
+rule containers and PVCs follow. The list, `group_by`, CSV export, detail and trend paths admit
+only the caller's granted namespaces, composing with (never replaced by) `filter[project]` and
+the cluster scope; an out-of-scope namespace answers `404` on detail and trend,
+indistinguishable from an unknown one. A project grant names a namespace, not a cluster, so a
+granted namespace is readable on every readable cluster.
+
+**ClusterResourceQuota rows are cluster-grain**, so a project grant does not imply its parent
+cluster: an identity holding `openshift.project` with no `openshift.cluster` grant gets an empty
+`/cluster-quota` list and a `404` on its detail, because a CRQ row aggregates every namespace on
+the cluster. See [the cluster-quota RBAC grain](cluster-resource-quota.md#rbac-grain).
 
 The detail endpoint renders one quota, so `filter[cluster]` there must resolve to exactly
 one readable cluster: an alias matching several answers `400` (pass a UUID or a narrower

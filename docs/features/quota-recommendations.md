@@ -241,6 +241,21 @@ workloads. Per-quota `estimated_savings` on list and detail responses is unchang
 - DELETE removes the per-org override; subsequent runs use env or compiled defaults.
 - Disabled when the `quota` plugin is off (404).
 
+### RBAC
+
+Quota rows are namespace-grain, so `openshift.project` grants narrow them (#998): the list,
+`group_by`, CSV export, detail and trend paths apply the server-owned project scope
+(`dataProjectScope`) beside the cluster scope (#752), intersecting the client filter rather
+than replacing it. Out-of-scope namespaces answer `404` on detail and trend, indistinguishable
+from unknown IDs. A project grant names a namespace, not a cluster, so a granted namespace is
+readable on every readable cluster.
+
+**ClusterResourceQuota is cluster-grain** (#998's scope-note decision): a CRQ row aggregates
+every namespace on the cluster and carries that list, so a project grant does not imply its
+parent cluster — a project-only identity (no `openshift.cluster`) gets an empty
+`/cluster-quota` list and a 404 detail. See
+[cluster-resource-quota.md](cluster-resource-quota.md#rbac-grain).
+
 Public reference: [docs-site feature page](../../docs-site/features/quota-recommendations.md),
 [openapi.json](../../openapi.json).
 

@@ -44,7 +44,7 @@ ROS uses the `cost-management` application's RBAC permissions:
 |-----------|--------|
 | No permissions returned from RBAC | **403 Forbidden** |
 | `"*"` resource type present | Unrestricted access |
-| `openshift.cluster` absent | Unrestricted cluster access (Koku convention) |
+| `openshift.cluster` absent | Unrestricted cluster access (Koku convention) — **except** a project-only identity, which gets no cluster-grain data (see the endpoint table) |
 | `openshift.cluster` contains `"*"` | Unrestricted cluster access |
 | `openshift.cluster` contains specific UUIDs | Filter to those clusters only |
 | `openshift.project` absent | Unrestricted namespace access |
@@ -60,6 +60,10 @@ Each handler applies RBAC filtering via helper functions:
 - `filterClustersByRBAC(permissions, clusters)` — intersects queried clusters with allowed clusters
 - `getClustersForOrg(pool, orgID)` — retrieves all clusters for the org
 - SQL `WHERE cluster_uuid = ANY($N)` — restricts database queries to allowed clusters
+- `dataClusterScope(ctx, orgID, permissions)` — the shared cluster scope for list/count/group/CSV readers
+- `dataProjectScope(permissions)` — the caller's allowed namespaces from `openshift.project`; applied to namespace-grain readers (containers, PVCs, quota) as SQL `WHERE namespace = ANY($N)`
+- `readerClusterAllowed` / `readerProjectAllowed` — the detail and trend gate: an out-of-scope resolve returns **404**, indistinguishable from an unknown ID
+- `clusterGrainDeniedForProjectOnly(permissions)` — a project-only identity holds no cluster grant, so cluster-grain readers (cluster-quota) return no rows
 
 ## Endpoints and Their RBAC Dimensions
 
@@ -77,7 +81,12 @@ Each handler applies RBAC filtering via helper functions:
 | `GET /recommendations/openshift/quality` | cluster, project |
 | `GET .../fleet-summary` | cluster |
 | `GET .../namespace/recommendations` | cluster |
-| `GET .../pvcs` | cluster |
+| `GET .../pvcs` | cluster, project |
+| `GET .../quota` | cluster, project |
+| `GET .../quota/detail` | cluster, project |
+| `GET .../quota/{quota-id}/trend` | cluster, project |
+| `GET .../cluster-quota` | cluster (a project-only identity gets no rows) |
+| `GET .../cluster-quota/detail` | cluster (a project-only identity gets 404) |
 | `GET .../snapshots` | cluster |
 | `GET .../vm` | cluster |
 | `GET .../vm/detail` | cluster |
@@ -85,7 +94,9 @@ Each handler applies RBAC filtering via helper functions:
 
 ### Virtual machines
 
-VM list, detail, and history use **`openshift.cluster`** for RBAC filtering (same as PVC and quota list endpoints). There is no `openshift.vm` resource type yet; dedicated VM scope is tracked in **COST-7240**.
+VM list, detail, and history use **`openshift.cluster`** for RBAC filtering (same as the
+cluster-quota endpoints). There is no `openshift.vm` resource type yet; dedicated VM scope is
+tracked in **COST-7240**.
 
 ## Configuration
 

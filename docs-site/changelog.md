@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Quota recommendations honor `openshift.project` grants
+  ([#998](https://github.com/pgarciaq/ros-ocp-backend/issues/998)):**
+  quota rows are namespace-grain — the same grain as containers and PVCs — but
+  every quota route applied cluster scope only, and cluster scope is a no-op
+  for an identity that holds `openshift.project` without `openshift.cluster`,
+  so a project-scoped role read every namespace's quota in its organization.
+  The server-owned project scope now composes with the cluster scope and the
+  client `filter[project]` on the list, `group_by`, CSV export, detail and
+  trend paths, and an out-of-scope namespace answers `404` on detail and trend,
+  indistinguishable from an unknown one. `ClusterResourceQuota` stays
+  cluster-grain by design: a CRQ row aggregates every namespace on the cluster
+  and carries that list, so a project grant does not imply its parent cluster —
+  a project-only identity gets an empty `/cluster-quota` list and a `404` detail
+  instead of a cluster-wide row.
+
 - **Operator-formatted VM rows ingest instead of being silently discarded
   ([#999](https://github.com/pgarciaq/ros-ocp-backend/issues/999)):**
   the collector writes every Prometheus value with

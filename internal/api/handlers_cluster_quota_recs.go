@@ -181,6 +181,14 @@ func GetClusterQuotaRecommendations(c echo.Context) error {
 			argIdx++
 		}
 	}
+	// #998: cluster-grain rows aggregate every namespace on the cluster and
+	// carry the cluster's whole namespace list, so a project grant does not
+	// imply its parent cluster — a project-only identity gets no cluster-grain
+	// data. Deny clause rather than an early return so the count, the grouped
+	// branch and the CSV path all keep their correct empty shapes.
+	if clusterGrainDeniedForProjectOnly(get_user_permissions(c)) {
+		filterSQL += ` AND 1 = 0`
+	}
 	if crqFilter != "" {
 		filterSQL += ` AND cluster_quota_name = $` + strconv.Itoa(argIdx)
 		args = append(args, crqFilter)

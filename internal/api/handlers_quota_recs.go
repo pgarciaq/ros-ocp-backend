@@ -195,6 +195,16 @@ func GetQuotaRecommendations(c echo.Context) error {
 			argIdx++
 		}
 	}
+	// #998: server-owned project scope — quotas are namespace-grain, the same
+	// grain as containers and PVCs (#873), so openshift.project grants narrow
+	// every serving path. Composes with the client filter and the cluster
+	// scope under the #752 rule: intersects, never replaces. An empty allowed
+	// set denies via ANY('{}') matching nothing.
+	if allowedProjects, projectScoped := dataProjectScope(get_user_permissions(c)); projectScoped {
+		filterSQL += ` AND namespace = ANY($` + strconv.Itoa(argIdx) + `)`
+		args = append(args, allowedProjects)
+		argIdx++
+	}
 	if namespaceFilter != "" {
 		filterSQL += ` AND namespace = $` + strconv.Itoa(argIdx)
 		args = append(args, namespaceFilter)

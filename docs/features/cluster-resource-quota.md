@@ -311,6 +311,16 @@ Track alongside namespace quota extended-resource work in
 
 ---
 
+## RBAC grain
+
+ClusterResourceQuota recommendations are cluster-grain and stay cluster-grain (#998): a CRQ
+row aggregates every namespace its selector covers and carries that namespace list, so a
+project grant does not imply its parent cluster. With `RBAC_ENABLE=true` an identity holding
+`openshift.project` but no `openshift.cluster` grant gets an empty list and a 404 detail
+(`clusterGrainDeniedForProjectOnly` in `internal/api/handlers_rbac_scope.go`); a cluster grant
+keeps the surface unchanged, and `openshift.project` does not narrow it. Namespace-grain
+[ResourceQuota recommendations](quota-recommendations.md#rbac) do narrow by project.
+
 ## Related documentation
 
 - [Namespace ResourceQuota recommendations](quota-recommendations.md)
