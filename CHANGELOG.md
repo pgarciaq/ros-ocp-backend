@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **VM list/detail serve `cluster_alias` and can sort by it
+  ([#1003](https://github.com/pgarciaq/ros-ocp-backend/issues/1003)):**
+  every other OpenShift list carries a farm label beside the UUID, but VM rows
+  returned `cluster_uuid` only, so the optimizations Cluster column sent
+  `order_by=cluster_uuid`, which the route does not declare, and a header click
+  replaced the list with the error state. List and detail now join the
+  `clusters` alias — `LEFT JOIN LATERAL … LIMIT 1` keeps one row per
+  recommendation despite `clusters` having no unique `(org_id, cluster_uuid)` —
+  and `cluster_alias` is a sort key alongside the existing ones. The label and
+  the sort expression are the same `COALESCE(ca.cluster_alias,
+  cluster_uuid::text)`, so a cluster with no ingested alias keeps its UUID as
+  the label, cluster-grouped responses order by the same value the list
+  returns, and keyset cursors compare the label the client displays.
+  `cluster_uuid` is unchanged and remains the filter value; CSV export carries
+  the alias too, appended as the final column so positional consumers of the
+  export keep their existing order. A backend coverage
+  test now fails when an allowlisted VM key is missing from the SQL column map
+  or the cursor value, so the next such drift is caught in CI rather than on a
+  header click.
+
 - **Quota recommendations honor `openshift.project` grants
   ([#998](https://github.com/pgarciaq/ros-ocp-backend/issues/998)):**
   quota rows are namespace-grain — the same grain as containers and PVCs — but

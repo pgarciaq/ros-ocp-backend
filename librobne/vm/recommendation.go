@@ -16,6 +16,12 @@ type VMRecommendation struct {
 	NodeName    string    `db:"node_name"`
 	GuestOS     string    `db:"guest_os"`
 
+	// ClusterAlias is a derived display label, not a vm_recommendations
+	// column: the API list/detail queries join the farm alias from clusters
+	// and fall back to the UUID string (#1003). It stays empty in the robne
+	// CLI, whose queries select vm_recommendations directly.
+	ClusterAlias string `db:"cluster_alias"`
+
 	// Current allocation
 	CurrentVCPU         int32   `db:"current_vcpu"`
 	CurrentMemoryGiB    int32   `db:"current_memory_gib"`

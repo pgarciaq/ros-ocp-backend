@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-01
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -471,7 +471,7 @@ GET /api/cost-management/v1/recommendations/openshift/vm
 | Parameter | Description |
 |-----------|-------------|
 | `limit` / `offset` | Pagination (limit 1–100, default 10) |
-| `order_by` / `order_how` | Sort by `vm_name`, `namespace`, `current_vcpu`, `current_memory_gib`, `guest_os`, `recommended_vcpu`, `recommended_memory_gib`, `category`, `confidence`, `last_recommended_at`, `estimated_monthly_savings` (`savings` / `savings_amount` are deprecated aliases). The metadata booleans are filters, not sort fields — `order_by[is_idle]` is a `400`; order by `category` instead. |
+| `order_by` / `order_how` | Sort by `vm_name`, `namespace`, `cluster_alias`, `current_vcpu`, `current_memory_gib`, `guest_os`, `recommended_vcpu`, `recommended_memory_gib`, `category`, `confidence`, `last_recommended_at`, `estimated_monthly_savings` (`savings` / `savings_amount` are deprecated aliases). `cluster_alias` sorts on the same label the response returns — the ingested farm alias, falling back to the raw `cluster_uuid` string when no alias exists — so a page boundary never separates what the column shows. The metadata booleans are filters, not sort fields — `order_by[is_idle]` is a `400`; order by `category` instead. |
 | `filter[cluster]` | Cluster UUID (RBAC-scoped) |
 | `filter[namespace]` / `filter[project]` | Namespace (project is a Koku-aligned alias) |
 | `filter[vm_name]` | VM name |
@@ -495,6 +495,7 @@ GET /api/cost-management/v1/recommendations/openshift/vm
         "vm_name": "legacy-app-02",
         "namespace": "finance",
         "cluster_uuid": "02059694-68ab-4d58-8809-de1e91f1d0e5",
+        "cluster_alias": "prod-east",
         "guest_os": "linux",
         "current": { "vcpu": 8, "memory_gib": 32, "disk_gib": 500, "instance_type": null },
         "recommended": { "vcpu": 4, "memory_gib": 16, "disk_gib": 600, "instance_type": "u1.xlarge", "series": "general-purpose" },
@@ -522,6 +523,12 @@ GET /api/cost-management/v1/recommendations/openshift/vm
       }]
     }
     ```
+
+Rows carry both cluster keys: `cluster_uuid` is the stable, unambiguous filter
+value (`filter[cluster]` accepts it), and `cluster_alias` is the display label a
+UI column shows. CSV export carries both as well; `cluster_alias` is **appended
+as the last column**, so readers that index existing fields positionally keep
+working.
 
 ### Detail (with daily digests)
 

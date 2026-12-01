@@ -62,6 +62,51 @@ var vmRecOrderColumns = map[string]string{
 	"estimated_monthly_savings": "estimated_savings_cents",
 	"savings":                   "estimated_savings_cents",
 	"savings_amount":            "estimated_savings_cents",
+	// cluster_alias sorts on the same expression the response returns, so the
+	// keyset cursor value and the ORDER BY agree for clusters with no ingested
+	// alias (COALESCE falls back to the UUID text).
+	"cluster_alias": vmClusterAliasExpr,
+}
+
+// vmClusterAliasExpr is the display label for a VM row's cluster (#1003).
+// vmClusterAliasJoin supplies it, and it is reused verbatim in ORDER BY and in
+// the keyset seek clause so all three stay identical.
+const vmClusterAliasExpr = "COALESCE(ca.cluster_alias, vm_recommendations.cluster_uuid::text)"
+
+// vmClusterAliasJoin derives the farm alias from clusters.
+//
+// LATERAL with LIMIT 1, not a plain JOIN: clusters has no
+// UNIQUE(org_id, cluster_uuid), so a JOIN can multiply vm_recommendations rows
+// and corrupt meta.count. The containers query documents the same constraint
+// (internal/model/common.go, #692). idx_clusters_org_id_uuid covers the probe
+// and clusters is small (migration 000191), so this is one index lookup per
+// returned row on a paginated page.
+const vmClusterAliasJoin = `
+		LEFT JOIN LATERAL (
+			SELECT c.cluster_alias
+			FROM clusters c
+			WHERE c.org_id = vm_recommendations.org_id
+			  AND c.cluster_uuid = vm_recommendations.cluster_uuid
+			ORDER BY c.last_reported_at DESC NULLS LAST
+			LIMIT 1
+		) ca ON true`
+
+// VMOrderColumn maps an API order_by key to the SQL ORDER BY expression the
+// list query uses. ok is false for keys with no column, which the API's
+// coverage test treats as a drift signal (#1003).
+func VMOrderColumn(apiKey string) (string, bool) {
+	col, ok := vmRecOrderColumns[apiKey]
+	return col, ok
+}
+
+// VMOrderKeys lists every key the list query can sort by, so the API coverage
+// test can prove none of them is unreachable from its allowlist (#1003).
+func VMOrderKeys() []string {
+	keys := make([]string, 0, len(vmRecOrderColumns))
+	for k := range vmRecOrderColumns {
+		keys = append(keys, k)
+	}
+	return keys
 }
 
 // ListVMRecommendations returns a page of VM recommendations and total count.
@@ -77,7 +122,7 @@ func ListVMRecommendations(
 
 	where, args := buildVMRecWhere(orgID, filters)
 	orderCol := vmRecOrderColumns["vm_name"]
-	if col, ok := vmRecOrderColumns[filters.OrderBy]; ok {
+	if col, ok := VMOrderColumn(filters.OrderBy); ok {
 		orderCol = col
 	}
 	orderHow := "ASC"
@@ -129,8 +174,9 @@ func ListVMRecommendations(
 			expl_raw_recommended_vcpu, expl_raw_recommended_mem_gib,
 			expl_downsize_hysteresis_held, expl_guest_agent_used,
 			expl_idle_detected, expl_abandoned_detected, expl_power_off_candidate,
-			expl_sizing_branch, expl_gpu_action, expl_gpu_rationale
-		FROM vm_recommendations` + where
+			expl_sizing_branch, expl_gpu_action, expl_gpu_rationale,
+			` + vmClusterAliasExpr + `
+		FROM vm_recommendations` + vmClusterAliasJoin + where
 
 	if filters.UseKeyset {
 		seekSQL, seekArgs, nextIdx, seekErr := vmKeysetSeekClause(orderCol, orderHow, filters.KeysetCursor, argIdx)
@@ -215,8 +261,9 @@ func GetVMRecommendationDetail(
 			expl_raw_recommended_vcpu, expl_raw_recommended_mem_gib,
 			expl_downsize_hysteresis_held, expl_guest_agent_used,
 			expl_idle_detected, expl_abandoned_detected, expl_power_off_candidate,
-			expl_sizing_branch, expl_gpu_action, expl_gpu_rationale
-		FROM vm_recommendations
+			expl_sizing_branch, expl_gpu_action, expl_gpu_rationale,
+			` + vmClusterAliasExpr + `
+		FROM vm_recommendations` + vmClusterAliasJoin + `
 		WHERE org_id = $1 AND cluster_uuid = $2 AND vm_name = $3 AND namespace = $4
 		  AND term = $5 AND engine = $6`
 
@@ -503,6 +550,7 @@ func scanVMRecommendationRow(row pgx.Row) (Recommendation, error) {
 		&r.ExplDownsizeHysteresisHeld, &r.ExplGuestAgentUsed,
 		&r.ExplIdleDetected, &r.ExplAbandonedDetected, &r.ExplPowerOffCandidate,
 		&r.ExplSizingBranch, &r.ExplGPUAction, &r.ExplGPURationale,
+		&r.ClusterAlias,
 	)
 	if err != nil {
 		return Recommendation{}, fmt.Errorf("scan VM recommendation: %w", err)

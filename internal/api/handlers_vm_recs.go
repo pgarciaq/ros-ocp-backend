@@ -102,10 +102,13 @@ type vmGPURecommendation struct {
 
 // VMRecommendationItem is a single VM recommendation in list/detail responses.
 type VMRecommendationItem struct {
-	ID                        string                  `json:"id,omitempty"`
-	VMName                    string                  `json:"vm_name"`
-	Namespace                 string                  `json:"namespace"`
-	ClusterUUID               string                  `json:"cluster_uuid"`
+	ID          string `json:"id,omitempty"`
+	VMName      string `json:"vm_name"`
+	Namespace   string `json:"namespace"`
+	ClusterUUID string `json:"cluster_uuid"`
+	// ClusterAlias is the farm label for ClusterUUID; it equals cluster_uuid
+	// when the cluster has no ingested alias (#1003).
+	ClusterAlias              string                  `json:"cluster_alias"`
 	GuestOS                   string                  `json:"guest_os"`
 	NodeName                  string                  `json:"node_name"`
 	Category                  string                  `json:"category,omitempty"`
@@ -163,6 +166,9 @@ var vmRecAllowedOrderBy = map[string]string{
 	"estimated_monthly_savings": "estimated_savings_cents",
 	"savings":                   "estimated_savings_cents", // deprecated alias
 	"savings_amount":            "estimated_savings_cents", // deprecated alias
+	// cluster_alias is the farm label shown in the Cluster column (#1003).
+	// vmRecOrderColumns maps it to the LATERAL expression.
+	"cluster_alias": "cluster_alias",
 }
 
 const vmRecDefaultOrderBy = "vm_name"
@@ -418,9 +424,17 @@ func GetVMRecommendations(c echo.Context) error {
 	hasNext := false
 	var nextCursor string
 	if limit > 0 && len(recs) > limit {
-		hasNext = true
 		last := recs[limit-1]
-		nextCursor = vmNextCursor(orderByKey, last)
+		cursor, cursorOK := vmNextCursor(orderByKey, last)
+		if !cursorOK {
+			hlog.Errorf("GetVMRecommendations: no cursor sort value for order_by %q", orderByKey)
+			return c.JSON(http.StatusInternalServerError, echo.Map{
+				"status":  "error",
+				"message": "unable to build page cursor",
+			})
+		}
+		hasNext = true
+		nextCursor = cursor
 		recs = recs[:limit]
 	} else if !hasVMCursor && limit > 0 {
 		hasNext = offset+limit < int(total)
@@ -642,13 +656,14 @@ func vmRecToAPIItem(r model.VMRecommendation) VMRecommendationItem {
 	isIdle, isAbandoned, isPowerOffCandidate, isOversized := vmDeriveMetadataBooleans(r.Category)
 
 	item := VMRecommendationItem{
-		ID:          model.NativeVMID(r.ClusterUUID.String(), r.Namespace, r.VMName),
-		VMName:      r.VMName,
-		Namespace:   r.Namespace,
-		ClusterUUID: r.ClusterUUID.String(),
-		NodeName:    r.NodeName,
-		GuestOS:     r.GuestOS,
-		Category:    r.Category,
+		ID:           model.NativeVMID(r.ClusterUUID.String(), r.Namespace, r.VMName),
+		VMName:       r.VMName,
+		Namespace:    r.Namespace,
+		ClusterUUID:  r.ClusterUUID.String(),
+		ClusterAlias: r.ClusterAlias,
+		NodeName:     r.NodeName,
+		GuestOS:      r.GuestOS,
+		Category:     r.Category,
 		Current: vmSizingBlock{
 			VCPU:         r.CurrentVCPU,
 			MemoryGiB:    r.CurrentMemoryGiB,

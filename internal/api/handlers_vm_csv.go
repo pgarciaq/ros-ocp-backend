@@ -22,6 +22,9 @@ var vmRecCSVHeader = []string{
 	"gpu_count", "gpu_model", "gpu_classification", "recommended_gpu_action",
 	"io_pattern", "days_until_full", "growth_gib_per_day", "recommended_expand_gib",
 	"estimated_monthly_savings_value", "estimated_monthly_savings_units", "notification_codes", "last_recommended_at",
+	// Appended, not inserted beside cluster_uuid: positional CSV consumers keep
+	// their existing column order (#1003).
+	"cluster_alias",
 }
 
 func generateVMRecCSV(w io.Writer, items []VMRecommendationItem) error {
@@ -96,6 +99,7 @@ func generateVMRecCSV(w io.Writer, items []VMRecommendationItem) error {
 			savingsUnits,
 			vmNotificationsCSV(item.Notifications),
 			item.LastRecommendedAt,
+			item.ClusterAlias,
 		}
 		if err := writer.Write(sanitizeCSVRow(record)); err != nil {
 			return fmt.Errorf("write VM CSV row: %w", err)

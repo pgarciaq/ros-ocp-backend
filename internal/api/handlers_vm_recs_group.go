@@ -16,7 +16,11 @@ import (
 )
 
 type vmGroupedRow struct {
-	ClusterUUID             string             `json:"cluster_uuid,omitempty"`
+	ClusterUUID string `json:"cluster_uuid,omitempty"`
+	// ClusterAlias is the farm label for ClusterUUID in grouped-by-cluster
+	// mode, so one page labels a cluster the same way the flat list does
+	// (#1003). Empty when grouping by namespace.
+	ClusterAlias            string             `json:"cluster_alias,omitempty"`
 	Namespace               string             `json:"namespace,omitempty"`
 	Count                   int                `json:"count"`
 	EstimatedMonthlySavings *money.MoneyAmount `json:"estimated_monthly_savings,omitempty"`
@@ -91,9 +95,25 @@ func getVMRecsGrouped(
 		FROM vm_recommendations v` + baseWhere + `
 		GROUP BY ` + groupCol
 
-	query := `SELECT group_key, row_count, savings_cents
-		FROM (` + innerQuery + `) vm_groups
-		ORDER BY group_key ASC`
+	// Grouped-by-cluster mode resolves the same farm label as the flat list and
+	// orders by it, so the two views agree on both the text and the order
+	// (#1003). The namespace variant keeps group_key order and an empty label.
+	query := `SELECT g.group_key, g.row_count, g.savings_cents, ''::text AS cluster_alias
+		FROM (` + innerQuery + `) g
+		ORDER BY g.group_key ASC`
+	if groupByField == "cluster" {
+		query = `SELECT g.group_key, g.row_count, g.savings_cents,
+			COALESCE(ca.cluster_alias, g.group_key) AS cluster_alias
+		FROM (` + innerQuery + `) g
+		LEFT JOIN LATERAL (
+			SELECT c.cluster_alias
+			FROM clusters c
+			WHERE c.org_id = $1 AND c.cluster_uuid = g.group_key::uuid
+			ORDER BY c.last_reported_at DESC NULLS LAST
+			LIMIT 1
+		) ca ON true
+		ORDER BY COALESCE(ca.cluster_alias, g.group_key) ASC`
+	}
 
 	pageLimit := limit + 1
 	query += ` LIMIT $` + strconv.Itoa(argIdx)
@@ -120,13 +140,14 @@ func getVMRecsGrouped(
 		var groupKey string
 		var count int
 		var savingsCents int64
-		if err := rows.Scan(&groupKey, &count, &savingsCents); err != nil {
+		var clusterAlias string
+		if err := rows.Scan(&groupKey, &count, &savingsCents, &clusterAlias); err != nil {
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{
 				"status":  "error",
 				"message": "unable to read VM recommendation groups",
 			})
 		}
-		item := vmGroupedRow{Count: count}
+		item := vmGroupedRow{Count: count, ClusterAlias: clusterAlias}
 		switch groupByField {
 		case "cluster":
 			item.ClusterUUID = groupKey
