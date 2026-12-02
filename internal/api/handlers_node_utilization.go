@@ -38,7 +38,7 @@ var nodeUtilAllowedOrderBy = map[string]string{
 	"mem_util_p95":                  "sort_mem_util_p95",
 	"pod_count":                     "sort_pod_count",
 	"fleet_reduction":               "sort_fleet_reduction",
-	"category":                      "f.category",
+	"category":                      "sort_category",
 }
 
 const (
@@ -434,12 +434,14 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
 					THEN f.pod_count END) AS sort_pod_count,
 				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
-					THEN COALESCE(f.node_count_reduction, 0) END) AS sort_fleet_reduction
+					THEN COALESCE(f.node_count_reduction, 0) END) AS sort_fleet_reduction,
+				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
+					THEN COALESCE(f.category, 'optimized') END) AS sort_category
 			FROM filtered f
 			GROUP BY f.cluster_uuid, f.node
 		),
 		node_page AS (
-			SELECT nk.cluster_uuid, nk.node, nk.sort_savings, nk.sort_cpu_util_p95, nk.sort_mem_util_p95, nk.sort_pod_count, nk.sort_fleet_reduction FROM node_keys nk` + nodeKeysSeek + `
+			SELECT nk.cluster_uuid, nk.node, nk.sort_savings, nk.sort_cpu_util_p95, nk.sort_mem_util_p95, nk.sort_pod_count, nk.sort_fleet_reduction, nk.sort_category FROM node_keys nk` + nodeKeysSeek + `
 			ORDER BY ` + strings.ReplaceAll(orderFragment, "f.", "nk.") + `, nk.cluster_uuid ASC, nk.node ASC` + limitClause + `
 		)
 		SELECT f.node, f.cluster_uuid, f.instance_type, f.machineset_name, f.node_role, COALESCE(f.term, 'medium'), COALESCE(f.engine, 'cost'),

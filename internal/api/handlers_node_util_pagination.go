@@ -44,6 +44,15 @@ func nodeUtilSortValue(rec model.NodeUtilizationRec, orderByKey, term, engine st
 			return nil
 		}
 		return eng.NodeCountReduction
+	case "category":
+		// The keys CTE sorts on COALESCE(category,'optimized') of the row the
+		// request's term/engine binds; the top-level value is taken from that
+		// same primary row (nodeUtilPrimaryScore), so it is the sort value.
+		// Without a primary row the SQL value is NULL, not the fallback row's.
+		if nodeUtilEngineRec(rec, term, engine) == nil {
+			return nil
+		}
+		return rec.Classification.Category
 	default:
 		// SQL sorts on estimated_savings_cents (bigint), so the cursor must
 		// store cents. The cursor is built before the display-currency
