@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -380,4 +381,299 @@ func TestMigrationDown_GPU183_GuardBlocksBusinessHours(t *testing.T) {
 	require.NoError(t, err, "dual-stream GPU digests are legal under 183-up")
 	forceVersion(t, connStr, 183)
 	migrateDownTo(t, connStr, 182, "downgrade 000183 blocked")
+}
+
+// #1046: six further narrowing down-migrations were missing the #846
+// guard (S12–S17). Each test seeds the collision shape the matching
+// up-migration made legal, asserts the guard's policy message leads the
+// failure, asserts the widened artifact is still in place (the guard is
+// the first statement and the file is one transaction, so nothing ran),
+// then follows the message's documented recovery — deliberate cleanup,
+// force the SOURCE version, re-run — and asserts the narrowed contract
+// really is restored.
+
+// migrateDownGuardError runs a down migration expected to be refused by
+// its guard and returns the error text, so a caller can assert the count
+// the message carries — not just its prefix (#1046 acceptance).
+func migrateDownGuardError(t *testing.T, connStr string, target uint) string {
+	t.Helper()
+	m, err := migrate.New("file://"+testutil.MigrationsPath(), connStr)
+	require.NoError(t, err)
+	migErr := m.Migrate(target)
+	srcErr, dbErr := m.Close()
+	require.Error(t, migErr, "the downgrade must fail loud, not silently proceed")
+	require.NoError(t, srcErr)
+	require.NoError(t, dbErr)
+	return migErr.Error()
+}
+
+// natKeyIndexDef returns gpu_container_digests_natural_key's definition.
+func natKeyIndexDef(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var def string
+	require.NoError(t, pool.QueryRow(context.Background(), `
+		SELECT indexdef FROM pg_indexes
+		WHERE indexname = 'gpu_container_digests_natural_key'
+		  AND schemaname = 'public'`).Scan(&def))
+	return def
+}
+
+// S12: 45-down restores the GPU natural key without gpu_model_name —
+// rows for one container/interval under two GPU models are legal under
+// 45-up and collide on the narrow key.
+func TestMigrationDown_GPU45_GuardBlocksMultiModel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	pool := scenarioPool(t, connStr)
+	_, err := pool.Exec(context.Background(), `
+		CREATE TABLE IF NOT EXISTS gpu_container_digests_202601 PARTITION OF gpu_container_digests
+		FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(context.Background(), `
+		INSERT INTO gpu_container_digests (interval_start, org_id, cluster_uuid, namespace, workload, container_name, gpu_model_name)
+		VALUES ('2026-01-05 00:00:00', 'org-1046-45', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'ctr', 'model-a'),
+		       ('2026-01-05 00:00:00', 'org-1046-45', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'ctr', 'model-b')`)
+	require.NoError(t, err, "one container/interval under two GPU models is legal under 45-up")
+	forceVersion(t, connStr, 45)
+	guardErr := migrateDownGuardError(t, connStr, 44)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000045 blocked: 1 "),
+		"the guard's message must lead the error with the collision count (got: %.200s)", guardErr)
+
+	assert.Contains(t, natKeyIndexDef(t, pool), "gpu_model_name",
+		"the guard ran first: the widened index must still be in place")
+
+	// Documented recovery: keep one model deliberately, force 45, re-run.
+	_, err = pool.Exec(context.Background(), `
+		DELETE FROM gpu_container_digests WHERE org_id = 'org-1046-45' AND gpu_model_name = 'model-b'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 45)
+	migrateDownTo(t, connStr, 44, "")
+	assert.NotContains(t, natKeyIndexDef(t, pool), "gpu_model_name",
+		"after recovery the 45-down must restore the 5-column natural key")
+}
+
+// S13: 65-down drops recommendation_type — per-type term settings for one
+// org/term_ord are legal under 65-up and collide on the restored
+// (org_id, term_ord) key.
+func TestMigrationDown_Terms65_GuardBlocksMultiType(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	pool := scenarioPool(t, connStr)
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO org_recommendation_terms (org_id, recommendation_type, term_ord, window_days)
+		VALUES ('org-1046-65', 'cost', 1, 7), ('org-1046-65', 'performance', 1, 7)`)
+	require.NoError(t, err, "per-type term settings are legal under 65-up")
+	forceVersion(t, connStr, 65)
+	guardErr := migrateDownGuardError(t, connStr, 64)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000065 blocked: 1 "),
+		"the guard's message must lead the error with the collision count (got: %.200s)", guardErr)
+
+	assert.True(t, columnExists(t, pool, "org_recommendation_terms", "recommendation_type"),
+		"the guard ran first: recommendation_type must still be in place")
+
+	_, err = pool.Exec(context.Background(), `
+		DELETE FROM org_recommendation_terms WHERE org_id = 'org-1046-65' AND recommendation_type = 'performance'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 65)
+	migrateDownTo(t, connStr, 64, "")
+	assert.False(t, columnExists(t, pool, "org_recommendation_terms", "recommendation_type"),
+		"after recovery the 65-down must drop recommendation_type")
+	assert.Equal(t, []string{"org_id", "term_ord"},
+		queryPrimaryKeyColumns(t, pool, "org_recommendation_terms"))
+}
+
+// S14: 68-down narrows the sample key onto workload — same-name workloads
+// of different types are legal under 68-up and collide on the narrow key.
+// container_usage_samples is dropped at 172-up, so the fixture walks the
+// chain down to 171 first (child 172-down recreates the table, partitions
+// excluded — the test creates one).
+func TestMigrationDown_Samples68_GuardBlocksMultiWorkloadType(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	migrateDownTo(t, connStr, 171, "")
+	pool := scenarioPool(t, connStr)
+	_, err := pool.Exec(context.Background(), `
+		CREATE TABLE IF NOT EXISTS container_usage_samples_202601 PARTITION OF container_usage_samples
+		FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(context.Background(), `
+		INSERT INTO container_usage_samples (sample_time, org_id, cluster_uuid, namespace, workload, workload_type, container_name, cpu_usage_mc, mem_usage_kib)
+		VALUES ('2026-01-05 00:00:00', 'org-1046-68', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'deployment', 'ctr', 100, 1024),
+		       ('2026-01-05 00:00:00', 'org-1046-68', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'daemonset', 'ctr', 100, 1024)`)
+	require.NoError(t, err, "same-name workloads of different types are legal under 68-up")
+	forceVersion(t, connStr, 68)
+	guardErr := migrateDownGuardError(t, connStr, 67)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000068 blocked: 1 "),
+		"the guard's message must lead the error with the collision count (got: %.200s)", guardErr)
+
+	assert.Contains(t, queryPrimaryKeyColumns(t, pool, "container_usage_samples"), "workload_type",
+		"the guard ran first: the 7-column key must still be in place")
+
+	_, err = pool.Exec(context.Background(), `
+		DELETE FROM container_usage_samples WHERE org_id = 'org-1046-68' AND workload_type = 'daemonset'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 68)
+	migrateDownTo(t, connStr, 67, "")
+	assert.NotContains(t, queryPrimaryKeyColumns(t, pool, "container_usage_samples"), "workload_type",
+		"after recovery the 68-down must restore the 6-column key")
+}
+
+// S15: 129-down drops engine — cost and performance quality rows for one
+// container at one measured_at are legal under 129-up and collide on the
+// engine-less key.
+func TestMigrationDown_Quality129_GuardBlocksDualEngine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	pool := scenarioPool(t, connStr)
+	_, err := pool.Exec(context.Background(), `
+		CREATE TABLE IF NOT EXISTS recommendation_quality_202601 PARTITION OF recommendation_quality
+		FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(context.Background(), `
+		INSERT INTO recommendation_quality (measured_at, org_id, cluster_uuid, namespace, workload, workload_type, container_name, engine)
+		VALUES ('2026-01-05 00:00:00', 'org-1046-129', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'deployment', 'ctr', 'cost'),
+		       ('2026-01-05 00:00:00', 'org-1046-129', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'deployment', 'ctr', 'performance')`)
+	require.NoError(t, err, "dual-engine quality rows are legal under 129-up")
+	forceVersion(t, connStr, 129)
+	guardErr := migrateDownGuardError(t, connStr, 128)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000129 blocked: 1 "),
+		"the guard's message must lead the error with the collision count (got: %.200s)", guardErr)
+
+	assert.True(t, columnExists(t, pool, "recommendation_quality", "engine"),
+		"the guard ran first: engine must still be in place")
+
+	_, err = pool.Exec(context.Background(), `
+		DELETE FROM recommendation_quality WHERE org_id = 'org-1046-129' AND engine = 'performance'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 129)
+	migrateDownTo(t, connStr, 128, "")
+	assert.False(t, columnExists(t, pool, "recommendation_quality", "engine"),
+		"after recovery the 129-down must drop engine")
+	assert.NotContains(t, queryPrimaryKeyColumns(t, pool, "recommendation_quality"), "engine")
+}
+
+// S16: 200-down drops hosted_cluster_id — a recreated HC's same-day
+// history rows are legal under 200-up and collide on the 9-column key.
+func TestMigrationDown_History200_GuardBlocksMultiHostedCluster(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	pool := scenarioPool(t, connStr)
+	_, err := pool.Exec(context.Background(), `
+		CREATE TABLE IF NOT EXISTS recommendation_history_202601 PARTITION OF recommendation_history
+		FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(context.Background(), `
+		INSERT INTO recommendation_history (recorded_at, org_id, cluster_uuid, namespace, workload, workload_type, container_name, term, engine, hosted_cluster_id)
+		VALUES ('2026-01-05 00:00:00', 'org-1046-200', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'deployment', 'ctr', 'short', 'cost', 'hc-a'),
+		       ('2026-01-05 00:00:00', 'org-1046-200', '11111111-1111-1111-1111-111111111111', 'ns', 'wl', 'deployment', 'ctr', 'short', 'cost', 'hc-b')`)
+	require.NoError(t, err, "same-day rows for two hosted clusters are legal under 200-up")
+	forceVersion(t, connStr, 200)
+	guardErr := migrateDownGuardError(t, connStr, 199)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000200 blocked: 1 "),
+		"the guard's message must lead the error with the collision count (got: %.200s)", guardErr)
+
+	assert.True(t, columnExists(t, pool, "recommendation_history", "hosted_cluster_id"),
+		"the guard ran first: hosted_cluster_id must still be in place")
+
+	_, err = pool.Exec(context.Background(), `
+		DELETE FROM recommendation_history WHERE org_id = 'org-1046-200' AND hosted_cluster_id = 'hc-b'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 200)
+	migrateDownTo(t, connStr, 199, "")
+	assert.False(t, columnExists(t, pool, "recommendation_history", "hosted_cluster_id"),
+		"after recovery the 200-down must drop hosted_cluster_id")
+	assert.NotContains(t, queryPrimaryKeyColumns(t, pool, "recommendation_history"), "hosted_cluster_id")
+}
+
+// S17: 202-down drops source — the same bucket histogram from two sources
+// is legal under 202-up and collides on the source-less key.
+func TestMigrationDown_SLORollup202_GuardBlocksMultiSource(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	pool := scenarioPool(t, connStr)
+	_, err := pool.Exec(context.Background(), `
+		CREATE TABLE IF NOT EXISTS hosted_api_bucket_rollups_202601 PARTITION OF hosted_api_bucket_rollups
+		FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(context.Background(), `
+		INSERT INTO hosted_api_bucket_rollups (window_start, window_end, org_id, cluster_uuid, hc_cluster_id, verb_group, le, bucket_count, collected_at, source)
+		VALUES ('2026-01-05 00:00:00', '2026-01-05 01:00:00', 'org-1046-202', '11111111-1111-1111-1111-111111111111', 'hc-a', 'read', 0.5, 1, NOW(), 'kubernetes'),
+		       ('2026-01-05 00:00:00', '2026-01-05 01:00:00', 'org-1046-202', '11111111-1111-1111-1111-111111111111', 'hc-a', 'read', 0.5, 1, NOW(), 'metrics-server')`)
+	require.NoError(t, err, "the same bucket from two sources is legal under 202-up")
+	forceVersion(t, connStr, 202)
+	guardErr := migrateDownGuardError(t, connStr, 201)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000202 blocked: 1 "),
+		"the guard's message must lead the error with the collision count (got: %.200s)", guardErr)
+
+	assert.True(t, columnExists(t, pool, "hosted_api_bucket_rollups", "source"),
+		"the guard ran first: source must still be in place")
+
+	_, err = pool.Exec(context.Background(), `
+		DELETE FROM hosted_api_bucket_rollups WHERE org_id = 'org-1046-202' AND source = 'metrics-server'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 202)
+	migrateDownTo(t, connStr, 201, "")
+	assert.False(t, columnExists(t, pool, "hosted_api_bucket_rollups", "source"),
+		"after recovery the 202-down must drop source")
+	assert.NotContains(t, queryPrimaryKeyColumns(t, pool, "hosted_api_bucket_rollups"), "source")
+}
+
+// TestNarrowingDownMigrations1046_GuardsPresent is the DB-free half of the
+// #1046 coverage: it pins that each of the six down files opens with the
+// #846 guard (a DO block that runs before any DROP/ALTER) and that the
+// message carries the three required parts — the migration tag, the
+// collision-count placeholder, and the dirty-at-target recovery note.
+// The populated scenarios above (S12–S17) prove the SQL itself in CI.
+func TestNarrowingDownMigrations1046_GuardsPresent(t *testing.T) {
+	cases := []struct {
+		file    string
+		tag     string
+		dirtyAt string
+		first   string // first non-guard statement the block must precede
+	}{
+		{"000045_gpu_digests_unique_add_model.down.sql", "downgrade 000045 blocked", "dirty at 44", "DROP INDEX"},
+		{"000065_org_recommendation_terms_add_type.down.sql", "downgrade 000065 blocked", "dirty at 64", "ALTER TABLE"},
+		{"000068_container_usage_samples_pk_workload_type.down.sql", "downgrade 000068 blocked", "dirty at 67", "ALTER TABLE"},
+		{"000129_recommendation_quality_engine.down.sql", "downgrade 000129 blocked", "dirty at 128", "ALTER TABLE"},
+		{"000200_history_hosted_cluster.down.sql", "downgrade 000200 blocked", "dirty at 199", "ALTER TABLE"},
+		{"000202_slo_rollup_source.down.sql", "downgrade 000202 blocked", "dirty at 201", "ALTER TABLE"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			raw, err := os.ReadFile("../../migrations/" + tc.file)
+			require.NoError(t, err)
+			sql := string(raw)
+
+			guardAt := strings.Index(sql, "DO $$")
+			require.NotEqual(t, -1, guardAt, "the file must open with the #846 guard")
+			firstStmt := strings.Index(sql, tc.first)
+			require.NotEqual(t, -1, firstStmt, "fixture: %q must exist in the file", tc.first)
+			assert.Less(t, guardAt, firstStmt,
+				"the guard must run before the narrowing DDL (guard at %d, %q at %d)", guardAt, tc.first, firstStmt)
+			assert.Contains(t, sql, "RAISE EXCEPTION '"+tc.tag+": %",
+				"the message must name the migration and carry the collision count")
+			assert.Contains(t, sql, tc.dirtyAt,
+				"the message must state the dirty-at-target recovery note")
+			assert.Contains(t, sql, "Deduplicate deliberately",
+				"the message must state the remediation")
+		})
+	}
 }

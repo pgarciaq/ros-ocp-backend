@@ -319,9 +319,12 @@ non-null keys only.
 Two shapes exist:
 
 - **Indeterminate survivors** (`000012` accounts, `000028`
-  workload/container, `000064` PVC terms, `000125` quota names,
-  `000189` cross-org GPU rows): which row should survive is a data
-  decision no migration may make — the guard refuses with the count.
+  workload/container, `000045` GPU digests model, `000064` PVC terms,
+  `000065` recommendation term type, `000068` container sample workload
+  type, `000125` quota names, `000129` quality engine, `000189` cross-org
+  GPU rows, `000200` history hosted cluster, `000202` rollup source):
+  which row should survive is a data decision no migration may make — the
+  guard refuses with the count.
 - **Deterministic migration-born data** (`000067` container/namespace
   digests, `000182` node digests, `000183` GPU digests, `000185` VM
   digests — the business-hours streams): the data the predecessor

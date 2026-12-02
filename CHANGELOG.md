@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Six narrowing down-migrations refuse instead of failing mid-chain
+  ([#1046](https://github.com/pgarciaq/ros-ocp-backend/issues/1046)):**
+  A down-migration that recreates a narrower unique key cannot run over data the
+  up-migration made legal: PostgreSQL raises a duplicate-key error and the
+  rollback stops mid-chain. 000045, 000065, 000068, 000129, 000200 and 000202
+  each re-add a key that the corresponding up migration widened.
+
+  Each now opens with the #846 guard: a DO block counts the collision groups and
+  raises naming the migration, the count and the remediation. The guard is the
+  file's first statement, so a refusal executes no DDL and leaves the schema at
+  the source version; the message states the dirty-at-source recovery.
+  migrations/README.md lists the six in the indeterminate-survivor family.
+
 - **PVC quality reads the short-term recommendation it documents
   ([#1031](https://github.com/pgarciaq/ros-ocp-backend/issues/1031)):**
   ReadClusterOldPVCRecommendations documented "short term only" but read
