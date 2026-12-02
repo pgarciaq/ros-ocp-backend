@@ -204,10 +204,20 @@ Threshold fields (`orphan_age_days`, etc.):
 
 `cost_per_gib_month_usd` (ingestion/classification only) uses a different chain:
 
-1. Per-org Settings API value (DB row exists) — highest priority
+1. Per-org Settings API value the tenant explicitly set (the stored row carries
+   "unset" when they never did) — highest priority
 2. `ROS_SNAPSHOT_COST_PER_GIB_MONTH` env var (admin override, locked in API)
 3. `storage_gb_usage_per_month` from Koku `effective_rates` (infra + supplementary sum) — when `ROS_SAVINGS_ESTIMATES_ENABLED=true` and Masu fetch succeeds
 4. Compiled default `$0.05`/GiB/month
+
+`PUT /settings/snapshot` writes **only the fields present in the request**: a
+partial update (`{"stale_days": 45}`) leaves every other column as stored, and
+an org with no row yet gets the compiled defaults for the fields it did not send.
+The one exception is the rate: an absent `cost_per_gib_month_usd` is stored as
+`-1` ("never set"), not as `$0.05`, so step 1 keeps falling through to the env
+override or the cost-model rate. `-1` is outside the API's accepted range
+(`0..1000`), so it cannot be confused with a rate a tenant chose — including a
+deliberate `$0.05`, which is stored as `0.05` and wins at step 1.
 
 The Settings API GET response does **not** include the dynamic effective-rates
 value from step 3; it shows the stored org setting, env-locked value, or compiled
@@ -447,10 +457,15 @@ CREATE TABLE snapshot_settings (
     never_restored_days     INT NOT NULL DEFAULT 30,
     stale_days              INT NOT NULL DEFAULT 90,
     redundant_threshold     INT NOT NULL DEFAULT 3,
-    cost_per_gib_month_usd  REAL NOT NULL DEFAULT 0.05,
+    cost_per_gib_month_usd  REAL NOT NULL DEFAULT 0.05,  -- -1 = tenant never set it
+    inventory_fresh_hours   INT NOT NULL DEFAULT 6,
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ```
+
+`cost_per_gib_month_usd = -1` is the "unset" sentinel written by a partial PUT
+that did not name the rate (#1001); the API never accepts a negative rate. Any
+non-negative value is a rate the tenant chose.
 
 The settings API reads from this table, falling back to defaults when no row
 exists. Environment variables override any stored value and mark the field as

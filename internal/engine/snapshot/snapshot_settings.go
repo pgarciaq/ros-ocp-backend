@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -31,7 +32,28 @@ var SnapshotSettingsDefaults = SnapshotSettings{
 	InventoryFreshHours: 6,
 }
 
+// snapshotCostUnset is stored in cost_per_gib_month_usd when the tenant has
+// never set the rate. The column is NOT NULL (migrations/000049), so "never
+// set" cannot be NULL; -1 sits outside the range the API accepts for the field
+// ([0, 1000], snapshot_settings_validation.go), so it cannot be confused with a
+// rate the tenant chose — including a deliberate $0.05/GiB-month, which is
+// stored as 0.05 and still wins in ResolveCostPerGiBMonth (#1001).
+const snapshotCostUnset = -1.0
+
+// storedCostPerGiBMonth interprets the cost_per_gib_month_usd column: a
+// negative value is snapshotCostUnset ("the tenant never set this"), anything
+// else is a rate the tenant asked for.
+func storedCostPerGiBMonth(columnValue float64) (float64, bool) {
+	if columnValue < 0 {
+		return 0, false
+	}
+	return columnValue, true
+}
+
 // SnapshotSettingsRow is the DB shape for the snapshot_settings table.
+//
+// CostPerGiBMonthUSD carries snapshotCostUnset when the tenant has never set a
+// rate; every other column holds the value written for the org.
 type SnapshotSettingsRow struct {
 	OrphanAgeDays       int     `json:"orphan_age_days"`
 	NeverRestoredDays   int     `json:"never_restored_days"`
@@ -108,12 +130,16 @@ func IsFieldLocked(field string) bool {
 // Threshold fields (orphan/stale/etc.) use: env variable (locked) → DB → compiled default.
 //
 // CostPerGiBMonth uses a separate priority when costData is provided (ingestion path):
-//  1. Per-org DB setting (user explicitly configured via Settings API)
+//  1. Per-org DB setting the tenant explicitly configured via the Settings API
 //  2. ROS_SNAPSHOT_COST_PER_GIB_MONTH env var (admin override)
 //  3. storage_gb_usage_per_month from effective-rates (infra + supplementary sum)
 //  4. Compiled default ($0.05/GiB/month)
 //
 // When costData is nil (Settings API GET/PUT), step 3 is skipped.
+//
+// A stored row only supplies the rate at step 1 when the tenant actually set it;
+// a row created by a partial update holds snapshotCostUnset, so the chain keeps
+// falling through (#1001).
 func ResolveSnapshotSettings(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -148,7 +174,12 @@ func ResolveSnapshotSettings(
 		}
 	}
 
-	result.CostPerGiBMonth = ResolveCostPerGiBMonth(cfg, dbHasRow, dbRow.CostPerGiBMonthUSD, costData)
+	var storedCostValue float64
+	storedCostSet := false
+	if dbHasRow {
+		storedCostValue, storedCostSet = storedCostPerGiBMonth(dbRow.CostPerGiBMonthUSD)
+	}
+	result.CostPerGiBMonth = ResolveCostPerGiBMonth(cfg, storedCostSet, storedCostValue, costData)
 
 	// Override with env variables (highest priority — locked)
 	if cfg.SnapshotOrphanAgeDays != 0 {
@@ -182,14 +213,17 @@ func ResolveSnapshotSettings(
 
 // ResolveCostPerGiBMonth resolves the snapshot cost rate for ingestion/classification.
 // See ResolveSnapshotSettings for the priority chain.
+//
+// hasStoredValue is true only when the tenant explicitly set the rate: a stored
+// $0.05 is a tenant choice and wins, while snapshotCostUnset falls through.
 func ResolveCostPerGiBMonth(
 	cfg *config.Config,
-	dbHasRow bool,
-	dbValue float64,
+	hasStoredValue bool,
+	storedValue float64,
 	costData *costdata.ClusterCostData,
 ) float64 {
-	if dbHasRow {
-		return dbValue
+	if hasStoredValue {
+		return storedValue
 	}
 	if _, ok := os.LookupEnv("ROS_SNAPSHOT_COST_PER_GIB_MONTH"); ok {
 		return cfg.SnapshotCostPerGiBMonth
@@ -248,6 +282,11 @@ func DeleteSnapshotSettings(ctx context.Context, pool *pgxpool.Pool, orgID strin
 
 // UpdateSnapshotSettings applies a partial update to the org's settings.
 // Returns an error if any requested field is locked by an env variable.
+//
+// Only the fields present in the request are written: a field the tenant did not
+// send keeps its stored value, and a rate the tenant never sent is stored as
+// snapshotCostUnset instead of the compiled default, so the resolver still falls
+// through to the env override or the cost-model rate (#1001).
 func UpdateSnapshotSettings(ctx context.Context, pool *pgxpool.Pool, orgID string, update SnapshotSettingsUpdate) error {
 	if err := ValidateSnapshotSettingsUpdate(update); err != nil {
 		return err
@@ -259,53 +298,84 @@ func UpdateSnapshotSettings(ctx context.Context, pool *pgxpool.Pool, orgID strin
 		return fmt.Errorf("%w: %v", engine.ErrFieldsLocked, lockedAttempts)
 	}
 
-	// Resolve current settings to fill in missing values
-	current, err := ResolveSnapshotSettings(ctx, pool, orgID, nil)
-	if err != nil {
-		return err
+	sql, args := buildSnapshotSettingsUpsert(orgID, update)
+	if _, err := pool.Exec(ctx, sql, args...); err != nil {
+		return fmt.Errorf("upserting snapshot settings: %w", err)
 	}
+	return nil
+}
 
-	// Apply partial update
-	if update.OrphanAgeDays != nil {
-		current.OrphanAgeDays = *update.OrphanAgeDays
-	}
-	if update.NeverRestoredDays != nil {
-		current.NeverRestoredDays = *update.NeverRestoredDays
-	}
-	if update.StaleDays != nil {
-		current.StaleDays = *update.StaleDays
-	}
-	if update.RedundantThreshold != nil {
-		current.RedundantThreshold = *update.RedundantThreshold
-	}
-	if update.CostPerGiBMonthUSD != nil {
-		current.CostPerGiBMonth = *update.CostPerGiBMonthUSD
-	}
-	if update.InventoryFreshHours != nil {
-		current.InventoryFreshHours = *update.InventoryFreshHours
-	}
-
-	_, err = pool.Exec(ctx, `
-		INSERT INTO snapshot_settings (
+// snapshotSettingsInsertClause writes a full row for an org that has none yet;
+// buildSnapshotSettingsUpsert appends the DO UPDATE SET body.
+const snapshotSettingsInsertClause = `INSERT INTO snapshot_settings (
 			org_id, orphan_age_days, never_restored_days, stale_days,
 			redundant_threshold, cost_per_gib_month_usd, inventory_fresh_hours, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
 		ON CONFLICT (org_id)
-		DO UPDATE SET
-			orphan_age_days = EXCLUDED.orphan_age_days,
-			never_restored_days = EXCLUDED.never_restored_days,
-			stale_days = EXCLUDED.stale_days,
-			redundant_threshold = EXCLUDED.redundant_threshold,
-			cost_per_gib_month_usd = EXCLUDED.cost_per_gib_month_usd,
-			inventory_fresh_hours = EXCLUDED.inventory_fresh_hours,
-			updated_at = NOW()`,
-		orgID, current.OrphanAgeDays, current.NeverRestoredDays, current.StaleDays,
-		current.RedundantThreshold, current.CostPerGiBMonth, current.InventoryFreshHours,
-	)
-	if err != nil {
-		return fmt.Errorf("upserting snapshot settings: %w", err)
+		DO UPDATE SET `
+
+// buildSnapshotSettingsUpsert returns the partial upsert statement and its
+// arguments. The SET clause names only the columns present in the request, so a
+// partial PUT cannot overwrite (and thereby freeze) a field the tenant never
+// set. The VALUES clause carries insertRow(): a new row gets the compiled
+// defaults for absent thresholds and snapshotCostUnset for an absent rate.
+func buildSnapshotSettingsUpsert(orgID string, update SnapshotSettingsUpdate) (string, []any) {
+	row := update.insertRow()
+
+	sets := make([]string, 0, 7)
+	add := func(present bool, column string) {
+		if present {
+			sets = append(sets, column+" = EXCLUDED."+column)
+		}
 	}
-	return nil
+	add(update.OrphanAgeDays != nil, "orphan_age_days")
+	add(update.NeverRestoredDays != nil, "never_restored_days")
+	add(update.StaleDays != nil, "stale_days")
+	add(update.RedundantThreshold != nil, "redundant_threshold")
+	add(update.CostPerGiBMonthUSD != nil, "cost_per_gib_month_usd")
+	add(update.InventoryFreshHours != nil, "inventory_fresh_hours")
+	sets = append(sets, "updated_at = NOW()")
+
+	return snapshotSettingsInsertClause + strings.Join(sets, ", "),
+		[]any{
+			orgID, row.OrphanAgeDays, row.NeverRestoredDays, row.StaleDays,
+			row.RedundantThreshold, row.CostPerGiBMonthUSD, row.InventoryFreshHours,
+		}
+}
+
+// insertRow materializes the row written when the org has no settings row yet:
+// absent thresholds take the compiled defaults (what the column DEFAULT holds
+// today), while an absent cost rate is stored as snapshotCostUnset rather than
+// the compiled default, which is what pinned $0.05 over tenant cost models
+// (#1001).
+func (update SnapshotSettingsUpdate) insertRow() SnapshotSettingsRow {
+	row := SnapshotSettingsRow{
+		OrphanAgeDays:       SnapshotSettingsDefaults.OrphanAgeDays,
+		NeverRestoredDays:   SnapshotSettingsDefaults.NeverRestoredDays,
+		StaleDays:           SnapshotSettingsDefaults.StaleDays,
+		RedundantThreshold:  SnapshotSettingsDefaults.RedundantThreshold,
+		CostPerGiBMonthUSD:  snapshotCostUnset,
+		InventoryFreshHours: SnapshotSettingsDefaults.InventoryFreshHours,
+	}
+	if update.OrphanAgeDays != nil {
+		row.OrphanAgeDays = *update.OrphanAgeDays
+	}
+	if update.NeverRestoredDays != nil {
+		row.NeverRestoredDays = *update.NeverRestoredDays
+	}
+	if update.StaleDays != nil {
+		row.StaleDays = *update.StaleDays
+	}
+	if update.RedundantThreshold != nil {
+		row.RedundantThreshold = *update.RedundantThreshold
+	}
+	if update.CostPerGiBMonthUSD != nil {
+		row.CostPerGiBMonthUSD = *update.CostPerGiBMonthUSD
+	}
+	if update.InventoryFreshHours != nil {
+		row.InventoryFreshHours = *update.InventoryFreshHours
+	}
+	return row
 }
 
 func lockedFieldsInUpdate(update SnapshotSettingsUpdate) []string {

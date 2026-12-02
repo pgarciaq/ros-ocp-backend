@@ -1,6 +1,6 @@
 # Koku Integration Contract
 
-> **Last verified:** 2026-11-18
+> **Last verified:** 2026-12-02
 
 This document describes integration between ROS-OCP-Backend and Koku: **data ingestion**,
 **tag filtering**, **cost/savings estimation** (`effective_rates`), **savings recalculation**,
@@ -371,7 +371,7 @@ Snapshot recommendations estimate recoverable monthly cost as
 `restore_size_bytes × cost_per_gib_month_usd`. The rate is resolved at **ingestion**
 with this priority:
 
-1. Per-org Settings API value (`cost_per_gib_month_usd` in `snapshot_settings`) — user explicitly configured
+1. Per-org Settings API value (`cost_per_gib_month_usd` in `snapshot_settings`) — only when the tenant explicitly set it; a partial PUT of another field does not store the compiled default (it records "unset", so this step falls through)
 2. `ROS_SNAPSHOT_COST_PER_GIB_MONTH` env var — admin override (locked in Settings API)
 3. `storage_gb_usage_per_month` from Masu `effective_rates` — sum of infrastructure + supplementary from the cluster's OCP cost model (PVC storage usage rate; a better proxy than a hardcoded default)
 4. Compiled default `$0.05`/GiB/month

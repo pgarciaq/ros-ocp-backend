@@ -23,6 +23,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   invalidates every window of the pair by prefix instead of one key. No caller
   changed: the window was already an argument of `GetEffectiveRates`.
 
+- **A partial snapshot-settings PUT no longer pins the storage rate to `$0.05`
+  ([#1001](https://github.com/pgarciaq/ros-ocp-backend/issues/1001)):**
+  `PUT /settings/snapshot` resolved the current settings with no cost data and
+  then wrote all six columns, so any partial update (`{"stale_days": 45}`)
+  materialised the compiled `$0.05/GiB-month` default as the tenant's stored
+  rate. Because the resolver prefers a stored row, the tenant's cost-model
+  storage rate became unreachable from then on and snapshot savings were priced
+  at the default. The update now writes only the fields present in the request;
+  an org without a row gets the compiled defaults for the rest, except the rate,
+  which is stored as `-1` ("never set") so the chain still falls through to the
+  env override or the cost-model rate. `-1` is outside the API's accepted range,
+  so a deliberate `$0.05` is still stored as `0.05` and still wins. Rows already
+  pinned by the old behaviour cannot be told apart from a chosen `$0.05` and are
+  left alone; `DELETE /settings/snapshot` remains the way to unpin.
+
 - **PVC and snapshot lists label the cluster with its farm alias
   ([#1090](https://github.com/pgarciaq/ros-ocp-backend/issues/1090)):**
   `/pvcs`, `/pvcs/detail` and `/snapshots` returned `cluster_uuid` only, so the
