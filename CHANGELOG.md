@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Snapshot quality list scopes RBAC without emitting rs.namespace
+  ([#1026](https://github.com/pgarciaq/ros-ocp-backend/issues/1026)):**
+  Both ApplyNativeRBAC call sites passed an empty namespace column, which
+  falls through to rs.namespace. The quality query joins only q and c, so every
+  caller with openshift.project grants got "missing FROM-clause entry for
+  table rs" and the endpoint answered 503.
+
+  snapshot_recommendation_quality stores one row per cluster and snapshot and
+  has no namespace column (the recommendation_set rows it records are deleted at
+  adoption), so "q.namespace" does not exist. The scope is built in the model
+  instead, mirroring snapshotRBACClusterFilter: cluster grants narrow, project
+  grants neither narrow nor deny, an ineligible identity or an explicitly empty
+  cluster grant is denied.
+
 - **Container list serves the row it displays, once
   ([#1025](https://github.com/pgarciaq/ros-ocp-backend/issues/1025)):**
   The DISTINCT ON page selector ordered the sort expression first, so

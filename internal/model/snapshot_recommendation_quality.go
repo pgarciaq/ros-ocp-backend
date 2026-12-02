@@ -4,7 +4,11 @@ import (
 	"time"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
+	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
+	"gorm.io/gorm"
 )
 
 // SnapshotQualityRow maps to a row from snapshot_recommendation_quality joined with clusters.
@@ -25,6 +29,46 @@ const qualitySnapshotSelect = `q.measured_at, q.cluster_uuid, c.cluster_alias,
 			q.snapshot_name,
 			q.adoption_detected, q.recommendation_age_hours`
 
+// applySnapshotQualityRBAC scopes snapshot recommendation-quality rows to the
+// caller's cluster grants, mirroring the snapshot list handler's
+// snapshotRBACClusterFilter (internal/api/handlers_snapshot.go). Snapshot
+// quality is cluster-grain: migration 000162 stores one row per cluster x
+// snapshot and carries NO namespace column (the namespace lives only in
+// snapshot_recommendation_sets, which reconciliation deletes at adoption —
+// exactly the rows this table records), so openshift.project grants neither
+// narrow nor deny it.
+//
+// #1026: this used to call ApplyNativeRBAC(query, perms, ""), whose empty
+// nsColumn falls through to the default "rs.namespace". The query joins only
+// q and c, so every project-scoped caller got PostgreSQL's "missing
+// FROM-clause entry for table rs" and the endpoint answered 503. Passing
+// "q.namespace" is not possible — that column does not exist — so the scope is
+// built here instead of widening ApplyNativeRBAC's default.
+func applySnapshotQualityRBAC(query *gorm.DB, userPerms map[string][]string) *gorm.DB {
+	if !config.GetConfig().RBACEnabled {
+		return query
+	}
+	if _, ok := userPerms["*"]; ok {
+		return query
+	}
+	// #753: Koku's lattice starts empty — absent OpenShift grants are not
+	// unrestricted access. Settings-only identities get a deny-all clause.
+	if !rbac.OpenShiftDataAccessEligible(userPerms) {
+		return query.Where("1 = 0")
+	}
+	clusterPerms, hasCluster := userPerms["openshift.cluster"]
+	if !hasCluster || utils.StringInSlice("*", clusterPerms) {
+		return query
+	}
+	// An explicitly empty cluster grant denies, matching
+	// snapshotRBACClusterFilter's deny branch (an eligible identity whose
+	// cluster list is empty holds no cluster, even with node grants).
+	if len(clusterPerms) == 0 {
+		return query.Where("1 = 0")
+	}
+	return query.Where("c.cluster_uuid IN (?)", clusterPerms)
+}
+
 func GetSnapshotRecommendationQuality(
 	orgID string,
 	opts listoptions.ListOptions,
@@ -38,7 +82,7 @@ func GetSnapshotRecommendationQuality(
 		Joins(`JOIN clusters c ON c.cluster_uuid = q.cluster_uuid AND c.org_id = ?`, orgID).
 		Where("q.org_id = ?", orgID)
 
-	baseQuery = ApplyNativeRBAC(baseQuery, userPerms, "")
+	baseQuery = applySnapshotQualityRBAC(baseQuery, userPerms)
 	baseQuery = ApplyQueryParams(baseQuery, queryParams)
 
 	var totalCount int64
@@ -46,7 +90,7 @@ func GetSnapshotRecommendationQuality(
 		Select("COUNT(*)").
 		Joins(`JOIN clusters c ON c.cluster_uuid = q.cluster_uuid AND c.org_id = ?`, orgID).
 		Where("q.org_id = ?", orgID)
-	countQuery = ApplyNativeRBAC(countQuery, userPerms, "")
+	countQuery = applySnapshotQualityRBAC(countQuery, userPerms)
 	countQuery = ApplyQueryParams(countQuery, queryParams)
 
 	if err := countQuery.Scan(&totalCount).Error; err != nil {
