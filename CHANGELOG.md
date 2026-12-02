@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **filter[term] keeps the GPU block on container detail
+  ([#1027](https://github.com/pgarciaq/ros-ocp-backend/issues/1027)):**
+  ListResponseOptions.TermFilter carries the API key (medium_term) but the GPU
+  map is keyed by the DB term spelling (rec.Term -> "medium"), so the
+  single-key lookup missed and the omitempty gpu block disappeared under
+  filter[term].
+
+  filterGPUByTerm now tries the supplied spelling, then the DB spelling, and
+  returns the key that matched so the projected block keeps the unfiltered
+  response's key convention.
+
 - **Snapshot quality list scopes RBAC without emitting rs.namespace
   ([#1026](https://github.com/pgarciaq/ros-ocp-backend/issues/1026)):**
   Both ApplyNativeRBAC call sites passed an empty namespace column, which

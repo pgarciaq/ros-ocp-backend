@@ -874,3 +874,42 @@ func TestBuildDetailResponse_ProjectionFilters(t *testing.T) {
 	require.NotNil(t, term.RecommendationEngines.Cost)
 	require.Nil(t, term.RecommendationEngines.Performance)
 }
+
+// TestBuildDetailResponse_TermFilterKeepsGPU pins #1027: the detail request's
+// filter[term] reaches ListResponseOptions.TermFilter as an API term key
+// ("medium_term", list_response_options.go), while the GPU map is keyed by the
+// DB term spelling ("medium" — enrichWithGPU and attachPersistedGPUExplanations
+// both key by rec.Term/r.Term). The lookup must bridge the two conventions
+// instead of dropping the whole gpu block from every term-projected detail.
+func TestBuildDetailResponse_TermFilterKeepsGPU(t *testing.T) {
+	profile := "MIG 1g.5gb"
+	native := &NativeContainerResult{
+		Recommendations: map[string]TermRecommendation{
+			"medium_term": {Cost: &EngineRecommendation{CPURequestMillicores: int64Ptr(300)}},
+		},
+		GPU: map[string]*GPURecommendation{
+			"medium": {CurrentGPUModel: "A100", CurrentGPUProfile: &profile},
+		},
+	}
+
+	detail := BuildDetailResponse(native, nil, nil, time.Time{}, ListResponseOptions{
+		TermFilter: "medium_term",
+	})
+	require.NotNil(t, detail.GPU,
+		"filter[term]=medium_term must keep the gpu block: GPU keys are DB term spellings (#1027)")
+	rec, ok := detail.GPU["medium"]
+	require.True(t, ok, "the projected gpu entry keeps the DB-spelling key the unfiltered response uses")
+	require.Equal(t, "A100", rec.CurrentGPUModel)
+
+	b, err := json.Marshal(detail)
+	require.NoError(t, err)
+	var m map[string]interface{}
+	require.NoError(t, json.Unmarshal(b, &m))
+	require.Contains(t, m, "gpu", "gpu is omitempty; a nil map drops it from the payload (#1027)")
+
+	// A filter naming a term that has no GPU row still drops the block.
+	other := BuildDetailResponse(native, nil, nil, time.Time{}, ListResponseOptions{
+		TermFilter: "short_term",
+	})
+	require.Nil(t, other.GPU)
+}

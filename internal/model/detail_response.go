@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
@@ -565,8 +566,17 @@ func filterGPUByTerm(gpu map[string]*GPURecommendation, opts ListResponseOptions
 	if gpu == nil || opts.TermFilter == "" {
 		return gpu
 	}
-	if rec, ok := gpu[opts.TermFilter]; ok {
-		return map[string]*GPURecommendation{opts.TermFilter: rec}
+	// #1027: GPU map keys use the DB term spelling ("short"/"medium"/"long" —
+	// enrichWithGPU keys gpuMap by rec.Term and attachPersistedGPUExplanations
+	// by r.Term), while ListResponseOptions.TermFilter carries the API term key
+	// ("medium_term"). Try the supplied spelling first, then the DB spelling,
+	// so a filter[term] projection keeps the gpu block instead of dropping it.
+	// The returned key is the map key that matched, preserving the unfiltered
+	// response's key convention.
+	for _, key := range []string{opts.TermFilter, strings.TrimSuffix(opts.TermFilter, "_term")} {
+		if rec, ok := gpu[key]; ok {
+			return map[string]*GPURecommendation{key: rec}
+		}
 	}
 	return nil
 }
