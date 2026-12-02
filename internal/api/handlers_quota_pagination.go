@@ -18,7 +18,12 @@ func quotaSortValue(item QuotaRecommendationListItem, orderCol string) interface
 		}
 		return nil
 	case `CASE risk_level WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`:
-		return item.RiskLevel
+		// The seek SQL binds this rank expression, so the cursor must carry the
+		// integer rank. Encoding item.RiskLevel put the label ("high") against
+		// an integer CASE expression, which pgx could not bind: following
+		// links.next answered 503 instead of serving page 2 (#1023). The
+		// response keeps the string; only the cursor changes.
+		return quotaRiskLevelRank(item.RiskLevel)
 	case `GREATEST(COALESCE(cpu_request_utilization_bp,0), COALESCE(cpu_limit_utilization_bp,0), COALESCE(memory_request_utilization_bp,0), COALESCE(memory_limit_utilization_bp,0), COALESCE(utilization_storage_request_bp,0), COALESCE(utilization_pods_bp,0))`:
 		return item.rawMaxUtilBP
 	default:
@@ -60,6 +65,23 @@ func quotaOrderNulls(orderCol, orderDir string) string {
 		return orderCol + " DESC NULLS LAST"
 	}
 	return orderCol + " ASC NULLS LAST"
+}
+
+// quotaRiskLevelRank mirrors the risk_level rank in the ORDER BY CASE
+// expression shared by /quota and /cluster-quota (high=3, medium=2, low=1,
+// anything else=0). Cursors encode this integer, never the label, because the
+// seek compares it against the integer rank (#1023).
+func quotaRiskLevelRank(riskLevel string) int {
+	switch riskLevel {
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func quotaNextCursor(orderCol string, last QuotaRecommendationListItem, sortValue interface{}) string {

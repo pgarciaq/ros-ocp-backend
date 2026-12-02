@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Quota cursors encode the integer risk rank on both routes
+  ([#1023](https://github.com/pgarciaq/ros-ocp-backend/issues/1023)):**
+  /quota and /cluster-quota order on CASE risk_level WHEN 'high' THEN 3 WHEN
+  'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END, but both cursors encoded the
+  risk_level label. The follow-up request bound text against the integer CASE
+  and answered 503.
+
+  Both encoders now return the integer rank through one shared helper, so the
+  cursor value round-trips the expression the seek compares.
+
 - **VM savings pagination carries cents and pins a NULL boundary
   ([#1022](https://github.com/pgarciaq/ros-ocp-backend/issues/1022)):**
   Two halves of one cursor. The savings arm divided estimated_savings_cents by
