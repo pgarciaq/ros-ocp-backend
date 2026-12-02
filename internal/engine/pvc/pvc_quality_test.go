@@ -2,6 +2,7 @@ package pvc
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -131,6 +132,7 @@ func TestBuildPVCQualityRows(t *testing.T) {
 				ClusterUUID:      "cluster-1",
 				Namespace:        "ns1",
 				PVC:              "pvc-1",
+				Term:             "short",
 				CapacityBytes:    1000,
 				RecommendedBytes: i64(1100),
 			},
@@ -147,10 +149,45 @@ func TestBuildPVCQualityRows(t *testing.T) {
 	t.Run("deduplicates by namespace+pvc", func(t *testing.T) {
 		i64 := func(v int64) *int64 { return &v }
 		recs := []PVCRec{
-			{OrgID: "org1", ClusterUUID: "c1", Namespace: "ns1", PVC: "pvc-1", RecommendedBytes: i64(100)},
-			{OrgID: "org1", ClusterUUID: "c1", Namespace: "ns1", PVC: "pvc-1", RecommendedBytes: i64(200)},
+			{OrgID: "org1", ClusterUUID: "c1", Namespace: "ns1", PVC: "pvc-1", Term: "short", RecommendedBytes: i64(100)},
+			{OrgID: "org1", ClusterUUID: "c1", Namespace: "ns1", PVC: "pvc-1", Term: "short", RecommendedBytes: i64(200)},
 		}
 		rows := BuildPVCQualityRows(recs, nil, nil)
 		assert.Len(t, rows, 1)
+	})
+
+	// #1031: the stability comparison must use the short-term recommendation
+	// regardless of where it sits in recs. The fixture puts medium first with a
+	// value that yields a different stability than short, so a first-row-wins
+	// implementation reports 0.5 instead of 0.85.
+	t.Run("selects the short-term recommendation, not the first row", func(t *testing.T) {
+		i64 := func(v int64) *int64 { return &v }
+		old := map[QualityKey]OldPVCRecommendation{
+			{Namespace: "ns1", PVCName: "pvc-1"}: {
+				RecommendedBytes: i64(4000),
+				CapacityBytes:    4000,
+				UpdatedAt:        time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
+			},
+		}
+		recs := []PVCRec{
+			{OrgID: "org1", ClusterUUID: "c1", Namespace: "ns1", PVC: "pvc-1", Term: "medium", CapacityBytes: 4000, RecommendedBytes: i64(2000)},
+			{OrgID: "org1", ClusterUUID: "c1", Namespace: "ns1", PVC: "pvc-1", Term: "short", CapacityBytes: 4000, RecommendedBytes: i64(4600)},
+		}
+
+		rows := BuildPVCQualityRows(recs, old, nil)
+		if assert.Len(t, rows, 1) {
+			assert.InDelta(t, 0.85, rows[0].StabilityPct, 0.001,
+				"stability must compare short-vs-short (15%% change), not short-vs-medium (50%%)")
+		}
+	})
+
+	// #1031 non-goal: per-term quality rows are not wanted, so a PVC with no
+	// short-term recommendation produces no row rather than a cross-term one.
+	t.Run("medium-term only produces no quality row", func(t *testing.T) {
+		i64 := func(v int64) *int64 { return &v }
+		recs := []PVCRec{
+			{OrgID: "org1", ClusterUUID: "c1", Namespace: "ns1", PVC: "pvc-1", Term: "medium", RecommendedBytes: i64(2000)},
+		}
+		assert.Empty(t, BuildPVCQualityRows(recs, nil, nil))
 	})
 }

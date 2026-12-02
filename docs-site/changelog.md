@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **PVC quality reads the short-term recommendation it documents
+  ([#1031](https://github.com/pgarciaq/ros-ocp-backend/issues/1031)):**
+  ReadClusterOldPVCRecommendations documented "short term only" but read
+  term = 'medium', and BuildPVCQualityRows took the first row returned rather
+  than the short/cost one. Stability was compared against a different window
+  than the recommendation it describes.
+
+  The reader now selects the short term and the builder selects it explicitly by
+  term. An org whose term set omits short gets no PVC quality rows rather than a
+  wrong-window row.
+
 - **An idle zombie threshold of 0 disables it end to end
   ([#1010](https://github.com/pgarciaq/ros-ocp-backend/issues/1010)):**
   GET /settings/idle reported the stored zombie threshold, but

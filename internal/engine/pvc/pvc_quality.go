@@ -27,18 +27,29 @@ type OldPVCRecommendation struct {
 	UpdatedAt        time.Time
 }
 
+// pvcQualityTerm is the term the PVC quality comparison tracks. Stability and
+// adoption must compare like with like (#1031): the new short-term
+// recommendation against the previous short-term row, never against another
+// term's window.
+const pvcQualityTerm = "short"
+
 // ReadClusterOldPVCRecommendations fetches existing pvc_recommendation_sets
 // rows for a cluster (short term only) before they are overwritten.
 func ReadClusterOldPVCRecommendations(
 	ctx context.Context, pool *pgxpool.Pool,
 	orgID, clusterUUID string,
 ) (map[QualityKey]OldPVCRecommendation, error) {
+	// The term is selected by predicate, not by row order: reading 'medium' here
+	// compared a short-term recommendation against a medium-term one (#1031).
+	// The ORDER BY makes the per-PVC choice deterministic if more than one row
+	// ever matches; the newest row wins via the "first seen" guard below.
 	rows, err := pool.Query(ctx, `
 		SELECT namespace, persistentvolumeclaim,
 			recommended_bytes, capacity_bytes, updated_at
 		FROM pvc_recommendation_sets
-		WHERE org_id = $1 AND cluster_uuid = $2 AND term = 'medium'`,
-		orgID, clusterUUID)
+		WHERE org_id = $1 AND cluster_uuid = $2 AND term = $3
+		ORDER BY namespace, persistentvolumeclaim, updated_at DESC`,
+		orgID, clusterUUID, pvcQualityTerm)
 	if err != nil {
 		return nil, fmt.Errorf("ReadClusterOldPVCRecommendations: %w", err)
 	}
@@ -51,7 +62,11 @@ func ReadClusterOldPVCRecommendations(
 		if err := rows.Scan(&ns, &pvc, &old.RecommendedBytes, &old.CapacityBytes, &old.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("ReadClusterOldPVCRecommendations scan: %w", err)
 		}
-		result[QualityKey{Namespace: ns, PVCName: pvc}] = old
+		key := QualityKey{Namespace: ns, PVCName: pvc}
+		if _, exists := result[key]; exists {
+			continue
+		}
+		result[key] = old
 	}
 	return result, rows.Err()
 }
@@ -152,6 +167,8 @@ func WritePVCQuality(ctx context.Context, pool *pgxpool.Pool, qualityRows []PVCQ
 }
 
 // BuildPVCQualityRows computes quality metrics for a set of PVC recommendations.
+// Only the short-term recommendation feeds the quality row, selected by term
+// rather than by position in recs (#1031).
 func BuildPVCQualityRows(
 	recs []PVCRec,
 	oldRecs map[QualityKey]OldPVCRecommendation,
@@ -172,6 +189,12 @@ func BuildPVCQualityRows(
 	var rows []PVCQualityRow
 
 	for _, r := range recs {
+		// RecommendPVCs appends one recommendation per PVC per configured term in
+		// cfg.Terms order, so taking the first row relied on that ordering. Select
+		// the term explicitly instead, so a reordering cannot compare windows.
+		if r.Term != pvcQualityTerm {
+			continue
+		}
 		key := QualityKey{Namespace: r.Namespace, PVCName: r.PVC}
 		engine := "cost"
 		k := qk{key: key, engine: engine}
