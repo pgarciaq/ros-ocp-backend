@@ -559,6 +559,11 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		params, _ := url.PathUnescape(q.Encode())
 		resp.Links.Next = fmt.Sprintf("%s?%s", c.Request().URL.Path, params)
 	}
+	if !hasNext {
+		// The offset builder above derives next from offset+limit<count and
+		// would re-serve rows when followed on a cursor walk (#1100).
+		resp.Links.Next = ""
+	}
 	if scanErrors > 0 {
 		rowWord := "rows"
 		if scanErrors == 1 {
@@ -947,6 +952,10 @@ func buildUtilLinks(r *http.Request, total, limit, offset int) model.PaginationL
 
 func buildLinkURL(r *http.Request, offset, limit int) string {
 	q := r.URL.Query()
+	// Offset links must not carry a cursor; a hybrid URL points at a page
+	// that is neither the requested offset nor the cursor's continuation
+	// (#1100).
+	q.Del("after")
 	q.Set("offset", strconv.Itoa(offset))
 	q.Set("limit", strconv.Itoa(limit))
 	params, _ := url.PathUnescape(q.Encode())

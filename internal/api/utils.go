@@ -58,6 +58,9 @@ func normalizedTermFilter(c echo.Context) string {
 func CollectionResponse[T any](collection []T, req *http.Request, count, limit, offset int) *Collection[T] {
 	var first, previous, next, last string
 	q := req.URL.Query()
+	// Offset links are not cursor links; a request's after cursor must not
+	// leak into first/previous/last (#1100).
+	q.Del("after")
 
 	q.Set("limit", strconv.Itoa(limit))
 	q.Set("offset", strconv.Itoa(0))
@@ -118,12 +121,22 @@ func PaginatedCollectionResponse[T any](collection []T, req *http.Request, count
 			resp.Links.Next = fmt.Sprintf("%v?%v", req.URL.Path, params)
 		}
 	}
+	// A final page must not advertise the offset builder's next link: it
+	// carries the request's cursor and an offset, so following it re-serves
+	// rows already delivered (#1100).
+	if !hasNext {
+		resp.Links.Next = ""
+	}
 	return resp
 }
 
 func buildLinks(req *http.Request, count, limit, offset int) Links {
 	q := req.URL.Query()
 	q.Set("limit", strconv.Itoa(limit))
+	// Offset links are not cursor links: carrying a request's after cursor
+	// into them produced hybrid URLs (cursor + offset) whose "first"/"last"
+	// did not mean what they say (#1100).
+	q.Del("after")
 
 	q.Set("offset", strconv.Itoa(0))
 	params, _ := url.PathUnescape(q.Encode())

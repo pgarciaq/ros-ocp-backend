@@ -430,6 +430,10 @@ func respondNodeGPURecommendations(
 		params, _ := url.PathUnescape(q.Encode())
 		resp.Links.Next = fmt.Sprintf("%v?%v", c.Request().URL.Path, params)
 	}
+	if !hasNext {
+		// Final cursor page: drop the offset-derived next link (#1100).
+		resp.Links.Next = ""
+	}
 	return c.JSON(http.StatusOK, resp)
 }
 
@@ -873,6 +877,8 @@ func nodeGPURecTieAfter(r model.NodeGPURecommendation, cursor NodeGPUCursor) boo
 // buildNodeLinks produces pagination links consistent with the standard Collection shape.
 func buildNodeLinks(req *http.Request, count, limit, offset int) model.NodeRecommendationLinks {
 	q := req.URL.Query()
+	// Offset links must not inherit the request's cursor (#1100).
+	q.Del("after")
 	makeLink := func(o int) string {
 		q.Set("limit", strconv.Itoa(limit))
 		q.Set("offset", strconv.Itoa(o))

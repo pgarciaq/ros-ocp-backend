@@ -47,8 +47,15 @@ func placeholders(n int) string {
 }
 
 // applyKeysetNextLink updates links.next to use the after cursor when present.
+// A final page (hasNext=false) must not keep the offset-derived next link:
+// that link carries both the request's cursor and an offset, and following it
+// re-serves rows (#1100).
 func applyKeysetNextLink(links *Links, req *http.Request, limit int, hasNext bool, nextCursor string) {
-	if !hasNext || nextCursor == "" {
+	if !hasNext {
+		links.Next = ""
+		return
+	}
+	if nextCursor == "" {
 		return
 	}
 	links.Next = keysetNextURL(req, limit, nextCursor)
@@ -56,7 +63,11 @@ func applyKeysetNextLink(links *Links, req *http.Request, limit int, hasNext boo
 
 // applyModelKeysetNextLink updates model.PaginationLinks.next for keyset pagination.
 func applyModelKeysetNextLink(links *model.PaginationLinks, req *http.Request, limit int, hasNext bool, nextCursor string) {
-	if !hasNext || nextCursor == "" {
+	if !hasNext {
+		links.Next = ""
+		return
+	}
+	if nextCursor == "" {
 		return
 	}
 	links.Next = keysetNextURL(req, limit, nextCursor)
