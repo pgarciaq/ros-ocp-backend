@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -41,6 +42,12 @@ func vmKeysetSeekClause(orderCol, orderHow string, cursor VMListCursor, argIdx i
 
 func vmSeekClause(sortCol, orderHow, tieCols string, sortValue any, tieArgs ...any) (string, []any) {
 	if sortValue == nil {
+		// Explicit NULL boundary: the columns sort NULLS LAST, so every row the
+		// page has not served yet holds a NULL sort value. The is-null arm is
+		// the only correct continuation — the tie-breaker-only form would match
+		// the non-NULL rows page 1 already returned, and re-serving them is the
+		// #1022 symptom. Callers reach this arm only when the cursor pinned the
+		// order key (HasSort with an explicit JSON null).
 		return fmt.Sprintf(
 			"((%s) IS NULL AND %s > (%s))",
 			sortCol, tieCols, vmPlaceholders(len(tieArgs)),
@@ -83,21 +90,30 @@ func bindVMSeekClause(clause string, args []any, startIdx int) (string, []any, i
 	return out, args, idx
 }
 
+// decodeVMCursorSortValue turns the cursor's stored sort value back into the Go
+// type the seek binds. An explicit JSON null means the boundary row's sort value
+// was NULL; it must decode to nil so vmSeekClause emits the NULL-block predicate
+// rather than binding a zero value (json.Unmarshal of null into a string or a
+// number succeeds as a no-op, which is why this case comes first, #1022).
+// Integers decode before floats so a bigint keyset column (estimated_savings_cents)
+// keeps its exact cents instead of round-tripping through float64.
 func decodeVMCursorSortValue(raw json.RawMessage) (any, error) {
-	if len(raw) == 0 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
+	raw = trimmed
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		return s, nil
 	}
-	var f float64
-	if err := json.Unmarshal(raw, &f); err == nil {
-		return f, nil
-	}
 	var i int64
 	if err := json.Unmarshal(raw, &i); err == nil {
 		return i, nil
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err == nil {
+		return f, nil
 	}
 	var b bool
 	if err := json.Unmarshal(raw, &b); err == nil {

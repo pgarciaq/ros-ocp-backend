@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **VM savings pagination carries cents and pins a NULL boundary
+  ([#1022](https://github.com/pgarciaq/ros-ocp-backend/issues/1022)):**
+  Two halves of one cursor. The savings arm divided estimated_savings_cents by
+  100 before encoding, so pgx narrowed 20.0 into the BIGINT seek for 2000 cents
+  and the page boundary shrank by two orders of magnitude. And a NULL savings
+  boundary encoded no sort marker at all, leaving HasSort false: the seek
+  degraded to the tie-breaker and page 2 re-served the non-NULL rows.
+
+  The cursor now carries int64 cents, and a NULL boundary is written as an
+  explicit JSON null so HasSort stays true and the seek enters the NULLS LAST
+  block.
+
 - **Node-utilization cursor reads the requested term and engine
   ([#1021](https://github.com/pgarciaq/ros-ocp-backend/issues/1021)):**
   The node-utilization list binds the request's resolved (term, engine) in

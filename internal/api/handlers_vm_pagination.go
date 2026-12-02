@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 )
 
@@ -30,8 +32,12 @@ func vmSortValue(rec model.VMRecommendation, orderBy string) (interface{}, bool)
 	case "cluster_alias":
 		return rec.ClusterAlias, true
 	case "estimated_monthly_savings", "savings", "savings_amount":
+		// The keyset column is estimated_savings_cents (BIGINT), so the cursor
+		// must carry integer cents. Returning dollars here made pgx narrow a
+		// float64 (20.0 for 2000 cents) into the bigint bind, which shrank the
+		// page boundary by two orders of magnitude (#1022).
 		if rec.EstimatedSavingsCents != nil {
-			return float64(*rec.EstimatedSavingsCents) / 100.0, true
+			return *rec.EstimatedSavingsCents, true
 		}
 		return nil, true
 	case "vm_name", "":
@@ -52,7 +58,20 @@ func vmNextCursor(orderBy string, last model.VMRecommendation) (string, bool) {
 		Namespace:   last.Namespace,
 		Term:        last.Term,
 		Engine:      last.Engine,
-		SortValue:   model.PaginationSortValueJSON(sortValue),
+		SortValue:   vmCursorSortValueJSON(sortValue),
 		OrderBy:     orderBy,
 	}), true
+}
+
+// vmCursorSortValueJSON encodes the cursor's sort value. A nil value is written
+// as an explicit JSON null instead of being omitted: the cursor has to say "the
+// boundary row's sort value IS NULL" so that the seek takes the NULL-block arm
+// (the columns sort NULLS LAST). Omitting it left HasSort false, the seek fell
+// back to the tie-breaker alone, and page 2 re-served every non-NULL row whose
+// tie was greater than the boundary's (#1022).
+func vmCursorSortValueJSON(sortValue interface{}) json.RawMessage {
+	if sortValue == nil {
+		return json.RawMessage("null")
+	}
+	return model.PaginationSortValueJSON(sortValue)
 }
