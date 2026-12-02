@@ -21,6 +21,7 @@ import (
 type PVCRecommendationResponse struct {
 	ID                      string                                     `json:"id,omitempty"`
 	ClusterUUID             string                                     `json:"cluster_uuid"`
+	ClusterAlias            string                                     `json:"cluster_alias,omitempty"`
 	Namespace               string                                     `json:"namespace"`
 	PersistentVolumeClaim   string                                     `json:"persistentvolumeclaim"`
 	MountedBy               string                                     `json:"mounted_by,omitempty"`
@@ -206,7 +207,7 @@ func GetPVCRecommendations(c echo.Context) error {
 	}
 
 	query := pvcRecommendationSelectSQL + `
-		FROM pvc_recommendation_sets
+		FROM pvc_recommendation_sets` + model.ClusterAliasJoin("pvc_recommendation_sets.org_id", "pvc_recommendation_sets.cluster_uuid", "ca") + `
 		WHERE org_id = $1` + filterSQL
 
 	if hasCursor {

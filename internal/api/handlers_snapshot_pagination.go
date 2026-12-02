@@ -74,8 +74,9 @@ func snapshotOrderNulls(orderCol, orderDir string) string {
 	return orderCol + " ASC NULLS LAST"
 }
 
-func snapshotGroupNextCursor(groupKey string) string {
-	return EncodeSnapshotCursor(SnapshotCursor{GroupKey: groupKey})
+// snapshotGroupNextCursor mirrors pvcGroupNextCursor (#1090).
+func snapshotGroupNextCursor(groupKey, groupLabel string) string {
+	return EncodeSnapshotCursor(SnapshotCursor{GroupKey: groupKey, GroupLabel: groupLabel})
 }
 
 func snapshotNextCursor(orderCol string, last SnapshotRecommendationResponse, sortValue interface{}) string {

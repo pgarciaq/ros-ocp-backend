@@ -11,6 +11,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
+	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 	"github.com/sirupsen/logrus"
 )
@@ -53,16 +54,51 @@ func getPVCRecommendationsGrouped(
 		WHERE org_id = $1` + filterSQL + `
 		GROUP BY ` + groupCol
 
-	query := `SELECT group_key, row_count, savings_cents, capacity_bytes
-		FROM (` + innerQuery + `) pvc_groups`
-
-	if hasCursor && cursor.GroupKey != "" {
-		query += ` WHERE group_key > $` + strconv.Itoa(argIdx)
-		args = append(args, cursor.GroupKey)
-		argIdx++
+	// #1090: the grouped-by-cluster view labels each group with the farm alias
+	// and orders by it, so the grouping agrees with the flat list about what a
+	// cluster is called. The group key stays the UUID — it is the drill-down and
+	// filter value. Because two clusters may share an alias, the seek is
+	// (label, key): the label is what the view orders by, the key breaks ties so
+	// no group can be skipped or repeated across pages.
+	groupedQuery := `SELECT group_key, group_key AS group_label, row_count, savings_cents, capacity_bytes
+		FROM (` + innerQuery + `) g`
+	if groupByCluster {
+		groupedQuery = `SELECT g.group_key,
+			` + model.ClusterAliasExpr("ca.cluster_alias", "g.group_key") + ` AS group_label,
+			g.row_count, g.savings_cents, g.capacity_bytes
+		FROM (` + innerQuery + `) g` + model.ClusterAliasJoin("$1", "g.group_key::uuid", "ca")
 	}
 
-	query += ` ORDER BY group_key ASC`
+	// The label is computed by the derived table above, so the seek filters on
+	// it one level out — a SELECT-list alias is not addressable in WHERE.
+	query := `SELECT group_key, group_label, row_count, savings_cents, capacity_bytes
+		FROM (` + groupedQuery + `) pvc_groups`
+
+	if hasCursor && cursor.GroupKey != "" {
+		if groupByCluster {
+			label := cursor.GroupLabel
+			if label == "" {
+				// Cursor issued before the label was carried: the UUID is the
+				// label for a cluster without an alias, and the closest safe
+				// position otherwise.
+				label = cursor.GroupKey
+			}
+			clause, seekArgs := keysetSeekClause("group_label", listoptions.OrderAsc, "group_key", label, cursor.GroupKey)
+			clause, seekArgs, argIdx = bindSeekClause(clause, seekArgs, argIdx)
+			query += ` WHERE ` + clause
+			args = append(args, seekArgs...)
+		} else {
+			query += ` WHERE group_key > $` + strconv.Itoa(argIdx)
+			args = append(args, cursor.GroupKey)
+			argIdx++
+		}
+	}
+
+	if groupByCluster {
+		query += ` ORDER BY group_label ASC, group_key ASC`
+	} else {
+		query += ` ORDER BY group_key ASC`
+	}
 
 	pageLimit := limit
 	if pageLimit > 0 {
@@ -97,10 +133,10 @@ func getPVCRecommendationsGrouped(
 
 	var data []PVCRecommendationResponse
 	for rows.Next() {
-		var groupKey string
+		var groupKey, groupLabel string
 		var count int
 		var savingsCents, capacityBytes int64
-		if err := rows.Scan(&groupKey, &count, &savingsCents, &capacityBytes); err != nil {
+		if err := rows.Scan(&groupKey, &groupLabel, &count, &savingsCents, &capacityBytes); err != nil {
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{
 				"status":  "error",
 				"message": "unable to read PVC recommendation groups",
@@ -112,6 +148,7 @@ func getPVCRecommendationsGrouped(
 		}
 		if groupByCluster {
 			item.ClusterUUID = groupKey
+			item.ClusterAlias = groupLabel
 		} else {
 			item.Namespace = groupKey
 		}
@@ -131,9 +168,9 @@ func getPVCRecommendationsGrouped(
 		hasNext = true
 		last := data[limit-1]
 		if groupByCluster {
-			nextCursor = pvcGroupNextCursor(last.ClusterUUID)
+			nextCursor = pvcGroupNextCursor(last.ClusterUUID, last.ClusterAlias)
 		} else {
-			nextCursor = pvcGroupNextCursor(last.Namespace)
+			nextCursor = pvcGroupNextCursor(last.Namespace, "")
 		}
 		data = data[:limit]
 	}

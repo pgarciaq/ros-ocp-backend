@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
+	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 	"github.com/sirupsen/logrus"
 )
@@ -52,16 +53,42 @@ func getSnapshotRecommendationsGrouped(
 		WHERE org_id = $1` + filterSQL + `
 		GROUP BY ` + groupCol
 
-	query := `SELECT group_key, row_count, cost_cents, restore_size_bytes
-		FROM (` + innerQuery + `) snapshot_groups`
-
-	if hasCursor && cursor.GroupKey != "" {
-		query += ` WHERE group_key > $` + strconv.Itoa(argIdx)
-		args = append(args, cursor.GroupKey)
-		argIdx++
+	// #1090: same contract as the PVC grouping — label by the farm alias, order
+	// by the label, seek on (label, key) so a shared alias cannot skip a group.
+	groupedQuery := `SELECT group_key, group_key AS group_label, row_count, cost_cents, restore_size_bytes
+		FROM (` + innerQuery + `) g`
+	if groupByCluster {
+		groupedQuery = `SELECT g.group_key,
+			` + model.ClusterAliasExpr("ca.cluster_alias", "g.group_key") + ` AS group_label,
+			g.row_count, g.cost_cents, g.restore_size_bytes
+		FROM (` + innerQuery + `) g` + model.ClusterAliasJoin("$1", "g.group_key::uuid", "ca")
 	}
 
-	query += ` ORDER BY group_key ASC`
+	query := `SELECT group_key, group_label, row_count, cost_cents, restore_size_bytes
+		FROM (` + groupedQuery + `) snapshot_groups`
+
+	if hasCursor && cursor.GroupKey != "" {
+		if groupByCluster {
+			label := cursor.GroupLabel
+			if label == "" {
+				label = cursor.GroupKey
+			}
+			clause, seekArgs := keysetSeekClause("group_label", listoptions.OrderAsc, "group_key", label, cursor.GroupKey)
+			clause, seekArgs, argIdx = bindSeekClause(clause, seekArgs, argIdx)
+			query += ` WHERE ` + clause
+			args = append(args, seekArgs...)
+		} else {
+			query += ` WHERE group_key > $` + strconv.Itoa(argIdx)
+			args = append(args, cursor.GroupKey)
+			argIdx++
+		}
+	}
+
+	if groupByCluster {
+		query += ` ORDER BY group_label ASC, group_key ASC`
+	} else {
+		query += ` ORDER BY group_key ASC`
+	}
 
 	pageLimit := limit
 	if pageLimit > 0 {
@@ -96,10 +123,10 @@ func getSnapshotRecommendationsGrouped(
 
 	var data []SnapshotRecommendationResponse
 	for rows.Next() {
-		var groupKey string
+		var groupKey, groupLabel string
 		var count int
 		var costCents, restoreSizeBytes int64
-		if err := rows.Scan(&groupKey, &count, &costCents, &restoreSizeBytes); err != nil {
+		if err := rows.Scan(&groupKey, &groupLabel, &count, &costCents, &restoreSizeBytes); err != nil {
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{
 				"status":  "error",
 				"message": "unable to read snapshot recommendation groups",
@@ -111,6 +138,7 @@ func getSnapshotRecommendationsGrouped(
 		}
 		if groupByCluster {
 			item.ClusterUUID = groupKey
+			item.ClusterAlias = groupLabel
 		} else {
 			item.Namespace = groupKey
 		}
@@ -130,9 +158,9 @@ func getSnapshotRecommendationsGrouped(
 		hasNext = true
 		last := data[limit-1]
 		if groupByCluster {
-			nextCursor = snapshotGroupNextCursor(last.ClusterUUID)
+			nextCursor = snapshotGroupNextCursor(last.ClusterUUID, last.ClusterAlias)
 		} else {
-			nextCursor = snapshotGroupNextCursor(last.Namespace)
+			nextCursor = snapshotGroupNextCursor(last.Namespace, "")
 		}
 		data = data[:limit]
 	}

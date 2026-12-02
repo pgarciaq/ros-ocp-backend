@@ -12,6 +12,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
+	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 )
 
@@ -102,17 +103,11 @@ func getVMRecsGrouped(
 		FROM (` + innerQuery + `) g
 		ORDER BY g.group_key ASC`
 	if groupByField == "cluster" {
+		groupLabel := model.ClusterAliasExpr("ca.cluster_alias", "g.group_key")
 		query = `SELECT g.group_key, g.row_count, g.savings_cents,
-			COALESCE(ca.cluster_alias, g.group_key) AS cluster_alias
-		FROM (` + innerQuery + `) g
-		LEFT JOIN LATERAL (
-			SELECT c.cluster_alias
-			FROM clusters c
-			WHERE c.org_id = $1 AND c.cluster_uuid = g.group_key::uuid
-			ORDER BY c.last_reported_at DESC NULLS LAST
-			LIMIT 1
-		) ca ON true
-		ORDER BY COALESCE(ca.cluster_alias, g.group_key) ASC`
+			` + groupLabel + ` AS cluster_alias
+		FROM (` + innerQuery + `) g` + model.ClusterAliasJoin("$1", "g.group_key::uuid", "ca") + `
+		ORDER BY ` + groupLabel + ` ASC`
 	}
 
 	pageLimit := limit + 1

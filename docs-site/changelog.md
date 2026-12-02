@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **PVC and snapshot lists label the cluster with its farm alias
+  ([#1090](https://github.com/pgarciaq/ros-ocp-backend/issues/1090)):**
+  `/pvcs`, `/pvcs/detail` and `/snapshots` returned `cluster_uuid` only, so the
+  Optimizations PVC and Snapshots tables, their grouped-by-cluster rows and the
+  PVC breakdown's *Cluster name* all showed a UUID while every other OpenShift
+  surface showed the alias. Those routes now resolve the label the same way the
+  VM routes do since
+  [#1003](https://github.com/pgarciaq/ros-ocp-backend/issues/1003) —
+  `LEFT JOIN LATERAL … ORDER BY last_reported_at DESC NULLS LAST LIMIT 1`, which
+  keeps one row per recommendation despite `clusters` having no unique
+  `(org_id, cluster_uuid)` — and serve it as `cluster_alias`. A cluster with no
+  ingested alias is labelled by its UUID. The grouped-by-cluster view orders by
+  the label it displays, with the UUID as the keyset tiebreak, so rows sharing
+  an alias still appear exactly once across pages; `cluster_uuid` remains the
+  value sent back for filtering and drill-down. Both CSV exports append
+  `cluster_alias` as the final column, keeping positional consumers' order.
+  The alias SQL now has one definition in `internal/model`, which the VM
+  handlers also use instead of their two in-cluster copies.
+
 - **cluster-quota list serves rows whose namespace declares no storage or pod
   quota ([#1089](https://github.com/pgarciaq/ros-ocp-backend/issues/1089)):**
   `quota_recommendation_sets` stores NULL for every hard/used resource a

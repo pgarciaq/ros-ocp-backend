@@ -66,12 +66,17 @@ func DecodeNamespaceCursor(s string) (NamespaceCursor, error) {
 
 // PVCCursor is the decoded keyset position for PVC list pagination.
 type PVCCursor struct {
-	ClusterUUID           string          `json:"cu"`
-	Namespace             string          `json:"ns"`
-	PersistentVolumeClaim string          `json:"pvc"`
-	GroupKey              string          `json:"gk,omitempty"`
-	SortValue             json.RawMessage `json:"sv,omitempty"`
-	OrderBy               string          `json:"ob,omitempty"`
+	ClusterUUID           string `json:"cu"`
+	Namespace             string `json:"ns"`
+	PersistentVolumeClaim string `json:"pvc"`
+	GroupKey              string `json:"gk,omitempty"`
+	// GroupLabel is the display label of the last grouped-by-cluster row: the
+	// farm alias, or the UUID when the cluster has none. It is the seek value
+	// because that view orders by the label (#1090); GroupKey stays the
+	// tiebreaker.
+	GroupLabel string          `json:"gl,omitempty"`
+	SortValue  json.RawMessage `json:"sv,omitempty"`
+	OrderBy    string          `json:"ob,omitempty"`
 }
 
 // NodeUtilCursor is the decoded keyset position for node utilization list pagination.
@@ -184,12 +189,15 @@ type MachineSetCursor struct {
 
 // SnapshotCursor is the decoded keyset position for snapshot list pagination.
 type SnapshotCursor struct {
-	ClusterUUID  string          `json:"cu"`
-	Namespace    string          `json:"ns"`
-	SnapshotName string          `json:"sn"`
-	GroupKey     string          `json:"gk,omitempty"`
-	SortValue    json.RawMessage `json:"sv,omitempty"`
-	OrderBy      string          `json:"ob,omitempty"`
+	ClusterUUID  string `json:"cu"`
+	Namespace    string `json:"ns"`
+	SnapshotName string `json:"sn"`
+	GroupKey     string `json:"gk,omitempty"`
+	// GroupLabel mirrors PVCCursor.GroupLabel: the grouped-by-cluster view
+	// orders by the displayed alias, so pages are cut on it (#1090).
+	GroupLabel string          `json:"gl,omitempty"`
+	SortValue  json.RawMessage `json:"sv,omitempty"`
+	OrderBy    string          `json:"ob,omitempty"`
 }
 
 // EncodeQuotaCursor returns an opaque base64url cursor for the next quota page.

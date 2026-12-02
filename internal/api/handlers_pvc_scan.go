@@ -28,7 +28,7 @@ func scanPVCRecommendationRow(row pgx.Row, includeExplanation bool, currency str
 		&growth, &codes, &r.DataDays, &r.Term,
 		&savings, &idleSince, &idleDays,
 		&explDataDays, &explOversized, &explNearFull, &explMultiplier, &explMinGiB, &explReason,
-		&updatedAt,
+		&updatedAt, &r.ClusterAlias,
 	); err != nil {
 		return r, err
 	}
@@ -86,7 +86,7 @@ func scanPVCRecommendationRow(row pgx.Row, includeExplanation bool, currency str
 	return r, nil
 }
 
-const pvcRecommendationSelectSQL = `
+var pvcRecommendationSelectSQL = `
 	SELECT cluster_uuid, namespace, persistentvolumeclaim, last_seen_pod, vm_name, persistentvolume,
 		storageclass, capacity_bytes, usage_bytes_max, usage_ratio,
 		recommendation_type, recommended_bytes, days_to_full,
@@ -94,4 +94,5 @@ const pvcRecommendationSelectSQL = `
 		estimated_savings_cents, idle_since, idle_duration_days,
 		expl_data_days, expl_oversized_threshold_bp, expl_near_full_threshold_bp,
 		expl_recommended_size_multiplier, expl_min_recommended_gib, expl_classification_reason,
-		updated_at`
+		updated_at,
+		` + model.ClusterAliasExpr("ca.cluster_alias", "pvc_recommendation_sets.cluster_uuid::text") + ` AS cluster_alias`

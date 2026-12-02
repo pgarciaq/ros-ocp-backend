@@ -71,25 +71,12 @@ var vmRecOrderColumns = map[string]string{
 // vmClusterAliasExpr is the display label for a VM row's cluster (#1003).
 // vmClusterAliasJoin supplies it, and it is reused verbatim in ORDER BY and in
 // the keyset seek clause so all three stay identical.
-const vmClusterAliasExpr = "COALESCE(ca.cluster_alias, vm_recommendations.cluster_uuid::text)"
+var vmClusterAliasExpr = model.ClusterAliasExpr("ca.cluster_alias", "vm_recommendations.cluster_uuid::text")
 
-// vmClusterAliasJoin derives the farm alias from clusters.
-//
-// LATERAL with LIMIT 1, not a plain JOIN: clusters has no
-// UNIQUE(org_id, cluster_uuid), so a JOIN can multiply vm_recommendations rows
-// and corrupt meta.count. The containers query documents the same constraint
-// (internal/model/common.go, #692). idx_clusters_org_id_uuid covers the probe
-// and clusters is small (migration 000191), so this is one index lookup per
-// returned row on a paginated page.
-const vmClusterAliasJoin = `
-		LEFT JOIN LATERAL (
-			SELECT c.cluster_alias
-			FROM clusters c
-			WHERE c.org_id = vm_recommendations.org_id
-			  AND c.cluster_uuid = vm_recommendations.cluster_uuid
-			ORDER BY c.last_reported_at DESC NULLS LAST
-			LIMIT 1
-		) ca ON true`
+// vmClusterAliasJoin derives the farm alias from clusters. One definition
+// serves every list and grouped list (#1090); see model.ClusterAliasJoin for
+// why it is a LATERAL with LIMIT 1 rather than a JOIN.
+var vmClusterAliasJoin = model.ClusterAliasJoin("vm_recommendations.org_id", "vm_recommendations.cluster_uuid", "ca")
 
 // VMOrderColumn maps an API order_by key to the SQL ORDER BY expression the
 // list query uses. ok is false for keys with no column, which the API's

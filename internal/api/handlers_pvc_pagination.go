@@ -62,8 +62,11 @@ func bindSeekClause(clause string, args []interface{}, startIdx int) (string, []
 	return out, args, idx
 }
 
-func pvcGroupNextCursor(groupKey string) string {
-	return EncodePVCCursor(PVCCursor{GroupKey: groupKey})
+// pvcGroupNextCursor encodes the grouped-by-cluster/list position. groupLabel
+// is the value that view orders by and groupKey its tiebreaker (#1090); the
+// namespace grouping passes an empty label and seeks on the key alone.
+func pvcGroupNextCursor(groupKey, groupLabel string) string {
+	return EncodePVCCursor(PVCCursor{GroupKey: groupKey, GroupLabel: groupLabel})
 }
 
 func pvcConfidenceForRow(dataDays int, term string, terms []engine.TermConfig) float32 {

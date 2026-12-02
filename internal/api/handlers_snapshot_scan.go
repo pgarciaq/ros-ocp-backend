@@ -10,13 +10,14 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/notifications"
 )
 
-const snapshotRecommendationSelectSQL = `
+var snapshotRecommendationSelectSQL = `
 	SELECT cluster_uuid, namespace, snapshot_name, source_pvc_name,
 		volume_snapshot_class, storageclass, creation_timestamp,
 		restore_size_bytes, age_days, source_pvc_exists, restored_pvc_count,
 		managed_by, recommendation_type, estimated_cost_cents,
 		notification_codes, updated_at,
-		expl_threshold_used, expl_threshold_name, expl_classification_rule`
+		expl_threshold_used, expl_threshold_name, expl_classification_rule,
+		` + model.ClusterAliasExpr("ca.cluster_alias", "snapshot_recommendation_sets.cluster_uuid::text") + ` AS cluster_alias`
 
 func scanSnapshotRecommendationRow(row pgx.Row, includeExplanation bool, currency string) (SnapshotRecommendationResponse, error) {
 	var r SnapshotRecommendationResponse
@@ -33,6 +34,7 @@ func scanSnapshotRecommendationRow(row pgx.Row, includeExplanation bool, currenc
 		&r.ManagedBy, &r.RecommendationType, &costCents,
 		&codes, &updatedAt,
 		&explThresholdUsed, &explThresholdName, &explClassificationRule,
+		&r.ClusterAlias,
 	); err != nil {
 		return r, err
 	}

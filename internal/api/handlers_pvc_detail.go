@@ -25,6 +25,7 @@ type PVCHistoricalUsagePoint struct {
 type PVCRecommendationDetailResponse struct {
 	ID                    string                               `json:"id,omitempty"`
 	ClusterUUID           string                               `json:"cluster_uuid"`
+	ClusterAlias          string                               `json:"cluster_alias,omitempty"`
 	Namespace             string                               `json:"namespace"`
 	PersistentVolumeClaim string                               `json:"persistentvolumeclaim"`
 	MountedBy             string                               `json:"mounted_by,omitempty"`
@@ -109,7 +110,7 @@ func GetPVCRecommendationDetail(c echo.Context) error {
 	id.clusterUUID = detailScope.Clusters[0]
 
 	termQuery := pvcRecommendationSelectSQL + `
-		FROM pvc_recommendation_sets
+		FROM pvc_recommendation_sets` + model.ClusterAliasJoin("pvc_recommendation_sets.org_id", "pvc_recommendation_sets.cluster_uuid", "ca") + `
 		WHERE org_id = $1 AND cluster_uuid = $2 AND namespace = $3 AND persistentvolumeclaim = $4
 		ORDER BY term`
 
@@ -149,6 +150,9 @@ func GetPVCRecommendationDetail(c echo.Context) error {
 			})
 		}
 		terms[rec.Term] = rec
+		if summary.ClusterAlias == "" {
+			summary.ClusterAlias = rec.ClusterAlias
+		}
 		if rec.Term == "medium" || summary.CapacityBytes == 0 {
 			summary.PersistentVolume = rec.PersistentVolume
 			summary.StorageClass = rec.StorageClass

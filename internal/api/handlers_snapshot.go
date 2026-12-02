@@ -24,6 +24,7 @@ import (
 type SnapshotRecommendationResponse struct {
 	ID                   string                                     `json:"id,omitempty"`
 	ClusterUUID          string                                     `json:"cluster_uuid"`
+	ClusterAlias         string                                     `json:"cluster_alias,omitempty"`
 	Namespace            string                                     `json:"namespace"`
 	SnapshotName         string                                     `json:"snapshot_name"`
 	SourcePVCName        string                                     `json:"source_pvc_name"`
@@ -199,7 +200,7 @@ func GetSnapshotRecommendations(c echo.Context) error {
 	}
 
 	query := snapshotRecommendationSelectSQL + `
-		FROM snapshot_recommendation_sets
+		FROM snapshot_recommendation_sets` + model.ClusterAliasJoin("snapshot_recommendation_sets.org_id", "snapshot_recommendation_sets.cluster_uuid", "ca") + `
 		WHERE org_id = $1` + filterSQL
 
 	if hasCursor {
