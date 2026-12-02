@@ -379,6 +379,11 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 			sortCol = "nk." + orderCol
 		}
 		tie := "(nk.cluster_uuid, nk.node)"
+		// The page ORDER BY must end with this same cluster-then-node tail:
+		// a node-only tie-break let a key already served satisfy the seek
+		// again (duplicate) and excluded an unserved key whose cluster sorts
+		// lower (missing) whenever the sort value tied or a node name repeated
+		// across clusters (#1099).
 		if len(utilCursor.SortValue) > 0 {
 			sortVal, decodeErr := decodeCursorSortValue(utilCursor.SortValue)
 			if decodeErr != nil {
@@ -435,7 +440,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		),
 		node_page AS (
 			SELECT nk.cluster_uuid, nk.node, nk.sort_savings, nk.sort_cpu_util_p95, nk.sort_mem_util_p95, nk.sort_pod_count, nk.sort_fleet_reduction FROM node_keys nk` + nodeKeysSeek + `
-			ORDER BY ` + strings.ReplaceAll(orderFragment, "f.", "nk.") + `, nk.node ASC` + limitClause + `
+			ORDER BY ` + strings.ReplaceAll(orderFragment, "f.", "nk.") + `, nk.cluster_uuid ASC, nk.node ASC` + limitClause + `
 		)
 		SELECT f.node, f.cluster_uuid, f.instance_type, f.machineset_name, f.node_role, COALESCE(f.term, 'medium'), COALESCE(f.engine, 'cost'),
 			COALESCE(f.cpu_util_p50, 0), COALESCE(f.cpu_util_p95, 0),
@@ -452,7 +457,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 			COALESCE(f.updated_at, 'epoch'::timestamptz)` + nodeUtilExplSelect + `
 		FROM filtered f
 		INNER JOIN node_page np ON f.cluster_uuid = np.cluster_uuid AND f.node = np.node
-		ORDER BY ` + finalOrderCol + ` ` + orderHow + ` NULLS LAST, f.node, f.term, f.engine`
+		ORDER BY ` + finalOrderCol + ` ` + orderHow + ` NULLS LAST, f.cluster_uuid, f.node, f.term, f.engine`
 
 	rows, err := pool.Query(ctx, pageSQL, pageArgs...)
 	if err != nil {
