@@ -392,6 +392,7 @@ func buildNativeContainerKeysPageQuery(
 	opts listoptions.ListOptions,
 	keysParams map[string]interface{},
 	queryParams map[string]interface{},
+	detailParams map[string]interface{},
 	userPerms map[string][]string,
 	sortExpr string,
 	pin *variationPin,
@@ -421,10 +422,12 @@ func buildNativeContainerKeysPageQuery(
 		pageKeys = pageKeys.Joins(leftJoin+" AND "+onClause, onArgs...)
 	} else {
 		pageKeys = pageKeys.Joins(nativeContainerRSJoin)
-		// #1025: constrain the sort-value join to the request's
-		// term/engine projection so ros_container_page_sort comes from
-		// the rows the detail query serves.
-		pageKeys = applyNativeContainerProjectionToSortJoin(pageKeys, queryParams)
+		// #1025 + #1101: constrain the sort-value join to every
+		// predicate the detail query applies — the term/engine
+		// projection and the request's window/filters — so
+		// ros_container_page_sort comes from the row the response
+		// serves, not from an out-of-window sibling.
+		pageKeys = applyDetailPredicatesToSortJoin(pageKeys, detailParams, "rs", "rs")
 	}
 
 	selectPrefix := ""
@@ -516,7 +519,7 @@ func getNativeRecommendationsFromOrgKeys(gdb *gorm.DB, orgID string, opts listop
 	// and HasNext reports no continuation while matches remain.
 	countQuery = applyNativeContainerDetailEligibility(countQuery, detailParams)
 
-	pageKeysQuery := buildNativeContainerKeysPageQuery(db, orgID, opts, keysParams, queryParams, userPerms, sortExpr, pin, orderHow)
+	pageKeysQuery := buildNativeContainerKeysPageQuery(db, orgID, opts, keysParams, queryParams, detailParams, userPerms, sortExpr, pin, orderHow)
 	pageKeysQuery = applyNativeContainerDetailEligibility(pageKeysQuery, detailParams)
 	numSort := isNumericPageSort(sortExpr)
 

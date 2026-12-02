@@ -1,6 +1,7 @@
 package model
 
 import (
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -83,6 +84,61 @@ func splitNativeListQueryParams(queryParams map[string]interface{}) (keysParams,
 		}
 	}
 	return keysParams, detailParams
+}
+
+// detailPredicateClause renders detailParams as ONE parenthesized, AND-ed
+// predicate against a page join's alias, with its bind arguments in the same
+// order. detailParams are written against the detail query's alias (rs / ns);
+// fromAlias and toAlias translate them for a join that renames it (the
+// namespace keys page joins namespace_recommendation_sets as nrs).
+//
+// Keys are sorted so the SQL text and argument order are deterministic.
+// Each predicate is wrapped in parentheses: the allowlist accepts composite
+// atoms whose top-level OR would otherwise split the surrounding AND (#842).
+func detailPredicateClause(detailParams map[string]interface{}, fromAlias, toAlias string) (string, []interface{}) {
+	keys := make([]string, 0, len(detailParams))
+	for key := range detailParams {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var sb strings.Builder
+	var args []interface{}
+	for _, key := range keys {
+		pred := key
+		if fromAlias != toAlias {
+			pred = strings.ReplaceAll(pred, fromAlias+".", toAlias+".")
+		}
+		if sb.Len() > 0 {
+			sb.WriteString(" AND ")
+		}
+		sb.WriteString("(" + pred + ")")
+		args = append(args, bindQueryParamValues(pred, detailParams[key])...)
+	}
+	return sb.String(), args
+}
+
+// applyDetailPredicatesToSortJoin constrains a page-key sort-value join to
+// every predicate the detail query applies: the term/engine projection
+// (#1025) AND the request's window and row filters (#1101).
+//
+// Both list keys paths keep one row per key with DISTINCT ON ordered
+// term/engine first, and assembly displays the term/engine-ASC-first row the
+// detail query returns. When the sort join was constrained by the projection
+// alone, a sibling row OUTSIDE the window supplied ros_*_page_sort while the
+// response displayed a different row: the served order contradicted the served
+// column and the cursor's sv carried the hidden value. #1025 fixed the
+// projection half; this covers the window/filter half.
+//
+// Keys without a matching row are already excluded by
+// applyNative*DetailEligibility, which counts and pages them, so the inner
+// join drops nothing the count includes.
+func applyDetailPredicatesToSortJoin(query *gorm.DB, detailParams map[string]interface{}, fromAlias, toAlias string) *gorm.DB {
+	clause, args := detailPredicateClause(detailParams, fromAlias, toAlias)
+	if clause == "" {
+		return query
+	}
+	return query.Where(clause, args...)
 }
 
 func remapNativeKeysQueryKey(key string) (string, bool) {

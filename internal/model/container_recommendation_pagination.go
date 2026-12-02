@@ -50,26 +50,6 @@ func nativeContainerKeysDistinctOnOrder(sortExpr, orderHow string) string {
 	)
 }
 
-// applyNativeContainerProjectionToSortJoin constrains the page-key
-// sort-value join to the request's term/engine projection (#1025). The sort
-// key must come from the same rows the detail query serves, or a
-// term-projected list orders by a sibling row the response never shows.
-// Containers without a projected row are already excluded by the detail
-// eligibility gating (#842), so this inner-join predicate drops nothing that
-// is counted.
-func applyNativeContainerProjectionToSortJoin(pageKeys *gorm.DB, queryParams map[string]interface{}) *gorm.DB {
-	if terms, ok := queryParams["rs.term IN ?"].([]string); ok && len(terms) > 0 {
-		pageKeys = pageKeys.Where("rs.term IN ?", terms)
-	}
-	if terms, ok := queryParams["rs.term NOT IN ?"].([]string); ok && len(terms) > 0 {
-		pageKeys = pageKeys.Where("rs.term NOT IN ?", terms)
-	}
-	if engines, ok := queryParams["rs.engine IN ?"].([]string); ok && len(engines) > 0 {
-		pageKeys = pageKeys.Where("rs.engine IN ?", engines)
-	}
-	return pageKeys
-}
-
 // nativeContainerKeysPageOrder orders org_container_keys page selection (must match keyset seek).
 func nativeContainerKeysPageOrder(sortExpr, orderHow string) string {
 	return fmt.Sprintf(
