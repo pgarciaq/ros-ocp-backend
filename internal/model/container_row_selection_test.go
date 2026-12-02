@@ -171,3 +171,142 @@ func TestContainerList_OrderFollowsDisplayedValueUnderTermFilter(t *testing.T) {
 	assert.Equal(t, []int64{900, 100}, savings,
 		"displayed savings must be strictly non-increasing under a term projection (#1025)")
 }
+
+// containerProfileRecs builds the six term/engine rows for one container with a
+// per-term category and idle state, so the displayed (long/cost) value differs
+// from the extreme sibling the pre-fix sort-first selector kept. Savings are
+// equal across terms so neither text sort can lean on them.
+func containerProfileRecs(
+	container, longCategory, shortCategory string,
+	longIdle, shortIdle types.IdleState,
+) []types.ContainerRec {
+	recs := containerSavingsRecs(container, 1000, 1000)
+	for i := range recs {
+		switch recs[i].Term {
+		case "short":
+			recs[i].Category = shortCategory
+			recs[i].IdleState = shortIdle
+		default: // long and medium display the long value
+			recs[i].Category = longCategory
+			recs[i].IdleState = longIdle
+		}
+	}
+	return recs
+}
+
+// containerListWalkText cursor-walks the list one container per page and
+// returns each served container with the text value the response displays.
+func containerListWalkText(
+	t *testing.T, opts listoptions.ListOptions, value func(model.NativeContainerResult) string,
+) ([]string, []string) {
+	t.Helper()
+	var names, values []string
+	const maxPages = 8
+	for i := 0; i < maxPages; i++ {
+		page := fetchContainerListPage(t, opts, map[string]interface{}{})
+		if len(page.Results) == 0 {
+			break
+		}
+		require.Len(t, page.Results, 1)
+		row := page.Results[0]
+		names = append(names, row.Container)
+		values = append(values, value(row))
+		if !page.HasNext {
+			break
+		}
+		require.NotNil(t, page.LastAnchor)
+		opts.HasCursor = true
+		opts.AfterContainerClusterUUID = page.LastAnchor.ClusterUUID
+		opts.AfterNamespace = page.LastAnchor.Namespace
+		opts.AfterWorkload = page.LastAnchor.Workload
+		opts.AfterWorkloadType = page.LastAnchor.WorkloadType
+		opts.AfterContainer = page.LastAnchor.ContainerName
+		opts.AfterContainerSortPresent = true
+		opts.AfterContainerSortValue = page.LastAnchor.SortValue
+	}
+	return names, values
+}
+
+// TestContainerList_ThreePageWalkServesEachContainerOnce is #1025 acceptance
+// (b): more than two pages, so the cursor is followed twice. A page key taken
+// from a sibling term/engine row revives a served container on the later page.
+func TestContainerList_ThreePageWalkServesEachContainerOnce(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	setupNativeListGormDB(t, pool)
+	seedNativeListCluster(t, pool, testutil.TestClusterUUID, "test-cluster")
+
+	// Displays: alpha 1000, beta 50000, gamma 25000. alpha's short-term
+	// sibling (100000) is the global maximum, so a sort-first selector serves
+	// alpha first while displaying its 1000.
+	recs := append(
+		containerSavingsRecs("alpha", 1000, 100000),
+		append(containerSavingsRecs("beta", 50000, 100),
+			containerSavingsRecs("gamma", 25000, 5000)...)...,
+	)
+	require.NoError(t, pgrec.WriteRecommendationsAndRefreshOrg(ctx, pool, recs))
+
+	opts := listoptions.ListOptions{
+		Limit:    1,
+		OrderBy:  containerSavingsSortCol,
+		OrderHow: listoptions.OrderDesc,
+	}
+	names, savings := containerListWalk(t, opts, map[string]interface{}{})
+
+	assert.Equal(t, []string{"beta", "gamma", "alpha"}, names,
+		"a three-page walk must serve each container once, in displayed-value order (#1025)")
+	assert.Equal(t, []int64{50000, 25000, 1000}, savings,
+		"displayed savings must be strictly non-increasing across three pages (#1025)")
+}
+
+// TestContainerList_TextSortsFollowTheDisplayedValue is #1025 acceptance (c):
+// the same row-selection and seek rule must hold for the text sorts, not only
+// for savings, and across more than two pages. Each fixture container's
+// short-term sibling holds the extreme string, so a sort-first selector serves
+// the container whose *displayed* value is lower first.
+func TestContainerList_TextSortsFollowTheDisplayedValue(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	setupNativeListGormDB(t, pool)
+	seedNativeListCluster(t, pool, testutil.TestClusterUUID, "test-cluster")
+
+	recs := append(
+		containerProfileRecs("alpha", "optimized", "underprovisioned",
+			types.IdleStateActive, types.IdleStateZombie),
+		append(containerProfileRecs("beta", "overprovisioned", "optimized",
+			types.IdleStateIdle, types.IdleStateActive),
+			containerProfileRecs("gamma", "underprovisioned", "overprovisioned",
+				types.IdleStateZombie, types.IdleStateIdle)...)...,
+	)
+	require.NoError(t, pgrec.WriteRecommendationsAndRefreshOrg(ctx, pool, recs))
+
+	t.Run("category", func(t *testing.T) {
+		opts := listoptions.ListOptions{
+			Limit:    1,
+			OrderBy:  "recommendation_sets.category",
+			OrderHow: listoptions.OrderDesc,
+		}
+		names, values := containerListWalkText(t, opts, func(r model.NativeContainerResult) string {
+			return r.Category
+		})
+		assert.Equal(t, []string{"gamma", "beta", "alpha"}, names,
+			"each container must be served once, ordered by the category it displays (#1025)")
+		assert.Equal(t, []string{"underprovisioned", "overprovisioned", "optimized"}, values,
+			"displayed categories must be strictly non-increasing (#1025)")
+	})
+
+	t.Run("idle_state", func(t *testing.T) {
+		opts := listoptions.ListOptions{
+			Limit:    1,
+			OrderBy:  "recommendation_sets.idle_state",
+			OrderHow: listoptions.OrderDesc,
+		}
+		names, values := containerListWalkText(t, opts, func(r model.NativeContainerResult) string {
+			return r.IdleState
+		})
+		assert.Equal(t, []string{"gamma", "beta", "alpha"}, names,
+			"each container must be served once, ordered by the idle state it displays (#1025)")
+		assert.Equal(t, []string{"zombie", "idle", "active"}, values,
+			"displayed idle states must be strictly non-increasing (#1025)")
+	})
+}
