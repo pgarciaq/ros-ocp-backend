@@ -115,21 +115,51 @@ func QueryNamespaceQuotaSnapshotsForNamespaces(
 	var out []quota.NamespaceQuotaSnapshot
 	for rows.Next() {
 		var snap quota.NamespaceQuotaSnapshot
+		// Every hard/used column in quota_recommendation_sets is nullable
+		// (000085_quota_recommendations, 000125_namespace_quota_identity): a
+		// namespace that declares no storage or pod quota stores NULL, which is
+		// the ordinary shape of the row rather than a data defect. Scanning
+		// straight into the snapshot's int64 fields turns that into
+		// "cannot scan NULL into *int64" and fails the whole list (#1089), so
+		// read through *int64 like QueryLatestNamespaceQuotaSnapshots does and
+		// let NULL mean "unset" — librobne's quota math already treats
+		// hard <= 0 as unset (quota.UtilizationBP).
+		var cpuReqHard, cpuLimHard, memReqHard, memLimHard *int64
+		var cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed *int64
+		var storageReqHard, storageReqUsed, podsHard, podsUsed *int64
 		if err := rows.Scan(
 			&snap.Namespace, &snap.QuotaName,
-			&snap.CPURequestHardMC, &snap.CPULimitHardMC,
-			&snap.MemoryRequestHardBytes, &snap.MemoryLimitHardBytes,
-			&snap.CPURequestUsedMC, &snap.CPULimitUsedMC,
-			&snap.MemoryRequestUsedBytes, &snap.MemoryLimitUsedBytes,
-			&snap.StorageRequestHardBytes, &snap.StorageRequestUsedBytes,
-			&snap.PodsHard, &snap.PodsUsed,
+			&cpuReqHard, &cpuLimHard, &memReqHard, &memLimHard,
+			&cpuReqUsed, &cpuLimUsed, &memReqUsed, &memLimUsed,
+			&storageReqHard, &storageReqUsed, &podsHard, &podsUsed,
 			&snap.LastObservedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan namespace quota snapshot: %w", err)
 		}
+		snap.CPURequestHardMC = derefInt64(cpuReqHard)
+		snap.CPULimitHardMC = derefInt64(cpuLimHard)
+		snap.MemoryRequestHardBytes = derefInt64(memReqHard)
+		snap.MemoryLimitHardBytes = derefInt64(memLimHard)
+		snap.CPURequestUsedMC = derefInt64(cpuReqUsed)
+		snap.CPULimitUsedMC = derefInt64(cpuLimUsed)
+		snap.MemoryRequestUsedBytes = derefInt64(memReqUsed)
+		snap.MemoryLimitUsedBytes = derefInt64(memLimUsed)
+		snap.StorageRequestHardBytes = derefInt64(storageReqHard)
+		snap.StorageRequestUsedBytes = derefInt64(storageReqUsed)
+		snap.PodsHard = derefInt64(podsHard)
+		snap.PodsUsed = derefInt64(podsUsed)
 		out = append(out, snap)
 	}
 	return out, rows.Err()
+}
+
+// derefInt64 maps a nullable BIGINT to the zero value librobne reads as "unset"
+// (any hard limit <= 0 is treated as undeclared).
+func derefInt64(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 // QueryReprojectedNamespaceQuotaAggregateForNamespaces sums namespace quota recommendations

@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **cluster-quota list serves rows whose namespace declares no storage or pod
+  quota ([#1089](https://github.com/pgarciaq/ros-ocp-backend/issues/1089)):**
+  `quota_recommendation_sets` stores NULL for every hard/used resource a
+  namespace never declared, and the list reprojection read those columns
+  straight into the snapshot's `int64` fields, so one such row aborted the read
+  with `cannot scan NULL into *int64` and
+  `GET …/recommendations/openshift/cluster-quota` answered `503 unable to
+  project cluster-quota recommendations` for the whole organization — the
+  Optimizations summary strip calls that route on every page load. The scan now
+  reads nullable columns through `*int64` and maps NULL to the zero the quota
+  math already treats as "unset", matching the namespace snapshot reader and
+  the quota detail/cluster-quota scans. The columns that are set keep their
+  values, so a namespace with a declared storage limit still reports it.
+
 - **VM list/detail serve `cluster_alias` and can sort by it
   ([#1003](https://github.com/pgarciaq/ros-ocp-backend/issues/1003)):**
   every other OpenShift list carries a farm label beside the UUID, but VM rows

@@ -779,3 +779,54 @@ func TestGetClusterQuotaRecommendations_ReprojectionShortTerm(t *testing.T) {
 		"reprojected recommendation should differ from stored default-term value",
 	)
 }
+
+// A namespace that declares no storage or pod quota leaves those columns NULL
+// in quota_recommendation_sets (#1089). Reprojecting one such row used to abort
+// the whole list with "cannot scan NULL into *int64" and answer 503, which is
+// what the lab dataset did and what the Optimizations summary strip calls on
+// every page load.
+func TestGetClusterQuotaRecommendations_ReprojectionWithNullNamespaceColumns(t *testing.T) {
+	orgID := "org-crq-null-" + uuid.New().String()[:8]
+	e := setupClusterQuotaRecommendationsHandler(t, orgID)
+	clusterA, _ := seedClusterQuotaReprojectionData(t, orgID)
+
+	// ns-beta is one of the namespaces team-crq covers on clusterA, so its row
+	// goes through the reprojection read.
+	ctx := context.Background()
+	_, err := database.Pool.Exec(ctx, `
+		UPDATE quota_recommendation_sets
+		SET storage_request_hard_bytes = NULL,
+			storage_request_used_bytes = NULL,
+			pods_hard = NULL,
+			pods_used = NULL,
+			cpu_limit_hard_millicores = NULL
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = 'ns-beta'`,
+		orgID, clusterA)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/cluster-quota?filter[term]=short_term&limit=100", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code,
+		"a namespace with undeclared storage/pod quota must not fail the list: %s", rec.Body.String())
+
+	var resp ClusterQuotaRecommendationListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, 3, resp.Meta.Count, "every cluster quota item must survive the NULL row")
+
+	byName := make(map[string]ClusterQuotaRecommendationListItem)
+	for _, item := range resp.Data {
+		byName[item.ClusterQuotaName] = item
+	}
+
+	// team-crq covers ns-alpha + ns-beta: if the NULL row were skipped instead of
+	// read as "unset", the reprojected recommendation would silently change.
+	teamCRQ, ok := byName["team-crq"]
+	require.True(t, ok, "team-crq must be returned")
+	require.NotNil(t, teamCRQ.QuotaRecommended, "reprojection must still populate quota_recommended")
+	require.NotNil(t, teamCRQ.QuotaRecommended.CPURequestMillicores)
+	assert.Positive(t, *teamCRQ.QuotaRecommended.CPURequestMillicores,
+		"the NULL-storage namespace still contributes its CPU usage to the projection")
+}
