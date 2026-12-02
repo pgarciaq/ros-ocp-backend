@@ -12,10 +12,14 @@ type GPUContainerKey struct {
 }
 
 // GroupGPURecsByNodeAndModel groups GPU container recommendations by node × GPU model × term.
+// nodeGPUCards is the node's GPU card count (from the node digest inventory); nodes
+// absent from the map get an unknown inventory (GPUCards 0), which bounds the
+// node-level savings to a single card rather than leaving it unbounded.
 func GroupGPURecsByNodeAndModel(
 	gpuRecs map[GPUContainerKey][]*GPURec,
 	nodeMap map[GPUContainerKey]string,
 	nodeLastSeen map[string]time.Time,
+	nodeGPUCards map[string]int,
 	clusterUUID string,
 ) []NodeGPUGroup {
 	type groupKey struct {
@@ -41,6 +45,7 @@ func GroupGPURecsByNodeAndModel(
 					GPUModel:    rec.GPUModelName,
 					Term:        rec.Term,
 					LastSeen:    nodeLastSeen[nodeName],
+					GPUCards:    nodeGPUCards[nodeName],
 				}
 				grouped[gk] = g
 			}

@@ -226,6 +226,42 @@ func countGPURecs(m map[GPUContainerKey][]*GPURec) int {
 	return n
 }
 
+// QueryNodeGPUCards returns each node's GPU card count (nvidia.com/gpu
+// allocatable) over the window, from the all-hours node digests. This is the
+// inventory that bounds node-level GPU savings: a node cannot save more GPU
+// spend than its cards are worth, and time-slicing routinely produces more
+// candidate containers than the node has cards (#1002). Nodes without a
+// reported count are absent from the map; callers treat that as unknown.
+func QueryNodeGPUCards(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, start, end time.Time) (map[string]int, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT node, MAX(node_gpu_count)
+		FROM daily_node_digests
+		WHERE org_id = $1
+		  AND cluster_uuid = $2
+		  AND bucket_date >= $3 AND bucket_date <= $4
+		  AND schedule_type = 'all_hours'
+		  AND node_gpu_count > 0
+		GROUP BY node`,
+		orgID, clusterUUID, start.Format("2006-01-02"), end.Format("2006-01-02"))
+	if err != nil {
+		return nil, fmt.Errorf("query node gpu card counts: %w", err)
+	}
+	defer rows.Close()
+
+	cards := make(map[string]int, 8)
+	for rows.Next() {
+		var node string
+		var count int64
+		if err := rows.Scan(&node, &count); err != nil {
+			return nil, fmt.Errorf("scan node gpu card count: %w", err)
+		}
+		if count > 0 {
+			cards[node] = int(count)
+		}
+	}
+	return cards, rows.Err()
+}
+
 // MarkContainersWithGPU sets has_gpu = TRUE and gpu_model_name on recommendation_sets
 // rows whose containers have data in gpu_container_digests. This enables SQL-level
 // filtering on has_gpu and gpu_model_name for correct pagination.

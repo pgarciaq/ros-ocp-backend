@@ -368,6 +368,7 @@ var (
 	CountOrgGPUClusterStats                      = gpu.CountOrgGPUClusterStats
 	GPUOrderColumnSupportsTriplePagination       = gpu.GPUOrderColumnSupportsTriplePagination
 	GroupGPURecsByNodeAndModel                   = gpu.GroupGPURecsByNodeAndModel
+	QueryNodeGPUCards                            = gpu.QueryNodeGPUCards
 	ComputeNodeTimeslicingRecForOrg              = gpu.ComputeNodeTimeslicingRecForOrg
 	ComputeNodeTimeslicingRecWithSettings        = gpu.ComputeNodeTimeslicingRecWithSettings
 	ListNodeGPUTimeslicingRecommendationHistory  = gpu.ListNodeGPUTimeslicingRecommendationHistory

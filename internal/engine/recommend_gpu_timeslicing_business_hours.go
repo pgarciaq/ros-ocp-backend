@@ -10,6 +10,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
+	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/notifications"
 )
@@ -74,6 +75,16 @@ func enrichTimeslicingDetailCluster(
 	now := time.Now().UTC()
 	start := now.AddDate(0, 0, -windowDays)
 
+	// Node GPU card inventory bounds the time-slicing totals (#1002). It is an
+	// input to the bound, not a gate: on failure every node counts as one card,
+	// which understates but never leaves the total unbounded.
+	cards, err := QueryNodeGPUCards(ctx, pool, orgID, clusterUUID, start, now)
+	if err != nil {
+		logging.ForOrg(orgID, clusterUUID).Warnf(
+			"node GPU card inventory unavailable; business-hours time-slicing savings bounded to one card per node: %v", err)
+		cards = nil
+	}
+
 	nodeFilter := &GPUQueryFilters{NodeNameExact: nodeName}
 	allHoursRecs, allHoursNodeMap, allHoursLastSeen, err := QueryGPURecommendations(
 		ctx, pool, orgID, clusterUUID, start, now, terms, nodeFilter,
@@ -81,7 +92,7 @@ func enrichTimeslicingDetailCluster(
 	if err != nil {
 		return fmt.Errorf("query all_hours GPU recommendations for timeslicing BH: %w", err)
 	}
-	allHoursGroups := GroupGPURecsByNodeAndModel(allHoursRecs, allHoursNodeMap, allHoursLastSeen, clusterUUID)
+	allHoursGroups := GroupGPURecsByNodeAndModel(allHoursRecs, allHoursNodeMap, allHoursLastSeen, cards, clusterUUID)
 	heteroModels := timeslicingHeterogeneousModels(allHoursGroups, nodeName, cache, clusterSched)
 
 	bhFilter := &GPUQueryFilters{NodeNameExact: nodeName, ScheduleType: gpuDigestScheduleBusinessHours}
@@ -91,7 +102,7 @@ func enrichTimeslicingDetailCluster(
 	if err != nil {
 		return fmt.Errorf("query business_hours GPU recommendations for timeslicing BH: %w", err)
 	}
-	bhGroups := GroupGPURecsByNodeAndModel(bhRecs, bhNodeMap, bhLastSeen, clusterUUID)
+	bhGroups := GroupGPURecsByNodeAndModel(bhRecs, bhNodeMap, bhLastSeen, cards, clusterUUID)
 	bhByModelTerm := indexTimeslicingGroups(bhGroups, nodeName)
 
 	dayCounts, err := countGPUTimeslicingBusinessHoursDigestDays(ctx, pool, orgID, clusterUUID, nodeName, start, now)

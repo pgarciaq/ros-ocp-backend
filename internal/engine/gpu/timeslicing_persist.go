@@ -54,7 +54,17 @@ func ComputeAndPersistNodeGPUTimeSlicingRecs(
 		return fmt.Errorf("query GPU recommendations for time-slicing persist: %w", err)
 	}
 
-	groups := GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, nodeLastSeen, clusterUUID)
+	// The card inventory bounds each node's total savings (#1002). It is an
+	// input to the bound, not a gate: when it is unavailable every node counts
+	// as one card, which understates but never leaves the total unbounded.
+	cards, err := QueryNodeGPUCards(ctx, pool, orgID, clusterUUID, start, now)
+	if err != nil {
+		logging.ForOrg(orgID, clusterUUID).Warnf(
+			"node GPU card inventory unavailable; time-slicing savings bounded to one card per node: %v", err)
+		cards = nil
+	}
+
+	groups := GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, nodeLastSeen, cards, clusterUUID)
 	recs := make([]*TimeslicingRec, 0, len(groups))
 	for _, group := range groups {
 		if tsRec := ComputeNodeTimeslicingRecWithSettings(group, gpuRate, now, settings); tsRec != nil {

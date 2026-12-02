@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -86,20 +87,36 @@ func TestComputeTimeslicingConfidence(t *testing.T) {
 func TestComputeTimeslicingSavings(t *testing.T) {
 	rate := float32(300.0)
 	t.Run("4_replicas_3_candidates", func(t *testing.T) {
-		perGPU, total := computeTimeslicingSavings(4, 3, &rate)
+		perGPU, total := computeTimeslicingSavings(4, 3, 3, &rate)
 		require.NotNil(t, perGPU)
 		require.NotNil(t, total)
 		assert.InDelta(t, 225.0, *perGPU, 0.01)
 		assert.InDelta(t, 675.0, *total, 0.01)
 	})
 	t.Run("no_cost_data", func(t *testing.T) {
-		perGPU, total := computeTimeslicingSavings(4, 3, nil)
+		perGPU, total := computeTimeslicingSavings(4, 3, 3, nil)
 		assert.Nil(t, perGPU)
 		assert.Nil(t, total)
 	})
 	t.Run("2_replicas_1_candidate", func(t *testing.T) {
-		perGPU, total := computeTimeslicingSavings(2, 1, &rate)
+		perGPU, total := computeTimeslicingSavings(2, 1, 2, &rate)
 		require.NotNil(t, perGPU)
+		assert.InDelta(t, 150.0, *perGPU, 0.01)
+		assert.InDelta(t, 150.0, *total, 0.01)
+	})
+	t.Run("more_candidates_than_cards", func(t *testing.T) {
+		// 4 candidates on a 2-card node: the per-GPU share stays as computed,
+		// but the node total cannot claim more than its two cards are worth.
+		perGPU, total := computeTimeslicingSavings(2, 4, 2, &rate)
+		require.NotNil(t, perGPU)
+		require.NotNil(t, total)
+		assert.InDelta(t, 150.0, *perGPU, 0.01)
+		assert.InDelta(t, 300.0, *total, 0.01)
+	})
+	t.Run("unknown_card_count_bounds_to_one_card", func(t *testing.T) {
+		perGPU, total := computeTimeslicingSavings(2, 4, 0, &rate)
+		require.NotNil(t, perGPU)
+		require.NotNil(t, total)
 		assert.InDelta(t, 150.0, *perGPU, 0.01)
 		assert.InDelta(t, 150.0, *total, 0.01)
 	})
@@ -577,4 +594,110 @@ func TestComputeNodeTimeslicingRec_NoRate(t *testing.T) {
 	require.NotNil(t, rec)
 	assert.Nil(t, rec.SavingsPerGPU)
 	assert.Nil(t, rec.TotalNodeSavings)
+}
+
+// --- Node-level savings bound by the node's GPU card count (#1002) ---
+
+// timeslicingCandidates builds n underutilized GPU containers whose average
+// utilization drives computeReplicas to 2 (SM 0.5, DRAM 0.2, small FB).
+func timeslicingCandidates(n int) []NodeGPUContainer {
+	containers := make([]NodeGPUContainer, 0, n)
+	for i := 0; i < n; i++ {
+		containers = append(containers, NodeGPUContainer{
+			Namespace: "ns", Workload: "wl", Container: fmt.Sprintf("c%d", i+1),
+			Rec: &GPURec{
+				Classification: GPUClassUnderutilized,
+				SMActiveAvg:    0.50,
+				DRAMActiveAvg:  0.20,
+				FBUsageMaxMiB:  1000,
+				Confidence:     0.8,
+			},
+		})
+	}
+	return containers
+}
+
+// TestComputeNodeTimeslicingRec_CandidatesExceedCards is the #1002 regression:
+// four candidate containers on a two-card node at $1000/GPU-month previously
+// persisted 4 × $500 = $2000 — twice the node's whole GPU cost.
+func TestComputeNodeTimeslicingRec_CandidatesExceedCards(t *testing.T) {
+	gpuRate := float32(1000.0)
+	cards := 2
+	input := NodeGPUGroup{
+		NodeName: "gpu-node-4c-2cards", ClusterUUID: "c1", GPUModel: "T4",
+		GPUCards:   cards,
+		Containers: timeslicingCandidates(4),
+	}
+
+	rec := ComputeNodeTimeslicingRec(input, &gpuRate, time.Now().UTC())
+	require.NotNil(t, rec)
+	assert.Equal(t, 2, rec.RecommendedReplicas, "per-GPU maths must not change")
+	require.NotNil(t, rec.SavingsPerGPU)
+	assert.InDelta(t, 500.0, *rec.SavingsPerGPU, 0.01, "per-GPU savings must not change")
+	require.NotNil(t, rec.TotalNodeSavings)
+	assert.InDelta(t, 1000.0, *rec.TotalNodeSavings, 0.01,
+		"total must be min(4 candidates, 2 cards) × $500, not 4 × $500")
+	assert.LessOrEqual(t, *rec.TotalNodeSavings, gpuRate*float32(cards),
+		"node total must never exceed the node's own GPU cost")
+	assert.Len(t, rec.CandidateContainers, 4)
+}
+
+// TestComputeNodeTimeslicingRec_CandidatesBelowCards pins that legitimate
+// savings are untouched while candidates fit within the node's cards.
+func TestComputeNodeTimeslicingRec_CandidatesBelowCards(t *testing.T) {
+	gpuRate := float32(1200.0)
+	cards := 4
+	input := NodeGPUGroup{
+		NodeName: "gpu-node-3c-4cards", ClusterUUID: "c1", GPUModel: "T4",
+		GPUCards:   cards,
+		Containers: timeslicingCandidates(3),
+	}
+
+	rec := ComputeNodeTimeslicingRec(input, &gpuRate, time.Now().UTC())
+	require.NotNil(t, rec)
+	require.NotNil(t, rec.SavingsPerGPU)
+	assert.InDelta(t, 600.0, *rec.SavingsPerGPU, 0.01)
+	require.NotNil(t, rec.TotalNodeSavings)
+	assert.InDelta(t, 1800.0, *rec.TotalNodeSavings, 0.01,
+		"3 candidates on 4 cards keep 3 × $600")
+	assert.LessOrEqual(t, *rec.TotalNodeSavings, gpuRate*float32(cards))
+}
+
+// TestComputeNodeTimeslicingRec_CandidatesEqualCards pins the boundary where
+// the cap is exactly reached: no reduction, and no overshoot.
+func TestComputeNodeTimeslicingRec_CandidatesEqualCards(t *testing.T) {
+	gpuRate := float32(900.0)
+	cards := 2
+	input := NodeGPUGroup{
+		NodeName: "gpu-node-2c-2cards", ClusterUUID: "c1", GPUModel: "T4",
+		GPUCards:   cards,
+		Containers: timeslicingCandidates(2),
+	}
+
+	rec := ComputeNodeTimeslicingRec(input, &gpuRate, time.Now().UTC())
+	require.NotNil(t, rec)
+	require.NotNil(t, rec.SavingsPerGPU)
+	assert.InDelta(t, 450.0, *rec.SavingsPerGPU, 0.01)
+	require.NotNil(t, rec.TotalNodeSavings)
+	assert.InDelta(t, 900.0, *rec.TotalNodeSavings, 0.01, "2 candidates on 2 cards keep 2 × $450")
+	assert.LessOrEqual(t, *rec.TotalNodeSavings, gpuRate*float32(cards))
+}
+
+// TestComputeNodeTimeslicingRec_UnknownCardCount pins the fallback: an unknown
+// node inventory bounds the total to one card instead of staying unbounded.
+func TestComputeNodeTimeslicingRec_UnknownCardCount(t *testing.T) {
+	gpuRate := float32(1000.0)
+	input := NodeGPUGroup{
+		NodeName: "gpu-node-unknown-cards", ClusterUUID: "c1", GPUModel: "T4",
+		Containers: timeslicingCandidates(4),
+	}
+
+	rec := ComputeNodeTimeslicingRec(input, &gpuRate, time.Now().UTC())
+	require.NotNil(t, rec)
+	require.NotNil(t, rec.SavingsPerGPU)
+	assert.InDelta(t, 500.0, *rec.SavingsPerGPU, 0.01)
+	require.NotNil(t, rec.TotalNodeSavings)
+	assert.InDelta(t, 500.0, *rec.TotalNodeSavings, 0.01,
+		"unknown inventory assumes a single card")
+	assert.LessOrEqual(t, *rec.TotalNodeSavings, gpuRate)
 }

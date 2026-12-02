@@ -23,6 +23,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
+	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
@@ -329,6 +330,10 @@ func expandNodeGPURecsFromTriples(
 ) ([]model.NodeGPURecommendation, []error) {
 	costProvider := getGPUCostProvider()
 	clusterRates := make(map[string]*float32)
+	// Node GPU card inventory bounds each node's total savings (#1002); keyed by
+	// cluster so one query serves every node × model triple of that cluster.
+	clusterCards := make(map[string]map[string]int)
+	var gpuClusterErrors []error
 	for _, t := range triples {
 		if _, ok := clusterRates[t.ClusterUUID]; ok {
 			continue
@@ -343,10 +348,16 @@ func expandNodeGPURecsFromTriples(
 			}
 		}
 		clusterRates[t.ClusterUUID] = gpuRate
+		cards, err := engine.QueryNodeGPUCards(ctx, pool, orgIDStr, t.ClusterUUID, start, now)
+		if err != nil {
+			// Unknown inventory is still bounded (one card per node); warn so the
+			// payload does not look like a full inventory reading.
+			gpuClusterErrors = append(gpuClusterErrors, fmt.Errorf("cluster %s: %w", t.ClusterUUID, err))
+		}
+		clusterCards[t.ClusterUUID] = cards
 	}
 
 	var allRecs []model.NodeGPURecommendation
-	var gpuClusterErrors []error
 	for _, tr := range triples {
 		f := &engine.GPUQueryFilters{NodeNameExact: tr.NodeName, GPUModelExact: tr.GPUModel}
 		gpuRecs, nodeMap, nodeLastSeen, err := engine.QueryGPURecommendations(ctx, pool, orgIDStr, tr.ClusterUUID, start, now, terms, f)
@@ -357,7 +368,7 @@ func expandNodeGPURecsFromTriples(
 		if gpuRecs == nil {
 			continue
 		}
-		groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, nodeLastSeen, tr.ClusterUUID)
+		groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, nodeLastSeen, clusterCards[tr.ClusterUUID], tr.ClusterUUID)
 		gpuRate := clusterRates[tr.ClusterUUID]
 		for _, group := range groups {
 			if group.NodeName != tr.NodeName || group.GPUModel != tr.GPUModel {
@@ -478,7 +489,17 @@ func collectNodeGPURecsForCluster(
 		}
 	}
 
-	groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, nodeLastSeen, clusterUUID)
+	// Node GPU card inventory bounds the per-node totals (#1002). An unavailable
+	// inventory is not fatal: every node then counts as one card, which
+	// understates but never leaves the total unbounded.
+	cards, err := engine.QueryNodeGPUCards(ctx, pool, orgIDStr, clusterUUID, start, now)
+	if err != nil {
+		logging.ForOrg(orgIDStr, clusterUUID).Warnf(
+			"node GPU card inventory unavailable; time-slicing savings bounded to one card per node: %v", err)
+		cards = nil
+	}
+
+	groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, nodeLastSeen, cards, clusterUUID)
 	var recs []model.NodeGPURecommendation
 	for _, group := range groups {
 		tsRec := engine.ComputeNodeTimeslicingRecForOrg(ctx, pool, orgIDStr, group, gpuRate, now)

@@ -1,6 +1,6 @@
 # Kafka Message Schema
 
-> **Last verified:** 2026-11-18
+> **Last verified:** 2026-12-02
 
 This document describes the Kafka message formats used by ROS-OCP-Backend.
 
@@ -152,7 +152,7 @@ the following columns. **Required** columns must be present or parsing fails.
 | `node_capacity_pods` | float | count | Node pod capacity |
 | `node_allocatable_cpu_cores` | float | cores | Node allocatable CPU (missing/0 → capacity × 0.93 in node digest) |
 | `node_allocatable_memory_bytes` | float | bytes | Node allocatable memory (same fallback) |
-| `node_allocatable_gpu_count` | float | count | Distinct GPU UUIDs allocatable on the node |
+| `node_allocatable_gpu_count` | float | count | Advertised `nvidia.com/gpu` allocatable slots (`kube_node_status_allocatable`). On a node running the device plugin with `sharing.timeSlicing.replicas > 1` this is cards × replicas, not physical cards; the operator collects neither `nvidia.com/gpu.count` nor `nvidia.com/gpu.replicas` |
 | `instance_type` | string | — | Node instance type |
 | `machineset_name` | string | — | MachineSet name derived from the node |
 | `cpu_limit_container_avg` | float | cores | Average CPU limit |

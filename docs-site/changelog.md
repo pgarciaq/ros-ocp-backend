@@ -38,6 +38,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   pinned by the old behaviour cannot be told apart from a chosen `$0.05` and are
   left alone; `DELETE /settings/snapshot` remains the way to unpin.
 
+- **GPU time-slicing savings are bounded by the node's GPU inventory
+  ([#1002](https://github.com/pgarciaq/ros-ocp-backend/issues/1002)):**
+  `total_node_savings` multiplied the per-GPU saving by the number of candidate
+  containers with nothing tying it to the node's cards, so a node with one card
+  and four candidates reported four times a card's monthly cost — persisted as
+  `estimated_savings_cents` and served as `estimated_monthly_savings`. The node
+  digest's GPU count now reaches the grouping (`min(candidates, cards)`), which
+  is also the rule the field documents. Nodes with no reported count fall back
+  to one card, matching the existing per-container fallback, so the total is
+  never unbounded. Note the ingested count is the node's advertised
+  `nvidia.com/gpu` allocatable: on a time-sliced node that is cards × replicas,
+  so the bound is exact for an unsliced node and remains loose on a sliced one
+  until the operator reports a physical count.
+
 - **PVC and snapshot lists label the cluster with its farm alias
   ([#1090](https://github.com/pgarciaq/ros-ocp-backend/issues/1090)):**
   `/pvcs`, `/pvcs/detail` and `/snapshots` returned `cluster_uuid` only, so the

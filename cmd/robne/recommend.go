@@ -495,6 +495,31 @@ func gpuNodeMapsFromGrouped(grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow) 
 
 func attachGPUNodeMaps(fl *fileLoad) {
 	fl.gpuNodeMap, fl.gpuNodeLastSeen = gpuNodeMapsFromGrouped(fl.gpuGrouped)
+	fl.gpuNodeCards = nodeGPUCards(fl.nodeDigests)
+}
+
+// nodeGPUCards maps each node to its GPU card count from the node digests.
+// It is the inventory that bounds node-level time-slicing savings (#1002); an
+// absent node (node plugin not loaded, or no count reported) stays unknown and
+// counts as one card. Note the CLI currently passes no GPU rate, so time-slicing
+// savings are nil there today — the bound keeps a future CLI rate honest.
+func nodeGPUCards(digests []node.DigestRow) map[string]int {
+	if len(digests) == 0 {
+		return nil
+	}
+	cards := make(map[string]int, len(digests))
+	for _, d := range digests {
+		if d.NodeGPUCount == nil || *d.NodeGPUCount <= 0 {
+			continue
+		}
+		if n := int(*d.NodeGPUCount); n > cards[d.Node] {
+			cards[d.Node] = n
+		}
+	}
+	if len(cards) == 0 {
+		return nil
+	}
+	return cards
 }
 
 func executePathB(ctx context.Context, f commonFlags) (recommendResult, error) {
@@ -761,6 +786,7 @@ func loadFiles(f commonFlags) (fileLoad, error) {
 		out.gpuGrouped = ds.Grouped
 		out.gpuNodeMap = ds.NodeMap
 		out.gpuNodeLastSeen = ds.NodeLastSeen
+		out.gpuNodeCards = nodeGPUCards(out.nodeDigests)
 	}
 	if wantPVC {
 		grouped, ds := csv.DailyPVCDigests(csvLoaded.PVCRows)
@@ -892,6 +918,7 @@ type fileLoad struct {
 	gpuBHNodeMap          map[gpu.GPUContainerKey]string
 	gpuNodeLastSeen       map[string]time.Time
 	gpuBHNodeLastSeen     map[string]time.Time
+	gpuNodeCards          map[string]int
 	pvcGrouped            map[pvc.PVCKey][]pvc.PVCDigestRow
 	vmDigests             []vm.DailyVMDigest
 	vmBHDigests           []vm.DailyVMDigest
@@ -1379,7 +1406,7 @@ func recommendGPUsFrom(fl fileLoad, grouped map[gpu.GPUContainerKey][]gpu.GPUDig
 		}
 		return rows[i].Rec.Term < rows[j].Rec.Term
 	})
-	groups := gpu.GroupGPURecsByNodeAndModel(byKey, nodeMap, nodeLastSeen, fl.clusterID)
+	groups := gpu.GroupGPURecsByNodeAndModel(byKey, nodeMap, nodeLastSeen, fl.gpuNodeCards, fl.clusterID)
 	var ts []gpu.TimeslicingRec
 	for _, g := range groups {
 		rec := gpu.ComputeNodeTimeslicingRecWithSettings(g, nil, fl.now, settings)

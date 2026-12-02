@@ -97,8 +97,9 @@ func TestGroupByNodeAndModel(t *testing.T) {
 	lastSeen := map[string]time.Time{
 		"gpu-node-1": time.Now().UTC().AddDate(0, 0, -2),
 	}
+	cards := map[string]int{"gpu-node-1": 8}
 
-	groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, lastSeen, "cluster-1")
+	groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, lastSeen, cards, "cluster-1")
 
 	assert.Len(t, groups, 2, "should have 2 groups (T4 + A100 on same node)")
 
@@ -117,6 +118,8 @@ func TestGroupByNodeAndModel(t *testing.T) {
 	assert.Len(t, a100Group.Containers, 1)
 	assert.Equal(t, "gpu-node-1", t4Group.NodeName)
 	assert.False(t, t4Group.LastSeen.IsZero(), "LastSeen should be populated from nodeLastSeen")
+	assert.Equal(t, 8, t4Group.GPUCards, "GPUCards should be populated from the node inventory")
+	assert.Equal(t, 8, a100Group.GPUCards)
 }
 
 func TestGroupByNodeAndModel_SkipsMissingNode(t *testing.T) {
@@ -126,7 +129,7 @@ func TestGroupByNodeAndModel_SkipsMissingNode(t *testing.T) {
 	nodeMap := map[engine.GPUContainerKey]string{}
 	lastSeen := map[string]time.Time{}
 
-	groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, lastSeen, "cluster-1")
+	groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, lastSeen, nil, "cluster-1")
 	assert.Len(t, groups, 0, "containers with no node mapping should be skipped")
 }
 

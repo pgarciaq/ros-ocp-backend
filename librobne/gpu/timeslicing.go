@@ -23,6 +23,10 @@ type TimeslicingRec struct {
 	Term                string
 	RecommendedReplicas int
 	SavingsPerGPU       *float32
+	// TotalNodeSavings is the achievable monthly saving for this node × model
+	// group: SavingsPerGPU times the number of candidate containers, capped by
+	// the node's GPU card count (min(candidates, cards)), so it can never exceed
+	// the node's own GPU cost. nil when no GPU rate is known.
 	TotalNodeSavings    *float32
 	Confidence          float32
 	CandidateContainers []GPUContainerRef
@@ -48,7 +52,15 @@ type NodeGPUGroup struct {
 	GPUModel    string
 	Term        string
 	LastSeen    time.Time
-	Containers  []NodeGPUContainer
+	// GPUCards is the node's allocatable GPU card count (nvidia.com/gpu on the
+	// node), from the node digest inventory. It bounds the node-level savings
+	// this group can claim: a node cannot save more GPU spend than its cards are
+	// worth. On a node with heterogeneous models it is the node-wide count (the
+	// digest carries no per-model inventory), so it stays an upper bound rather
+	// than a per-model one. Zero means the inventory is unknown; savings then
+	// assume one card, matching the per-container GPUCount fallback.
+	GPUCards   int
+	Containers []NodeGPUContainer
 }
 
 // NodeGPUContainer pairs a container identity with its per-container GPU recommendation.
@@ -93,12 +105,25 @@ func computeTimeslicingConfidence(avgCandidateConf float32, nImpacted, nTotal in
 }
 
 // computeTimeslicingSavings calculates per-GPU and total-node savings.
-func computeTimeslicingSavings(replicas, nCandidates int, gpuMonthlyRate *float32) (perGPU, total *float32) {
+//
+// The total multiplies the per-GPU share by the number of candidates, capped by
+// the node's card count: time-slicing routinely produces more candidate
+// containers than the node has physical GPUs, and a node cannot save more GPU
+// spend than its cards are worth. Cards < 1 (unknown inventory) counts as one
+// card, matching maxGPUCount's backward-compat fallback.
+func computeTimeslicingSavings(replicas, nCandidates, cards int, gpuMonthlyRate *float32) (perGPU, total *float32) {
 	if gpuMonthlyRate == nil {
 		return nil, nil
 	}
 	pg := *gpuMonthlyRate * (1.0 - 1.0/float32(replicas))
-	tot := pg * float32(nCandidates)
+	if cards < 1 {
+		cards = 1
+	}
+	claimed := nCandidates
+	if claimed > cards {
+		claimed = cards
+	}
+	tot := pg * float32(claimed)
 	return &pg, &tot
 }
 
@@ -202,7 +227,7 @@ func ComputeNodeTimeslicingRecWithSettings(group NodeGPUGroup, gpuRate *float32,
 	}
 	avgCandConf := sumConf / float32(len(candidates))
 
-	perGPU, totalSavings := computeTimeslicingSavings(replicas, len(candidates), gpuRate)
+	perGPU, totalSavings := computeTimeslicingSavings(replicas, len(candidates), group.GPUCards, gpuRate)
 	confidence := computeTimeslicingConfidence(avgCandConf, len(impacted), eligible, settings)
 
 	rec := &TimeslicingRec{
