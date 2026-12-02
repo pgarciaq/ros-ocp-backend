@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Snapshot cursor keeps stored cents across a currency change
+  ([#1024](https://github.com/pgarciaq/ros-ocp-backend/issues/1024)):**
+  GetSnapshotRecommendations converted EstimatedMonthlyCost to the display
+  currency before cutting the page and building the cursor, so the boundary
+  encoded display-currency cents while the seek compares the stored
+  estimated_cost_cents column. Following the cursor therefore depended on the
+  exchange rate and skipped or repeated rows.
+
+  The page is now cut and the cursor built from the scanned row (whose
+  MoneyAmount.Cents is the stored value), and only the returned rows are
+  converted.
+
 - **Quota cursors encode the integer risk rank on both routes
   ([#1023](https://github.com/pgarciaq/ros-ocp-backend/issues/1023)):**
   /quota and /cluster-quota order on CASE risk_level WHEN 'high' THEN 3 WHEN

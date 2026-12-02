@@ -267,18 +267,11 @@ func GetSnapshotRecommendations(c echo.Context) error {
 		})
 	}
 
-	for i := range data {
-		convertAndPatchAmount(data[i].EstimatedMonthlyCost, rate, displayCurrency)
-	}
-
-	hasNext := false
-	var nextCursor string
-	if limit > 0 && len(data) > limit {
-		hasNext = true
-		last := data[limit-1]
-		nextCursor = snapshotNextCursor(orderCol, last, snapshotSortValue(last, orderCol))
-		data = data[:limit]
-	}
+	// #1024: the page boundary is built from the stored estimated_cost_cents,
+	// before the display-currency conversion. Building it afterwards encoded
+	// converted display money, so the boundary moved with the exchange rate and
+	// following the cursor skipped or repeated rows.
+	data, nextCursor, hasNext := snapshotFinalizePage(orderCol, data, limit, rate, displayCurrency)
 
 	resp := SnapshotRecommendationListResponse{}
 	resp.Meta.Count = total
@@ -300,6 +293,41 @@ func GetSnapshotRecommendations(c echo.Context) error {
 		})
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+// snapshotFinalizePage cuts the page at limit, builds the keyset cursor for the
+// boundary row and then applies the display-currency conversion to the rows that
+// are returned.
+//
+// The cursor is built first, and therefore from the row as scanned — whose
+// EstimatedMonthlyCost still carries the stored estimated_cost_cents in the
+// stored currency. Converting first made the cursor encode display-currency
+// cents, so the page boundary depended on the exchange rate: following the
+// cursor compared display cents against the stored `estimated_cost_cents`
+// column and skipped or repeated rows (#1024). PVC and quota avoid this by
+// carrying raw cents; the scan's MoneyAmount.Cents is that same raw value, and
+// FormatCentsToAmount emits an exact two-decimal amount, so the sort value
+// round-trips the stored cents unchanged.
+func snapshotFinalizePage(
+	orderCol string,
+	data []SnapshotRecommendationResponse,
+	limit int,
+	ratePPB int64,
+	displayCurrency string,
+) ([]SnapshotRecommendationResponse, string, bool) {
+	hasNext := false
+	nextCursor := ""
+	if limit > 0 && len(data) > limit {
+		hasNext = true
+		page := data[:limit]
+		last := page[len(page)-1]
+		nextCursor = snapshotNextCursor(orderCol, last, snapshotSortValue(last, orderCol))
+		data = page
+	}
+	for i := range data {
+		convertAndPatchAmount(data[i].EstimatedMonthlyCost, ratePPB, displayCurrency)
+	}
+	return data, nextCursor, hasNext
 }
 
 func emptySnapshotListResponse(limit, offset int, currency string) SnapshotRecommendationListResponse {
