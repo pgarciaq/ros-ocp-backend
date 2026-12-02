@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Node-utilization cursor reads the requested term and engine
+  ([#1021](https://github.com/pgarciaq/ros-ocp-backend/issues/1021)):**
+  The node-utilization list binds the request's resolved (term, engine) in
+  every sort expression, but nodeUtilSortValue ranged the term map and took the
+  first engine block it found. Page 2 therefore seeked against another term's
+  savings and served or skipped rows.
+
+  The caller now passes the same (term, engine) pair the SQL binds and the
+  encoder indexes RecommendationTerms[term+"_term"], picking Cost or
+  Performance explicitly and carrying the stored cents.
+
 - **filter[term] keeps the GPU block on container detail
   ([#1027](https://github.com/pgarciaq/ros-ocp-backend/issues/1027)):**
   ListResponseOptions.TermFilter carries the API key (medium_term) but the GPU

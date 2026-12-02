@@ -515,19 +515,22 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		pagedRecs = filterNodeListByProjection(pagedRecs)
 	}
 	enrichFleetConsolidationNotifications(pagedRecs, rawRows, termFilter, engineFilter)
-	convertNodeUtilRecsAmounts(pagedRecs, rate, displayCurrency)
 	if pagedRecs == nil {
 		pagedRecs = []model.NodeUtilizationRec{}
 	}
 
+	// The cursor is built before the display-currency conversion: the seek
+	// compares estimated_savings_cents, so the boundary must carry the stored
+	// cents and the term/engine pair the page SQL bound (#1021).
 	hasNext := limit > 0 && len(pagedRecs) > limit
 	var nextCursor string
 	if hasNext {
 		last := pagedRecs[limit-1]
-		sortVal := nodeUtilSortValue(last, orderByKey)
+		sortVal := nodeUtilSortValue(last, orderByKey, sortTerm, sortEngine)
 		nextCursor = nodeUtilNextCursor(last, sortVal, orderCol)
 		pagedRecs = pagedRecs[:limit]
 	}
+	convertNodeUtilRecsAmounts(pagedRecs, rate, displayCurrency)
 
 	resp := model.NodeUtilizationListResponse{
 		Meta: model.NodeUtilizationMeta{

@@ -1,13 +1,30 @@
 package api
 
 import (
-	"strconv"
-
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
-	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 )
 
-func nodeUtilSortValue(rec model.NodeUtilizationRec, orderByKey string) interface{} {
+// nodeUtilEngineRec picks the recommendation block for the requested engine.
+// The list SQL binds the request's resolved term and engine in every sort
+// expression, so the cursor must read that same block (#1021).
+func nodeUtilEngineRec(rec model.NodeUtilizationRec, term, engine string) *model.NodeUtilizationEngineRec {
+	termRec, ok := rec.RecommendationTerms[model.NodeUtilTermAPIKey(term)]
+	if !ok || termRec.RecommendationEngines == nil {
+		return nil
+	}
+	if engine == "performance" {
+		return termRec.RecommendationEngines.Performance
+	}
+	return termRec.RecommendationEngines.Cost
+}
+
+// nodeUtilSortValue returns the order key of a boundary row. term and engine
+// are the pair the list SQL binds (`MAX(CASE WHEN f.term = $t AND f.engine = $e
+// THEN ... END)`), never an arbitrary term: ranging RecommendationTerms (a Go
+// map, random order) stored one term's or engine's value while the page was
+// ordered by another, so page 2 skipped rows and, under filter[engine], was
+// empty because the Cost block was nil (#1021).
+func nodeUtilSortValue(rec model.NodeUtilizationRec, orderByKey, term, engine string) interface{} {
 	switch orderByKey {
 	case "node":
 		return rec.Node
@@ -20,30 +37,21 @@ func nodeUtilSortValue(rec model.NodeUtilizationRec, orderByKey string) interfac
 	case "pod_count":
 		return rec.PodCount
 	case "fleet_reduction":
-		for _, termRec := range rec.RecommendationTerms {
-			if termRec.RecommendationEngines == nil {
-				continue
-			}
-			if eng := termRec.RecommendationEngines.Cost; eng != nil {
-				return eng.NodeCountReduction
-			}
+		eng := nodeUtilEngineRec(rec, term, engine)
+		if eng == nil {
+			// The SQL's COALESCE sits inside the CASE, so a node with no row
+			// for this term/engine sorts as NULL, not zero.
+			return nil
 		}
-		return 0
+		return eng.NodeCountReduction
 	default:
-		// SQL sorts on estimated_savings_cents (bigint), so the cursor
-		// must store cents, not the formatted USD string.
-		for _, termRec := range rec.RecommendationTerms {
-			if termRec.RecommendationEngines == nil {
-				continue
-			}
-			if eng := termRec.RecommendationEngines.Cost; eng != nil && eng.EstimatedMonthlySavings != nil {
-				usd, err := strconv.ParseFloat(eng.EstimatedMonthlySavings.Value, 64)
-				if err != nil {
-					return nil
-				}
-				return money.USDToCents(usd)
-			}
+		// SQL sorts on estimated_savings_cents (bigint), so the cursor must
+		// store cents. The cursor is built before the display-currency
+		// conversion, so Cents still carries the stored column value.
+		eng := nodeUtilEngineRec(rec, term, engine)
+		if eng == nil || eng.EstimatedMonthlySavings == nil {
+			return nil
 		}
-		return nil
+		return eng.EstimatedMonthlySavings.Cents
 	}
 }
