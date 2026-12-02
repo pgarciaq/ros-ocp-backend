@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -193,3 +194,96 @@ func TestResolveIdleSettings_NoEnv_DBWins(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), settings.Thresholds.CPUUtilizationPercent)
 }
+
+// clearIdleEnvForTest removes ROS_IDLE_* variables for the duration of a test so
+// the stored-overlay tier can be asserted without an ambient env lock winning.
+func clearIdleEnvForTest(t *testing.T, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		old, ok := os.LookupEnv(key)
+		if !ok {
+			continue
+		}
+		require.NoError(t, os.Unsetenv(key))
+		t.Cleanup(func() { _ = os.Setenv(key, old) })
+	}
+	config.ResetForTest()
+}
+
+// TestIdleZombieThresholdReportedValueMatchesClassifier is the #1010 acceptance
+// test at the unit level: the value GET serializes (Thresholds) must equal the
+// value the classifier consumes (IdleConfig), for 0, for 1, and for a large
+// value. Pre-fix the 0 row failed here: GET said 0, the classifier used 1.
+func TestIdleZombieThresholdReportedValueMatchesClassifier(t *testing.T) {
+	clearIdleEnvForTest(t, "ROS_IDLE_ZOMBIE_CPU_MILLICORES", "ROS_IDLE_ZOMBIE_PEAK_MILLICORES")
+
+	tests := []struct {
+		name   string
+		cpuMC  int64
+		peakMC int64
+	}{
+		{"explicit zero", 0, 0},
+		{"minimum positive", 1, 1},
+		{"large values", 87, 640},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			settings := defaultIdleDetectionSettings()
+			applyIdleStoredOverlay(&settings, &idleDetectionStored{
+				ZombieCPUMillicores:  idleInt64Ptr(tt.cpuMC),
+				ZombiePeakMillicores: idleInt64Ptr(tt.peakMC),
+			})
+
+			reported := settings.Thresholds
+			used := idleConfigFromSettings(settings)
+
+			assert.Equal(t, tt.cpuMC, reported.ZombieCPUMillicores, "GET must report the stored value")
+			assert.Equal(t, reported.ZombieCPUMillicores, used.ZombieCPUP95MC,
+				"classifier must use the value GET reports, not a fallback default")
+			assert.Equal(t, tt.peakMC, reported.ZombiePeakMillicores, "GET must report the stored value")
+			assert.Equal(t, reported.ZombiePeakMillicores, used.ZombieCPUPeakMC,
+				"classifier must use the value GET reports, not a fallback default")
+		})
+	}
+}
+
+// TestIdleZombieThresholdZeroDisablesClassification pins the semantic chosen for
+// #1010: 0 is an explicit disable, not "unset". A tenant who stores 0 asked for
+// no zombie classification and must not get the compiled defaults (P95 1 mC,
+// peak 10 mC) behind a GET that reports 0.
+func TestIdleZombieThresholdZeroDisablesClassification(t *testing.T) {
+	clearIdleEnvForTest(t, "ROS_IDLE_ZOMBIE_CPU_MILLICORES", "ROS_IDLE_ZOMBIE_PEAK_MILLICORES")
+
+	// CPU P95 0 mC / peak 5 mC with non-zero memory: not AllZeroUsage, so the
+	// threshold comparison decides, and the compiled defaults classify zombie.
+	rows := observationRows(14, 0, 5, 0, 0)
+	require.Equal(t, IdleStateZombie,
+		ClassifyIdleState(rows, 1000, 8192, "Deployment", "app", DefaultIdleConfig()).State,
+		"sanity: the default thresholds classify these rows as zombie")
+
+	settings := defaultIdleDetectionSettings()
+	applyIdleStoredOverlay(&settings, &idleDetectionStored{
+		ZombieCPUMillicores:  idleInt64Ptr(0),
+		ZombiePeakMillicores: idleInt64Ptr(0),
+	})
+
+	got := ClassifyIdleState(rows, 1000, 8192, "Deployment", "app", idleConfigFromSettings(settings))
+	assert.NotEqual(t, IdleStateZombie, got.State,
+		"a stored zombie threshold of 0 must disable zombie classification instead of restoring the defaults")
+}
+
+// TestIdleZombieThresholdEnvZeroLocksAndDisables covers the env-lock tier: when
+// ROS_IDLE_ZOMBIE_CPU_MILLICORES is explicitly 0 the field is locked, GET must
+// report 0, and the classifier must honour it. A nil pool keeps this container-free.
+func TestIdleZombieThresholdEnvZeroLocksAndDisables(t *testing.T) {
+	config.ResetForTest()
+	t.Setenv("ROS_IDLE_ZOMBIE_CPU_MILLICORES", "0")
+
+	settings, err := resolveIdleDetectionSettings(context.Background(), nil, "org-idle-env-zero")
+	require.NoError(t, err)
+	require.Equal(t, int64(0), settings.Thresholds.ZombieCPUMillicores, "GET must report the locked env value")
+	assert.Equal(t, int64(0), idleConfigFromSettings(settings).ZombieCPUP95MC,
+		"classifier must honour an explicit env 0 instead of the compiled default")
+}
+
+func idleInt64Ptr(v int64) *int64 { return &v }

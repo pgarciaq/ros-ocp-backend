@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **An idle zombie threshold of 0 disables it end to end
+  ([#1010](https://github.com/pgarciaq/ros-ocp-backend/issues/1010)):**
+  GET /settings/idle reported the stored zombie threshold, but
+  idleConfigFromSettings replaced any non-positive value with the compiled
+  default (1/10), so a tenant's explicit 0 had no effect on the classifier.
+  The same guard made env-locked keys report as locked while the default still
+  applied.
+
+  Resolution is default -> stored overlay -> env lock, copied verbatim, so 0
+  reaches librobne and disables the p95/peak threshold branch. An all-zero-usage
+  window is still classified zombie by the earlier all-zero rule, which runs
+  before the threshold test.
+
 - **CSV exports stream the whole set on all five routes
   ([#1028](https://github.com/pgarciaq/ros-ocp-backend/issues/1028)):**
   format=csv reused the JSON paging window: the VM handler exported 10 rows and

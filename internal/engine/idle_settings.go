@@ -139,11 +139,17 @@ func defaultIdleDetectionSettings() IdleDetectionSettings {
 }
 
 func idleConfigFromSettings(s IdleDetectionSettings) IdleConfig {
-	def := DefaultIdleConfig()
+	// Zombie thresholds are copied verbatim (#1010). The settings value is
+	// already the resolved one (compiled default -> stored overlay -> env lock),
+	// so a 0 here is an explicit disable chosen by the tenant or operator, never
+	// an "unset" marker. It disables the threshold branch below; an all-zero
+	// usage window is still classified zombie by the earlier all-zero rule. An
+	// `> 0` guard would turn the explicit disable back into the compiled
+	// default, while GET kept reporting the 0.
 	out := IdleConfig{
 		Enabled:              s.Enabled,
-		ZombieCPUP95MC:       def.ZombieCPUP95MC,
-		ZombieCPUPeakMC:      def.ZombieCPUPeakMC,
+		ZombieCPUP95MC:       s.Thresholds.ZombieCPUMillicores,
+		ZombieCPUPeakMC:      s.Thresholds.ZombiePeakMillicores,
 		IdleCPUUtilPct:       s.Thresholds.CPUUtilizationPercent,
 		IdleMemUtilPct:       s.Thresholds.MemoryUtilizationPercent,
 		BurstRatio:           s.Thresholds.BurstRatio,
@@ -151,18 +157,12 @@ func idleConfigFromSettings(s IdleDetectionSettings) IdleConfig {
 		ExcludeNamespaces:    append([]string(nil), s.Exclusions.Namespaces...),
 		ExcludeWorkloadTypes: append([]string(nil), s.Exclusions.WorkloadTypes...),
 	}
-	if s.Thresholds.ZombieCPUMillicores > 0 {
-		out.ZombieCPUP95MC = s.Thresholds.ZombieCPUMillicores
-	}
-	if s.Thresholds.ZombiePeakMillicores > 0 {
-		out.ZombieCPUPeakMC = s.Thresholds.ZombiePeakMillicores
-	}
 	cfg := config.GetConfig()
 	if cfg != nil {
-		if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_CPU_MILLICORES"); ok && cfg.IdleZombieCPUMillicores > 0 {
+		if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_CPU_MILLICORES"); ok {
 			out.ZombieCPUP95MC = cfg.IdleZombieCPUMillicores
 		}
-		if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_PEAK_MILLICORES"); ok && cfg.IdleZombiePeakMillicores > 0 {
+		if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_PEAK_MILLICORES"); ok {
 			out.ZombieCPUPeakMC = cfg.IdleZombiePeakMillicores
 		}
 	}
@@ -246,6 +246,15 @@ func applyIdleEnvLocks(base IdleDetectionSettings, cfg *config.Config) IdleDetec
 		if cfg.IdleMinObservationDays > 0 {
 			base.Thresholds.MinimumObservationDays = cfg.IdleMinObservationDays
 		}
+	}
+	// Zombie thresholds accept 0 as an explicit disable, so the env value is
+	// applied whenever the variable is set — including 0 (#1010). GET then
+	// reports the same value the classifier consumes.
+	if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_CPU_MILLICORES"); ok {
+		base.Thresholds.ZombieCPUMillicores = cfg.IdleZombieCPUMillicores
+	}
+	if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_PEAK_MILLICORES"); ok {
+		base.Thresholds.ZombiePeakMillicores = cfg.IdleZombiePeakMillicores
 	}
 	if _, ok := os.LookupEnv("ROS_IDLE_GPU_SM_ACTIVE_BP"); ok {
 		if cfg.IdleGPUSMActiveBP > 0 {
@@ -565,6 +574,10 @@ func validateIdleThresholdKey(v *FieldValidator, path, key string, val json.RawM
 			v.AddConstraint(path, "must be an integer")
 			return
 		}
+		// 0 is valid and disables the threshold branch (#1010): the classifier
+		// tests `p95 < threshold`, so no non-negative P95 can satisfy a 0
+		// threshold. An all-zero usage window is still zombie via the earlier
+		// all-zero rule.
 		v.AddRangeInt64(path, n, 0, 100)
 	case "zombie_peak_millicores":
 		var n int64
@@ -572,6 +585,7 @@ func validateIdleThresholdKey(v *FieldValidator, path, key string, val json.RawM
 			v.AddConstraint(path, "must be an integer")
 			return
 		}
+		// Likewise 0 disables the peak condition, hence zombie classification.
 		v.AddRangeInt64(path, n, 0, 1000)
 	}
 }
