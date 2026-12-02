@@ -9,6 +9,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
@@ -129,6 +130,14 @@ func GetPVCRecommendations(c echo.Context) error {
 	responseFormat, formatErr := listoptions.ResolveResponseFormat(c.Request().Header.Get("Accept"), c.QueryParam("format"))
 	if formatErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": formatErr.Error()})
+	}
+	// #1028: a CSV export streams the whole set, not one JSON page: the
+	// RECORD_LIMIT_CSV batch with no offset, the shape handlers_history.go
+	// already uses. Applied before the query so the export is not truncated
+	// to the JSON page size.
+	if responseFormat == listoptions.ResponseFormatCSV {
+		limit = config.GetConfig().RecordLimitCSV
+		offset = 0
 	}
 
 	listFilters, filterErr := parsePVCListFilters(c)

@@ -247,6 +247,14 @@ func GetVMRecommendations(c echo.Context) error {
 	if formatErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": formatErr.Error()})
 	}
+	// #1028: a CSV export streams the whole set, not one JSON page: the
+	// RECORD_LIMIT_CSV batch with no offset, the shape handlers_history.go
+	// already uses. Applied before the query so the export is not truncated
+	// to the JSON page size.
+	if responseFormat == listoptions.ResponseFormatCSV {
+		limit = config.GetConfig().RecordLimitCSV
+		offset = 0
+	}
 
 	var categoryFilter []string
 	if raw := queryparams.FirstFilter(c, "category"); raw != "" {

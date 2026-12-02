@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **CSV exports stream the whole set on all five routes
+  ([#1028](https://github.com/pgarciaq/ros-ocp-backend/issues/1028)):**
+  format=csv reused the JSON paging window: the VM handler exported 10 rows and
+  quota, PVC, cluster-quota and snapshot exported 20, so an export silently
+  carried one JSON page instead of the set.
+
+  All five handlers now set limit = RECORD_LIMIT_CSV and offset = 0 before the
+  count and row queries, covering the flat and grouped branches, the shape
+  handlers_history.go and handlers_machinesets.go already use.
+
 - **Snapshot cursor keeps stored cents across a currency change
   ([#1024](https://github.com/pgarciaq/ros-ocp-backend/issues/1024)):**
   GetSnapshotRecommendations converted EstimatedMonthlyCost to the display
