@@ -2,7 +2,7 @@
 
 Operational guide for ROS-OCP Backend metrics, logging, and alerting. Complements the runbooks in [runbooks.md](runbooks.md) with a complete metric catalog and scrape configuration.
 
-**Last updated:** 2026-06-13
+**Last updated:** 2026-12-02
 
 ---
 
@@ -205,9 +205,11 @@ Pool tuning env vars: `ROS_DB_MAX_CONNS` (default `10`), `ROS_DB_ACQUIRE_TIMEOUT
 
 In-memory LRU cache for masu `effective_rates` responses (used by savings estimates). Entries expire after 5 minutes; capacity is capped by `ROS_COST_CACHE_MAX_ENTRIES` (default `1000`).
 
+One entry is held per org × cluster × date window: Koku resolves price lists by date, so the lookback window and the reship resolver's `now..now` request are different entries rather than one shared value (#1000). A cost-model change evicts every window of the pair.
+
 | Metric | Type | What it measures |
 |--------|------|------------------|
-| `rosocp_cost_cache_size` | Gauge | Current number of cached org×cluster effective-rates entries |
+| `rosocp_cost_cache_size` | Gauge | Current number of cached org×cluster×date-window effective-rates entries |
 | `rosocp_cost_cache_removals_total` | Counter | Entries removed (eviction or expiry) |
 
 **Source file:** `internal/costdata/provider.go`, `internal/costdata/metrics.go`

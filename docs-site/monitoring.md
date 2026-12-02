@@ -1,6 +1,6 @@
 # Monitoring and Observability
 
-> **Last verified:** 2026-11-16
+> **Last verified:** 2026-12-02
 
 This guide helps operators deploy, scrape, and troubleshoot ROS-OCP Backend using Prometheus metrics and structured logs.
 
@@ -153,7 +153,7 @@ GORM and direct pgxpool access share one pool per process. Metrics reflect `pool
 
 | Metric | Type | What to watch |
 |--------|------|---------------|
-| `rosocp_cost_cache_size` | Gauge | Cached org×cluster effective-rates entries; should stay below `ROS_COST_CACHE_MAX_ENTRIES` |
+| `rosocp_cost_cache_size` | Gauge | Cached org×cluster×date-window effective-rates entries; should stay below `ROS_COST_CACHE_MAX_ENTRIES` |
 | `rosocp_cost_cache_removals_total` | Counter | LRU removals (eviction or expiry); sustained growth may mean raising `ROS_COST_CACHE_MAX_ENTRIES` |
 
 **DB healthy?**

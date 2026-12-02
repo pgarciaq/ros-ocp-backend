@@ -8,6 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// cacheTestWindow is a fixed window for the key-shape tests; window content
+// itself is exercised by TestEffectiveRatesCache_KeyedByWindow.
+var (
+	cacheTestWindowStart = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	cacheTestWindowEnd   = time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+)
+
 func TestCostCache_EvictionAndTTL(t *testing.T) {
 	restore := ResetCostDataCacheForTest(2)
 	defer restore()
@@ -15,13 +22,13 @@ func TestCostCache_EvictionAndTTL(t *testing.T) {
 	data := &ClusterCostData{ClusterID: "c1", Currency: "USD"}
 
 	c := currentCostCache()
-	c.Add(costCacheKey("org1", "c1"), data)
-	c.Add(costCacheKey("org1", "c2"), data)
+	c.Add(costCacheKey("org1", "c1", cacheTestWindowStart, cacheTestWindowEnd), data)
+	c.Add(costCacheKey("org1", "c2", cacheTestWindowStart, cacheTestWindowEnd), data)
 	require.Equal(t, 2, c.Len())
 
-	c.Add(costCacheKey("org1", "c3"), data)
+	c.Add(costCacheKey("org1", "c3", cacheTestWindowStart, cacheTestWindowEnd), data)
 	assert.Equal(t, 2, c.Len())
-	_, ok := c.Get(costCacheKey("org1", "c1"))
+	_, ok := c.Get(costCacheKey("org1", "c1", cacheTestWindowStart, cacheTestWindowEnd))
 	assert.False(t, ok, "oldest entry should be evicted")
 }
 
@@ -65,12 +72,12 @@ func TestCostCache_InvalidateByPrefix(t *testing.T) {
 
 	data := &ClusterCostData{ClusterID: "c1", Currency: "USD"}
 	c := currentCostCache()
-	c.Add(costCacheKey("org1", "c1"), data)
-	c.Add(costCacheKey("org1", "c2"), data)
-	c.Add(costCacheKey("org2", "c1"), data)
+	c.Add(costCacheKey("org1", "c1", cacheTestWindowStart, cacheTestWindowEnd), data)
+	c.Add(costCacheKey("org1", "c2", cacheTestWindowStart, cacheTestWindowEnd), data)
+	c.Add(costCacheKey("org2", "c1", cacheTestWindowStart, cacheTestWindowEnd), data)
 
 	InvalidateCostDataCache("org1", "")
 	assert.Equal(t, 1, c.Len())
-	_, ok := c.Get(costCacheKey("org2", "c1"))
+	_, ok := c.Get(costCacheKey("org2", "c1", cacheTestWindowStart, cacheTestWindowEnd))
 	assert.True(t, ok)
 }

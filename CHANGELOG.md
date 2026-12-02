@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Effective-rates cache is keyed by the date window it was fetched for
+  ([#1000](https://github.com/pgarciaq/ros-ocp-backend/issues/1000)):**
+  Koku resolves price lists by date (`price_list_effective_on=start_date`) and
+  binds `namespace_aggregates` to `[cluster_id, start_date, end_date]`, but the
+  in-memory rate cache was keyed by `org × cluster` alone. Two callers ask for
+  different windows — the reship resolver for `now..now`, the processor for the
+  lookback window — so whichever populated first decided the rate set for the
+  next five minutes, and a savings recalculation in that period persisted
+  recommendations priced with another window's rates (including a legitimately
+  empty set). The key now carries both dates at the request's own UTC-day
+  granularity, so two spellings of the same window still share an entry (a
+  finer key would silently disable the cache), while a cost-model change
+  invalidates every window of the pair by prefix instead of one key. No caller
+  changed: the window was already an argument of `GetEffectiveRates`.
+
 - **PVC and snapshot lists label the cluster with its farm alias
   ([#1090](https://github.com/pgarciaq/ros-ocp-backend/issues/1090)):**
   `/pvcs`, `/pvcs/detail` and `/snapshots` returned `cluster_uuid` only, so the

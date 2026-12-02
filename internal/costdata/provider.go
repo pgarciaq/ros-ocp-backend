@@ -138,8 +138,32 @@ var (
 	costDataCacheMaxEntries int
 )
 
-func costCacheKey(orgID, clusterID string) string {
-	return orgID + "\x00" + clusterID
+// costCachePrefix scopes cache entries to one org/cluster pair. Every date
+// window cached for that pair shares this prefix, so invalidation can evict
+// them all with one pass (#1000).
+func costCachePrefix(orgID, clusterID string) string {
+	return orgID + "\x00" + clusterID + "\x00"
+}
+
+// costWindowDate is the date granularity effective_rates is fetched at:
+// fetchEffectiveRates sends start_date/end_date as YYYY-MM-DD in UTC.
+func costWindowDate(t time.Time) string {
+	return t.UTC().Format("2006-01-02")
+}
+
+// costCacheKey qualifies a cached rate set by the window it was fetched for
+// (#1000). The window is an input to the answer, not a cache detail: Koku
+// resolves price lists by date (price_list_effective_on=start_date) and binds
+// namespace_aggregates to [cluster_id, start_date, end_date], so the same
+// org/cluster legitimately returns different rates per window — including
+// "no price list covers this date", i.e. no rates.
+//
+// Keying at the request's own date granularity keeps two spellings of the same
+// window on one entry (a now..now call at any time of day, or the same instant
+// in another zone) and never lets two different requests share one.
+func costCacheKey(orgID, clusterID string, start, end time.Time) string {
+	return costCachePrefix(orgID, clusterID) +
+		costWindowDate(start) + "\x00" + costWindowDate(end)
 }
 
 func costCacheTTL() time.Duration {
@@ -179,6 +203,10 @@ func initCostCache() *expirable.LRU[string, *ClusterCostData] {
 
 // InvalidateCostDataCache clears cached effective rates for an org/cluster pair.
 // Pass empty clusterID to invalidate all clusters for the org.
+//
+// #1000: a pair can hold one entry per date window, so the cluster-scoped path
+// removes by prefix — evicting only one window would leave the other windows'
+// stale rates alive past a cost-model change.
 func InvalidateCostDataCache(orgID, clusterID string) {
 	c := currentCostCache()
 	if clusterID == "" {
@@ -186,7 +214,7 @@ func InvalidateCostDataCache(orgID, clusterID string) {
 		costCacheSize.Set(float64(c.Len()))
 		return
 	}
-	c.Remove(costCacheKey(orgID, clusterID))
+	cache.RemoveByPrefix(c, costCachePrefix(orgID, clusterID))
 	costCacheSize.Set(float64(c.Len()))
 }
 
@@ -209,7 +237,7 @@ func (p *HTTPCostDataProvider) GetEffectiveRates(
 	orgID, clusterID string,
 	start, end time.Time,
 ) (*ClusterCostData, error) {
-	key := costCacheKey(orgID, clusterID)
+	key := costCacheKey(orgID, clusterID, start, end)
 	c := currentCostCache()
 	if data, ok := c.Get(key); ok {
 		return data, nil
@@ -233,8 +261,10 @@ func (p *HTTPCostDataProvider) fetchEffectiveRates(
 	params := url.Values{}
 	params.Set("org_id", orgID)
 	params.Set("cluster_id", clusterID)
-	params.Set("start_date", start.UTC().Format("2006-01-02"))
-	params.Set("end_date", end.UTC().Format("2006-01-02"))
+	// Same granularity as costCacheKey, so a key never names a window the
+	// request did not ask for (#1000).
+	params.Set("start_date", costWindowDate(start))
+	params.Set("end_date", costWindowDate(end))
 	// #461: the payload's only reader wants integers. A Masu that predates the
 	// parameter answers with float dollars and echoes "dollars"; the check
 	// below turns that into an error instead of a silent 1e8 mispricing.
