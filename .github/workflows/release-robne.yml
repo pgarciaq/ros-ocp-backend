@@ -8,11 +8,11 @@ name: Release robne CLI binaries
 # SHA256SUMS — as a GitHub Release.
 #
 # Structure (#906): a guard job (tag contract + vendored-engine gate), a build
-# matrix where EVERY leg smoke-tests its binary natively (linux/arm64 executes
-# under QEMU binfmt; darwin and windows build on their own runners — macOS
-# binaries cannot run on Linux at all, and Git Bash on windows-latest runs the
-# same bash smoke steps), and a release job that gathers the artifacts and
-# creates the release once.
+# matrix where every leg smoke-tests its binary — linux/arm64 executes under
+# QEMU binfmt, windows runs natively, and darwin/arm64 cross-compiles on
+# ubuntu-latest with structural checks (#1098, amending #906's native-darwin
+# acceptance: macOS hosted runners could not be acquired on two release days)
+# — and a release job that gathers the artifacts and creates the release once.
 #
 # Tag events carry no branch name: the phase component is parsed from the tag,
 # and the stamp + sha7 are re-asserted against the commit. Accepted residual:
@@ -83,12 +83,16 @@ jobs:
         include:
           - { os: ubuntu-latest, goos: linux, goarch: amd64, archive: tar.gz }
           - { os: ubuntu-latest, goos: linux, goarch: arm64, archive: tar.gz }
-          # macos-15, not macos-latest: same arm64 architecture, separate
-          # (older, less contended) runner pool. On 2026-11-19 the
-          # macos-latest pool failed to acquire a runner twice — 15 minutes
-          # of queueing, then cancellation, zero steps executed. Revisit when
-          # capacity normalizes.
-          - { os: macos-15, goos: darwin, goarch: arm64, archive: tar.gz }
+          # darwin cross-compiles on ubuntu (#1098): robne is CGO-free, and
+          # the macOS hosted pools failed runner acquisition on 2026-11-19
+          # and again on 2026-12-02 (fifteen minutes of queueing, then
+          # cancellation, zero steps executed), which cost two nightly
+          # releases. The trade-off is explicit: a Mach-O binary cannot
+          # execute on a Linux runner, so this leg's smoke is structural
+          # (format, build GOOS/GOARCH, embedded version) and the compute
+          # smoke is skipped. #906's native-darwin acceptance is amended
+          # here; revisit if macOS pool capacity normalizes.
+          - { os: ubuntu-latest, goos: darwin, goarch: arm64, archive: tar.gz }
           - { os: windows-latest, goos: windows, goarch: amd64, archive: zip }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -130,6 +134,33 @@ jobs:
             bin=./robne.exe
           else
             bin=./bin/robne
+          fi
+          # A darwin binary cannot execute on a Linux runner — the kernel
+          # cannot load Mach-O at all — so the cross-compiled leg (#1098)
+          # checks what a cross build can be wrong about: the object format,
+          # the build GOOS/GOARCH, and the version the release is named for.
+          # The compute smoke below still runs natively on linux (arm64 under
+          # QEMU) and on windows.
+          if [[ "${{ matrix.goos }}" == "darwin" ]]; then
+            if ! file "${bin}" | grep -q "Mach-O 64-bit arm64"; then
+              echo "release-robne: ${bin} is not a Mach-O arm64 executable:" >&2
+              file "${bin}" >&2
+              exit 1
+            fi
+            build_info="$(go version -m "${bin}")"
+            for want in "GOOS=darwin" "GOARCH=arm64"; do
+              if ! printf '%s\n' "${build_info}" | grep -q "${want}"; then
+                echo "release-robne: ${bin} build info lacks ${want}:" >&2
+                printf '%s\n' "${build_info}" >&2
+                exit 1
+              fi
+            done
+            if ! strings "${bin}" | grep -Fq -- "${version}"; then
+              echo "release-robne: ${bin} does not embed version ${version} (ldflags not applied)" >&2
+              exit 1
+            fi
+            echo "release-robne: ${bin} structurally checked OK (cross-compiled, not executed)"
+            exit 0
           fi
           # Smoke: the binary must self-identify as this release and compute.
           # Take the first line in bash instead of piping into `head -1`: under
