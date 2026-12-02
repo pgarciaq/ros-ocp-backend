@@ -8,9 +8,11 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestNativeContainerSeekAfter_NilSortValue(t *testing.T) {
-	clause, args := nativeContainerSeekAfter(
-		"rs.estimated_savings_cents", listoptions.OrderAsc,
+const containerRSTie = "(rs.cluster_uuid, rs.namespace, rs.workload, rs.workload_type, rs.container_name)"
+
+func TestNativeContainerSeekClause_NilSortValue(t *testing.T) {
+	clause, args := nativeContainerSeekClause(
+		"rs.estimated_savings_cents", containerRSTie, listoptions.OrderAsc,
 		nil,
 		"c1", "ns-a", "wl-a", "Deployment", "ctr-a",
 	)
@@ -21,9 +23,9 @@ func TestNativeContainerSeekAfter_NilSortValue(t *testing.T) {
 	assert.Equal(t, []interface{}{"c1", "ns-a", "wl-a", "Deployment", "ctr-a"}, args)
 }
 
-func TestNativeContainerSeekAfter_NonNilASC(t *testing.T) {
-	clause, args := nativeContainerSeekAfter(
-		"rs.estimated_savings_cents", listoptions.OrderAsc,
+func TestNativeContainerSeekClause_NonNilASC(t *testing.T) {
+	clause, args := nativeContainerSeekClause(
+		"rs.estimated_savings_cents", containerRSTie, listoptions.OrderAsc,
 		int64(500),
 		"c1", "ns-a", "wl-a", "Deployment", "ctr-a",
 	)
@@ -36,9 +38,9 @@ func TestNativeContainerSeekAfter_NonNilASC(t *testing.T) {
 	assert.Equal(t, int64(500), args[1])
 }
 
-func TestNativeContainerSeekAfter_NonNilDESC(t *testing.T) {
-	clause, args := nativeContainerSeekAfter(
-		"rs.estimated_savings_cents", listoptions.OrderDesc,
+func TestNativeContainerSeekClause_NonNilDESC(t *testing.T) {
+	clause, args := nativeContainerSeekClause(
+		"rs.estimated_savings_cents", containerRSTie, listoptions.OrderDesc,
 		int64(1000),
 		"c2", "ns-b", "wl-b", "StatefulSet", "ctr-b",
 	)

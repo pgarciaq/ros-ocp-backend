@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Container list serves the row it displays, once
+  ([#1025](https://github.com/pgarciaq/ros-ocp-backend/issues/1025)):**
+  The DISTINCT ON page selector ordered the sort expression first, so
+  ros_container_page_sort came from whichever term/engine sibling row held
+  the extreme value, while assembly displays the term/engine-ASC-first row
+  (nativeContainerDetailOrder). The keyset seek also ran before deduplication,
+  so a sibling row below the cursor revived an already-served container on the
+  next page.
+
+  Row selection now orders term/engine first on both container paths, the seek
+  runs on the deduplicated page keys, and filter[term]/exclude[term]/
+  filter[engine] are applied to the sort join so the ordered value is the
+  projected one the response shows.
+
 - **Effective-rates cache is keyed by the date window it was fetched for
   ([#1000](https://github.com/pgarciaq/ros-ocp-backend/issues/1000)):**
   Koku resolves price lists by date (`price_list_effective_on=start_date`) and

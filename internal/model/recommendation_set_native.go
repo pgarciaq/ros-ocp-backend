@@ -421,6 +421,10 @@ func buildNativeContainerKeysPageQuery(
 		pageKeys = pageKeys.Joins(leftJoin+" AND "+onClause, onArgs...)
 	} else {
 		pageKeys = pageKeys.Joins(nativeContainerRSJoin)
+		// #1025: constrain the sort-value join to the request's
+		// term/engine projection so ros_container_page_sort comes from
+		// the rows the detail query serves.
+		pageKeys = applyNativeContainerProjectionToSortJoin(pageKeys, queryParams)
 	}
 
 	selectPrefix := ""
@@ -436,8 +440,9 @@ func buildNativeContainerKeysPageQuery(
 		pageKeys = pageKeys.Order(nativeContainerKeysPageOrder(pageSortExpr, orderHow))
 		pageKeys = applyNativeContainerKeysPageSeek(pageKeys, opts, pageSortExpr)
 	} else {
+		// #1025: the seek runs on the page subquery after dedup — see
+		// applyNativeContainerPageSeekOnPage.
 		pageKeys = pageKeys.Order(nativeContainerKeysDistinctOnOrder(sortExpr, orderHow))
-		pageKeys = applyNativeContainerPageSeek(pageKeys, opts, sortExpr)
 	}
 	return pageKeys
 }
@@ -518,6 +523,13 @@ func getNativeRecommendationsFromOrgKeys(gdb *gorm.DB, orgID string, opts listop
 	pageSubquery := db.Table("(?) AS page", pageKeysQuery).
 		Select("page.cluster_uuid, page.namespace, page.workload, page.workload_type, page.container_name, page.ros_container_page_sort").
 		Order(nativeContainerPageOrder(orderHow, numSort))
+	// #1025: the DISTINCT ON path seeks after dedup on the projected page
+	// value; the keys-only and pinned joins select one page-table row per
+	// container already, and buildNativeContainerKeysPageQuery applied their
+	// seek there.
+	if !nativeContainerSortUsesOrgKeysOnly(sortExpr) && pin == nil {
+		pageSubquery = applyNativeContainerPageSeekOnPage(pageSubquery, opts, orderHow, numSort)
+	}
 	if !opts.HasCursor {
 		pageSubquery = pageSubquery.Offset(opts.Offset)
 	}
@@ -604,15 +616,14 @@ func getNativeRecommendationsDistinct(gdb *gorm.DB, orgID string, opts listoptio
 	distinctSubquery = ApplyNativeRBAC(distinctSubquery, userPerms)
 	distinctSubquery = ApplyQueryParams(distinctSubquery, queryParams)
 	// This path selects from recommendation_sets itself, so the pin is a
-	// plain predicate and the count/page pair already agree (#996 does not
-	// apply here). Its DISTINCT ON row selection still reads the extreme
-	// term/engine row instead of the pinned one — V20-LEG1-S13-04, tracked
-	// separately.
+	// plain predicate (a WHERE, not a join ON clause) and the count/page
+	// pair already agree (#996 does not apply here).
 	if pin != nil {
 		distinctSubquery = distinctSubquery.Where("rs.term = ? AND rs.engine = ?", pin.Term, pin.Engine)
 	}
+	// #1025: term/engine-first row selection, and the keyset seek on the
+	// page subquery after dedup (see applyNativeContainerPageSeekOnPage).
 	distinctSubquery = distinctSubquery.Order(nativeContainerDistinctOnOrder(sortExpr, orderHow))
-	distinctSubquery = applyNativeContainerPageSeek(distinctSubquery, opts, sortExpr)
 
 	countDistinct := db.Table("(?) AS dn", distinctSubquery).
 		Select("dn.cluster_uuid, dn.namespace, dn.workload, dn.workload_type, dn.container_name")
@@ -620,6 +631,7 @@ func getNativeRecommendationsDistinct(gdb *gorm.DB, orgID string, opts listoptio
 	pageSubquery := db.Table("(?) AS page", distinctSubquery).
 		Select("page.cluster_uuid, page.namespace, page.workload, page.workload_type, page.container_name, page.ros_container_page_sort").
 		Order(nativeContainerPageOrder(orderHow, numSort))
+	pageSubquery = applyNativeContainerPageSeekOnPage(pageSubquery, opts, orderHow, numSort)
 	if !opts.HasCursor {
 		pageSubquery = pageSubquery.Offset(opts.Offset)
 	}

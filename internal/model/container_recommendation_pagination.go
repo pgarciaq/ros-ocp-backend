@@ -14,9 +14,18 @@ func nativeContainerPageSortExpr(orderByDBCol string) (sortExpr string, pin *var
 }
 
 // nativeContainerDistinctOnOrder is the ORDER BY required by PostgreSQL DISTINCT ON for container pages.
+//
+// #1025: term/engine order FIRST, then the sort expression. DISTINCT ON keeps
+// the first row of each key, and the detail query's collapse
+// (nativeContainerDetailOrder ends with rs.term, rs.engine) displays
+// rowGroup[0] — the term/engine-ASC-first row. Selecting the same row here
+// makes ros_container_page_sort the value the response actually shows. With
+// the sort expression first, the page key came from whichever sibling row had
+// the extreme value and reordered/dropped containers relative to the value
+// they displayed.
 func nativeContainerDistinctOnOrder(sortExpr, orderHow string) string {
 	return fmt.Sprintf(
-		"rs.cluster_uuid, rs.namespace, rs.workload, rs.workload_type, rs.container_name, %s %s NULLS LAST, rs.term ASC, rs.engine ASC",
+		"rs.cluster_uuid, rs.namespace, rs.workload, rs.workload_type, rs.container_name, rs.term ASC, rs.engine ASC, %s %s NULLS LAST",
 		sortExpr, orderHow,
 	)
 }
@@ -32,11 +41,33 @@ func remapSortExprToOrgKeys(sortExpr string) string {
 }
 
 // nativeContainerKeysDistinctOnOrder is DISTINCT ON order when paging ock joined to rs for rs-only sorts.
+// #1025: same row-selection rule as nativeContainerDistinctOnOrder — term/engine
+// first so the page key carries the displayed row's value.
 func nativeContainerKeysDistinctOnOrder(sortExpr, orderHow string) string {
 	return fmt.Sprintf(
-		"ock.cluster_uuid, ock.namespace, ock.workload, ock.workload_type, ock.container_name, %s %s NULLS LAST, rs.term ASC, rs.engine ASC",
+		"ock.cluster_uuid, ock.namespace, ock.workload, ock.workload_type, ock.container_name, rs.term ASC, rs.engine ASC, %s %s NULLS LAST",
 		sortExpr, orderHow,
 	)
+}
+
+// applyNativeContainerProjectionToSortJoin constrains the page-key
+// sort-value join to the request's term/engine projection (#1025). The sort
+// key must come from the same rows the detail query serves, or a
+// term-projected list orders by a sibling row the response never shows.
+// Containers without a projected row are already excluded by the detail
+// eligibility gating (#842), so this inner-join predicate drops nothing that
+// is counted.
+func applyNativeContainerProjectionToSortJoin(pageKeys *gorm.DB, queryParams map[string]interface{}) *gorm.DB {
+	if terms, ok := queryParams["rs.term IN ?"].([]string); ok && len(terms) > 0 {
+		pageKeys = pageKeys.Where("rs.term IN ?", terms)
+	}
+	if terms, ok := queryParams["rs.term NOT IN ?"].([]string); ok && len(terms) > 0 {
+		pageKeys = pageKeys.Where("rs.term NOT IN ?", terms)
+	}
+	if engines, ok := queryParams["rs.engine IN ?"].([]string); ok && len(engines) > 0 {
+		pageKeys = pageKeys.Where("rs.engine IN ?", engines)
+	}
+	return pageKeys
 }
 
 // nativeContainerKeysPageOrder orders org_container_keys page selection (must match keyset seek).
@@ -89,9 +120,10 @@ func nativeContainerDetailOrder(orderHow string, numericSort bool) string {
 	)
 }
 
-// nativeContainerSeekAfter returns a WHERE clause for keyset pagination after the cursor row.
-func nativeContainerSeekAfter(sortExpr, orderHow string, sortValue interface{}, clusterUUID, namespace, workload, workloadType, container string) (string, []interface{}) {
-	tie := "(rs.cluster_uuid, rs.namespace, rs.workload, rs.workload_type, rs.container_name)"
+// nativeContainerSeekClause builds the keyset seek predicate for a sort
+// expression and tie-break tuple. Shared by the pre-dedup seeks (rs/ock
+// aliases) and the post-dedup page seek (#1025).
+func nativeContainerSeekClause(sortExpr, tie, orderHow string, sortValue interface{}, clusterUUID, namespace, workload, workloadType, container string) (string, []interface{}) {
 	tieArgs := []interface{}{clusterUUID, namespace, workload, workloadType, container}
 	if sortValue == nil {
 		return fmt.Sprintf(
@@ -109,53 +141,15 @@ func nativeContainerSeekAfter(sortExpr, orderHow string, sortValue interface{}, 
 		"((%s) > ? OR (%s) IS NULL OR ((%s) IS NOT DISTINCT FROM ? AND %s > (?, ?, ?, ?, ?)))",
 		sortExpr, sortExpr, sortExpr, tie,
 	), append([]interface{}{sortValue, sortValue}, tieArgs...)
-}
-
-// nativeContainerSeekAfterLegacy supports cursors encoded before sort-key tie-breaking.
-func nativeContainerSeekAfterLegacy(namespace, workload, workloadType, container string) (string, []interface{}) {
-	return "(rs.namespace, rs.workload, rs.workload_type, rs.container_name) > (?, ?, ?, ?)",
-		[]interface{}{namespace, workload, workloadType, container}
-}
-
-func applyNativeContainerPageSeek(query *gorm.DB, opts listoptions.ListOptions, sortExpr string) *gorm.DB {
-	if !opts.HasCursor {
-		return query
-	}
-	// #851: the anchor is stable UTC text — compare the timestamp as naive
-	// UTC so PostgreSQL does not parse the offset-less anchor in the
-	// session timezone.
-	sortExpr = timestampSeekExpr(sortExpr)
-	if opts.AfterContainerSortPresent {
-		clause, args := nativeContainerSeekAfter(
-			sortExpr, opts.OrderHow, opts.AfterContainerSortValue,
-			opts.AfterContainerClusterUUID, opts.AfterNamespace, opts.AfterWorkload, opts.AfterWorkloadType, opts.AfterContainer,
-		)
-		return query.Where(clause, args...)
-	}
-	clause, args := nativeContainerSeekAfterLegacy(opts.AfterNamespace, opts.AfterWorkload, opts.AfterWorkloadType, opts.AfterContainer)
-	return query.Where(clause, args...)
 }
 
 // nativeContainerKeysSeekAfter returns keyset seek predicates for org_container_keys pagination.
 func nativeContainerKeysSeekAfter(sortExpr, orderHow string, sortValue interface{}, clusterUUID, namespace, workload, workloadType, container string) (string, []interface{}) {
-	tie := "(ock.cluster_uuid, ock.namespace, ock.workload, ock.workload_type, ock.container_name)"
-	tieArgs := []interface{}{clusterUUID, namespace, workload, workloadType, container}
-	if sortValue == nil {
-		return fmt.Sprintf(
-			"((%s) IS NULL AND %s > (?, ?, ?, ?, ?))",
-			sortExpr, tie,
-		), tieArgs
-	}
-	if orderHow == listoptions.OrderDesc {
-		return fmt.Sprintf(
-			"((%s) < ? OR (%s) IS NULL OR ((%s) IS NOT DISTINCT FROM ? AND %s > (?, ?, ?, ?, ?)))",
-			sortExpr, sortExpr, sortExpr, tie,
-		), append([]interface{}{sortValue, sortValue}, tieArgs...)
-	}
-	return fmt.Sprintf(
-		"((%s) > ? OR (%s) IS NULL OR ((%s) IS NOT DISTINCT FROM ? AND %s > (?, ?, ?, ?, ?)))",
-		sortExpr, sortExpr, sortExpr, tie,
-	), append([]interface{}{sortValue, sortValue}, tieArgs...)
+	return nativeContainerSeekClause(
+		sortExpr,
+		"(ock.cluster_uuid, ock.namespace, ock.workload, ock.workload_type, ock.container_name)",
+		orderHow, sortValue, clusterUUID, namespace, workload, workloadType, container,
+	)
 }
 
 func nativeContainerKeysSeekAfterLegacy(namespace, workload, workloadType, container string) (string, []interface{}) {
@@ -176,6 +170,33 @@ func applyNativeContainerKeysPageSeek(query *gorm.DB, opts listoptions.ListOptio
 	}
 	clause, args := nativeContainerKeysSeekAfterLegacy(opts.AfterNamespace, opts.AfterWorkload, opts.AfterWorkloadType, opts.AfterContainer)
 	return query.Where(clause, args...)
+}
+
+// applyNativeContainerPageSeekOnPage applies the keyset seek to the page
+// subquery, AFTER DISTINCT ON deduplication (#1025). Seeking on the pre-dedup
+// recommendation_sets rows let a sibling term/engine row outside the served
+// projection pass the predicate, revive a key already served on the previous
+// page, and push real rows past the page limit. The page subquery carries one
+// row per container, so the comparison is the one the cursor encodes.
+// The sort column is the projected text value (numeric casts applied for
+// numeric sorts), matching nativeContainerPageOrder.
+func applyNativeContainerPageSeekOnPage(query *gorm.DB, opts listoptions.ListOptions, orderHow string, numericSort bool) *gorm.DB {
+	if !opts.HasCursor {
+		return query
+	}
+	const tie = "(page.cluster_uuid, page.namespace, page.workload, page.workload_type, page.container_name)"
+	if opts.AfterContainerSortPresent {
+		clause, args := nativeContainerSeekClause(
+			pageSortCol("page", numericSort), tie, orderHow,
+			opts.AfterContainerSortValue,
+			opts.AfterContainerClusterUUID, opts.AfterNamespace, opts.AfterWorkload, opts.AfterWorkloadType, opts.AfterContainer,
+		)
+		return query.Where(clause, args...)
+	}
+	return query.Where(
+		"(page.namespace, page.workload, page.workload_type, page.container_name) > (?, ?, ?, ?)",
+		opts.AfterNamespace, opts.AfterWorkload, opts.AfterWorkloadType, opts.AfterContainer,
+	)
 }
 
 // ContainerPaginationAnchor holds the sort position of the last row on a container list page.
