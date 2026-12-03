@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Idle-detection changes recalculate stored recommendations
+  ([#1102](https://github.com/pgarciaq/ros-ocp-backend/issues/1102)):**
+  `computeThresholdSettingsHash` hashed only sizing settings, so every
+  idle-settings PUT compared an unchanged hash and skipped every cluster
+  (`clusters_skipped=31` on the lab): the response echoed the new thresholds
+  while stored `idle_state` kept its old value until the next ingest. The hash
+  now includes the resolved idle-detection settings for the types that read
+  them — container, gpu, and the namespace idle rollup. node and pvc idle come
+  from their own settings and stay skipped on an idle-only change, as does a
+  PUT whose effective settings are unchanged.
+
 - **Node list sorts on the row it displays
   ([#1105](https://github.com/pgarciaq/ros-ocp-backend/issues/1105)):**
   every `sort_*` key in the keys CTE was

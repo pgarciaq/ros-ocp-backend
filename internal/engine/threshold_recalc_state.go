@@ -29,6 +29,30 @@ func RegisterSettingsResolver(recType string, fn ThresholdSettingsResolverFunc) 
 	settingsResolversMu.Unlock()
 }
 
+// thresholdHashPayload couples a recommendation type's sizing settings with the
+// idle-detection settings it consumes, so a change to either one recalculates
+// the clusters. Only the types that read idle settings carry the idle block.
+type thresholdHashPayload struct {
+	Sizing any                   `json:"sizing"`
+	Idle   IdleDetectionSettings `json:"idle"`
+}
+
+// thresholdHashIncludesIdle reports whether recType reads idle-detection
+// settings. container and gpu resolve them directly; namespace classifies no
+// idle of its own but rolls container and GPU idle_state up
+// (AggregateNamespaceIdleState), so an idle change must reach it too. node
+// reads librobne/node ThresholdSettings and pvc carries no idle_state, so
+// including idle settings there would force a recalculation that cannot change
+// a row (#1102).
+func thresholdHashIncludesIdle(recType string) bool {
+	switch recType {
+	case "container", "gpu", "namespace":
+		return true
+	default:
+		return false
+	}
+}
+
 func computeThresholdSettingsHash(ctx context.Context, pool *pgxpool.Pool, orgID, recType string) (string, error) {
 	var payload any
 	var err error
@@ -73,6 +97,13 @@ func computeThresholdSettingsHash(ctx context.Context, pool *pgxpool.Pool, orgID
 	}
 	if err != nil {
 		return "", err
+	}
+	if thresholdHashIncludesIdle(recType) {
+		idle, idleErr := resolveIdleDetectionSettings(ctx, pool, orgID)
+		if idleErr != nil {
+			return "", fmt.Errorf("resolve idle detection settings: %w", idleErr)
+		}
+		payload = thresholdHashPayload{Sizing: payload, Idle: idle}
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

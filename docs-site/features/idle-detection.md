@@ -1,6 +1,6 @@
 # Idle and zombie workload detection
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-12-03
 
 !!! info "Quick Facts"
     **States:** `active`, `idle`, `zombie` on containers, GPUs, namespaces, and nodes  
@@ -98,7 +98,7 @@ curl -s -X PUT -H "x-rh-identity: $IDENTITY" -H "Content-Type: application/json"
   "https://<ros-api>/api/cost-management/v1/recommendations/openshift/settings/idle-detection"
 ```
 
-PUT and DELETE enqueue async recalculation for **container**, **gpu**, **namespace**, **node**, and **pvc** plugins.
+PUT and DELETE enqueue async recalculation for **container**, **gpu**, **namespace**, **node**, and **pvc** plugins. A cluster whose effective settings hash is unchanged is skipped, so a PUT that changes nothing does no work. Idle-detection thresholds feed **container**, **gpu**, and the **namespace** idle rollup, so those recompute on an idle change; **node** and **pvc** idle come from their own settings and are skipped.
 
 Key thresholds: utilization percents, `burst_ratio` (protects CronJobs), `minimum_observation_days`, GPU basis points, and zombie millicore guards. Fields listed in `locked_fields` cannot be changed via API when set by `ROS_IDLE_*` deployment env vars.
 
