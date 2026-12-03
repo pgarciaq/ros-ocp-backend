@@ -419,24 +419,29 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 			pageArgs = append(pageArgs, offset)
 		}
 	}
+	// Each sort key is the value of the row the response displays, not of the
+	// requested term/engine pair: a node with no row for that pair used to sort
+	// as NULL for every key while showing a different row's values, and a node
+	// with the requested term but not the engine disagreed the same way. The
+	// pick mirrors nodeUtilPrimaryScore — term match +2, engine match +1, ties
+	// by term then engine, which is the row groupNodeUtilizationRows keeps
+	// first in the detail leg's order (#1105).
+	primaryScore := `((CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` THEN 2 ELSE 0 END) + (CASE WHEN f.engine = $` + strconv.Itoa(argIdx+1) + ` THEN 1 ELSE 0 END))`
+	primaryPick := func(col string) string {
+		return `(array_agg(` + col + ` ORDER BY ` + primaryScore + ` DESC, f.term ASC, f.engine ASC))[1]`
+	}
 	pageSQL := `
 		WITH filtered AS (
 			SELECT nr.*` + baseFrom + `
 		),
 		node_keys AS (
 			SELECT f.cluster_uuid, f.node,
-				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
-					THEN f.estimated_savings_cents END) AS sort_savings,
-				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
-					THEN f.cpu_util_p95 END) AS sort_cpu_util_p95,
-				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
-					THEN f.mem_util_p95 END) AS sort_mem_util_p95,
-				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
-					THEN f.pod_count END) AS sort_pod_count,
-				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
-					THEN COALESCE(f.node_count_reduction, 0) END) AS sort_fleet_reduction,
-				MAX(CASE WHEN f.term = $` + strconv.Itoa(argIdx) + ` AND f.engine = $` + strconv.Itoa(argIdx+1) + `
-					THEN COALESCE(f.category, 'optimized') END) AS sort_category
+				` + primaryPick("f.estimated_savings_cents") + ` AS sort_savings,
+				` + primaryPick("f.cpu_util_p95") + ` AS sort_cpu_util_p95,
+				` + primaryPick("f.mem_util_p95") + ` AS sort_mem_util_p95,
+				` + primaryPick("f.pod_count") + ` AS sort_pod_count,
+				` + primaryPick("COALESCE(f.node_count_reduction, 0)") + ` AS sort_fleet_reduction,
+				` + primaryPick("COALESCE(f.category, 'optimized')") + ` AS sort_category
 			FROM filtered f
 			GROUP BY f.cluster_uuid, f.node
 		),
@@ -527,13 +532,13 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	}
 
 	// The cursor is built before the display-currency conversion: the seek
-	// compares estimated_savings_cents, so the boundary must carry the stored
-	// cents and the term/engine pair the page SQL bound (#1021).
+	// compares the same key column the page ordered by, so the boundary must
+	// carry the value of the row the response displays (#1105).
 	hasNext := limit > 0 && len(pagedRecs) > limit
 	var nextCursor string
 	if hasNext {
 		last := pagedRecs[limit-1]
-		sortVal := nodeUtilSortValue(last, orderByKey, sortTerm, sortEngine)
+		sortVal := nodeUtilSortValue(last, orderByKey)
 		nextCursor = nodeUtilNextCursor(last, sortVal, orderCol)
 		pagedRecs = pagedRecs[:limit]
 	}
@@ -838,6 +843,8 @@ func groupNodeUtilizationRows(rows []nodeUtilRow, engineFilter, termFilter strin
 			continue
 		}
 		p := g.primary
+		g.rec.PrimaryTerm = p.Term
+		g.rec.PrimaryEngine = p.Engine
 		g.rec.Node = p.Node
 		g.rec.ClusterUUID = p.ClusterUUID
 		if p.InstanceType.Valid {

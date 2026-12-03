@@ -18,13 +18,15 @@ func nodeUtilEngineRec(rec model.NodeUtilizationRec, term, engine string) *model
 	return termRec.RecommendationEngines.Cost
 }
 
-// nodeUtilSortValue returns the order key of a boundary row. term and engine
-// are the pair the list SQL binds (`MAX(CASE WHEN f.term = $t AND f.engine = $e
-// THEN ... END)`), never an arbitrary term: ranging RecommendationTerms (a Go
-// map, random order) stored one term's or engine's value while the page was
-// ordered by another, so page 2 skipped rows and, under filter[engine], was
-// empty because the Cost block was nil (#1021).
-func nodeUtilSortValue(rec model.NodeUtilizationRec, orderByKey, term, engine string) interface{} {
+// nodeUtilSortValue returns the order key of a boundary row, read from the row
+// the response displays. groupNodeUtilizationRows records that row's
+// term/engine (nodeUtilPrimaryScore: term match +2, engine match +1, ties by
+// term then engine) in PrimaryTerm/PrimaryEngine, and the list SQL computes
+// every sort key from the same row. Reading a fixed term/engine pair instead
+// stored NULL for a node whose displayed row did not match it — the page order
+// then disagreed with the cursor, so page 2 re-served or skipped keys (#1105;
+// this replaces #1021's exact-pair rule for the same reason).
+func nodeUtilSortValue(rec model.NodeUtilizationRec, orderByKey string) interface{} {
 	switch orderByKey {
 	case "node":
 		return rec.Node
@@ -36,31 +38,25 @@ func nodeUtilSortValue(rec model.NodeUtilizationRec, orderByKey, term, engine st
 		return rec.Metrics.MemUtilP95
 	case "pod_count":
 		return rec.PodCount
-	case "fleet_reduction":
-		eng := nodeUtilEngineRec(rec, term, engine)
-		if eng == nil {
-			// The SQL's COALESCE sits inside the CASE, so a node with no row
-			// for this term/engine sorts as NULL, not zero.
-			return nil
-		}
-		return eng.NodeCountReduction
 	case "category":
-		// The keys CTE sorts on COALESCE(category,'optimized') of the row the
-		// request's term/engine binds; the top-level value is taken from that
-		// same primary row (nodeUtilPrimaryScore), so it is the sort value.
-		// Without a primary row the SQL value is NULL, not the fallback row's.
-		if nodeUtilEngineRec(rec, term, engine) == nil {
-			return nil
-		}
+		// The keys CTE sorts on COALESCE(category,'optimized') of the displayed
+		// row, which is also what the response's classification carries.
 		return rec.Classification.Category
-	default:
-		// SQL sorts on estimated_savings_cents (bigint), so the cursor must
-		// store cents. The cursor is built before the display-currency
-		// conversion, so Cents still carries the stored column value.
-		eng := nodeUtilEngineRec(rec, term, engine)
-		if eng == nil || eng.EstimatedMonthlySavings == nil {
-			return nil
-		}
-		return eng.EstimatedMonthlySavings.Cents
 	}
+	// fleet_reduction and estimated_monthly_savings exist only inside the
+	// nested term/engine blocks, so read the block the response displays.
+	eng := nodeUtilEngineRec(rec, rec.PrimaryTerm, rec.PrimaryEngine)
+	if eng == nil {
+		return nil
+	}
+	if orderByKey == "fleet_reduction" {
+		return eng.NodeCountReduction
+	}
+	// The SQL sorts on estimated_savings_cents (bigint), so the cursor must
+	// store cents. The cursor is built before the display-currency
+	// conversion, so Cents still carries the stored column value.
+	if eng.EstimatedMonthlySavings == nil {
+		return nil
+	}
+	return eng.EstimatedMonthlySavings.Cents
 }

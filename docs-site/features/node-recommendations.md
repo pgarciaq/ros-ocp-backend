@@ -1,6 +1,6 @@
 # Node Consolidation & Right-Sizing
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-03
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/nodes`  
@@ -299,6 +299,16 @@ without access to a cluster or node see an empty list rather than partial rows.
 | `filter[tag:<key>]` | Tag value filter when `ROS_TAGS_ENABLED=true` (node must host workloads with matching namespace tags) |
 | `order_by` | `node` / `node_name`, `cluster_uuid`, `estimated_monthly_savings` (default, alias `estimated_monthly_savings_usd`), `cpu_util_p95`, `mem_util_p95`, `pod_count`, `fleet_reduction`, `category` |
 | `limit` / `offset` | Pagination |
+
+Every `order_by` key sorts on the value the response displays for that node, from
+the row that supplies its `classification`, `metrics`, and `pod_count`. When a
+node has no row for the request's term/engine — the default is `medium`/`cost` —
+the displayed row is the closest match: the requested term wins over the
+requested engine, and ties resolve in the detail list's row order (term, then
+engine). Such a node sorts by its fallback row's value rather than last, so its
+column and its position agree; it is then compared against other nodes' values,
+which may come from a different term. Pass `filter[term]` and/or
+`filter[engine]` to compare like with like.
 
 Legacy flat params (`?cluster_uuid=`, `?node=`, `?term=`, `?engine=`) still work.
 

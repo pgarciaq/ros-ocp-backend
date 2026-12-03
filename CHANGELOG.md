@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Node list sorts on the row it displays
+  ([#1105](https://github.com/pgarciaq/ros-ocp-backend/issues/1105)):**
+  every `sort_*` key in the keys CTE was
+  `MAX(CASE WHEN f.term = $t AND f.engine = $e THEN … END)`, so a node with no
+  row for the request's term/engine got NULL for every key and landed in the
+  `NULLS LAST` region while the response showed a fallback row's
+  `classification`/`metrics`/`pod_count`. A node with the requested term but not
+  the engine disagreed the same way. Measured on the SNO lab:
+  `order_by=category&order_how=asc` served `hcp-mgmt-worker-1` last of 86 with
+  `classification.category = "idle"`, which belongs in the first three.
+
+  The keys now come from the row the response displays — the same
+  `nodeUtilPrimaryScore` pick (term match +2, engine match +1, ties in the
+  detail list's row order), computed as
+  `(array_agg(<col> ORDER BY score DESC, term, engine))[1]` — and the cursor
+  reads that row too, so the seek and the page order agree. Consequence worth
+  knowing: a node without the requested term/engine is ordered by its fallback
+  row's value, not last, so a listing can compare values from different terms;
+  `filter[term]`/`filter[engine]` still narrow the rows before display.
+
 - **Per-term variation sorts read only the rows the request serves
   ([#1106](https://github.com/pgarciaq/ros-ocp-backend/issues/1106)):**
   `order_by=cpu_variation_<term>_<engine>` pins the sort value to one

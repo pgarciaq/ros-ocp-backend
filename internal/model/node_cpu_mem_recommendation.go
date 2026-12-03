@@ -80,6 +80,14 @@ type NodeUtilizationRec struct {
 	NodeGPUCount          *int64                            `json:"node_gpu_count"`
 	TrendSlope            float32                           `json:"trend_slope"`
 	RecommendationTerms   map[string]NodeUtilizationTermRec `json:"recommendation_terms"`
+
+	// PrimaryTerm/PrimaryEngine name the row whose values fill the top-level
+	// fields above (groupNodeUtilizationRows' nodeUtilPrimaryScore pick). The
+	// list's sort keys are computed from that same row, so the cursor reads it
+	// too — a node with no requested term/engine row still carries a sort
+	// value, the one it displays (#1105). Not serialized.
+	PrimaryTerm   string `json:"-"`
+	PrimaryEngine string `json:"-"`
 }
 
 // PaginationLinks holds pagination link URLs for list responses.
