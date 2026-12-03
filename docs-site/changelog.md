@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Cluster-quota freed CPU keeps its millicores
+  ([#1096](https://github.com/pgarciaq/ros-ocp-backend/issues/1096)):**
+  `cluster_quota_recommendation_sets` stored `CPUMillicores / 1000` in a column
+  named after cores, so 1500 mC recorded 1 core and 900 mC recorded 0 — which
+  the nullable helper turned into `NULL`, losing a real sub-core saving.
+  Recalculation read the column back as cores (`×1000`) and repriced 1500 mC as
+  1000, and the grouped list summed truncated cores. Migration `000228` renames
+  the column to `savings_cpu_millicores_freed` and backfills every existing
+  whole-core value (`×1000`), the writer stores raw millicores, the savings
+  recalc prices them exactly, and the grouped `SUM` adds millicores before
+  dividing once. The `cpu_cores_freed` response field keeps its whole-core
+  units, cutting only the displayed number.
+
 - **Nested idle-detection updates honour env locks
   ([#1103](https://github.com/pgarciaq/ros-ocp-backend/issues/1103)):**
   the settings PUT accepts idle fields flat or nested under `thresholds` and

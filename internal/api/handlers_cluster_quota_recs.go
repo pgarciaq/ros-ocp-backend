@@ -261,7 +261,7 @@ func GetClusterQuotaRecommendations(c echo.Context) error {
 			pods_hard, pods_used, pods_recommended,
 			utilization_cpu_request_percent, utilization_memory_request_percent,
 			utilization_storage_request_percent, utilization_pods_percent,
-			savings_cpu_cores_freed, savings_memory_bytes_freed,
+			savings_cpu_millicores_freed, savings_memory_bytes_freed,
 			savings_storage_bytes_freed, savings_pods_freed,
 			estimated_savings_cents, notification_codes, namespaces
 		FROM cluster_quota_recommendation_sets
@@ -390,7 +390,7 @@ func getClusterQuotaRecommendationsGrouped(
 	innerQuery := `
 		SELECT cluster_uuid::text AS group_key,
 			COUNT(*) AS row_count,
-			COALESCE(SUM(savings_cpu_cores_freed), 0) AS cpu_cores_freed,
+			COALESCE(SUM(savings_cpu_millicores_freed), 0) AS cpu_millicores_freed,
 			COALESCE(SUM(savings_memory_bytes_freed), 0) AS mem_freed,
 			COALESCE(SUM(savings_storage_bytes_freed), 0) AS storage_freed,
 			COALESCE(SUM(savings_pods_freed), 0) AS pods_freed,
@@ -399,7 +399,7 @@ func getClusterQuotaRecommendationsGrouped(
 		WHERE org_id = $1` + filterSQL + `
 		GROUP BY cluster_uuid::text`
 
-	query := `SELECT group_key, row_count, cpu_cores_freed, mem_freed, storage_freed, pods_freed, savings_cents
+	query := `SELECT group_key, row_count, cpu_millicores_freed, mem_freed, storage_freed, pods_freed, savings_cents
 		FROM (` + innerQuery + `) crq_groups`
 
 	if hasCursor && cursor.GroupKey != "" {
@@ -442,17 +442,17 @@ func getClusterQuotaRecommendationsGrouped(
 	for rows.Next() {
 		var groupKey string
 		var count int
-		var cpuCoresFreed, memFreed, storageFreed, podsFreed, savingsCents int64
-		if err := rows.Scan(&groupKey, &count, &cpuCoresFreed, &memFreed, &storageFreed, &podsFreed, &savingsCents); err != nil {
+		var cpuMillicoresFreed, memFreed, storageFreed, podsFreed, savingsCents int64
+		if err := rows.Scan(&groupKey, &count, &cpuMillicoresFreed, &memFreed, &storageFreed, &podsFreed, &savingsCents); err != nil {
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to read cluster-quota recommendation groups"})
 		}
 		item := ClusterQuotaRecommendationListItem{
 			ClusterUUID: groupKey,
 			Count:       count,
 		}
-		if cpuCoresFreed > 0 || memFreed > 0 || storageFreed > 0 || podsFreed > 0 {
+		if cpuMillicoresFreed > 0 || memFreed > 0 || storageFreed > 0 || podsFreed > 0 {
 			item.CapacityFreed = &ClusterQuotaCapacityFreedResponse{
-				CPUCoresFreed:       cpuCoresFreed,
+				CPUCoresFreed:       cpuMillicoresFreed / 1000,
 				MemoryBytes:         memFreed,
 				StorageRequestBytes: storageFreed,
 				PodsFreed:           podsFreed,
@@ -513,7 +513,7 @@ func scanClusterQuotaListItem(rows clusterQuotaRowScanner, currency string) (Clu
 	var storageHard, storageUsed, storageRec sql.NullInt64
 	var podsHard, podsUsed, podsRec sql.NullInt64
 	var cpuReqUtil, memReqUtil, storageUtil, podsUtil sql.NullInt64
-	var cpuCoresFreed, memFreed, storageFreed, podsFreed sql.NullInt64
+	var cpuMillicoresFreed, memFreed, storageFreed, podsFreed sql.NullInt64
 	var savings sql.NullInt64
 	var notifCodes []int16
 	var namespacesRaw sql.NullString
@@ -526,7 +526,7 @@ func scanClusterQuotaListItem(rows clusterQuotaRowScanner, currency string) (Clu
 		&storageHard, &storageUsed, &storageRec,
 		&podsHard, &podsUsed, &podsRec,
 		&cpuReqUtil, &memReqUtil, &storageUtil, &podsUtil,
-		&cpuCoresFreed, &memFreed, &storageFreed, &podsFreed, &savings, &notifCodes, &namespacesRaw,
+		&cpuMillicoresFreed, &memFreed, &storageFreed, &podsFreed, &savings, &notifCodes, &namespacesRaw,
 	)
 	if err != nil {
 		return item, err
@@ -537,9 +537,9 @@ func scanClusterQuotaListItem(rows clusterQuotaRowScanner, currency string) (Clu
 	item.QuotaRecommended = clusterQuotaValuesFromNull(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)
 	item.Utilization = clusterQuotaUtilFromNull(cpuReqUtil, memReqUtil, storageUtil, podsUtil)
 	item.rawMaxUtilPercent = maxNullInt64(cpuReqUtil, memReqUtil, storageUtil, podsUtil)
-	if cpuCoresFreed.Valid || memFreed.Valid || storageFreed.Valid || podsFreed.Valid {
+	if cpuMillicoresFreed.Valid || memFreed.Valid || storageFreed.Valid || podsFreed.Valid {
 		item.CapacityFreed = &ClusterQuotaCapacityFreedResponse{
-			CPUCoresFreed:       nullInt64Val(cpuCoresFreed),
+			CPUCoresFreed:       nullInt64Val(cpuMillicoresFreed) / 1000,
 			MemoryBytes:         nullInt64Val(memFreed),
 			StorageRequestBytes: nullInt64Val(storageFreed),
 			PodsFreed:           nullInt64Val(podsFreed),

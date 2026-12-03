@@ -153,11 +153,11 @@ func seedCurrencyParityRows(t *testing.T, pool *pgxpool.Pool) {
 			cpu_request_hard, cpu_request_used, cpu_request_recommended,
 			recommendation_type, risk_level, namespaces,
 			utilization_cpu_request_percent,
-			savings_cpu_cores_freed, savings_memory_bytes_freed,
+			savings_cpu_millicores_freed, savings_memory_bytes_freed,
 			savings_storage_bytes_freed, savings_pods_freed,
 			estimated_savings_cents, notification_codes
 		) VALUES ($1, $2, 'cq-eur', 100000, 25000, 36000, 'resize', 'low', '{}', 25,
-			2, 1073741824, 5368709120, 5, $3, '{}')
+			2000, 1073741824, 5368709120, 5, $3, '{}')
 		ON CONFLICT DO NOTHING`,
 		testutil.TestOrgID, currencyParityCluster, currencyParityCents)
 	require.NoError(t, err)

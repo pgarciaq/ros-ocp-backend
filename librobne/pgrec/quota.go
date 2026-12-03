@@ -123,7 +123,6 @@ func WriteQuotaRecommendations(ctx context.Context, pool *pgxpool.Pool, recs []q
 func WriteClusterQuotaRecommendations(ctx context.Context, pool *pgxpool.Pool, recs []quota.ClusterQuotaRec) error {
 	for _, r := range recs {
 		s := r.Snapshot
-		cpuCoresFreed := r.CapacityFreed.CPUMillicores / 1000
 		_, err := pool.Exec(ctx, `
 			INSERT INTO cluster_quota_recommendation_sets (
 				org_id, cluster_uuid, cluster_quota_name, namespaces,
@@ -136,7 +135,7 @@ func WriteClusterQuotaRecommendations(ctx context.Context, pool *pgxpool.Pool, r
 				pods_hard, pods_used, pods_recommended,
 				utilization_cpu_request_percent, utilization_memory_request_percent,
 				utilization_storage_request_percent, utilization_pods_percent,
-				savings_cpu_cores_freed, savings_memory_bytes_freed,
+				savings_cpu_millicores_freed, savings_memory_bytes_freed,
 				savings_storage_bytes_freed, savings_pods_freed,
 				estimated_savings_cents,
 				notification_codes, updated_at,`+types.ClusterQuotaExplSQLColumns+`
@@ -181,7 +180,7 @@ func WriteClusterQuotaRecommendations(ctx context.Context, pool *pgxpool.Pool, r
 				utilization_memory_request_percent = EXCLUDED.utilization_memory_request_percent,
 				utilization_storage_request_percent = EXCLUDED.utilization_storage_request_percent,
 				utilization_pods_percent = EXCLUDED.utilization_pods_percent,
-				savings_cpu_cores_freed = EXCLUDED.savings_cpu_cores_freed,
+				savings_cpu_millicores_freed = EXCLUDED.savings_cpu_millicores_freed,
 				savings_memory_bytes_freed = EXCLUDED.savings_memory_bytes_freed,
 				savings_storage_bytes_freed = EXCLUDED.savings_storage_bytes_freed,
 				savings_pods_freed = EXCLUDED.savings_pods_freed,
@@ -199,7 +198,7 @@ func WriteClusterQuotaRecommendations(ctx context.Context, pool *pgxpool.Pool, r
 				nullableInt64(s.PodsHard), nullableInt64(s.PodsUsed), nullableInt64(r.PodsRecommended),
 				r.UtilizationCPURequestPercent, r.UtilizationMemoryRequestPercent,
 				r.UtilizationStorageRequestPercent, r.UtilizationPodsPercent,
-				nullableInt64(cpuCoresFreed), nullableInt64(r.CapacityFreed.MemoryBytes),
+				nullableInt64(r.CapacityFreed.CPUMillicores), nullableInt64(r.CapacityFreed.MemoryBytes),
 				nullableInt64(r.CapacityFreed.StorageBytes), nullableInt64(r.CapacityFreed.PodsFreed),
 				nullableInt64(r.EstimatedSavingsCents),
 				r.NotificationCodes,

@@ -527,3 +527,84 @@ func TestRecalculateSavingsForOrg_ClearsStaleNoCostData(t *testing.T) {
 	assert.NotContains(t, codes, int16(25),
 		"the stale no-cost-data code must clear on a successful recalc (#881)")
 }
+
+// #1096: the stored column holds millicores, so a recalc must price exactly the
+// capacity the in-cycle path priced. Pre-fix it read whole cores and rebuilt
+// millicores from them, so 1500 mC was repriced as 1000 and 900 mC as nothing.
+func TestRecalculateClusterQuotaSavings_PricesStoredMillicores(t *testing.T) {
+	config.ResetForTest()
+	t.Setenv("ROS_SAVINGS_ESTIMATES_ENABLED", "true")
+	t.Setenv("ROS_SAVINGS_RECALCULATION_ENABLED", "true")
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-savings-recalc-crq"
+	clusterUUID := "dddddddd-dddd-dddd-dddd-dddddddddddd"
+	seedClustersForRecalcTest(t, pool, orgID, clusterUUID)
+
+	// #461: money on the wire is integer micro-cents.
+	const cpuRateMicroCents = int64(100_000_000) // $1/core-hour
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{
+			"cluster_id": %q,
+			"money_scale": "microcents",
+			"currency": "USD",
+			"configured_rates": {
+				"cpu_core_usage_per_hour": {"infrastructure": 0, "supplementary": %d},
+				"memory_gb_usage_per_hour": {"infrastructure": 0, "supplementary": 2000000},
+				"storage_gb_usage_per_month": {"infrastructure": 0, "supplementary": 1000000}
+			},
+			"namespace_aggregates": {}
+		}`, clusterUUID, cpuRateMicroCents)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("KOKU_MASU_URL", srv.URL)
+	config.ResetForTest()
+	costdata.ClearCostDataCacheForTest()
+	t.Cleanup(costdata.ClearCostDataCacheForTest)
+
+	const storedMC int64 = 1500
+	_, err := pool.Exec(ctx, `
+		INSERT INTO cluster_quota_recommendation_sets (
+			org_id, cluster_uuid, cluster_quota_name,
+			recommendation_type, risk_level,
+			savings_cpu_millicores_freed, estimated_savings_cents
+		) VALUES ($1, $2::uuid, 'team-crq', 'tighten', 'low', $3, 0)`,
+		orgID, clusterUUID, storedMC)
+	require.NoError(t, err)
+
+	// The in-cycle price for the same capacity, from the same rates.
+	cd := &costdata.ClusterCostData{ConfiguredRates: map[string]costdata.RatePair{
+		"cpu_core_usage_per_hour":    {Infrastructure: 0, Supplementary: cpuRateMicroCents},
+		"memory_gb_usage_per_hour":   {Infrastructure: 0, Supplementary: 2000000},
+		"storage_gb_usage_per_month": {Infrastructure: 0, Supplementary: 1000000},
+	}}
+	now := time.Now().UTC()
+	hoursPerMonth := HoursInMonth(now.Year(), now.Month())
+	exact := []ClusterQuotaRec{{
+		RecommendationType: QuotaRecTypeTighten,
+		CapacityFreed:      QuotaCapacityFreed{CPUMillicores: storedMC},
+	}}
+	truncated := []ClusterQuotaRec{{
+		RecommendationType: QuotaRecTypeTighten,
+		CapacityFreed:      QuotaCapacityFreed{CPUMillicores: 1000},
+	}}
+	ApplyClusterQuotaSavings(exact, cd, hoursPerMonth)
+	ApplyClusterQuotaSavings(truncated, cd, hoursPerMonth)
+	require.Greater(t, exact[0].EstimatedSavingsCents, truncated[0].EstimatedSavingsCents,
+		"fixture must distinguish 1500 mC from the 1000 mC a whole-core reconstruction prices")
+
+	RecalculateSavingsForOrg(ctx, pool, orgID, clusterUUID, []string{savingsRecTypeClusterQuota})
+
+	var savingsAfter, capacityAfter int64
+	err = pool.QueryRow(ctx, `
+		SELECT estimated_savings_cents, savings_cpu_millicores_freed
+		FROM cluster_quota_recommendation_sets
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND cluster_quota_name = 'team-crq'`,
+		orgID, clusterUUID).Scan(&savingsAfter, &capacityAfter)
+	require.NoError(t, err)
+	assert.Equal(t, exact[0].EstimatedSavingsCents, savingsAfter,
+		"recalc must price the stored millicores, not a whole-core reconstruction")
+	assert.Equal(t, storedMC, capacityAfter, "recalc must not rewrite the stored capacity")
+}

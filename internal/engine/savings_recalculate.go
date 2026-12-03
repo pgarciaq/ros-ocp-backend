@@ -495,7 +495,7 @@ func loadClusterQuotaRecsForSavingsRecalc(ctx context.Context, pool *pgxpool.Poo
 	rows, err := pool.Query(ctx, `
 		SELECT org_id, cluster_uuid::text, cluster_quota_name,
 			recommendation_type,
-			COALESCE(savings_cpu_cores_freed, 0), COALESCE(savings_memory_bytes_freed, 0),
+			COALESCE(savings_cpu_millicores_freed, 0), COALESCE(savings_memory_bytes_freed, 0),
 			COALESCE(savings_storage_bytes_freed, 0), COALESCE(savings_pods_freed, 0)
 		FROM cluster_quota_recommendation_sets
 		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND recommendation_type = $3`,
@@ -508,16 +508,14 @@ func loadClusterQuotaRecsForSavingsRecalc(ctx context.Context, pool *pgxpool.Poo
 	var recs []quota.ClusterQuotaRec
 	for rows.Next() {
 		var r quota.ClusterQuotaRec
-		var cpuCoresFreed int64
 		if err := rows.Scan(
 			&r.OrgID, &r.ClusterUUID, &r.ClusterQuotaName,
 			&r.RecommendationType,
-			&cpuCoresFreed, &r.CapacityFreed.MemoryBytes,
+			&r.CapacityFreed.CPUMillicores, &r.CapacityFreed.MemoryBytes,
 			&r.CapacityFreed.StorageBytes, &r.CapacityFreed.PodsFreed,
 		); err != nil {
 			return nil, err
 		}
-		r.CapacityFreed.CPUMillicores = cpuCoresFreed * 1000
 		recs = append(recs, r)
 	}
 	return recs, rows.Err()

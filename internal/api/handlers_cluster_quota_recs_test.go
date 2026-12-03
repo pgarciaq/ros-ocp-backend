@@ -79,11 +79,11 @@ func insertClusterQuotaRecommendationWithOpts(
 			cpu_request_hard, cpu_request_used, cpu_request_recommended,
 			recommendation_type, risk_level, namespaces,
 			utilization_cpu_request_percent,
-			savings_cpu_cores_freed, savings_memory_bytes_freed,
+			savings_cpu_millicores_freed, savings_memory_bytes_freed,
 			savings_storage_bytes_freed, savings_pods_freed,
 			estimated_savings_cents, notification_codes
 		) VALUES ($1, $2::uuid, $3, 100000, 25000, 36000, $4, $5, $6, $7,
-			2, 1073741824, 5368709120, 5, $8, $9)
+			2000, 1073741824, 5368709120, 5, $8, $9)
 		ON CONFLICT (org_id, cluster_uuid, cluster_quota_name) DO UPDATE SET
 			recommendation_type = EXCLUDED.recommendation_type,
 			risk_level = EXCLUDED.risk_level,
@@ -120,15 +120,35 @@ func insertClusterQuotaRecommendation(t *testing.T, orgID, clusterUUID, crqName 
 			org_id, cluster_uuid, cluster_quota_name,
 			cpu_request_hard, cpu_request_used, cpu_request_recommended,
 			recommendation_type, risk_level,
-			savings_cpu_cores_freed, savings_memory_bytes_freed,
+			savings_cpu_millicores_freed, savings_memory_bytes_freed,
 			savings_storage_bytes_freed, savings_pods_freed,
 			estimated_savings_cents
 		) VALUES ($1, $2::uuid, $3, 100000, 25000, 36000, 'tighten', 'low',
-			2, 1073741824, 5368709120, 5, $4)
+			2000, 1073741824, 5368709120, 5, $4)
 		ON CONFLICT (org_id, cluster_uuid, cluster_quota_name) DO UPDATE SET
 			recommendation_type = EXCLUDED.recommendation_type,
 			estimated_savings_cents = EXCLUDED.estimated_savings_cents`,
 		orgID, clusterUUID, crqName, savingsDollars,
+	)
+	require.NoError(t, err)
+}
+
+// insertClusterQuotaRecommendationMillicores seeds an explicit millicore value
+// for the #1096 sub-core cases.
+func insertClusterQuotaRecommendationMillicores(t *testing.T, orgID, clusterUUID, crqName string, cpuMillicores int64) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := database.Pool.Exec(ctx, `
+		INSERT INTO cluster_quota_recommendation_sets (
+			org_id, cluster_uuid, cluster_quota_name,
+			cpu_request_hard, cpu_request_used, cpu_request_recommended,
+			recommendation_type, risk_level,
+			savings_cpu_millicores_freed, savings_memory_bytes_freed,
+			savings_storage_bytes_freed, savings_pods_freed,
+			estimated_savings_cents
+		) VALUES ($1, $2::uuid, $3, 100000, 25000, 36000, 'tighten', 'low',
+			$4, 1073741824, 5368709120, 5, 100)`,
+		orgID, clusterUUID, crqName, cpuMillicores,
 	)
 	require.NoError(t, err)
 }
@@ -829,4 +849,28 @@ func TestGetClusterQuotaRecommendations_ReprojectionWithNullNamespaceColumns(t *
 	require.NotNil(t, teamCRQ.QuotaRecommended.CPURequestMillicores)
 	assert.Positive(t, *teamCRQ.QuotaRecommended.CPURequestMillicores,
 		"the NULL-storage namespace still contributes its CPU usage to the projection")
+}
+
+// #1096: three 400 mC savers sum to 1200 mC, which is one whole core. Summing
+// cores per row (the old storage) reports 0 and loses the saving.
+func TestGetClusterQuotaRecommendations_SubCoreFreedCPUReachesTheGroupSum(t *testing.T) {
+	orgID := "org-crq-subcore-" + uuid.New().String()[:8]
+	clusterUUID := "550e8400-e29b-41d4-a716-446655440072"
+	e := setupClusterQuotaRecommendationsHandler(t, orgID)
+	for _, name := range []string{"sub-a", "sub-b", "sub-c"} {
+		insertClusterQuotaRecommendationMillicores(t, orgID, clusterUUID, name, 400)
+	}
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/cluster-quota?group_by[cluster]=true", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	var resp ClusterQuotaRecommendationListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Data, 1)
+	require.NotNil(t, resp.Data[0].CapacityFreed)
+	assert.Equal(t, int64(1), resp.Data[0].CapacityFreed.CPUCoresFreed,
+		"1200 mC must sum to one core, not disappear")
 }
