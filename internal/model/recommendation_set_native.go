@@ -417,8 +417,10 @@ func buildNativeContainerKeysPageQuery(
 		// the pinned row, turning the LEFT JOIN the #850 review added into
 		// an inner join: the container vanished from every page while the
 		// count (which never receives the pin) kept it.
+		// #1106: the ON clause also carries every detail predicate, so the
+		// pin cannot read a row outside the request's window/filters.
 		leftJoin := strings.Replace(nativeContainerRSJoin, "JOIN", "LEFT JOIN", 1)
-		onClause, onArgs := pin.onClause("rs")
+		onClause, onArgs := pinnedSortOnClause(pin, detailParams, "rs", "rs", "rs")
 		pageKeys = pageKeys.Joins(leftJoin+" AND "+onClause, onArgs...)
 	} else {
 		pageKeys = pageKeys.Joins(nativeContainerRSJoin)

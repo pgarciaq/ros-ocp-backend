@@ -8,6 +8,67 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Per-term variation sorts read only the rows the request serves
+  ([#1106](https://github.com/pgarciaq/ros-ocp-backend/issues/1106)):**
+  `order_by=cpu_variation_<term>_<engine>` pins the sort value to one
+  term/engine row, but that pin was the left join's only `ON` predicate. A row
+  outside the request's window, or excluded by `filter[term]`/`filter[engine]`,
+  still supplied the page order and the cursor's `sv` while the response served
+  a different row. Measured on the lab: `filter[term]=short` with
+  `order_by=cpu_variation_medium_cost` served four containers displaying
+  short-term variations 280, 150, 450, 150 — not in that order — and the cursor
+  carried `sv=150` from the excluded medium row.
+
+  The pin now carries every detail predicate (window and row filters) in the
+  same `ON` clause on both list paths, so it can only match a served row. The
+  join stays LEFT: a workload with no eligible pinned row keeps a NULL sort
+  value, sorts with the other nulls, and its cursor carries no `sv`. A pin that
+  conflicts with `filter[term]`/`filter[engine]` matches nothing and the list
+  falls back to key order — strict NULL rather than silently substituting
+  another term's value. Normal UI requests cannot hit that: the `cpu_variation`
+  alias expands through the same `filter[term]`/`filter[engine]` values, so pin
+  and filter agree.
+
+- **Node list cursor pages no longer duplicate or drop keys
+  ([#1099](https://github.com/pgarciaq/ros-ocp-backend/issues/1099)):**
+  the page was ordered `<sort> <how> NULLS LAST, nk.node ASC` while the seek
+  compared `(nk.cluster_uuid, nk.node)` ascending in both directions. With a
+  tied sort value (zero savings is the norm under the default order) or a node
+  name repeated across clusters, a key already served could satisfy the seek
+  again while an unserved key was excluded: a live walk of 84 keys served 50
+  rows with 45 unique and ended at `has_next=false` while `meta.count` stayed
+  84.
+
+  The page order now ends at the cursor's tie tuple (`cluster_uuid`, `node`),
+  matching the seek in both directions.
+
+- **A final cursor page carries no `links.next`
+  ([#1100](https://github.com/pgarciaq/ros-ocp-backend/issues/1100)):**
+  the offset link builders computed `next` from `offset+limit < count` and
+  copied the request's `after`, and `PaginatedCollectionResponse` never cleared
+  a link it did not set. A cursor walk's last page therefore reported
+  `has_next=false` and still exposed a next link whose offset skipped on top of
+  the cursor, returning rows that had already been served (84/84 on `/vm`).
+  `next` is now cleared whenever `has_next` is false, on every paginating route.
+
+- **List sorts take the sort key from the rows the detail query serves
+  ([#1101](https://github.com/pgarciaq/ros-ocp-backend/issues/1101)):**
+  the container and namespace page-key joins were constrained by the
+  term/engine projection only, so a sibling row outside the request's window
+  supplied the page order and the cursor's `sv` while the response displayed a
+  different row. On the live 256-container dataset `order_by=category` served
+  `oversized, zombie, zombie, optimized, oversized`. Both keys paths now join
+  through the full detail predicate set (window and row filters), so the sort
+  value and the cursor carry the value the served row displays.
+
+- **Node list `order_by=category` sorts instead of failing with 503
+  ([#1104](https://github.com/pgarciaq/ros-ocp-backend/issues/1104)):**
+  the allowlist entry still carried an `f.` prefix, which the page CTE rewrote
+  to `nk.category` — a column `node_keys` does not project — so a documented
+  parameter failed with `column nk.category does not exist`. The entry now
+  resolves to the keys column, and the cursor carries the category text instead
+  of falling back to savings cents.
+
 - **Six narrowing down-migrations refuse instead of failing mid-chain
   ([#1046](https://github.com/pgarciaq/ros-ocp-backend/issues/1046)):**
   A down-migration that recreates a narrower unique key cannot run over data the

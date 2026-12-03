@@ -141,6 +141,31 @@ func applyDetailPredicatesToSortJoin(query *gorm.DB, detailParams map[string]int
 	return query.Where(clause, args...)
 }
 
+// pinnedSortOnClause renders the ON clause of a variation-pinned LEFT JOIN:
+// the alias's term/engine (#996) AND every predicate the detail query applies
+// (#1106).
+//
+// The pin alone matched any term/engine row, including rows the request's
+// window or row filters exclude, so a pinned variation sort ordered the page
+// (and stamped the cursor's sv) from a row the response never displays. With
+// the detail predicates in the ON clause the pin can only see rows the detail
+// query serves.
+//
+// The join stays LEFT, so the strict-NULL contract holds: a key without an
+// eligible pinned row keeps a NULL sort value, sorts last, and continues by
+// key tuple. A pin that conflicts with filter[term]/filter[engine] matches no
+// row at all and degenerates to that same key order — recorded on #1106 as the
+// chosen semantics, not a silent substitution of another term's value.
+func pinnedSortOnClause(pin *variationPin, detailParams map[string]interface{}, pinAlias, fromAlias, toAlias string) (string, []interface{}) {
+	clause, args := pin.onClause(pinAlias)
+	detailClause, detailArgs := detailPredicateClause(detailParams, fromAlias, toAlias)
+	if detailClause != "" {
+		clause += " AND " + detailClause
+		args = append(args, detailArgs...)
+	}
+	return clause, args
+}
+
 func remapNativeKeysQueryKey(key string) (string, bool) {
 	if mapped, ok := nativeRecKeysFilterAtoms[key]; ok {
 		return mapped, true

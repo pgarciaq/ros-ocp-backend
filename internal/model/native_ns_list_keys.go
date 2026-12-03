@@ -314,8 +314,10 @@ func getNativeNamespaceRecommendationsFromOrgKeys(
 			// pinned row, turning the LEFT JOIN the #844 review added into
 			// an inner join: the namespace vanished from every page while
 			// the count (which never receives the pin) kept it.
+			// #1106: the ON clause also carries every detail predicate, so
+			// the pin cannot read a row outside the request's window/filters.
 			leftJoin := strings.Replace(nativeNSKeysNRSJoin, "JOIN", "LEFT JOIN", 1)
-			onClause, onArgs := nsPin.onClause("nrs")
+			onClause, onArgs := pinnedSortOnClause(nsPin, detailParams, "nrs", "ns", "nrs")
 			pageKeys = pageKeys.Joins(leftJoin+" AND "+onClause, onArgs...)
 		} else {
 			pageKeys = pageKeys.Joins(nativeNSKeysNRSJoin)
