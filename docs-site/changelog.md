@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Nested idle-detection updates honour env locks
+  ([#1103](https://github.com/pgarciaq/ros-ocp-backend/issues/1103)):**
+  the settings PUT accepts idle fields flat or nested under `thresholds` and
+  `exclusions`, but the lock check skipped both subtrees, so
+  `{"idle_detection":{"thresholds":{"zombie_cpu_millicores":0}}}` overwrote a
+  `ROS_IDLE_ZOMBIE_CPU_MILLICORES`-pinned value and persisted it while GET kept
+  echoing the env value. The check now walks both subtrees; nested exclusions
+  report the stored names GET uses (`exclude_namespaces`,
+  `exclude_workload_types`), and any locked field still rejects the whole
+  request with `403` and `locked_fields`.
+
 - **Idle-detection changes recalculate stored recommendations
   ([#1102](https://github.com/pgarciaq/ros-ocp-backend/issues/1102)):**
   `computeThresholdSettingsHash` hashed only sizing settings, so every

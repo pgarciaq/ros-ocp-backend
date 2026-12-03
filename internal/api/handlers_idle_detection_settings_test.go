@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -236,4 +237,111 @@ func TestDeleteIdleDetectionSettings_ResetsToDefaults(t *testing.T) {
 	require.NoError(t, json.Unmarshal(delRec.Body.Bytes(), &resp))
 	idle := resp["idle_detection"].(map[string]any)
 	assert.Equal(t, true, idle["enabled"])
+}
+
+// storedIdleThresholds reads the persisted idle-detection overrides for orgID.
+func storedIdleThresholds(t *testing.T, orgID string) map[string]any {
+	t.Helper()
+	var raw []byte
+	err := db.GetPool().QueryRow(context.Background(), `
+		SELECT thresholds FROM recommendation_thresholds
+		WHERE org_id = $1 AND recommendation_type = 'idle_detection'`, orgID).Scan(&raw)
+	if err != nil {
+		return nil
+	}
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	return stored
+}
+
+// #1103: the nested shape must hit the same env lock as the flat shape, report
+// the canonical field name, and persist nothing for the rejected request.
+func TestPutIdleDetectionSettings_ForbiddenForNestedLockedThreshold(t *testing.T) {
+	t.Setenv("ROS_IDLE_ZOMBIE_CPU_MILLICORES", "1")
+	orgID := "org-idle-settings-nested-lock-" + uuid.New().String()[:8]
+	e := setupIdleDetectionSettingsTestEcho(t, orgID)
+
+	body := bytes.NewReader([]byte(`{"idle_detection":{"thresholds":{"zombie_cpu_millicores":0}}}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/idle-detection", body)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code, "body: %s", rec.Body.String())
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, []any{"zombie_cpu_millicores"}, resp["locked_fields"])
+	assert.Nil(t, storedIdleThresholds(t, orgID), "a rejected update must persist nothing")
+}
+
+// #1103: nested exclusions report the stored names GET uses in locked_fields,
+// not the request-local namespaces/workload_types.
+func TestPutIdleDetectionSettings_ForbiddenForNestedLockedExclusion(t *testing.T) {
+	t.Setenv("ROS_IDLE_EXCLUDE_NAMESPACES", "kube-system")
+	orgID := "org-idle-settings-nested-excl-" + uuid.New().String()[:8]
+	e := setupIdleDetectionSettingsTestEcho(t, orgID)
+
+	body := bytes.NewReader([]byte(`{"idle_detection":{"exclusions":{"namespaces":["kube-public"]}}}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/idle-detection", body)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code, "body: %s", rec.Body.String())
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, []any{"exclude_namespaces"}, resp["locked_fields"])
+	assert.Nil(t, storedIdleThresholds(t, orgID), "a rejected update must persist nothing")
+}
+
+// #1103: a locked field must not block an unlocked one in either shape.
+func TestPutIdleDetectionSettings_UnlockedKeysSucceedWhileAnotherIsLocked(t *testing.T) {
+	t.Setenv("ROS_IDLE_ZOMBIE_CPU_MILLICORES", "1")
+	orgID := "org-idle-settings-partial-" + uuid.New().String()[:8]
+	e := setupIdleDetectionSettingsTestEcho(t, orgID)
+
+	engine.SetThresholdRecalcHookForTest(func(string, string) {})
+	defer engine.ClearThresholdRecalcHookForTest()
+
+	for _, body := range []string{
+		`{"idle_detection":{"thresholds":{"burst_ratio":5}}}`,
+		`{"idle_detection":{"burst_ratio":6}}`,
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/idle-detection", bytes.NewReader([]byte(body)))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, "body %s: %s", body, rec.Body.String())
+	}
+	stored := storedIdleThresholds(t, orgID)
+	require.NotNil(t, stored)
+	assert.Equal(t, float64(6), stored["burst_ratio"], "the nested then flat unlocked keys must persist")
+	assert.NotContains(t, stored, "zombie_cpu_millicores", "the locked field must stay unpersisted")
+}
+
+// #1103: with no env lock the same nested request succeeds and the stored value
+// matches the response.
+func TestPutIdleDetectionSettings_NestedShapePersistsWhenUnlocked(t *testing.T) {
+	orgID := "org-idle-settings-nested-ok-" + uuid.New().String()[:8]
+	e := setupIdleDetectionSettingsTestEcho(t, orgID)
+
+	engine.SetThresholdRecalcHookForTest(func(string, string) {})
+	defer engine.ClearThresholdRecalcHookForTest()
+
+	body := bytes.NewReader([]byte(`{"idle_detection":{"thresholds":{"zombie_cpu_millicores":3}}}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/idle-detection", body)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	idle := resp["idle_detection"].(map[string]any)
+	thresholds := idle["thresholds"].(map[string]any)
+	assert.Equal(t, float64(3), thresholds["zombie_cpu_millicores"], "response must echo the persisted value")
+
+	stored := storedIdleThresholds(t, orgID)
+	require.NotNil(t, stored)
+	assert.Equal(t, float64(3), stored["zombie_cpu_millicores"])
 }

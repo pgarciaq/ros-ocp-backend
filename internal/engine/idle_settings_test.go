@@ -287,3 +287,69 @@ func TestIdleZombieThresholdEnvZeroLocksAndDisables(t *testing.T) {
 }
 
 func idleInt64Ptr(v int64) *int64 { return &v }
+
+// TestLockedIdleFieldsInUpdate_NestedShapes pins the two accepted request
+// shapes to the same lock check (#1103). Before the fix the check skipped
+// thresholds and exclusions outright, so a nested update could overwrite a
+// pinned field, persist it, and still echo the environment value.
+func TestLockedIdleFieldsInUpdate_NestedShapes(t *testing.T) {
+	t.Setenv("ROS_IDLE_ZOMBIE_CPU_MILLICORES", "1")
+	t.Setenv("ROS_IDLE_DETECTION_ENABLED", "true")
+	t.Setenv("ROS_IDLE_EXCLUDE_NAMESPACES", "kube-system")
+	t.Setenv("ROS_IDLE_EXCLUDE_WORKLOAD_TYPES", "daemonset")
+
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{
+			name: "nested threshold",
+			body: `{"thresholds":{"zombie_cpu_millicores":0}}`,
+			want: []string{"zombie_cpu_millicores"},
+		},
+		{
+			name: "nested enabled under thresholds",
+			body: `{"thresholds":{"enabled":false}}`,
+			want: []string{"enabled"},
+		},
+		{
+			name: "nested exclusion namespaces map to the stored name",
+			body: `{"exclusions":{"namespaces":["kube-public"]}}`,
+			want: []string{"exclude_namespaces"},
+		},
+		{
+			name: "nested exclusion workload types map to the stored name",
+			body: `{"exclusions":{"workload_types":["job"]}}`,
+			want: []string{"exclude_workload_types"},
+		},
+		{
+			name: "flat and nested naming the same field yield one entry",
+			body: `{"zombie_cpu_millicores":0,"thresholds":{"zombie_cpu_millicores":0}}`,
+			want: []string{"zombie_cpu_millicores"},
+		},
+		{
+			name: "nested unlocked key",
+			body: `{"thresholds":{"burst_ratio":5}}`,
+			want: nil,
+		},
+		{
+			name: "flat unlocked key",
+			body: `{"cpu_utilization_percent":5}`,
+			want: nil,
+		},
+		{
+			name: "exclusions without pinned members",
+			body: `{"exclusions":{}}`,
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var update map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(tc.body), &update))
+			assert.Equal(t, tc.want, lockedIdleFieldsInUpdate(update))
+		})
+	}
+}

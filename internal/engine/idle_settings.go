@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -420,19 +421,55 @@ var idleUpdateKeyToEnv = map[string]string{
 	"exclude_workload_types":       "ROS_IDLE_EXCLUDE_WORKLOAD_TYPES",
 }
 
+// lockedIdleFieldsInUpdate returns the canonical setting names in the update
+// that an environment variable pins. The idle-detection body accepts the same
+// fields in two shapes — flat, or nested under thresholds/exclusions — so the
+// check has to walk both subtrees. Skipping the subtrees let a nested update
+// overwrite a locked field, persist it, and still echo the env value on GET
+// (#1103). Nested exclusion names map to the stored names GET reports in
+// locked_fields, and the result is sorted so the 403 is deterministic.
 func lockedIdleFieldsInUpdate(update map[string]json.RawMessage) []string {
 	var locked []string
-	for key := range update {
-		if key == "thresholds" || key == "exclusions" {
-			continue
+	add := func(name string) {
+		envKey, ok := idleUpdateKeyToEnv[name]
+		if !ok {
+			return
 		}
-		if envKey, ok := idleUpdateKeyToEnv[key]; ok {
-			if _, set := os.LookupEnv(envKey); set {
-				locked = append(locked, key)
-			}
+		if _, set := os.LookupEnv(envKey); set {
+			locked = append(locked, name)
 		}
 	}
-	return locked
+	for key, raw := range update {
+		switch key {
+		case "thresholds":
+			var thresholds map[string]json.RawMessage
+			if json.Unmarshal(raw, &thresholds) == nil {
+				for name := range thresholds {
+					add(name)
+				}
+			}
+		case "exclusions":
+			var exclusions map[string]json.RawMessage
+			if json.Unmarshal(raw, &exclusions) == nil {
+				if _, ok := exclusions["namespaces"]; ok {
+					add("exclude_namespaces")
+				}
+				if _, ok := exclusions["workload_types"]; ok {
+					add("exclude_workload_types")
+				}
+			}
+		default:
+			add(key)
+		}
+	}
+	sort.Strings(locked)
+	deduped := locked[:0]
+	for _, name := range locked {
+		if len(deduped) == 0 || deduped[len(deduped)-1] != name {
+			deduped = append(deduped, name)
+		}
+	}
+	return deduped
 }
 
 func validateIdleDetectionUpdate(rawUpdate json.RawMessage) error {
