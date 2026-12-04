@@ -1,6 +1,6 @@
 # Configurability Reference
 
-> **Last verified:** 2026-11-25
+> **Last verified:** 2026-12-04
 
 Complete environment variable reference for ROS-OCP Backend recommendation engines,
 classification thresholds, retention, and platform settings.
@@ -787,7 +787,7 @@ via `GET/PUT /settings/snapshot` (tier 2) or admin env vars (tier 1).
 | Age > N, 0 restores → never restored. <br><em>Expanded: Days since creation without any restore event before flagging as 'never restored'. Snapshot restores are tracked by the koku-metrics-operator which monitors VolumeSnapshot and VolumeSnapshotContent resources on the cluster. If a snapshot exists for longer than this and has never been used to create a new PVC (restore count = 0), it may be unnecessary.</em> | 30 | `ROS_SNAPSHOT_NEVER_RESTORED_DAYS` | `/settings/snapshot` | never_restored_days | Yes |
 | Age > N → stale. <br><em>Expanded: A snapshot is classified as "stale" when it is older than this many days, regardless of whether its source PVC still exists. Stale snapshots may contain outdated data that is no longer useful for recovery. 90 days (3 months) is the default threshold before recommending cleanup.</em> | 90 | `ROS_SNAPSHOT_STALE_DAYS` | `/settings/snapshot` | stale_days | Yes |
 | > N per PVC → redundant. <br><em>Expanded: Maximum number of snapshots per PVC before older ones are flagged as redundant. If a PVC has more than 3 snapshots, the excess are likely unnecessary—keeping the 2-3 most recent is usually sufficient for recovery. Redundant snapshots waste storage and increase backup costs.</em> | 3 | `ROS_SNAPSHOT_REDUNDANT_THRESHOLD` | `/settings/snapshot` | redundant_threshold | Yes |
-| Fallback $/GiB/month. <br><em>Expanded: Fallback storage cost rate (USD per GiB per month) used when no cost model rate is available from Koku. This is used to estimate the monthly cost of keeping a snapshot. The resolution chain is: Koku effective-rates `storage_gb_usage_per_month` (dynamic) → tenant DB override → this env var → $0.05 default. Set this to match your actual block storage provider's snapshot pricing.</em> | 0.05 | `ROS_SNAPSHOT_COST_PER_GIB_MONTH` | `/settings/snapshot` | cost_per_gib_month_usd | Yes |
+| Fallback $/GiB/month. <br><em>Expanded: Fallback storage cost rate (USD per GiB per month) used when no cost model rate is available from Koku. This is used to estimate the monthly cost of keeping a snapshot. The resolution chain is: tenant DB override → this env var → Koku effective-rates `storage_gb_usage_per_month` (dynamic, per cluster) → $0.05 default. The settings API reports only the first two legs; it answers `cost_per_gib_month_usd: null` with `source: "unset"` when the rate comes from the cost model or the default. Set this to match your actual block storage provider's snapshot pricing.</em> | 0.05 | `ROS_SNAPSHOT_COST_PER_GIB_MONTH` | `/settings/snapshot` | cost_per_gib_month_usd | Yes |
 | Inventory freshness window (hours) <br><em>Classification and reconciliation only consider `snapshot_inventory` rows ingested within this many hours. Shorter windows react faster to operator gaps; longer windows tolerate delayed uploads.</em> | 6 | `ROS_SNAPSHOT_INVENTORY_FRESH_HOURS` | `/settings/snapshot` | inventory_fresh_hours | Yes |
 
 ### Snapshot — admin-only (no Settings API field)

@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,6 +21,19 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/snapshot"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
+
+// unsetSnapshotCostEnvForAPITest keeps the "unset rate" cases independent of the
+// CI environment's rate lock.
+func unsetSnapshotCostEnvForAPITest(t *testing.T) {
+	t.Helper()
+	const key = "ROS_SNAPSHOT_COST_PER_GIB_MONTH"
+	prev, ok := os.LookupEnv(key)
+	if !ok {
+		return
+	}
+	require.NoError(t, os.Unsetenv(key))
+	t.Cleanup(func() { _ = os.Setenv(key, prev) })
+}
 
 func setupSnapshotSettingsTestEcho(t *testing.T, orgID string) *echo.Echo {
 	t.Helper()
@@ -59,6 +74,58 @@ func TestGetSnapshotSettings_ReturnsDefaults(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, float64(snapshot.SnapshotSettingsDefaults.StaleDays), resp["stale_days"])
 	assert.Equal(t, float64(snapshot.SnapshotSettingsDefaults.InventoryFreshHours), resp["inventory_fresh_hours"])
+}
+
+// TestGetSnapshotSettings_ReportsUnsetRateAsNull is the HTTP contract for
+// #1092: with no tenant/env rate the payload carries a null value and the
+// source that explains it, so a UI cannot mistake the compiled default for the
+// rate snapshots are priced at.
+func TestGetSnapshotSettings_ReportsUnsetRateAsNull(t *testing.T) {
+	unsetSnapshotCostEnvForAPITest(t)
+	orgID := "org-snapshot-settings-unset-" + uuid.New().String()[:8]
+	e := setupSnapshotSettingsTestEcho(t, orgID)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/settings/snapshot", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Contains(t, resp, "cost_per_gib_month_usd")
+	assert.Nil(t, resp["cost_per_gib_month_usd"])
+	assert.Equal(t, "unset", resp["cost_per_gib_month_usd_source"])
+}
+
+// TestPutSnapshotSettings_NullRateStaysUnset keeps the #1001 regression closed
+// through the UI path: a client that echoes the GET payload back (null rate)
+// must not materialize an explicit 0.05.
+func TestPutSnapshotSettings_NullRateStaysUnset(t *testing.T) {
+	unsetSnapshotCostEnvForAPITest(t)
+	orgID := "org-snapshot-settings-null-put-" + uuid.New().String()[:8]
+	e := setupSnapshotSettingsTestEcho(t, orgID)
+
+	engine.SetThresholdRecalcHookForTest(func(string, string) {})
+	defer engine.ClearThresholdRecalcHookForTest()
+
+	putBody := bytes.NewReader([]byte(`{"cost_per_gib_month_usd": null, "stale_days": 100}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/snapshot", putBody)
+	putReq.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	putRec := httptest.NewRecorder()
+	e.ServeHTTP(putRec, putReq)
+	require.Equal(t, http.StatusOK, putRec.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(putRec.Body.Bytes(), &resp))
+	assert.Equal(t, float64(100), resp["stale_days"])
+	assert.Nil(t, resp["cost_per_gib_month_usd"],
+		"echoing the null back must leave the rate unset")
+	assert.Equal(t, "unset", resp["cost_per_gib_month_usd_source"])
+
+	var stored float64
+	require.NoError(t, database.Pool.QueryRow(context.Background(),
+		`SELECT cost_per_gib_month_usd FROM snapshot_settings WHERE org_id = $1`, orgID).Scan(&stored))
+	assert.Negative(t, stored, "the null round trip must not write a rate")
 }
 
 func TestPutSnapshotSettings_UpdatesSettings(t *testing.T) {

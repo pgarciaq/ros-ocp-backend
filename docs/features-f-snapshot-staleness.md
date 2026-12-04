@@ -168,18 +168,23 @@ GET  /api/cost-management/v1/recommendations/openshift/settings/snapshot
 PUT  /api/cost-management/v1/recommendations/openshift/settings/snapshot
 ```
 
-**GET response:**
+**GET response (no tenant or env rate — savings priced per cluster):**
 ```json
 {
   "orphan_age_days": 7,
   "never_restored_days": 30,
   "stale_days": 90,
   "redundant_threshold": 3,
-  "cost_per_gib_month_usd": 0.05,
+  "cost_per_gib_month_usd": null,
+  "cost_per_gib_month_usd_source": "unset",
   "inventory_fresh_hours": 6,
   "locked_fields": ["stale_days"]
 }
 ```
+
+After a tenant PUT of `cost_per_gib_month_usd` (or under an
+`ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock) the value is a number and the source is
+`tenant` or `env` respectively.
 
 `locked_fields` lists any settings whose value was set via environment variable
 and cannot be changed via API.
@@ -220,8 +225,12 @@ override or the cost-model rate. `-1` is outside the API's accepted range
 deliberate `$0.05`, which is stored as `0.05` and wins at step 1.
 
 The Settings API GET response does **not** include the dynamic effective-rates
-value from step 3; it shows the stored org setting, env-locked value, or compiled
-default only.
+value from step 3: that rate is per cluster, and the endpoint is org-level. It
+reports the stored tenant value (`source: "tenant"`) or the env-locked value
+(`source: "env"`), and answers `cost_per_gib_month_usd: null` with
+`source: "unset"` when neither is in force — including when the compiled default
+would apply. Sending `null` (or omitting the field) on PUT writes nothing, so a
+client that echoes the GET payload cannot pin the rate to `$0.05`.
 
 ## Cost Rate Configuration
 

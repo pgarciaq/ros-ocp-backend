@@ -1456,6 +1456,7 @@ func TestOpenAPI_SnapshotSettings_ResponseFields(t *testing.T) {
 		"stale_days",
 		"redundant_threshold",
 		"cost_per_gib_month_usd",
+		"cost_per_gib_month_usd_source",
 		"inventory_fresh_hours",
 		"locked_fields",
 	})

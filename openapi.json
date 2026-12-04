@@ -4270,7 +4270,7 @@
           "Snapshot Settings"
         ],
         "summary": "Get snapshot settings",
-        "description": "Returns the current snapshot classification thresholds and cost rate for the authenticated organization. Fields locked by environment variables are listed in `locked_fields`.",
+        "description": "Returns the current snapshot classification thresholds and cost rate for the authenticated organization. Fields locked by environment variables are listed in `locked_fields`. `cost_per_gib_month_usd` is null when neither the tenant nor the environment set a rate, and `cost_per_gib_month_usd_source` says which value is in force; snapshot savings are then priced per cluster from that cluster's cost-model storage rate.",
         "operationId": "getSnapshotSettings",
         "responses": {
           "200": {
@@ -4298,7 +4298,17 @@
                     },
                     "cost_per_gib_month_usd": {
                       "type": "number",
-                      "description": "Cost rate per GiB per month for estimation"
+                      "nullable": true,
+                      "description": "Tenant or environment cost rate per GiB per month. Null when neither is set: snapshot savings are then priced from each cluster's own cost-model storage rate, which this org-level endpoint cannot report."
+                    },
+                    "cost_per_gib_month_usd_source": {
+                      "type": "string",
+                      "enum": [
+                        "tenant",
+                        "env",
+                        "unset"
+                      ],
+                      "description": "Where the rate comes from: `tenant` (stored via PUT), `env` (`ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock), or `unset` (no override; priced per cluster at recommendation time, value is null)."
                     },
                     "locked_fields": {
                       "type": "array",
@@ -4347,7 +4357,9 @@
                     "type": "integer"
                   },
                   "cost_per_gib_month_usd": {
-                    "type": "number"
+                    "type": "number",
+                    "nullable": true,
+                    "description": "New rate per GiB per month. Omit or send null to leave the stored rate untouched (an unset rate stays unset)."
                   }
                 }
               }
@@ -4375,7 +4387,17 @@
                       "type": "integer"
                     },
                     "cost_per_gib_month_usd": {
-                      "type": "number"
+                      "type": "number",
+                      "nullable": true,
+                      "description": "Tenant or environment cost rate per GiB per month; null when neither is set."
+                    },
+                    "cost_per_gib_month_usd_source": {
+                      "type": "string",
+                      "enum": [
+                        "tenant",
+                        "env",
+                        "unset"
+                      ]
                     },
                     "locked_fields": {
                       "type": "array",

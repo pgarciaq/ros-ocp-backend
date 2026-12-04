@@ -1,6 +1,6 @@
 # Koku Integration Contract
 
-> **Last verified:** 2026-12-02
+> **Last verified:** 2026-12-04
 
 This document describes integration between ROS-OCP-Backend and Koku: **data ingestion**,
 **tag filtering**, **cost/savings estimation** (`effective_rates`), **savings recalculation**,
@@ -385,8 +385,12 @@ succeeds ([`processSnapshotCSVNative()`](https://github.com/pgarciaq/ros-ocp-bac
 → [`ResolveSnapshotSettings()`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/snapshot/snapshot_settings.go)).
 When the kill-switch is off or Masu is unreachable, ingestion uses steps 1, 2, and 4 only.
 
-The Settings API GET/PUT path does **not** expose the dynamic effective-rates
-value — it returns the stored org setting, env-locked value, or compiled default.
+The Settings API GET/PUT path has no cluster context, so it does **not** report a
+cost-model rate (step 3 is resolved per cluster): `cost_per_gib_month_usd` is the
+stored tenant value, or the env-locked value, and is `null` when neither is in
+force. `cost_per_gib_month_usd_source` (`tenant` | `env` | `unset`) says which
+one applies, so the settings page can show an "automatic / per-cluster" state
+instead of a number the tenant is not using.
 See [features-f-snapshot-staleness.md](../features/snapshot-staleness.md).
 
 **v1 placeholder:** `cost_per_gib_month_usd` (Settings API / env / compiled default)

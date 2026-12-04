@@ -1,6 +1,6 @@
 # snapshot
 
-> **Last verified:** 2026-09-20
+> **Last verified:** 2026-12-04
 
 Package: [`internal/plugins/snapshot`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/snapshot)
 
@@ -39,7 +39,7 @@ On each ingestion cycle, ROS ingests `ocp_snapshot_inventory.csv`, classifies ea
 | Never restored | `never_restored_days` | `ROS_SNAPSHOT_NEVER_RESTORED_DAYS` (30) | Unused snapshot threshold |
 | Stale age | `stale_days` | `ROS_SNAPSHOT_STALE_DAYS` (90) | General staleness gate |
 | Redundant cap | `redundant_threshold` | `ROS_SNAPSHOT_REDUNDANT_THRESHOLD` (3) | Max snapshots per PVC before older ones are redundant |
-| Cost rate | `cost_per_gib_month_usd` | `ROS_SNAPSHOT_COST_PER_GIB_MONTH` (0.05) | Monthly holding cost per GiB (v1 estimate) |
+| Cost rate | `cost_per_gib_month_usd` | `ROS_SNAPSHOT_COST_PER_GIB_MONTH` (0.05) | Monthly holding cost per GiB (v1 estimate); the settings response reports it as `null` with `cost_per_gib_month_usd_source: "unset"` when no tenant/env rate is in force |
 
 **Enablement:** Include `snapshot` in `ROS_ENABLED_PLUGINS` (or leave the allowlist empty for all native plugins). Disabled plugins return **404** on snapshot routes. Per-tenant overrides: `GET|PUT|DELETE /recommendations/openshift/settings/snapshot`. See [Configurability — Snapshot](../architecture/configurability.md#snapshot).
 
@@ -219,9 +219,9 @@ See [Notification codes — Snapshots](../architecture/notification-codes.md#sna
 
 ## Savings
 
-Snapshot savings use a flat **$0.05/GiB/month** approximation (`cost_per_gib_month_usd`, default aligned with `ROS_SNAPSHOT_COST_PER_GIB_MONTH`). Reclaimable totals appear on list rows and the namespace/cluster **summary** endpoint. Enhanced billing-derived costs are planned in [COST-7523](https://redhat.atlassian.net/browse/COST-7523).
+Snapshot savings use a per-GiB/month rate resolved at ingestion: the per-org `cost_per_gib_month_usd` → `ROS_SNAPSHOT_COST_PER_GIB_MONTH` → the cluster's cost-model `storage_gb_usage_per_month` → the compiled **$0.05**/GiB/month default. Reclaimable totals appear on list rows and the namespace/cluster **summary** endpoint. Enhanced billing-derived costs are planned in [COST-7523](https://redhat.atlassian.net/browse/COST-7523).
 
-`estimated_monthly_cost` is a [`MoneyAmount`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/money/format.go) (`{"value": "12.50", "units": "USD"}`), persisted as `estimated_cost_cents` (BIGINT) in `snapshot_recommendation_sets`. The rate comes from resolved `cost_per_gib_month_usd` (Settings API, env, or compiled default). When `ROS_SAVINGS_ESTIMATES_ENABLED=false`, Masu effective-rates lookup is skipped during ingestion; dollar fields still use the static or per-org configured rate.
+`estimated_monthly_cost` is a [`MoneyAmount`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/money/format.go) (`{"value": "12.50", "units": "USD"}`), persisted as `estimated_cost_cents` (BIGINT) in `snapshot_recommendation_sets`. The rate comes from the resolution chain above; the org-level settings endpoint reports only the tenant/env legs, and returns `null` + `source: "unset"` when the rate is decided per cluster. When `ROS_SAVINGS_ESTIMATES_ENABLED=false`, Masu effective-rates lookup is skipped during ingestion; dollar fields still use the static or per-org configured rate.
 
 Snapshot totals are included in fleet `GET /recommendations/openshift/savings-summary` when the plugin is enabled and cost data exists. Snapshot's fleet contribution is **term-independent** — all snapshot recommendations are summed regardless of the `term` query parameter.
 

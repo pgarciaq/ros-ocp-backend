@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Snapshot settings report the cost rate they can actually vouch for
+  ([#1092](https://github.com/pgarciaq/ros-ocp-backend/issues/1092)):**
+  `GET`/`PUT /recommendations/openshift/settings/snapshot` resolved the rate
+  with no cluster context, so an org that never set one saw the compiled
+  `$0.05` while snapshot savings were priced at that cluster's cost-model
+  storage rate (e.g. `$0.10`), and a tenant who saved the displayed number
+  pinned pricing at `0.05` — the outcome #1001 removed from the write path.
+  The response now carries `cost_per_gib_month_usd_source`
+  (`tenant` | `env` | `unset`) and reports `cost_per_gib_month_usd: null` when
+  neither the tenant nor `ROS_SNAPSHOT_COST_PER_GIB_MONTH` set a rate, saying
+  "priced per cluster" instead of naming a number. `null` (or an omitted
+  field) on PUT writes nothing, so echoing the GET payload back cannot
+  materialize an explicit rate. Resolution order and pricing are unchanged.
+
 - **Request-scoped effective-rates cache keeps the window
   ([#1091](https://github.com/pgarciaq/ros-ocp-backend/issues/1091)):**
   the per-request memoization of Koku `effective_rates` keyed cost data by

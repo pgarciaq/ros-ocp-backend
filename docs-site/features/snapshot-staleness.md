@@ -1,6 +1,6 @@
 # Snapshot Staleness
 
-> **Last verified:** 2026-09-14
+> **Last verified:** 2026-12-04
 
 !!! info "Quick Facts"
     **What it does:** Classifies VolumeSnapshots as orphaned, never-restored, redundant, stale, managed, or active  
@@ -132,9 +132,19 @@ DELETE /settings/snapshot
 | `never_restored_days` | Min age for **never_restored** |
 | `stale_days` | Staleness and redundant age gate |
 | `redundant_threshold` | Max snapshots to keep per PVC before flagging excess |
-| `cost_per_gib_month_usd` | Monthly $/GiB for holding cost estimates |
+| `cost_per_gib_month_usd` | Monthly $/GiB for holding cost estimates; `null` when neither the tenant nor the environment set one |
+| `cost_per_gib_month_usd_source` | `tenant`, `env`, or `unset` — which value is in force |
 | `inventory_fresh_hours` | Hours of recent inventory used for classify/reconcile |
 | `locked_fields` | Settings fixed by `ROS_SNAPSHOT_*` env vars (PUT returns 403) |
+
+The settings endpoints are org-level and have no cluster context, while the
+cost-model rate is resolved per cluster. So `cost_per_gib_month_usd` reports only
+a tenant value (`source: "tenant"`) or the `ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock
+(`source: "env"`); when neither is set the value is `null` and the source is
+`"unset"`, meaning snapshot savings are priced from each cluster's own cost-model
+storage rate. Sending `null` (or omitting the field) on PUT leaves the stored
+rate untouched, so echoing the GET payload back cannot turn "unset" into an
+explicit `$0.05`.
 
 Administrators lock thresholds with `ROS_SNAPSHOT_ORPHAN_AGE_DAYS`, `ROS_SNAPSHOT_STALE_DAYS`,
 `ROS_SNAPSHOT_NEVER_RESTORED_DAYS`, `ROS_SNAPSHOT_REDUNDANT_THRESHOLD`,
@@ -187,7 +197,10 @@ includes snapshot plugin totals from persisted `estimated_monthly_cost_usd` valu
 
 Rate resolution: per-org Settings API → `ROS_SNAPSHOT_COST_PER_GIB_MONTH` env → Koku
 `storage_gb_usage_per_month` from effective rates (when Masu is available) → compiled default
-`$0.05`/GiB/month. Billing-derived snapshot costs are planned in [COST-7523](https://redhat.atlassian.net/browse/COST-7523).
+`$0.05`/GiB/month. The first two steps are what `GET`/`PUT /settings/snapshot` report; the
+cost-model step and the compiled default are per cluster and per deployment, and the settings
+response deliberately reports those as `null` with `source: "unset"`.
+Billing-derived snapshot costs are planned in [COST-7523](https://redhat.atlassian.net/browse/COST-7523).
 
 ## Plugin management
 

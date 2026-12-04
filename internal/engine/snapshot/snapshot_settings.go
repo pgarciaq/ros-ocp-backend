@@ -63,16 +63,39 @@ type SnapshotSettingsRow struct {
 	InventoryFreshHours int     `json:"inventory_fresh_hours"`
 }
 
+// CostRateSource names where the effective snapshot cost rate comes from.
+type CostRateSource string
+
+const (
+	// CostRateSourceTenant — the org set cost_per_gib_month_usd via the Settings API.
+	CostRateSourceTenant CostRateSource = "tenant"
+	// CostRateSourceEnv — ROS_SNAPSHOT_COST_PER_GIB_MONTH locks the rate for every org.
+	CostRateSourceEnv CostRateSource = "env"
+	// CostRateSourceCostModel — the ingestion path read storage_gb_usage_per_month
+	// from the cluster's cost model. It is per cluster, so the org-level Settings
+	// API never reports it: an org with two clusters can have two such rates.
+	CostRateSourceCostModel CostRateSource = "cost_model"
+	// CostRateSourceUnset — neither the tenant nor the environment set a rate; the
+	// rate in effect is resolved per cluster at recommendation time.
+	CostRateSourceUnset CostRateSource = "unset"
+)
+
 // SnapshotSettingsResponse is the API GET response.
+//
+// CostPerGiBMonthUSD is null unless a tenant or env value is actually in force
+// (#1092): the cost-model fallback is per cluster, and this endpoint has no
+// cluster context, so reporting the compiled $0.05 here would name a rate no
+// snapshot is priced at.
 type SnapshotSettingsResponse struct {
-	OrphanAgeDays       int      `json:"orphan_age_days"`
-	NeverRestoredDays   int      `json:"never_restored_days"`
-	StaleDays           int      `json:"stale_days"`
-	RedundantThreshold  int      `json:"redundant_threshold"`
-	CostPerGiBMonthUSD  float64  `json:"cost_per_gib_month_usd"`
-	InventoryFreshHours int      `json:"inventory_fresh_hours"`
-	LockedFields        []string `json:"locked_fields"`
-	SettingsLocked      bool     `json:"settings_locked,omitempty"`
+	OrphanAgeDays            int            `json:"orphan_age_days"`
+	NeverRestoredDays        int            `json:"never_restored_days"`
+	StaleDays                int            `json:"stale_days"`
+	RedundantThreshold       int            `json:"redundant_threshold"`
+	CostPerGiBMonthUSD       *float64       `json:"cost_per_gib_month_usd"`
+	CostPerGiBMonthUSDSource CostRateSource `json:"cost_per_gib_month_usd_source"`
+	InventoryFreshHours      int            `json:"inventory_fresh_hours"`
+	LockedFields             []string       `json:"locked_fields"`
+	SettingsLocked           bool           `json:"settings_locked,omitempty"`
 }
 
 // SnapshotSettingsUpdate is the API PUT request body.
@@ -146,6 +169,24 @@ func ResolveSnapshotSettings(
 	orgID string,
 	costData *costdata.ClusterCostData,
 ) (SnapshotSettings, error) {
+	resolved, err := resolveSnapshotSettings(ctx, pool, orgID, costData)
+	return resolved.SnapshotSettings, err
+}
+
+// resolvedSnapshotSettings carries the resolved rate's provenance alongside the
+// settings, so the Settings API can say whether the rate is one somebody chose
+// (#1092).
+type resolvedSnapshotSettings struct {
+	SnapshotSettings
+	costRateSource CostRateSource
+}
+
+func resolveSnapshotSettings(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	costData *costdata.ClusterCostData,
+) (resolvedSnapshotSettings, error) {
 	cfg := config.GetConfig()
 
 	// Start with compiled-in defaults
@@ -170,7 +211,9 @@ func ResolveSnapshotSettings(
 			result.RedundantThreshold = dbRow.RedundantThreshold
 			result.InventoryFreshHours = dbRow.InventoryFreshHours
 		} else if err != pgx.ErrNoRows {
-			return result, fmt.Errorf("querying snapshot settings: %w", err)
+			// A driver failure is not "no row": reporting defaults here would
+			// show values the tenant cannot save and the API would 200.
+			return resolvedSnapshotSettings{}, fmt.Errorf("querying snapshot settings: %w", err)
 		}
 	}
 
@@ -179,7 +222,8 @@ func ResolveSnapshotSettings(
 	if dbHasRow {
 		storedCostValue, storedCostSet = storedCostPerGiBMonth(dbRow.CostPerGiBMonthUSD)
 	}
-	result.CostPerGiBMonth = ResolveCostPerGiBMonth(cfg, storedCostSet, storedCostValue, costData)
+	rate, costRateSource := ResolveCostPerGiBMonthWithSource(cfg, storedCostSet, storedCostValue, costData)
+	result.CostPerGiBMonth = rate
 
 	// Override with env variables (highest priority — locked)
 	if cfg.SnapshotOrphanAgeDays != 0 {
@@ -208,7 +252,7 @@ func ResolveSnapshotSettings(
 		}
 	}
 
-	return result, nil
+	return resolvedSnapshotSettings{SnapshotSettings: result, costRateSource: costRateSource}, nil
 }
 
 // ResolveCostPerGiBMonth resolves the snapshot cost rate for ingestion/classification.
@@ -222,16 +266,31 @@ func ResolveCostPerGiBMonth(
 	storedValue float64,
 	costData *costdata.ClusterCostData,
 ) float64 {
+	rate, _ := ResolveCostPerGiBMonthWithSource(cfg, hasStoredValue, storedValue, costData)
+	return rate
+}
+
+// ResolveCostPerGiBMonthWithSource is the single resolution step: it returns the
+// rate and where it came from, in the live priority order (tenant, then env,
+// then cost model, then compiled default). Keeping value and provenance in one
+// function is what stops the API and the pricing path from disagreeing about
+// the order (#1092).
+func ResolveCostPerGiBMonthWithSource(
+	cfg *config.Config,
+	hasStoredValue bool,
+	storedValue float64,
+	costData *costdata.ClusterCostData,
+) (float64, CostRateSource) {
 	if hasStoredValue {
-		return storedValue
+		return storedValue, CostRateSourceTenant
 	}
 	if _, ok := os.LookupEnv("ROS_SNAPSHOT_COST_PER_GIB_MONTH"); ok {
-		return cfg.SnapshotCostPerGiBMonth
+		return cfg.SnapshotCostPerGiBMonth, CostRateSourceEnv
 	}
 	if rate, ok := StorageGBUsageRateFromCostData(costData); ok {
-		return rate
+		return rate, CostRateSourceCostModel
 	}
-	return SnapshotSettingsDefaults.CostPerGiBMonth
+	return SnapshotSettingsDefaults.CostPerGiBMonth, CostRateSourceUnset
 }
 
 // StorageGBUsageRateFromCostData returns the sum of infrastructure and supplementary
@@ -253,21 +312,38 @@ func StorageGBUsageRateFromCostData(costData *costdata.ClusterCostData) (float64
 	return float64(sum) / float64(engine.MicroCentsPerDollar), true
 }
 
-// GetSnapshotSettingsForAPI resolves settings and adds locked_fields for the GET response.
+// GetSnapshotSettingsForAPI resolves settings and adds locked_fields for the GET
+// response.
+//
+// The cost rate is reported only when a tenant or env value is in force. This
+// endpoint has no cluster context, and the cost-model rate comes from each
+// cluster's own cost model, so there is no single org-level number to report
+// (#1092): the response says unset and leaves the value null instead of naming
+// the compiled $0.05, which would invite a tenant to save it as an explicit
+// rate and pin pricing (#1001).
 func GetSnapshotSettingsForAPI(ctx context.Context, pool *pgxpool.Pool, orgID string) (SnapshotSettingsResponse, error) {
-	settings, err := ResolveSnapshotSettings(ctx, pool, orgID, nil)
+	resolved, err := resolveSnapshotSettings(ctx, pool, orgID, nil)
 	if err != nil {
 		return SnapshotSettingsResponse{}, err
 	}
+
+	var costRate *float64
+	switch resolved.costRateSource {
+	case CostRateSourceTenant, CostRateSourceEnv:
+		rate := resolved.CostPerGiBMonth
+		costRate = &rate
+	}
+
 	return SnapshotSettingsResponse{
-		OrphanAgeDays:       settings.OrphanAgeDays,
-		NeverRestoredDays:   settings.NeverRestoredDays,
-		StaleDays:           settings.StaleDays,
-		RedundantThreshold:  settings.RedundantThreshold,
-		CostPerGiBMonthUSD:  settings.CostPerGiBMonth,
-		InventoryFreshHours: settings.InventoryFreshHours,
-		LockedFields:        engine.LockedFieldsForAPI("snapshot", GetLockedFields()),
-		SettingsLocked:      engine.IsSettingsLocked("snapshot"),
+		OrphanAgeDays:            resolved.OrphanAgeDays,
+		NeverRestoredDays:        resolved.NeverRestoredDays,
+		StaleDays:                resolved.StaleDays,
+		RedundantThreshold:       resolved.RedundantThreshold,
+		CostPerGiBMonthUSD:       costRate,
+		CostPerGiBMonthUSDSource: resolved.costRateSource,
+		InventoryFreshHours:      resolved.InventoryFreshHours,
+		LockedFields:             engine.LockedFieldsForAPI("snapshot", GetLockedFields()),
+		SettingsLocked:           engine.IsSettingsLocked("snapshot"),
 	}, nil
 }
 
