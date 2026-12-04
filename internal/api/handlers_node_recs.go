@@ -39,8 +39,11 @@ import (
 //
 // order_by sorting:
 //   - DB-backed (SQL ORDER BY on gpu_container_digests triple pagination): node_name, cluster_uuid, gpu_model (gpu_model_name alias)
-//   - Rejected with HTTP 400: recommended_replicas, confidence, total_node_savings, total_node_savings_usd —
-//     these are computed after per-triple aggregation and cannot be pushed down to SQL at scale.
+//   - Compute-at-read fallback only: recommended_replicas, confidence, estimated_monthly_savings
+//     (aliases total_node_savings, total_node_savings_usd) are ordered in Go after the
+//     per-triple aggregation, with the same NULLS LAST + (cluster, node, gpu_model, term)
+//     tiebreak the persisted table's SQL uses (#1111). The persisted-table path already
+//     sorts these in SQL, so the whole surface honours the keys the UI advertises.
 func GetNodeRecommendations(c echo.Context) error {
 	tGPU := time.Now()
 	defer func() { metrics.ObserveRecommendation("gpu", tGPU) }()
@@ -166,13 +169,9 @@ func GetNodeRecommendations(c echo.Context) error {
 		)
 	}
 
-	if !engine.GPUOrderColumnSupportsTriplePagination(opts.OrderBy) {
-		return c.JSON(http.StatusBadRequest, echo.Map{
-			"status":  "error",
-			"message": fmt.Sprintf("order_by %q cannot be paginated at scale; use node_name, cluster_uuid, or gpu_model", opts.OrderBy),
-		})
-	}
-
+	// #1111: a key computed after per-triple aggregation cannot be pushed down
+	// to the triple scan, but the fallback still answers it — the computed rows
+	// are ordered in Go below — instead of rejecting a header the UI offers.
 	return respondNodeGPURecommendationsTripleSQL(
 		c, ctx, pool, orgIDStr, userPerms, opts, terms, clusterUUIDs, start, now,
 		clusterFilter, nodeNameFilter, gpuModelFilter, termFilter,
@@ -217,7 +216,10 @@ func respondNodeGPURecommendationsTripleSQL(
 	var gpuClusterErrors []error
 	tripleOffset := 0
 	var seek *engine.NodeGPUTripleSeek
-	if hasCursor {
+	if hasCursor && engine.GPUOrderColumnSupportsTriplePagination(opts.OrderBy) {
+		// A computed key (savings, replicas, confidence) has no triple column to
+		// seek on: the whole fallback set is re-read and the cursor is resolved
+		// against the sorted rows below (#1111).
 		seek = nodeGPUCursorToTripleSeek(cursor)
 	}
 
@@ -269,6 +271,15 @@ func respondNodeGPURecommendationsTripleSQL(
 
 	if termFilter != "" {
 		allRecs = filterNodeRecs(allRecs, "", "", termFilter)
+	}
+
+	// #1111: savings, replicas and confidence exist only after the per-triple
+	// aggregation, so the triple scan's ORDER BY could not apply. Order the
+	// computed rows here the way the persisted table's SQL does — NULLS LAST,
+	// ties ascending by (cluster, node, gpu_model, term) so the cursor's tie
+	// check sees the same sequence.
+	if !engine.GPUOrderColumnSupportsTriplePagination(opts.OrderBy) {
+		sortNodeGPURecsByComputedKey(allRecs, opts.OrderBy, opts.OrderHow)
 	}
 
 	totalCount := len(allRecs)
@@ -452,6 +463,69 @@ func nodeGPUSortValue(r model.NodeGPURecommendation, orderBy string) interface{}
 	default:
 		return r.NodeName
 	}
+}
+
+// nodeGPURecTieLess is the ascending tiebreak the persisted table's SQL and
+// the GPU cursor both use: cluster, node, gpu_model, term.
+func nodeGPURecTieLess(a, b model.NodeGPURecommendation) bool {
+	if a.ClusterUUID != b.ClusterUUID {
+		return a.ClusterUUID < b.ClusterUUID
+	}
+	if a.NodeName != b.NodeName {
+		return a.NodeName < b.NodeName
+	}
+	if a.GPUModel != b.GPUModel {
+		return a.GPUModel < b.GPUModel
+	}
+	return a.Term < b.Term
+}
+
+// nodeGPUComputedSortValue returns the numeric value a computed sort key orders
+// on and whether the row has one. A missing value (no savings estimate) sorts
+// last in both directions, mirroring the persisted path's NULLS LAST.
+func nodeGPUComputedSortValue(r model.NodeGPURecommendation, orderBy string) (float64, bool) {
+	switch orderBy {
+	case "recommended_replicas":
+		return float64(r.RecommendedReplicas), true
+	case "confidence":
+		return float64(r.Confidence), true
+	case "total_node_savings", "total_node_savings_usd", "estimated_monthly_savings":
+		if r.EstimatedMonthlySavings == nil || r.EstimatedMonthlySavings.Value == "" {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat(r.EstimatedMonthlySavings.Value, 64)
+		if err != nil {
+			return 0, false
+		}
+		return v, true
+	default:
+		return 0, false
+	}
+}
+
+// sortNodeGPURecsByComputedKey orders the compute-at-read fallback's rows on a
+// key the triple scan cannot push down (#1111). Without it the request answered
+// 200 for the sort value but kept the triple scan's order, while the key is
+// advertised by the UI — the #1003 drift class.
+func sortNodeGPURecsByComputedKey(recs []model.NodeGPURecommendation, orderBy, orderHow string) {
+	if len(recs) < 2 {
+		return
+	}
+	desc := orderHow == listoptions.OrderDesc
+	sort.SliceStable(recs, func(i, j int) bool {
+		av, aok := nodeGPUComputedSortValue(recs[i], orderBy)
+		bv, bok := nodeGPUComputedSortValue(recs[j], orderBy)
+		if aok != bok {
+			return aok
+		}
+		if aok && av != bv {
+			if desc {
+				return av > bv
+			}
+			return av < bv
+		}
+		return nodeGPURecTieLess(recs[i], recs[j])
+	})
 }
 
 const maxGPUWarningErrLen = 160

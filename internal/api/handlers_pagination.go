@@ -317,34 +317,53 @@ func applySnapshotCursor(c echo.Context, orderBy string) (SnapshotCursor, bool, 
 	return cursor, true, nil
 }
 
-// compareSortValues is a generic comparator for cursor sort values (string or float32).
+// compareSortValues is a generic comparator for cursor sort values (strings and
+// numbers). Numeric kinds are compared numerically: the GPU savings sort encodes
+// a float64 and the replica count an integer, and the previous float32-only case
+// treated every other number as "equal", which silently reduced a cursor seek to
+// its tie-break (#1111).
 func compareSortValues(a, b interface{}) int {
-	switch av := a.(type) {
-	case string:
-		bv, _ := b.(string)
-		if av < bv {
+	if af, aok := numericSortValue(a); aok {
+		bf, bok := numericSortValue(b)
+		if !bok {
+			return 0
+		}
+		switch {
+		case af < bf:
 			return -1
-		}
-		if av > bv {
+		case af > bf:
 			return 1
+		default:
+			return 0
 		}
+	}
+	av, ok := a.(string)
+	if !ok {
 		return 0
+	}
+	bv, _ := b.(string)
+	if av < bv {
+		return -1
+	}
+	if av > bv {
+		return 1
+	}
+	return 0
+}
+
+func numericSortValue(v interface{}) (float64, bool) {
+	switch n := v.(type) {
 	case float32:
-		var bf float32
-		switch x := b.(type) {
-		case float32:
-			bf = x
-		case float64:
-			bf = float32(x)
-		}
-		if av < bf {
-			return -1
-		}
-		if av > bf {
-			return 1
-		}
-		return 0
+		return float64(n), true
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
 	default:
-		return 0
+		return 0, false
 	}
 }

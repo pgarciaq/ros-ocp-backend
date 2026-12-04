@@ -24,6 +24,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The GPU time-slicing list sorts by the savings it displays
+  ([#1111](https://github.com/pgarciaq/ros-ocp-backend/issues/1111)):** clicking
+  the savings header on the time-slicing table returned `400 invalid order_by`
+  and replaced the list with its error state. The route accepted
+  `estimated_monthly_savings` (with `total_node_savings` and
+  `total_node_savings_usd`) but refused it whenever the org had no persisted
+  `node_gpu_timeslicing_recommendations` rows, because the compute-at-read
+  fallback paginates distinct `(cluster, node, gpu_model)` triples and savings
+  only exists after the per-triple aggregation. The fallback now orders those
+  computed rows in Go — numeric order on the served value, NULLS LAST in both
+  directions, ascending `(cluster_uuid, node_name, gpu_model, term)` tiebreak —
+  the same sequence the persisted table's SQL returns, so `recommended_replicas`
+  and `confidence` sort there too. Cursors on those numeric keys now compare
+  numerically rather than collapsing to the tiebreak.
+
 - **The container list sorts on the columns it serves
   ([#1112](https://github.com/pgarciaq/ros-ocp-backend/issues/1112),
   [#1114](https://github.com/pgarciaq/ros-ocp-backend/issues/1114)):** every
