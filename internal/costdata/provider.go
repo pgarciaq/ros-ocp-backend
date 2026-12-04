@@ -162,8 +162,20 @@ func costWindowDate(t time.Time) string {
 // window on one entry (a now..now call at any time of day, or the same instant
 // in another zone) and never lets two different requests share one.
 func costCacheKey(orgID, clusterID string, start, end time.Time) string {
-	return costCachePrefix(orgID, clusterID) +
-		costWindowDate(start) + "\x00" + costWindowDate(end)
+	return costCachePrefix(orgID, clusterID) + RateWindowKey(start, end)
+}
+
+// RateWindowKey identifies the date window effective_rates was fetched for, at
+// the UTC-day granularity the fetch uses (start_date/end_date are sent as
+// YYYY-MM-DD).
+//
+// #1000 settled this at the process-wide cache; #1091 needs the same identity
+// one layer up, in the request-scoped cache, so both must derive it here rather
+// than keep a second copy. Two spellings of one window (the same instant in
+// another location, or a now..now call at any time of day) produce one key;
+// two different windows never do.
+func RateWindowKey(start, end time.Time) string {
+	return costWindowDate(start) + "\x00" + costWindowDate(end)
 }
 
 func costCacheTTL() time.Duration {

@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
@@ -21,30 +20,24 @@ import (
 // (handlers_node_recs.go), which is where the mixed-denomination total would
 // have come from.
 func TestGetCachedCurrencyIsPerCluster(t *testing.T) {
-	// GetCachedCostRates only consults the cache when a cost provider exists,
-	// so enable one (no HTTP happens: the per-cluster entries are pre-seeded).
-	// Cleanup is registered before t.Setenv so it runs after the env restore.
-	t.Cleanup(func() {
-		ResetGPUCostProviderForTest()
-		config.ResetForTest()
-	})
-	t.Setenv("KOKU_MASU_URL", "http://masu.example:5042")
-	t.Setenv("ROS_SAVINGS_ESTIMATES_ENABLED", "true")
-	config.ResetForTest()
+	// Distinct currencies per cluster, answered through the same provider path
+	// GetCachedCostRates fills, so the assertion fails on the collapse rather
+	// than on a stubbed currency resolver.
+	provider := &windowCostProvider{
+		calls: map[string]int{},
+		byCluster: map[string]*costdata.ClusterCostData{
+			"cluster-a": {ClusterID: "cluster-a", Currency: "USD"},
+			"cluster-b": {ClusterID: "cluster-b", Currency: "EUR"},
+		},
+	}
+	useWindowCostProvider(t, provider)
 
 	ctx := WithEnrichmentCache(context.Background(), "org1234567")
-	cache := enrichmentCacheFromContext(ctx)
-	require.NotNil(t, cache, "the test needs the request-scoped cache the GPU list installs")
-
-	// Distinct currencies, seeded through the same per-cluster map
-	// GetCachedCostRates fills, so the assertion fails on the collapse rather
-	// than on a stubbed resolver.
-	cache.costRates["cluster-a"] = &costdata.ClusterCostData{ClusterID: "cluster-a", Currency: "USD"}
-	cache.costRates["cluster-b"] = &costdata.ClusterCostData{ClusterID: "cluster-b", Currency: "EUR"}
 
 	assert.Equal(t, "USD", GetCachedCurrency(ctx, "org1234567", "cluster-a"))
 	assert.Equal(t, "EUR", GetCachedCurrency(ctx, "org1234567", "cluster-b"),
 		"the second cluster keeps its own cost-model currency; a request-wide scalar relabels it")
+	assert.Equal(t, 2, provider.totalCalls(), "each cluster is fetched once per request")
 }
 
 // The page total must be commensurable: only rows already in the page currency

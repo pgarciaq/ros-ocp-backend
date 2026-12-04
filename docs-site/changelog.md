@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Request-scoped effective-rates cache keeps the window
+  ([#1091](https://github.com/pgarciaq/ros-ocp-backend/issues/1091)):**
+  the per-request memoization of Koku `effective_rates` keyed cost data by
+  cluster alone, so the fixed 30-day currency lookup and the GPU/node paths
+  (up to 90 days) shared one entry: whichever ran first answered every later
+  caller. A failed long-window fetch was also memoized as "no rates", which
+  denied the currency fetch a retry and fell back to `USD`. The request cache
+  now keys by cluster and the window it was fetched for, using an exported
+  `costdata.RateWindowKey` — the same UTC-day identity #1000 applies to the
+  process-wide cache, shared rather than copied, so two windows never share an
+  entry and two spellings of one window still do.
+
 - **Cluster-quota freed CPU keeps its millicores
   ([#1096](https://github.com/pgarciaq/ros-ocp-backend/issues/1096)):**
   `cluster_quota_recommendation_sets` stored `CPUMillicores / 1000` in a column

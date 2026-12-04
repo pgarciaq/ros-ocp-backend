@@ -45,6 +45,15 @@ func enrichmentCacheFromContext(ctx context.Context) *EnrichmentCache {
 	return nil
 }
 
+// requestCostRateKey identifies a per-request effective-rates entry by cluster
+// and the window it was fetched for (#1091). The window is part of the answer:
+// Koku resolves the price list by start_date and binds namespace_aggregates to
+// [cluster_id, start_date, end_date], so the currency path (30 days) and the
+// GPU paths (up to 90) legitimately differ for one cluster in one request.
+func requestCostRateKey(clusterUUID string, start, end time.Time) string {
+	return clusterUUID + "\x00" + costdata.RateWindowKey(start, end)
+}
+
 // GetCachedCostRates returns effective rates for clusterUUID, fetching from Koku on miss.
 func GetCachedCostRates(ctx context.Context, orgID, clusterUUID string, start, end time.Time) *costdata.ClusterCostData {
 	provider := getGPUCostProvider()
@@ -65,17 +74,18 @@ func GetCachedCostRates(ctx context.Context, orgID, clusterUUID string, start, e
 
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if cd, ok := cache.costRates[clusterUUID]; ok {
+	key := requestCostRateKey(clusterUUID, start, end)
+	if cd, ok := cache.costRates[key]; ok {
 		return cd
 	}
 	kokuOrgID := strings.TrimPrefix(orgID, "org")
 	cd, err := provider.GetEffectiveRates(ctx, kokuOrgID, clusterUUID, start, end)
 	if err != nil {
 		log.Warnf("GetCachedCostRates: fetch failed for cluster %s: %v", clusterUUID, err)
-		cache.costRates[clusterUUID] = nil
+		cache.costRates[key] = nil
 		return nil
 	}
-	cache.costRates[clusterUUID] = cd
+	cache.costRates[key] = cd
 	return cd
 }
 
