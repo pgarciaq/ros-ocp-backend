@@ -472,6 +472,35 @@ func lockedIdleFieldsInUpdate(update map[string]json.RawMessage) []string {
 	return deduped
 }
 
+// idleKnownSettingKeys is the setting-name set the flat idle_detection body
+// accepts, including the two container keys. The nested shapes reuse it so a
+// typo is rejected wherever it appears (#1108): only the flat body used to be
+// checked, so `thresholds.<typo>` validated against nothing and was persisted
+// as an inert override.
+var idleKnownSettingKeys = map[string]struct{}{
+	"enabled":                      {},
+	"thresholds":                   {},
+	"exclusions":                   {},
+	"cpu_utilization_percent":      {},
+	"memory_utilization_percent":   {},
+	"burst_ratio":                  {},
+	"minimum_observation_days":     {},
+	"gpu_sm_active_basis_points":   {},
+	"gpu_dram_active_basis_points": {},
+	"zombie_cpu_millicores":        {},
+	"zombie_peak_millicores":       {},
+	"exclude_namespaces":           {},
+	"exclude_workload_types":       {},
+}
+
+// idleKnownExclusionKeys is the key set accepted inside the nested
+// `exclusions` object. Anything else used to be dropped by the struct decode
+// without a word (#1108).
+var idleKnownExclusionKeys = map[string]struct{}{
+	"namespaces":     {},
+	"workload_types": {},
+}
+
 func validateIdleDetectionUpdate(rawUpdate json.RawMessage) error {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(rawUpdate, &top); err != nil {
@@ -496,23 +525,8 @@ func validateIdleDetectionUpdate(rawUpdate json.RawMessage) error {
 	if err := json.Unmarshal(idleRaw, &idle); err != nil {
 		return fmt.Errorf("invalid idle_detection: %w", err)
 	}
-	allowedIdle := map[string]struct{}{
-		"enabled":                      {},
-		"thresholds":                   {},
-		"exclusions":                   {},
-		"cpu_utilization_percent":      {},
-		"memory_utilization_percent":   {},
-		"burst_ratio":                  {},
-		"minimum_observation_days":     {},
-		"gpu_sm_active_basis_points":   {},
-		"gpu_dram_active_basis_points": {},
-		"zombie_cpu_millicores":        {},
-		"zombie_peak_millicores":       {},
-		"exclude_namespaces":           {},
-		"exclude_workload_types":       {},
-	}
 	for key, val := range idle {
-		if _, ok := allowedIdle[key]; !ok {
+		if _, ok := idleKnownSettingKeys[key]; !ok {
 			v.AddConstraint("idle_detection", fmt.Sprintf("unknown field %q", key))
 			continue
 		}
@@ -534,10 +548,35 @@ func validateIdleField(v *FieldValidator, key string, val json.RawMessage) {
 			v.AddConstraint("thresholds", "must be an object")
 			return
 		}
-		for tk, tv := range th {
-			validateIdleThresholdKey(v, "thresholds."+tk, tk, tv)
+		names := make([]string, 0, len(th))
+		for tk := range th {
+			names = append(names, tk)
+		}
+		// Sorted so a body with several unknowns reports them deterministically.
+		sort.Strings(names)
+		for _, tk := range names {
+			if _, ok := idleKnownSettingKeys[tk]; !ok {
+				v.AddConstraint("thresholds."+tk, fmt.Sprintf("unknown field %q", tk))
+				continue
+			}
+			validateIdleThresholdKey(v, "thresholds."+tk, tk, th[tk])
 		}
 	case "exclusions":
+		var exKeys map[string]json.RawMessage
+		if json.Unmarshal(val, &exKeys) != nil {
+			v.AddConstraint("exclusions", "must be an object")
+			return
+		}
+		unknown := make([]string, 0, len(exKeys))
+		for k := range exKeys {
+			if _, ok := idleKnownExclusionKeys[k]; !ok {
+				unknown = append(unknown, k)
+			}
+		}
+		sort.Strings(unknown)
+		for _, k := range unknown {
+			v.AddConstraint("exclusions."+k, fmt.Sprintf("unknown field %q", k))
+		}
 		var ex struct {
 			Namespaces    []string `json:"namespaces"`
 			WorkloadTypes []string `json:"workload_types"`

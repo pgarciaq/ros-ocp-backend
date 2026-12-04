@@ -1,6 +1,6 @@
 # Idle and zombie workload detection
 
-> **Last verified:** 2026-12-03
+> **Last verified:** 2026-12-04
 
 !!! info "Quick Facts"
     **States:** `active`, `idle`, `zombie` on containers, GPUs, namespaces, and nodes  
@@ -101,6 +101,8 @@ curl -s -X PUT -H "x-rh-identity: $IDENTITY" -H "Content-Type: application/json"
 PUT and DELETE enqueue async recalculation for **container**, **gpu**, **namespace**, **node**, and **pvc** plugins. A cluster whose effective settings hash is unchanged is skipped, so a PUT that changes nothing does no work. Idle-detection thresholds feed **container**, **gpu**, and the **namespace** idle rollup, so those recompute on an idle change; **node** and **pvc** idle come from their own settings and are skipped.
 
 Key thresholds: utilization percents, `burst_ratio` (protects CronJobs), `minimum_observation_days`, GPU basis points, and zombie millicore guards. Fields listed in `locked_fields` cannot be changed via API when set by `ROS_IDLE_*` deployment env vars.
+
+Settings can be sent flat (`{"cpu_utilization_percent": 2}`) or nested under `thresholds`/`exclusions`; both shapes are checked against the same key set. An unknown name anywhere in the body is a **400** naming the field, so a typo cannot be stored as an override that does nothing while the request reports success.
 
 ## Node, GPU, and PVC support
 

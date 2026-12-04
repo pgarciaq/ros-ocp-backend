@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Idle-detection settings reject unknown nested keys
+  ([#1108](https://github.com/pgarciaq/ros-ocp-backend/issues/1108)):**
+  `PUT /recommendations/openshift/settings/idle-detection` accepted the same
+  fields flat or nested under `thresholds`/`exclusions`, but only the flat
+  shape was checked against the known key set. A typo nested under
+  `thresholds` answered `200` and was written into the tenant row as an inert
+  override — the operator believes the threshold is in force while the
+  classifier never reads it — and a typo under `exclusions` was dropped
+  silently. Both subtrees now validate against the same key set as the flat
+  body and return `400` naming the offending field, persisting nothing. The
+  accepted key set is unchanged.
+
 - **Snapshot settings report the cost rate they can actually vouch for
   ([#1092](https://github.com/pgarciaq/ros-ocp-backend/issues/1092)):**
   `GET`/`PUT /recommendations/openshift/settings/snapshot` resolved the rate

@@ -345,3 +345,52 @@ func TestPutIdleDetectionSettings_NestedShapePersistsWhenUnlocked(t *testing.T) 
 	require.NotNil(t, stored)
 	assert.Equal(t, float64(3), stored["zombie_cpu_millicores"])
 }
+
+// #1108: an unknown key nested under thresholds or exclusions is a 400 and
+// persists nothing, matching the flat body's rejection. Before the fix both
+// shapes answered 200: the threshold typo was written into the tenant row as an
+// inert override, and the exclusion typo was dropped by the struct decode.
+func TestPutIdleDetectionSettings_RejectsUnknownNestedKey(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "typo under thresholds",
+			body: `{"idle_detection":{"thresholds":{"zombie_cpu_millicores_typo":0}}}`,
+			want: "zombie_cpu_millicores_typo",
+		},
+		{
+			name: "wrong name under exclusions",
+			body: `{"idle_detection":{"exclusions":{"namespace":["kube-system"]}}}`,
+			want: "namespace",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orgID := "org-idle-settings-unknown-" + uuid.New().String()[:8]
+			e := setupIdleDetectionSettingsTestEcho(t, orgID)
+
+			engine.SetThresholdRecalcHookForTest(func(string, string) {})
+			defer engine.ClearThresholdRecalcHookForTest()
+
+			body := bytes.NewReader([]byte(tc.body))
+			req := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/idle-detection", body)
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code, "body: %s", rec.Body.String())
+
+			var resp map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			assert.Equal(t, "error", resp["status"])
+			errs, ok := resp["validation_errors"].([]any)
+			require.True(t, ok)
+			require.NotEmpty(t, errs)
+			assert.Contains(t, errs[0].(string), tc.want)
+
+			assert.Nil(t, storedIdleThresholds(t, orgID), "a rejected update must persist nothing")
+		})
+	}
+}

@@ -48,6 +48,64 @@ func TestValidateIdleDetectionUpdate_AcceptsThresholds(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// #1108: only the flat body was checked against the known key set, so a typo
+// nested under thresholds validated against nothing, persisted, and changed no
+// behaviour. Both nested subtrees must reject names they cannot apply.
+func TestValidateIdleDetectionUpdate_RejectsUnknownNestedKey(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "typo under thresholds",
+			body: `{"idle_detection":{"thresholds":{"zombie_cpu_millicores_typo":0}}}`,
+			want: "zombie_cpu_millicores_typo",
+		},
+		{
+			name: "wrong name under exclusions",
+			body: `{"idle_detection":{"exclusions":{"namespace":["kube-system"]}}}`,
+			want: "namespace",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateIdleDetectionUpdate(json.RawMessage(tc.body))
+			require.Error(t, err)
+			var valErr *ThresholdValidationError
+			require.ErrorAs(t, err, &valErr)
+			assert.Contains(t, valErr.Error(), tc.want)
+		})
+	}
+}
+
+// The strict key set must not shrink what already works: every documented
+// nested key (and the nested `enabled` shape) keeps its 200.
+func TestValidateIdleDetectionUpdate_AcceptsNestedKnownKeys(t *testing.T) {
+	body := `{
+		"idle_detection": {
+			"enabled": true,
+			"thresholds": {
+				"enabled": false,
+				"cpu_utilization_percent": 3,
+				"memory_utilization_percent": 4,
+				"burst_ratio": 10,
+				"minimum_observation_days": 14,
+				"gpu_sm_active_basis_points": 500,
+				"gpu_dram_active_basis_points": 500,
+				"zombie_cpu_millicores": 1,
+				"zombie_peak_millicores": 10
+			},
+			"exclusions": {
+				"namespaces": ["kube-system", "openshift-*"],
+				"workload_types": ["DaemonSet"]
+			}
+		}
+	}`
+	err := validateIdleDetectionUpdate(json.RawMessage(body))
+	require.NoError(t, err)
+}
+
 func TestValidateIdleDetectionUpdate_AcceptsKnownWorkloadTypes(t *testing.T) {
 	body := `{
 		"idle_detection": {
