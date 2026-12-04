@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **HCP zombie and sleep advisories can no longer overwrite each other
+  ([#1084](https://github.com/pgarciaq/ros-ocp-backend/issues/1084)):** the two
+  rules share one advisory key per window and both floors are tenant-tunable, so
+  with `z_idle_cpu_floor_mc` above `sleep_bh_activity_floor_mc` a day whose peak
+  falls between them matched both rules and the later cycle's verdict silently
+  replaced the earlier one. `PUT /settings/hcp-correlation` now cross-validates
+  the ordering (equality is legal), and for values that bypass the API through
+  `ROS_HCP_*` env overrides the stricter zombie verdict keeps the row while the
+  withheld or replaced write is counted on
+  `rosocp_hcp_advisory_verdict_collisions_total{kept,dropped}`, so cycle order
+  never decides which verdict a tenant sees.
+
 - **GPU savings and the Tier-B GPU rate count physical cards, not advertised
   slots ([#1094](https://github.com/pgarciaq/ros-ocp-backend/issues/1094)):** the
   node digest stored the operator's `nvidia.com/gpu` allocatable count, which on

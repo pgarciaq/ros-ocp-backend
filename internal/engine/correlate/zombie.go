@@ -365,7 +365,21 @@ func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 // the row. Per-verdict column semantics (apitax precedent): h_p99_s
 // carries peak daily user CPU (mC), h_threshold_s carries the floor;
 // c_ratio stays NULL; HC identity and CP/API evidence ride n_signals.
+//
+// #1084 precedence: zombie is the stricter verdict (it fires on days whose
+// peak is below the tenant's idle floor), so its write always replaces a
+// different verdict that holds the same key, and the replacement is counted.
+// Sleep writes never displace it — see writeSleepAdvisory.
 func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, peakUserMC, floorMC, cpReqMC int64, apiMax float64, apiKnown bool, confidence string, windowStart, windowEnd time.Time, p Policy, lane ...string) error {
+	if prior, err := advisoryVerdictForWindow(ctx, pool, orgID, hcID, mgmtCluster, windowStart); err != nil {
+		// Observability is best-effort; the write is the contract.
+		logging.ForOrg(orgID, hcID).Warnf("correlator: could not read the advisory's prior verdict: %v", err)
+	} else if prior != "" && prior != zombieVerdict {
+		metrics.HCPAdvisoryVerdictCollisionsTotal.WithLabelValues(zombieVerdict, prior).Inc()
+		logging.ForOrg(orgID, hcID).Infof(
+			"correlator: %s replaces %s for this window (peak_user_mc=%d, idle_floor_mc=%d) — the stricter verdict stands (#1084)",
+			zombieVerdict, prior, peakUserMC, floorMC)
+	}
 	apiCtx := "api_max_daily:unknown (context, no gate)"
 	if apiKnown {
 		apiCtx = fmt.Sprintf("api_max_daily:%.0f (context, no gate)", apiMax)

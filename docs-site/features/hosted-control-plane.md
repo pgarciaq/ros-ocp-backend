@@ -1,6 +1,6 @@
 # Hosted Control Plane Recommendations
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-04
 
 !!! success "Status: Shipped"
     Per-hosted-cluster rightsizing for OpenShift HyperShift control planes:
@@ -140,8 +140,14 @@ The correlator's advisories are served by
 org-scoped list, with typed per-verdict `details` plus the raw correlator
 `evidence` (key:value signals). One advisory exists per hosted cluster per
 window (the rules are predicate-partitioned — an idle-always cluster routes
-to the zombie rule, never the sleep rule, and vice versa). The response is
-unpaginated with a 500-row cap; rows expire per the correlator's `expiry_h`.
+to the zombie rule, never the sleep rule, and vice versa). The partition
+holds only while `z_idle_cpu_floor_mc <= sleep_bh_activity_floor_mc`; the
+API rejects the reverse order (a day could then match both rules for one
+window), and if a `ROS_HCP_*` env-var deployment still holds it, the
+stricter zombie verdict keeps the row and the withheld write is counted on
+`rosocp_hcp_advisory_verdict_collisions_total{kept,dropped}` (#1084). The
+response is unpaginated with a 500-row cap; rows expire per the correlator's
+`expiry_h`.
 
 | Verdict | Meaning |
 |---|---|
@@ -228,12 +234,12 @@ the next hourly run (at most one cycle of delay, no recalculation):
 | `freshness_h` | 2 (must cover `window_h`) | `ROS_HCP_FRESHNESS_HOURS` |
 | `expiry_h` | 24 | `ROS_HCP_EXPIRY_HOURS` |
 | `z_idle_req_per_day` | 100 (DEPRECATED — accepted, no longer read; do not tune) | `ROS_HCP_ZOMBIE_IDLE_REQ_PER_DAY` |
-| `z_idle_cpu_floor_mc` | 10 (discouraged to tune — see guide) | `ROS_HCP_ZOMBIE_IDLE_CPU_FLOOR_MC` |
+| `z_idle_cpu_floor_mc` | 10 (discouraged to tune — see guide; must not exceed `sleep_bh_activity_floor_mc`) | `ROS_HCP_ZOMBIE_IDLE_CPU_FLOOR_MC` |
 | `z_short_window_days` | 3 (pool-zero fast lane; validated ≤ idle window) | `ROS_HCP_ZOMBIE_SHORT_WINDOW_DAYS` |
 | `z_short_required_days` | 3 (covered pool-evidence days; validated ≤ short window) | `ROS_HCP_ZOMBIE_SHORT_REQUIRED_DAYS` |
 | `z_idle_window_days` | 14 (standard lane; Christmas-docs in guide — shorten with care) | `ROS_HCP_ZOMBIE_IDLE_WINDOW_DAYS` |
 | `sleep_window_days` | 14 (W8 sleep-candidate signature window) | `ROS_HCP_SLEEP_WINDOW_DAYS` |
-| `sleep_bh_activity_floor_mc` | 10 (daily per-workload BH CPU counting as active in hours) | `ROS_HCP_SLEEP_BH_ACTIVITY_FLOOR_MC` |
+| `sleep_bh_activity_floor_mc` | 10 (daily per-workload BH CPU counting as active in hours; must be at least `z_idle_cpu_floor_mc`) | `ROS_HCP_SLEEP_BH_ACTIVITY_FLOOR_MC` |
 | `sleep_outside_bh_idle_floor_mc` | 10 (daily per-workload CPU outside BH that breaks the signature) | `ROS_HCP_SLEEP_OUTSIDE_BH_IDLE_FLOOR_MC` |
 
 Fixed methodological floors (not tunable): 30-minute minimum data per window,

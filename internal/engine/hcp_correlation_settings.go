@@ -384,12 +384,12 @@ func validateHCPCorrelationSettingsUpdate(rawUpdate json.RawMessage) error {
 	getFloat("c_cpu_pct", 1, 100)
 	getFloat("c_etcd_p99_s", 0.001, 60)
 	getFloat("z_idle_req_per_day", 1, 1000000)
-	getInt("z_idle_cpu_floor_mc", 1, 100000)
+	zIdleFloor := getInt("z_idle_cpu_floor_mc", 1, 100000)
 	shortWindow := getInt("z_short_window_days", 1, 90)
 	requiredDays := getInt("z_short_required_days", 1, 90)
 	idleWindow := getInt("z_idle_window_days", 1, 90)
 	getInt("sleep_window_days", 1, 90)
-	getInt("sleep_bh_activity_floor_mc", 1, 100000)
+	sleepBHFloor := getInt("sleep_bh_activity_floor_mc", 1, 100000)
 	getInt("sleep_outside_bh_idle_floor_mc", 1, 100000)
 	window := getInt("window_h", 1, 168)
 	getInt("skew_m", 0, 60)
@@ -397,6 +397,18 @@ func validateHCPCorrelationSettingsUpdate(rawUpdate json.RawMessage) error {
 	getInt("expiry_h", 1, 720)
 	if window != nil && freshness != nil && *freshness < *window {
 		v.AddConstraint("freshness_h", "must cover the correlation window (freshness_h >= window_h)")
+	}
+	// #1084: the zombie and sleep rules write the same advisory key
+	// (org, HC, window, management cluster), so their predicates must not be
+	// able to match the same window. Zombie fires when a day's peak is below
+	// z_idle_cpu_floor_mc; sleep fires when every business-hours peak is at or
+	// above sleep_bh_activity_floor_mc. A day can satisfy both only when
+	// z_idle_cpu_floor_mc > sleep_bh_activity_floor_mc (BH peak <= daily peak),
+	// so the two floors must be ordered the other way. The correlator also
+	// clamps at write time for values that bypassed this check (env vars).
+	if zIdleFloor != nil && sleepBHFloor != nil && *zIdleFloor > *sleepBHFloor {
+		v.AddConstraint("z_idle_cpu_floor_mc",
+			"must not exceed sleep_bh_activity_floor_mc (a window can match both the zombie and sleep rules, and only one advisory per window is stored)")
 	}
 	if shortWindow != nil && requiredDays != nil && *requiredDays > *shortWindow {
 		v.AddConstraint("z_short_required_days", "must not exceed the short window (z_short_required_days <= z_short_window_days)")

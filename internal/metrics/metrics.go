@@ -202,6 +202,14 @@ var (
 		[]string{"outcome"},
 	)
 
+	HCPAdvisoryVerdictCollisionsTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "rosocp_hcp_advisory_verdict_collisions_total",
+			Help: "Advisory writes where a different verdict already held the (org, hosted cluster, window, management cluster) key. kept is the verdict that stands, dropped the one withheld or replaced (#1084)",
+		},
+		[]string{"kept", "dropped"},
+	)
+
 	KafkaConsumerLag = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "rosocp_kafka_consumer_lag",

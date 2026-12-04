@@ -439,7 +439,12 @@ func loadHCWorkerNodes(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 
 // writeSleepAdvisory upserts one sleep-candidate advisory, mirroring the
 // zombie write semantics (in-place daily refresh, expiry sweep shared).
-func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, bhPeak, outsidePeak, outsideHourPeak int64, sched *sleepSchedule, workerNodes int, windowStart, windowEnd time.Time, p Policy) error {
+//
+// #1084 precedence: the uniqueness key carries no verdict, so only one rule
+// can hold a window. Zombie is the stricter verdict; when it already holds the
+// key this write is withheld (wrote=false) and the collision is counted, so
+// cycle order never decides which verdict the tenant sees.
+func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, bhPeak, outsidePeak, outsideHourPeak int64, sched *sleepSchedule, workerNodes int, windowStart, windowEnd time.Time, p Policy) (bool, error) {
 	reclaim := float64(workerNodes) * sched.weeklyOutsideHours()
 	signals := []string{
 		"hc:" + hcID,
@@ -452,7 +457,7 @@ func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mg
 		fmt.Sprintf("reclaim_node_hours_per_week:%.0f", reclaim),
 		"action:nodepool-scale-to-zero + pausedUntil (runbook); CP keeps running; wake ~= 20 min reprovision",
 	}
-	_, err := pool.Exec(ctx, `
+	tag, err := pool.Exec(ctx, `
 		INSERT INTO hcp_correlation_advisories (
 			org_id, hc_cluster_id, management_cluster_uuid,
 			window_start, window_end, verdict, confidence,
@@ -462,16 +467,28 @@ func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mg
 		DO UPDATE SET verdict = EXCLUDED.verdict, confidence = EXCLUDED.confidence,
 			h_p99_s = EXCLUDED.h_p99_s, h_threshold_s = EXCLUDED.h_threshold_s,
 			c_ratio = EXCLUDED.c_ratio, n_signals = EXCLUDED.n_signals,
-			expires_at = EXCLUDED.expires_at`,
+			expires_at = EXCLUDED.expires_at
+		WHERE hcp_correlation_advisories.verdict = EXCLUDED.verdict`,
 		orgID, hcID, mgmtCluster,
 		windowStart.UTC(), windowEnd.UTC(), sleepVerdict,
 		float64(bhPeak), float64(outsidePeak), signals,
 		windowEnd.UTC().Add(time.Duration(p.AdvisoryExpiryHours)*time.Hour))
 	if err != nil {
-		return fmt.Errorf("write sleep advisory: %w", err)
+		return false, fmt.Errorf("write sleep advisory: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		prior, perr := advisoryVerdictForWindow(ctx, pool, orgID, hcID, mgmtCluster, windowStart)
+		if perr != nil || prior == "" {
+			prior = "unknown"
+		}
+		metrics.HCPAdvisoryVerdictCollisionsTotal.WithLabelValues(prior, sleepVerdict).Inc()
+		logging.ForOrg(orgID, hcID).Infof(
+			"correlator: sleep advisory withheld — %s already holds this window (bh_active_peak_mc=%d, bh_floor_mc=%d, zombie_floor_mc=%d); the stricter verdict stands (#1084)",
+			prior, bhPeak, p.SleepBHActivityFloorMC, p.ZombieIdleCPUFloorMC)
+		return false, nil
 	}
 	metrics.HCPAdvisoriesTotal.WithLabelValues(sleepVerdict).Inc()
-	return nil
+	return true, nil
 }
 
 // evaluateSleepForHC fires at most one sleep-candidate advisory per HC per
@@ -504,10 +521,11 @@ func evaluateSleepForHC(ctx context.Context, pool *pgxpool.Pool, c zombieCandida
 	if err != nil {
 		return false, err
 	}
-	if err := writeSleepAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, bhPeak, outsidePeak, outsideHourPeak, sched, workerNodes, windowStart, windowEnd, p); err != nil {
+	wrote, err := writeSleepAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, bhPeak, outsidePeak, outsideHourPeak, sched, workerNodes, windowStart, windowEnd, p)
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	return wrote, nil
 }
 
 // RunSleepCandidateCycle evaluates the W8 non-prod sleep signature for every

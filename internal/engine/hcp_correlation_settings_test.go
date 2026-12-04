@@ -13,7 +13,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
 
-const hcpValidBody = `{"h_p99_threshold_s": 0.5, "h_baseline_multiple": 4, "c_cpu_pct": 85, "c_etcd_p99_s": 0.02, "window_h": 2, "skew_m": 10, "freshness_h": 4, "expiry_h": 48, "z_idle_req_per_day": 50, "z_idle_cpu_floor_mc": 25, "z_short_window_days": 5, "z_short_required_days": 3, "z_idle_window_days": 14, "sleep_window_days": 14, "sleep_bh_activity_floor_mc": 10, "sleep_outside_bh_idle_floor_mc": 10}`
+const hcpValidBody = `{"h_p99_threshold_s": 0.5, "h_baseline_multiple": 4, "c_cpu_pct": 85, "c_etcd_p99_s": 0.02, "window_h": 2, "skew_m": 10, "freshness_h": 4, "expiry_h": 48, "z_idle_req_per_day": 50, "z_idle_cpu_floor_mc": 25, "z_short_window_days": 5, "z_short_required_days": 3, "z_idle_window_days": 14, "sleep_window_days": 14, "sleep_bh_activity_floor_mc": 25, "sleep_outside_bh_idle_floor_mc": 10}`
 
 func TestValidateHCPCorrelationSettingsUpdate_AcceptsValid(t *testing.T) {
 	err := validateHCPCorrelationSettingsUpdate(json.RawMessage(hcpValidBody))
@@ -159,4 +159,27 @@ func TestValidateHCPCorrelationSettingsUpdate_RejectsShortWindowViolations(t *te
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+// #1084: the zombie and sleep rules share one advisory key per window, so the
+// floors that decide "unused" and "active in business hours" must make the two
+// predicates disjoint. With z_idle above the sleep BH floor a day whose peak
+// sits between them matches both, and the stored verdict would be decided by
+// cycle order.
+func TestValidateHCPCorrelationSettingsUpdate_RejectsZombieFloorAboveSleepBHFloor(t *testing.T) {
+	body := `{"h_p99_threshold_s": 0.5, "h_baseline_multiple": 4, "c_cpu_pct": 85, "c_etcd_p99_s": 0.02, "window_h": 2, "skew_m": 10, "freshness_h": 4, "expiry_h": 48, "z_idle_req_per_day": 50, "z_idle_cpu_floor_mc": 50, "z_short_window_days": 5, "z_short_required_days": 3, "z_idle_window_days": 14, "sleep_window_days": 14, "sleep_bh_activity_floor_mc": 10, "sleep_outside_bh_idle_floor_mc": 10}`
+	err := validateHCPCorrelationSettingsUpdate(json.RawMessage(body))
+	require.Error(t, err, "z_idle_cpu_floor_mc > sleep_bh_activity_floor_mc makes both rules reachable in one window")
+	var valErr *ThresholdValidationError
+	require.ErrorAs(t, err, &valErr)
+	assert.Contains(t, err.Error(), "z_idle_cpu_floor_mc")
+	assert.Contains(t, err.Error(), "sleep_bh_activity_floor_mc")
+}
+
+// The boundary is inclusive: equal floors leave the predicates disjoint (the
+// zombie rule needs strictly below the floor, sleep at or above it), so a
+// `>=` in the validator must not reject a legal pair.
+func TestValidateHCPCorrelationSettingsUpdate_AcceptsEqualFloors(t *testing.T) {
+	body := `{"h_p99_threshold_s": 0.5, "h_baseline_multiple": 4, "c_cpu_pct": 85, "c_etcd_p99_s": 0.02, "window_h": 2, "skew_m": 10, "freshness_h": 4, "expiry_h": 48, "z_idle_req_per_day": 50, "z_idle_cpu_floor_mc": 25, "z_short_window_days": 5, "z_short_required_days": 3, "z_idle_window_days": 14, "sleep_window_days": 14, "sleep_bh_activity_floor_mc": 25, "sleep_outside_bh_idle_floor_mc": 10}`
+	require.NoError(t, validateHCPCorrelationSettingsUpdate(json.RawMessage(body)))
 }
