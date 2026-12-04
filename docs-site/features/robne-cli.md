@@ -1,6 +1,6 @@
 # robne CLI — Standalone Offline/Batch Recommendations
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-04
 
 !!! success "Status: Phase 1, 2a, container pgdigest INSERT/SELECT, 2b stdout, 2c other-entity rec upsert, other-entity digest INSERT, other-entity Path A SELECT, snapshot stdout, business hours, Phase 3 `diff` / container `explain`, other-entity `explain`, `robne version`, and HCP fleet-capacity ([#700](https://github.com/pgarciaq/ros-ocp-backend/issues/700)) shipped"
     Parent issue: [#99](https://github.com/pgarciaq/ros-ocp-backend/issues/99).
@@ -74,7 +74,12 @@ deleting the tag and release first.
 
 Releases are cut by pushing a `robne-<version>` tag — `make robne-release`
 computes the version from HEAD and pushes it; GitHub Actions builds,
-smoke-tests, and publishes both architectures.
+smoke-tests, and publishes both architectures. The tag is pushed before the
+build, so a publish can fail and leave a tag with no release; the release notes
+therefore start at the previous *published* release, and such a tag's commits
+ride the next release's notes instead of falling out of the history. A cut is
+refused while the newest tag has no published release (the message names the tag
+and the run that failed) — repair the hole or delete the tag, then cut again.
 
 ## What it does
 

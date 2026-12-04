@@ -91,10 +91,13 @@ robne-release-version: ## Print the release version computed from HEAD (#877; no
 # Tag HEAD as a robne release and push the tag; GitHub Actions (release-robne.yml)
 # then builds and publishes the binaries. One commit = one immutable release: an
 # existing tag fails loudly here — delete tag and release first to re-release.
+# Before tagging, the guard refuses when the previous tag never published its
+# release (#1107): its commits would otherwise fall out of the release history.
 ROBNE_RELEASE_REMOTE ?= pgarciaq
 .PHONY: robne-release
 robne-release: ## Tag HEAD with the robne release version and push the tag (#877)
 	@v=$$(./scripts/robne-release-version.sh) && \
+		./scripts/robne-release-guard.sh && \
 		git tag "robne-$$v" && \
 		git push $(ROBNE_RELEASE_REMOTE) "robne-$$v" && \
 		echo "robne-release: pushed robne-$$v; release-robne.yml builds and publishes it"

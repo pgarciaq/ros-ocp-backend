@@ -20,6 +20,13 @@ name: Release robne CLI binaries
 # the release to its commit); every real release comes from make robne-release,
 # which reads the branch.
 #
+# Release notes start at the previous *published* release, not the previous tag
+# (#1107, ADR-0361): the tag is pushed before the build, so a cancelled or
+# failed build leg leaves a tag with no release, and a tag-based range silently
+# dropped that tag's commits from every later release. Merged-range tags ride the
+# next release's notes; make robne-release refuses to cut while the newest tag
+# has no published release.
+#
 # One commit = one immutable release: a re-run fails loudly at gh release
 # create (the tag already exists). Re-releasing means explicitly deleting the
 # tag and the release first — by design, not a bug.
@@ -232,8 +239,9 @@ jobs:
       - name: Checkout tag
         uses: actions/checkout@v4
         with:
-          # #910: the notes' "This release carries" section needs the
-          # previous robne-* tag — full history makes git tag -l see it.
+          # #910 + #1107: the notes need the robne-* tag inventory (to pick the
+          # previous published release and range from it) — full history makes
+          # git tag -l see every tag.
           fetch-depth: 0
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
@@ -257,28 +265,21 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ needs.guard.outputs.version }}"
-          subject="$(git log -1 --format=%s)"
-          phase="${version#0.}"; phase="${phase%%.*}"
-          # #910: "This release carries" — the commits between the previous
-          # robne-* tag and this one (sort -V for phase-number safety; the
-          # range is commits reachable from HEAD but not the previous tag,
-          # correct under any branch topology including a phase rollover).
-          # First release ever: no previous tag, today's notes shape.
-          # Plain string concatenation, not printf format strings: command
-          # substitution strips trailing newlines, which glued the subject
-          # onto the last bullet in the first draft (caught by local
-          # verification against the real tags).
-          prev_tag="$(git tag -l 'robne-*' | sort -V | grep -v "^robne-${version}$" | tail -1)"
-          notes="Built from commit ${GITHUB_SHA} on the phase ${phase} branch."
-          notes+=$'\n\n'
-          if [ -n "$prev_tag" ]; then
-            notes+=$'This release carries:\n\n'
-            notes+="$(git log --format='- %s' "${prev_tag}..HEAD")"
-            notes+=$'\n\n'
-          fi
-          notes+="${subject}"
+          # #910 + #1107: the notes come from scripts/robne-release-notes.sh —
+          # "This release carries" spans from the previous *published* release,
+          # not the previous tag, so a tag whose publish never happened (a
+          # cancelled or failed build, a skipped release job) still has its
+          # commits in the next release's merged range. The 2026-12-03 retrofit
+          # (robne-0.17.20261203-1055-61107d8 absorbing the 8 commits of
+          # robne-0.17.20261202-0920-f63d435, whose release job was skipped) is
+          # that shape applied by hand; the script is the automated version.
           # The tag was pushed by make robne-release before this run started;
           # gh release create attaches the release to the existing tag.
+          notes="$(scripts/robne-release-notes.sh \
+            --version "${version}" \
+            --sha "${GITHUB_SHA}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --exclude-tag "robne-${version}")"
           gh release create "robne-${version}" \
             --title "robne ${version}" \
             --notes "$notes" \

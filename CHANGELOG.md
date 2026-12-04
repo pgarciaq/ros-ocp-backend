@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **robne release notes no longer drop a tag whose publish never happened
+  ([#1107](https://github.com/pgarciaq/ros-ocp-backend/issues/1107)):** the tag
+  is pushed before the build, so a cancelled or failed build leg leaves a tag
+  with no release object. The notes' range came from the previous *tag*, so the
+  next successful release started after it and its commits appeared in no
+  release — 8 commits in the 2026-12-02 overnight cut, only repaired by editing
+  the next release by hand. `scripts/robne-release-notes.sh` now starts at the
+  previous *published* release and merges any unpublished tags into its range
+  (an in-flight publish is deliberately not a boundary: duplicated bullets beat
+  dropped commits), and `make robne-release` refuses to cut while the newest tag
+  has no published release, naming the tag and its failed run
+  (`scripts/robne-release-guard.sh`). Recorded in
+  [ADR-0361](docs/adr/0361-robne-release-notes-boundary-from-published-releases.md).
+
 - **Idle-settings recalculation orders the namespace rollup after the container
   runs it aggregates ([#1109](https://github.com/pgarciaq/ros-ocp-backend/issues/1109)):**
   `PUT`/`DELETE /recommendations/openshift/settings/idle-detection` fired the
