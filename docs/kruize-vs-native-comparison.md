@@ -194,7 +194,7 @@ One row per (container, term, engine) combination:
 | Column | Description |
 |---|---|
 | `cluster_id` | Cluster identifier |
-| `namespace`, `workload`, `container` | Workload identity |
+| `namespace`, `workload`, `workload_type`, `container` | Workload identity (the kind is part of it: two objects may share a namespace and name with different kinds) |
 | `term` | `short`, `medium`, or `long` |
 | `engine` | `cost` or `performance` |
 | `native_cpu_request_mc` | Native engine CPU request in millicores |

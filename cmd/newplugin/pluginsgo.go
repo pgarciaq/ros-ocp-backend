@@ -1,59 +1,117 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"strconv"
 	"strings"
 )
 
-var blankImportRE = regexp.MustCompile(`(?m)^\t_ "github\.com/redhatinsights/ros-ocp-backend/internal/plugins/([^"]+)"$`)
+const pluginImportPrefix = "github.com/redhatinsights/ros-ocp-backend/internal/plugins/"
 
 // InsertBlankImport adds a blank import for pluginDir into plugins.go content,
-// keeping imports sorted alphabetically by directory name. Idempotent.
+// keeping the plugin imports sorted alphabetically by directory name. Idempotent.
+//
+// The registration block is edited through go/ast rather than by re-matching
+// its lines (#1082): the previous regex rebuilt the whole import block from the
+// lines it recognised, so a named import, a blank import from another module or
+// an oddly indented line inside that block was silently deleted while the new
+// one was added — breaking the build or unregistering a plugin.
 func InsertBlankImport(content, pluginDir string) (string, error) {
-	importPath := fmt.Sprintf(`_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/%s"`, pluginDir)
-	if strings.Contains(content, importPath) {
-		return content, nil
+	importPath := pluginImportPrefix + pluginDir
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "plugins.go", content, parser.ParseComments)
+	if err != nil {
+		return "", fmt.Errorf("parse plugins.go: %w", err)
+	}
+	for _, imp := range file.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err == nil && p == importPath {
+			return content, nil
+		}
 	}
 
-	matches := blankImportRE.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
+	decl := pluginImportDecl(file)
+	if decl == nil {
 		return "", fmt.Errorf("no blank plugin imports found in plugins.go")
 	}
 
-	dirs := make([]string, 0, len(matches)+1)
-	for _, m := range matches {
-		dirs = append(dirs, m[1])
-	}
-	dirs = append(dirs, pluginDir)
-	sort.Strings(dirs)
-
-	var block strings.Builder
-	block.WriteString("import (\n")
-	for _, d := range dirs {
-		fmt.Fprintf(&block, "\t_ \"github.com/redhatinsights/ros-ocp-backend/internal/plugins/%s\"\n", d)
-	}
-	block.WriteString(")\n")
-
-	// Replace the existing import (...) block that contains blank plugin imports.
-	start := strings.Index(content, "import (")
-	if start < 0 {
-		return "", fmt.Errorf("import block not found in plugins.go")
-	}
-	end := strings.Index(content[start:], ")")
-	if end < 0 {
-		return "", fmt.Errorf("import block end not found in plugins.go")
-	}
-	end = start + end + 1
-	// Include trailing newline after )
-	if end < len(content) && content[end] == '\n' {
-		end++
+	pluginIdx := make([]int, 0, len(decl.Specs))
+	for i, spec := range decl.Specs {
+		if isPluginBlankImport(spec) {
+			pluginIdx = append(pluginIdx, i)
+		}
 	}
 
-	return content[:start] + block.String() + content[end:], nil
+	insertAt := pluginIdx[len(pluginIdx)-1] + 1
+	for _, i := range pluginIdx {
+		if importSpecPath(decl.Specs[i]) > importPath {
+			insertAt = i
+			break
+		}
+	}
+	if decl.Lparen == token.NoPos {
+		// A single unparenthesized import cannot hold a second spec; force the
+		// block form the printer needs.
+		decl.Lparen = decl.Pos()
+	}
+	decl.Specs = append(decl.Specs, nil)
+	copy(decl.Specs[insertAt+1:], decl.Specs[insertAt:])
+	decl.Specs[insertAt] = &ast.ImportSpec{
+		Name: ast.NewIdent("_"),
+		Path: &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(importPath)},
+	}
+
+	var buf bytes.Buffer
+	if err := format.Node(&buf, fset, file); err != nil {
+		return "", fmt.Errorf("format plugins.go: %w", err)
+	}
+	return buf.String(), nil
+}
+
+// pluginImportDecl returns the import declaration holding the plugin
+// registration blanks, or nil when the file has none.
+func pluginImportDecl(file *ast.File) *ast.GenDecl {
+	for _, d := range file.Decls {
+		decl, ok := d.(*ast.GenDecl)
+		if !ok || decl.Tok != token.IMPORT {
+			continue
+		}
+		for _, spec := range decl.Specs {
+			if isPluginBlankImport(spec) {
+				return decl
+			}
+		}
+	}
+	return nil
+}
+
+func isPluginBlankImport(spec ast.Spec) bool {
+	is, ok := spec.(*ast.ImportSpec)
+	if !ok || is.Name == nil || is.Name.Name != "_" {
+		return false
+	}
+	return strings.HasPrefix(importSpecPath(is), pluginImportPrefix)
+}
+
+// importSpecPath returns the unquoted import path, or "" when it cannot be read
+// (the parser already rejects that, so it only guards the sort comparator).
+func importSpecPath(spec ast.Spec) string {
+	is, ok := spec.(*ast.ImportSpec)
+	if !ok || is.Path == nil {
+		return ""
+	}
+	p, err := strconv.Unquote(is.Path.Value)
+	if err != nil {
+		return ""
+	}
+	return p
 }
 
 func readFile(path string) (string, error) {

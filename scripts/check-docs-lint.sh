@@ -14,9 +14,10 @@
 # External http(s) and {{ git_branch }} GitHub URLs are skipped (checked elsewhere
 # or resolve at MkDocs build). Class A Last-verified presence is checked.
 #
-# Soft mode (CI default): DOCS_LINT_SOFT=1 exits 0 after printing failures so the
-# workflow can stay non-blocking until the backlog of escaped links is cleared.
-# Hard mode (local / future gating): omit DOCS_LINT_SOFT → exit 1 on findings.
+# Hard mode (CI and `make docs-lint`): omit DOCS_LINT_SOFT → exit 1 on findings.
+# Soft mode (report-only): DOCS_LINT_SOFT=1 or --soft, exposed as
+# `make docs-lint-soft`, exits 0 after printing the same findings. CI runs the
+# hard mode, so a finding blocks the PR.
 #
 # Keep scripts/check-docs-drift.sh for Class A footguns; this does not replace it.
 set -euo pipefail

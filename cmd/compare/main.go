@@ -83,7 +83,7 @@ func main() {
 	if err != nil {
 		fatal("native postgres: %v", err)
 	}
-	defer nativeTeardown()
+	deferCleanup(nativeTeardown)
 	fmt.Println("  Native PostgreSQL ready")
 
 	// Step 3: Run native engine pipeline
@@ -100,7 +100,7 @@ func main() {
 	if err != nil {
 		fatal("kruize: %v", err)
 	}
-	defer kruizeTeardown()
+	deferCleanup(kruizeTeardown)
 	fmt.Printf("  Kruize ready at %s\n", kruizeURL)
 
 	// Step 5: Run Kruize pipeline
@@ -124,9 +124,34 @@ func main() {
 	// Step 7: Print summary
 	fmt.Println("[7/7] Summary:")
 	printSummary(nativeRecs, kruizeRecs)
+
+	runCleanups()
+}
+
+// cleanups are the resources this run created: PostgreSQL pools, containers
+// and the shared Kruize Docker network. They live in a registry rather than in
+// defers because fatal() exits through os.Exit, which skips defers — and with
+// the testcontainers reaper disabled (TESTCONTAINERS_RYUK_DISABLED=1, the
+// documented rootless-podman setup) nothing else removes the network, so the
+// next run failed at step 4 with "network kruize-compare-net already exists".
+var cleanups []func()
+
+// deferCleanup registers fn to run on the way out, success or fatal.
+func deferCleanup(fn func()) {
+	cleanups = append(cleanups, fn)
+}
+
+// runCleanups runs the registered cleanups in reverse creation order and
+// empties the registry, so a second call is a no-op.
+func runCleanups() {
+	for i := len(cleanups) - 1; i >= 0; i-- {
+		cleanups[i]()
+	}
+	cleanups = nil
 }
 
 func fatal(format string, args ...any) {
+	runCleanups()
 	fmt.Fprintf(os.Stderr, "FATAL: "+format+"\n", args...)
 	os.Exit(1)
 }
@@ -438,15 +463,16 @@ func startKruize(ctx context.Context) (string, func(), error) {
 
 // kruizeRec holds one Kruize recommendation for comparison.
 type kruizeRec struct {
-	Namespace string
-	Workload  string
-	Container string
-	Term      string
-	Engine    string
-	CPUReqMC  int64
-	CPULimMC  int64
-	MemReqKiB int64
-	MemLimKiB int64
+	Namespace    string
+	Workload     string
+	WorkloadType string
+	Container    string
+	Term         string
+	Engine       string
+	CPUReqMC     int64
+	CPULimMC     int64
+	MemReqKiB    int64
+	MemLimKiB    int64
 }
 
 // runKruizePipeline drives the full Kruize recommendation lifecycle:
@@ -564,7 +590,10 @@ func runKruizePipeline(kruizeURL, niseCSVPath, clusterUUID, orgID string) ([]kru
 	// Step 3: Create experiments (one per workload)
 	experimentNames := map[workloadKey]string{}
 	for wk, containers := range workloadContainers {
-		expName := fmt.Sprintf("%s|%s|%s|%s", orgID, clusterUUID, wk.namespace, wk.workload)
+		// The kind is part of the workload's identity: two objects may share a
+		// namespace and name with different kinds (a legal Kubernetes state), and
+		// without it they would target one experiment and merge their metrics.
+		expName := fmt.Sprintf("%s|%s|%s|%s|%s", orgID, clusterUUID, wk.namespace, wk.workload, wk.workloadType)
 		experimentNames[wk] = expName
 
 		containerList := []map[string]string{}
@@ -713,7 +742,7 @@ func runKruizePipeline(kruizeURL, niseCSVPath, clusterUUID, orgID string) ([]kru
 		for _, lr := range listRecs {
 			for _, ko := range lr.Kubernetes_objects {
 				for _, cont := range ko.Containers {
-					recs := extractKruizeTermRecs(cont.Recommendations, wk.namespace, wk.workload, cont.Container_name)
+					recs := extractKruizeTermRecs(cont.Recommendations, wk.namespace, wk.workload, wk.workloadType, cont.Container_name)
 					results = append(results, recs...)
 				}
 			}
@@ -781,7 +810,7 @@ func buildKruizeContainerMetrics(row map[string]interface{}) map[string]any {
 	}
 }
 
-func extractKruizeTermRecs(rec kruizePayload.Recommendation, ns, wl, container string) []kruizeRec {
+func extractKruizeTermRecs(rec kruizePayload.Recommendation, ns, wl, wlType, container string) []kruizeRec {
 	var results []kruizeRec
 
 	for _, recData := range rec.Data {
@@ -805,15 +834,16 @@ func extractKruizeTermRecs(rec kruizePayload.Recommendation, ns, wl, container s
 			} {
 				cfg := engPair.eng.Config
 				kr := kruizeRec{
-					Namespace: ns,
-					Workload:  wl,
-					Container: container,
-					Term:      termName,
-					Engine:    engPair.name,
-					CPUReqMC:  coresToMillicores(cfg.Requests.Cpu.Amount),
-					CPULimMC:  coresToMillicores(cfg.Limits.Cpu.Amount),
-					MemReqKiB: bytesToKiB(cfg.Requests.Memory.Amount),
-					MemLimKiB: bytesToKiB(cfg.Limits.Memory.Amount),
+					Namespace:    ns,
+					Workload:     wl,
+					WorkloadType: wlType,
+					Container:    container,
+					Term:         termName,
+					Engine:       engPair.name,
+					CPUReqMC:     coresToMillicores(cfg.Requests.Cpu.Amount),
+					CPULimMC:     coresToMillicores(cfg.Limits.Cpu.Amount),
+					MemReqKiB:    bytesToKiB(cfg.Requests.Memory.Amount),
+					MemLimKiB:    bytesToKiB(cfg.Limits.Memory.Amount),
 				}
 				results = append(results, kr)
 			}
@@ -840,6 +870,7 @@ type comparisonRow struct {
 	ClusterID       string
 	Namespace       string
 	Workload        string
+	WorkloadType    string
 	Container       string
 	Term            string
 	Engine          string
@@ -860,7 +891,7 @@ type comparisonRow struct {
 // writes a CSV with both engines' values and percentage differences.
 func writeComparison(path string, nativeRecs []engine.ContainerRec, kruizeRecs []kruizeRec, clusterID string) error {
 	type recKey struct {
-		ns, wl, container, term, engine string
+		ns, wl, wlType, container, term, engine string
 	}
 
 	// Normalize term names: native uses "short"/"medium"/"long",
@@ -880,7 +911,7 @@ func writeComparison(path string, nativeRecs []engine.ContainerRec, kruizeRecs [
 	kruizeMap := map[recKey]*kruizeRec{}
 	for i := range kruizeRecs {
 		kr := &kruizeRecs[i]
-		k := recKey{kr.Namespace, kr.Workload, kr.Container, normTerm(kr.Term), kr.Engine}
+		k := recKey{kr.Namespace, kr.Workload, kr.WorkloadType, kr.Container, normTerm(kr.Term), kr.Engine}
 		kruizeMap[k] = kr
 	}
 
@@ -892,6 +923,7 @@ func writeComparison(path string, nativeRecs []engine.ContainerRec, kruizeRecs [
 			ClusterID:       clusterID,
 			Namespace:       nr.Namespace,
 			Workload:        nr.Workload,
+			WorkloadType:    nr.WorkloadType,
 			Container:       nr.ContainerName,
 			Term:            nt,
 			Engine:          nr.Engine,
@@ -901,7 +933,7 @@ func writeComparison(path string, nativeRecs []engine.ContainerRec, kruizeRecs [
 			NativeMemLimKiB: nr.RecMemLimitKiB,
 		}
 
-		k := recKey{nr.Namespace, nr.Workload, nr.ContainerName, nt, nr.Engine}
+		k := recKey{nr.Namespace, nr.Workload, nr.WorkloadType, nr.ContainerName, nt, nr.Engine}
 		if kr, ok := kruizeMap[k]; ok {
 			cr.KruizeCPUReqMC = kr.CPUReqMC
 			cr.KruizeCPULimMC = kr.CPULimMC
@@ -920,12 +952,13 @@ func writeComparison(path string, nativeRecs []engine.ContainerRec, kruizeRecs [
 
 	// Add kruize-only recs not matched to any native rec
 	for _, kr := range kruizeRecs {
-		k := recKey{kr.Namespace, kr.Workload, kr.Container, normTerm(kr.Term), kr.Engine}
+		k := recKey{kr.Namespace, kr.Workload, kr.WorkloadType, kr.Container, normTerm(kr.Term), kr.Engine}
 		if !matched[k] {
 			rows = append(rows, comparisonRow{
 				ClusterID:       clusterID,
 				Namespace:       kr.Namespace,
 				Workload:        kr.Workload,
+				WorkloadType:    kr.WorkloadType,
 				Container:       kr.Container,
 				Term:            normTerm(kr.Term),
 				Engine:          kr.Engine,
@@ -947,7 +980,7 @@ func writeComparison(path string, nativeRecs []engine.ContainerRec, kruizeRecs [
 
 	w := csv.NewWriter(f)
 	_ = w.Write([]string{
-		"cluster_id", "namespace", "workload", "container", "term", "engine",
+		"cluster_id", "namespace", "workload", "workload_type", "container", "term", "engine",
 		"native_cpu_request_mc", "native_cpu_limit_mc", "native_mem_request_kib", "native_mem_limit_kib",
 		"kruize_cpu_request_mc", "kruize_cpu_limit_mc", "kruize_mem_request_kib", "kruize_mem_limit_kib",
 		"cpu_request_diff_pct", "mem_request_diff_pct",
@@ -955,7 +988,7 @@ func writeComparison(path string, nativeRecs []engine.ContainerRec, kruizeRecs [
 
 	for _, r := range rows {
 		_ = w.Write([]string{
-			r.ClusterID, r.Namespace, r.Workload, r.Container, r.Term, r.Engine,
+			r.ClusterID, r.Namespace, r.Workload, r.WorkloadType, r.Container, r.Term, r.Engine,
 			fmt.Sprintf("%d", r.NativeCPUReqMC), fmt.Sprintf("%d", r.NativeCPULimMC),
 			fmt.Sprintf("%d", r.NativeMemReqKiB), fmt.Sprintf("%d", r.NativeMemLimKiB),
 			fmt.Sprintf("%d", r.KruizeCPUReqMC), fmt.Sprintf("%d", r.KruizeCPULimMC),

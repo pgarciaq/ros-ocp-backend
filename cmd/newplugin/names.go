@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"go/token"
 	"regexp"
 	"strings"
 	"unicode"
@@ -34,6 +35,13 @@ func ValidateName(name string) error {
 	}
 	if _, ok := reservedNames[name]; ok {
 		return fmt.Errorf("NAME %q is reserved", name)
+	}
+	// The pattern admits `type`, `func`, `range`… — legal directory names that
+	// are not legal Go package names. The scaffolder writes `package <pkg>` into
+	// every generated file and has already added the blank import by the time it
+	// fails, so `go build ./...` stayed broken until the run was reverted.
+	if token.IsKeyword(PackageName(name)) {
+		return fmt.Errorf("NAME %q is a Go keyword and cannot be a package name", name)
 	}
 	return nil
 }

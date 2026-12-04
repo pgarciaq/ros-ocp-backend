@@ -1,6 +1,6 @@
 # Recommendation Plugin Architecture — Current Design
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-04
 
 > **Date:** 2026-05-18  
 > **Status:** Implemented (iterative; outer Kafka dispatch remains partly explicit)  
@@ -481,6 +481,9 @@ Plugins implementing **`TermProvider`** declare their domain-specific default re
 
 **Preferred:** `make new-plugin NAME=vm` (or `go run ./cmd/newplugin -name vm`) to scaffold
 `plugin.go` / `plugin_test.go` and a sorted blank import in `internal/plugins/plugins.go`.
+`NAME` must be a valid Go package identifier once hyphens are removed (lowercase, not a
+Go keyword such as `type`); the registration block is edited through `go/ast`, so imports
+the scaffolder does not recognize survive the run.
 See [Local Development](../development.md#adding-a-plugin).
 
 Manual outline:

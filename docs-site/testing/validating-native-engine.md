@@ -1,6 +1,6 @@
 # Validating the Native Engine
 
-> **Last verified:** 2026-11-01
+> **Last verified:** 2026-12-04
 
 This guide is for senior QE engineers (and developers) validating the **entire ROS-OCP native recommendation engine** (Go) on **x86-64 or aarch64** hardware (check your cluster's node architecture before building images — SNO does not imply either; the reference lab cluster is aarch64). The native engine is a **complete rewrite** of recommendation logic previously handled by **Kruize** (Java / Autotune). Validation must cover **all plugins**, **cross-cutting platform features**, **legacy-compatible API shapes** (99% — plot endpoints return percentile bands instead of boxplots per [ADR-0292](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/adr/0292-digest-based-plot-percentile-bands.md); all other shapes unchanged, so **koku-ui** needs no other changes), **performance**, and **regression vs legacy**—not only OpenShift Virtualization (VM) recommendations.
 
@@ -1878,7 +1878,7 @@ One row per (container, term, engine) combination:
 | Column | Description |
 |--------|-------------|
 | `cluster_id` | Cluster identifier |
-| `namespace`, `workload`, `container` | Workload identity |
+| `namespace`, `workload`, `workload_type`, `container` | Workload identity (the kind is part of it: two objects may share a namespace and name with different kinds) |
 | `term` | `short`, `medium`, or `long` |
 | `engine` | `cost` or `performance` |
 | `native_cpu_request_mc` | Native CPU request (millicores) |
@@ -1893,6 +1893,7 @@ One row per (container, term, engine) combination:
 | `mem_request_diff_pct` | `(native - kruize) / kruize * 100` |
 
 Term names are normalized before joining: native uses `short`/`medium`/`long`; Kruize uses `short_term`/`medium_term`/`long_term`.
+Rows are joined on namespace, workload, workload type, container, term and engine — the kind is part of the workload identity, so a Deployment and a StatefulSet that share a namespace and name are compared separately.
 
 #### Example results
 

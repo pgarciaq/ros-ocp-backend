@@ -22,6 +22,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`scripts/robne-release-guard.sh`). Recorded in
   [ADR-0361](docs/adr/0361-robne-release-notes-boundary-from-published-releases.md).
 
+- **CI and scaffolding stop keeping hand-written copies of facts the tree owns
+  ([#1082](https://github.com/pgarciaq/ros-ocp-backend/issues/1082)):**
+  six defects where the mechanism meant to catch a problem never ran. The
+  docs-lint header said soft mode was the CI default while the workflow runs the
+  hard mode, so a contributor was told a finding was non-blocking and CI blocked
+  the PR. The ADR reminder watched `internal/db/migrations/**`, a path this
+  repository does not have, so a migrations-only PR never triggered it. The
+  scaffolder rebuilt `internal/plugins/plugins.go`'s import block from the lines
+  its regex recognised, silently deleting any named import, other-module blank
+  import or differently indented line while adding the new one (it now edits the
+  AST, preserving all of them, and rejects Go keywords such as `type` before
+  writing anything). `cmd/compare` joined native and Kruize recommendations
+  without `workload_type` — and named its Kruize experiments the same way — so
+  two workloads sharing a namespace and name with different kinds collided, and
+  its resources leaked when a run ended in `fatal()` (`os.Exit` skips defers,
+  and with the testcontainers reaper disabled the next run failed on an existing
+  network). Each fix carries a regression test; the ADR-reminder test checks
+  every watched path exists and a migrations-only change matches.
+
 - **A VM companion CSV whose every row is rejected now fails the file
   ([#1086](https://github.com/pgarciaq/ros-ocp-backend/issues/1086)):**
   #999 gave the VM usage CSV an all-rejected guard, but the two companion

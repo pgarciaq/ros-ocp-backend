@@ -24,7 +24,7 @@ jobs:
             architectural:
               - 'internal/config/**'
               - 'internal/kafka/**'
-              - 'internal/db/migrations/**'
+              - 'migrations/**'
               - 'internal/db/db.go'
               - 'internal/plugins/*/plugin.go'
               - 'internal/api/middleware/**'

@@ -500,7 +500,10 @@ make new-plugin NAME=myplugin
 This creates `internal/plugins/<name>/{plugin.go,plugin_test.go}` with live
 **Plugin** + **APIProvider** + **RetentionProvider** (other traits commented),
 appends a sorted blank import to `internal/plugins/plugins.go`, and prints a
-checklist. See [Local Development — Adding a plugin](development.md)
+checklist. `NAME` must be a valid Go package identifier once hyphens are
+removed: lowercase, and not a Go keyword (`type`, `func`, `range`, … are
+rejected before anything is written). The scaffolder edits the registration
+block through `go/ast`, so imports it does not recognize are preserved. See [Local Development — Adding a plugin](development.md)
 and issue [#410](https://github.com/pgarciaq/ros-ocp-backend/issues/410).
 
 Trait explanations: [Plugin Traits](architecture/plugin-traits.md)
