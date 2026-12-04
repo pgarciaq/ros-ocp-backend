@@ -291,9 +291,10 @@ func vmColumnPresent(idx vmHeaderIdx, col string) bool {
 	}
 }
 
-// VMScan reports what one ForEachVM/ScanVM pass did with the rows it read:
-// how many rows were accepted, how many were skipped as malformed, and the
-// first rejection (nil when nothing was skipped).
+// VMScan reports what one VM CSV pass did with the rows it read — the usage
+// CSV (ScanVM) or a companion (ScanVMGPU, ScanVMPVC): how many rows were
+// accepted, how many were skipped as malformed, and the first rejection (nil
+// when nothing was skipped).
 type VMScan struct {
 	Parsed    int
 	Skipped   int

@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
@@ -19,21 +20,31 @@ func CanonicalVMGPUDeviceCSVHeader() string {
 }
 
 // forEachVMGPUDeviceCSVRow parses VM GPU-device companion CSV rows one at a
-// time without retaining a full-slice copy.
+// time without retaining a full-slice copy. A file whose rows were all rejected
+// is an error, not a silent no-op: the GPU device digests would be computed
+// from nothing and the file would still complete (#1086, the companion half of
+// #999's usage-CSV guard).
 func forEachVMGPUDeviceCSVRow(ctx context.Context, r io.Reader, fn func(VMGPUDeviceRow) error) (int, error) {
 	count := 0
-	skipped, err := libcsv.ForEachVMGPU(ctx, r, func(row libcsv.VMGPURow) error {
+	scan, err := libcsv.ScanVMGPU(ctx, r, func(row libcsv.VMGPURow) error {
 		if err := fn(row); err != nil {
 			return err
 		}
 		count++
 		return nil
 	})
-	if skipped > 0 {
-		metrics.IncCSVRowsSkipped("vm-gpu-device", skipped)
-		logging.GetLogger().Warnf("ParseVMGPUDeviceCSVRows: skipped %d malformed or invalid rows", skipped)
+	if scan.Skipped > 0 {
+		metrics.IncCSVRowsSkipped("vm-gpu-device", scan.Skipped)
+		logging.GetLogger().Warnf("ParseVMGPUDeviceCSVRows: skipped %d malformed or invalid rows", scan.Skipped)
 	}
-	return count, err
+	if err != nil {
+		return count, err
+	}
+	if count == 0 && scan.Skipped > 0 {
+		return 0, fmt.Errorf("VM GPU-device CSV parsed 0 rows: every one of %d row(s) was rejected (first rejection: %v)",
+			scan.Skipped, scan.FirstSkip)
+	}
+	return count, nil
 }
 
 // ParseVMGPUDeviceCSVRows parses ros-openshift-vm-gpu-device CSV content into

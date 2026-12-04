@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
@@ -19,21 +20,30 @@ func CanonicalVMPVCCSVHeader() string {
 }
 
 // forEachVMPVCCSVRow parses VM PVC companion CSV rows one at a time without
-// retaining a full-slice copy.
+// retaining a full-slice copy. A file whose rows were all rejected is an error,
+// not a silent no-op: no PVC digest would be attached and the file would still
+// complete (#1086, the companion half of #999's usage-CSV guard).
 func forEachVMPVCCSVRow(ctx context.Context, r io.Reader, fn func(VMPVCRow) error) (int, error) {
 	count := 0
-	skipped, err := libcsv.ForEachVMPVC(ctx, r, func(row libcsv.VMPVCRow) error {
+	scan, err := libcsv.ScanVMPVC(ctx, r, func(row libcsv.VMPVCRow) error {
 		if err := fn(row); err != nil {
 			return err
 		}
 		count++
 		return nil
 	})
-	if skipped > 0 {
-		metrics.IncCSVRowsSkipped("vm-pvc", skipped)
-		logging.GetLogger().Warnf("ParseVMPVCCSVRows: skipped %d malformed or invalid rows", skipped)
+	if scan.Skipped > 0 {
+		metrics.IncCSVRowsSkipped("vm-pvc", scan.Skipped)
+		logging.GetLogger().Warnf("ParseVMPVCCSVRows: skipped %d malformed or invalid rows", scan.Skipped)
 	}
-	return count, err
+	if err != nil {
+		return count, err
+	}
+	if count == 0 && scan.Skipped > 0 {
+		return 0, fmt.Errorf("VM PVC CSV parsed 0 rows: every one of %d row(s) was rejected (first rejection: %v)",
+			scan.Skipped, scan.FirstSkip)
+	}
+	return count, nil
 }
 
 // ParseVMPVCCSVRows parses ros-openshift-vm-pvc CSV content into VMPVCRow values.

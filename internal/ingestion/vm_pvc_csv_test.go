@@ -55,10 +55,12 @@ func TestParseVMPVCCSVRows_SkipEmptyPVCName(t *testing.T) {
 	csv := `interval_start,vm_name,namespace,pvc_name,disk_capacity_bytes,volume_mode
 2026-05-01T12:00:00Z,vm,,pvc-1,100,Filesystem
 2026-05-01T12:00:00Z,vm,ns,,100,Filesystem
+2026-05-01T12:00:00Z,vm,ns,pvc-2,200,Filesystem
 `
 	rows, err := ParseVMPVCCSVRows(context.Background(), strings.NewReader(csv))
 	require.NoError(t, err)
-	assert.Empty(t, rows)
+	require.Len(t, rows, 1, "the two rows with an empty identity are skipped, the valid one is kept")
+	assert.Equal(t, "pvc-2", rows[0].PVCName)
 }
 
 func TestParseVMPVCCSVRows_DefaultVolumeMode(t *testing.T) {
@@ -128,4 +130,40 @@ func TestForEachVMPVCCSVRow_DoesNotMaterializeFullSlice(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 	assert.Equal(t, 2, seen)
+}
+
+// #1086: same companion half as the GPU-device parser — a VM PVC file whose
+// rows were all rejected completed quietly and attached no PVC digest.
+func TestParseVMPVCCSVRows_AllRowsRejectedIsAnError(t *testing.T) {
+	csv := CanonicalVMPVCCSVHeader() + `
+not-a-timestamp,db-vm-01,vm-ns,data-pvc,107374182400,Filesystem
+2026-05-01T12:00:00Z,db-vm-01,vm-ns,,53687091200,Filesystem
+`
+	rows, err := ParseVMPVCCSVRows(context.Background(), strings.NewReader(csv))
+	require.Error(t, err, "a companion file whose every row was rejected must fail, not report an empty result")
+	assert.Empty(t, rows)
+	assert.Contains(t, err.Error(), "parsed 0 rows")
+	assert.Contains(t, err.Error(), "every one of 2 row(s) was rejected")
+	assert.Contains(t, err.Error(), "line 2")
+	assert.Contains(t, err.Error(), "unrecognized timestamp format")
+	assert.NotContains(t, err.Error(), "pvc_name")
+}
+
+func TestVMDigestBatchAddFile_AllRejectedPVCCompanionFails(t *testing.T) {
+	b := &VMDigestBatch{orgID: "1234567", clusterUUID: "test-cluster"}
+	csv := CanonicalVMPVCCSVHeader() + `
+not-a-timestamp,db-vm-01,vm-ns,data-pvc,107374182400,Filesystem
+not-a-timestamp-either,db-vm-01,vm-ns,logs-pvc,53687091200,Filesystem
+`
+	kind, companion, err := b.AddFile(context.Background(), strings.NewReader(csv))
+	require.Error(t, err, "the file must fail, not be buffered as an empty companion")
+	assert.Empty(t, kind)
+	assert.Nil(t, companion)
+	assert.Empty(t, b.companionFiles, "a fully-rejected companion must not be queued for Flush")
+	assert.Contains(t, err.Error(), "parsed 0 rows")
+
+	kind, companion, err = b.AddFile(context.Background(), strings.NewReader(CanonicalVMPVCCSVHeader()+"\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "vm-pvc", kind)
+	assert.NotNil(t, companion)
 }

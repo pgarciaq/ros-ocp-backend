@@ -114,6 +114,14 @@ func vmPVCColumnPresent(idx vmPVCHeaderIdx, col string) bool {
 //
 // The operator must not import this package (ADR-0305).
 func ForEachVMPVC(ctx context.Context, r io.Reader, fn func(VMPVCRow) error) (skipped int, err error) {
+	scan, err := ScanVMPVC(ctx, r, fn)
+	return scan.Skipped, err
+}
+
+// ScanVMPVC is ForEachVMPVC plus the counts and the first rejection, so a
+// caller can tell "the file was empty" from "every row was rejected" (#1086),
+// the same split ScanVM gave the usage CSV (#999).
+func ScanVMPVC(ctx context.Context, r io.Reader, fn func(VMPVCRow) error) (scan VMScan, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -123,41 +131,43 @@ func ForEachVMPVC(ctx context.Context, r io.Reader, fn func(VMPVCRow) error) (sk
 	header, err := reader.Read()
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return 0, nil
+			return scan, nil
 		}
-		return 0, fmt.Errorf("reading header: %w", err)
+		return scan, fmt.Errorf("reading header: %w", err)
 	}
 	idx, err := buildVMPVCColumnIndex(header)
 	if err != nil {
-		return 0, err
+		return scan, err
 	}
-	accepted := 0
 	lineNum := 1
 	for {
 		record, err := reader.Read()
 		if errors.Is(err, io.EOF) {
-			return skipped, nil
+			return scan, nil
 		}
 		if err != nil {
-			return skipped, fmt.Errorf("reading line %d: %w", lineNum+1, err)
+			return scan, fmt.Errorf("reading line %d: %w", lineNum+1, err)
 		}
 		lineNum++
 		row, parseErr := parseVMPVCRecord(record, idx)
-		if parseErr != nil {
-			skipped++
-			continue
+		if parseErr == nil && (row.VMName == "" || row.Namespace == "" || row.PVCName == "") {
+			parseErr = errors.New("missing vm_name, namespace or pvc_name")
 		}
-		if row.VMName == "" || row.Namespace == "" || row.PVCName == "" {
-			skipped++
+		if parseErr != nil {
+			parseErr = fmt.Errorf("line %d: %w", lineNum, parseErr)
+			scan.Skipped++
+			if scan.FirstSkip == nil {
+				scan.FirstSkip = parseErr
+			}
 			continue
 		}
 		if err := fn(row); err != nil {
-			return skipped, err
+			return scan, err
 		}
-		accepted++
-		if accepted%10000 == 0 {
+		scan.Parsed++
+		if scan.Parsed%10000 == 0 {
 			if err := ctx.Err(); err != nil {
-				return skipped, err
+				return scan, err
 			}
 		}
 	}

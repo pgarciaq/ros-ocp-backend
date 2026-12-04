@@ -493,3 +493,49 @@ func TestLoad_DirectoryNamesSkippedSubdirectory(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoROSFiles)
 	assert.Contains(t, err.Error(), "extracted (subdirectory; pass it directly)")
 }
+
+// #1086: the CLI's all-rows-unparseable guard covered usage, namespace,
+// storage, cluster-quota, snapshot and friends but skipped the two VM
+// companions, so a fully-rejected gpu-device or pvc file loaded as zero rows
+// and the run continued against nothing. Same rule as the other kinds now.
+func TestLoad_VMPVCAllRowsUnparseable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	body := "interval_start,vm_name,namespace,pvc_name,disk_capacity_bytes,volume_mode\n" +
+		"bad-date,db-vm-01,vm-ns,data-pvc,107374182400,Filesystem\n" +
+		"also-bad,db-vm-01,vm-ns,logs-pvc,53687091200,Filesystem\n"
+	path := filepath.Join(dir, "ros-openshift-vm-pvc-20260501.csv")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	_, err := Load(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "all 2 data rows were unparseable")
+}
+
+func TestLoad_VMGPUAllRowsUnparseable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	body := CanonicalVMGPUDeviceCSVHeader() + "\n" +
+		"bad-date,ml-ns,train-vm,gpu-aaa,A100,0.10,0.25,1024,2048,0.05,0.02,0.03,1g.5gb,7\n"
+	path := filepath.Join(dir, "ros-openshift-vm-gpu-device-20260501.csv")
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	_, err := Load(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "all 1 data rows were unparseable")
+}
+
+// A header-only companion is still a no-op, not the unparseable error.
+func TestLoad_VMCompanionHeaderOnlyIsNotAnError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"ros-openshift-vm-pvc-20260501.csv":        CanonicalVMPVCCSVHeader() + "\n",
+		"ros-openshift-vm-gpu-device-20260501.csv": CanonicalVMGPUDeviceCSVHeader() + "\n",
+	} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		got, err := Load(path)
+		require.NoError(t, err, name)
+		assert.Empty(t, got.VMPVCRows, name)
+		assert.Empty(t, got.VMGPURows, name)
+	}
+}

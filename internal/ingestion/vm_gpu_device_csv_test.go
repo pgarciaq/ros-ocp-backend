@@ -82,3 +82,49 @@ func TestForEachVMGPUDeviceCSVRow_DoesNotMaterializeFullSlice(t *testing.T) {
 	assert.Equal(t, 2, count)
 	assert.Equal(t, 2, seen)
 }
+
+// #1086: #999 made a VM usage CSV whose rows were all rejected an error, but
+// the GPU-device companion still completed quietly. A format drift that makes
+// every row unreadable discarded the file while the GPU digests were computed
+// from nothing — an idle cluster and a discarded file looked the same.
+func TestParseVMGPUDeviceCSV_AllRowsRejectedIsAnError(t *testing.T) {
+	csv := vmGPUDeviceCSVHeader() + `
+not-a-timestamp,ml-ns,train-vm,gpu-aaa,A100,0.10,0.25,1024,2048,0.05,0.02,0.03,1g.5gb,7
+2026-05-01T12:00:00Z,ml-ns,train-vm,,A100,0.10,0.25,1024,2048,0.05,0.02,0.03,1g.5gb,7
+`
+	rows, err := ParseVMGPUDeviceCSVRows(strings.NewReader(csv))
+	require.Error(t, err, "a companion file whose every row was rejected must fail, not report an empty result")
+	assert.Empty(t, rows)
+	assert.Contains(t, err.Error(), "parsed 0 rows")
+	assert.Contains(t, err.Error(), "every one of 2 row(s) was rejected")
+	// The detail must name the FIRST rejection (an unreadable timestamp on
+	// line 2), not a later one (the missing gpu_uuid on line 3): it exists to
+	// point at the producer's actual breakage in the file.
+	assert.Contains(t, err.Error(), "line 2")
+	assert.Contains(t, err.Error(), "unrecognized timestamp format")
+	assert.NotContains(t, err.Error(), "gpu_uuid")
+}
+
+// The guard sits in the choke point every ingest path routes through
+// (IngestVMGPUDeviceCSV and VMDigestBatch.AddFile), so a fully-rejected file
+// fails there instead of buffering an empty companion that Flush then persists
+// nothing from.
+func TestVMDigestBatchAddFile_AllRejectedGPUCompanionFails(t *testing.T) {
+	b := &VMDigestBatch{orgID: "1234567", clusterUUID: "test-cluster"}
+	csv := vmGPUDeviceCSVHeader() + `
+not-a-timestamp,ml-ns,train-vm,gpu-aaa,A100,0.10,0.25,1024,2048,0.05,0.02,0.03,1g.5gb,7
+not-a-timestamp-either,ml-ns,train-vm,gpu-bbb,A100,0.10,0.25,1024,2048,0.05,0.02,0.03,1g.5gb,7
+`
+	kind, companion, err := b.AddFile(context.Background(), strings.NewReader(csv))
+	require.Error(t, err, "the file must fail, not be buffered as an empty companion")
+	assert.Empty(t, kind)
+	assert.Nil(t, companion)
+	assert.Empty(t, b.companionFiles, "a fully-rejected companion must not be queued for Flush")
+	assert.Contains(t, err.Error(), "parsed 0 rows")
+
+	// A header-only companion is still a no-op, not an error (#999's rule).
+	kind, companion, err = b.AddFile(context.Background(), strings.NewReader(vmGPUDeviceCSVHeader()+"\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "vm-gpu", kind)
+	assert.NotNil(t, companion)
+}

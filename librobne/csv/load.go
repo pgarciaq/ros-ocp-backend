@@ -377,11 +377,17 @@ func parseCSVReader(r io.Reader, name string, kind Kind) (LoadResult, error) {
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("%s: %w", name, err)
 		}
+		if len(rows) == 0 && skipped > 0 {
+			return LoadResult{}, fmt.Errorf("%s: all %d data rows were unparseable", name, skipped)
+		}
 		return LoadResult{VMPVCRows: rows, Files: []string{name}, RowsSkipped: skipped}, nil
 	case KindVMGPU:
 		rows, skipped, err := ParseVMGPURows(r)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("%s: %w", name, err)
+		}
+		if len(rows) == 0 && skipped > 0 {
+			return LoadResult{}, fmt.Errorf("%s: all %d data rows were unparseable", name, skipped)
 		}
 		return LoadResult{VMGPURows: rows, Files: []string{name}, RowsSkipped: skipped}, nil
 	case KindClusterQuota:

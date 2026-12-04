@@ -22,6 +22,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`scripts/robne-release-guard.sh`). Recorded in
   [ADR-0361](docs/adr/0361-robne-release-notes-boundary-from-published-releases.md).
 
+- **A VM companion CSV whose every row is rejected now fails the file
+  ([#1086](https://github.com/pgarciaq/ros-ocp-backend/issues/1086)):**
+  #999 gave the VM usage CSV an all-rejected guard, but the two companion
+  parsers (`ros-openshift-vm-gpu-device`, `ros-openshift-vm-pvc`) still
+  reported success when every row was skipped: the GPU-device or PVC digests
+  were computed from nothing and the file was marked done, so the same format
+  drift that discarded a usage file could discard a companion one with only a
+  warning. `librobne/csv` gains `ScanVMGPU`/`ScanVMPVC` — parsed, skipped and
+  the first rejection, mirroring `ScanVM` — and both ingest paths error when no
+  row parsed and rows were skipped, naming the count and the first rejection.
+  The `robne` CLI's batch loader had the same hole: its
+  "all data rows were unparseable" check listed every other CSV kind but not
+  the two VM companions, so the same file loaded as zero rows there too; both
+  kinds now fail. A header-only companion stays a no-op on every path.
+
 - **Idle-settings recalculation orders the namespace rollup after the container
   runs it aggregates ([#1109](https://github.com/pgarciaq/ros-ocp-backend/issues/1109)):**
   `PUT`/`DELETE /recommendations/openshift/settings/idle-detection` fired the
