@@ -24,6 +24,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The container list sorts on the columns it serves
+  ([#1112](https://github.com/pgarciaq/ros-ocp-backend/issues/1112),
+  [#1114](https://github.com/pgarciaq/ros-ocp-backend/issues/1114)):** every
+  allowed sort key was accepted, but `cpu_request_current`,
+  `memory_request_current` and the twelve
+  `cpu_/memory_variation_<term>_<engine>` keys still named legacy columns
+  (`cpu_request_current`, `memory_request_current`, and the
+  `*_variation_<term>_<engine>_pct` family) that native ingestion never writes.
+  Sorting an all-NULL column left PostgreSQL on its `container_id` tiebreak, so
+  those headers answered `200` and returned the rows in insertion order — the
+  Current-request and Change columns could not be sorted at all. The compat
+  container list (`/recommendations/openshift/container` and the HCP list that
+  shares its query) now sorts the request pair on
+  `current_cpu_request_millicores`/`current_memory_request_kib` and every
+  variation key on the collapsed short/cost row's
+  `variation_cpu_request_pct`/`variation_memory_request_pct` — exactly the
+  values those responses display. The native list keeps its per-term/per-engine
+  pin, which already mapped these keys correctly.
+
 - **HCP zombie and sleep advisories can no longer overwrite each other
   ([#1084](https://github.com/pgarciaq/ros-ocp-backend/issues/1084)):** the two
   rules share one advisory key per window and both floors are tenant-tunable, so
