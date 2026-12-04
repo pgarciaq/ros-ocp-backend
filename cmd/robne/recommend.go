@@ -501,18 +501,25 @@ func attachGPUNodeMaps(fl *fileLoad) {
 // nodeGPUCards maps each node to its GPU card count from the node digests.
 // It is the inventory that bounds node-level time-slicing savings (#1002); an
 // absent node (node plugin not loaded, or no count reported) stays unknown and
-// counts as one card. Note the CLI currently passes no GPU rate, so time-slicing
-// savings are nil there today — the bound keeps a future CLI rate honest.
+// counts as one card. The physical card count from distinct gpu_uuid (#1094)
+// is preferred; the reported allocatable count is the fallback for payloads
+// that carry no UUIDs, where it may be cards × replicas. Note the CLI
+// currently passes no GPU rate, so time-slicing savings are nil there today —
+// the bound keeps a future CLI rate honest.
 func nodeGPUCards(digests []node.DigestRow) map[string]int {
 	if len(digests) == 0 {
 		return nil
 	}
 	cards := make(map[string]int, len(digests))
 	for _, d := range digests {
-		if d.NodeGPUCount == nil || *d.NodeGPUCount <= 0 {
+		count := d.NodeGPUCards
+		if count == nil {
+			count = d.NodeGPUCount
+		}
+		if count == nil || *count <= 0 {
 			continue
 		}
-		if n := int(*d.NodeGPUCount); n > cards[d.Node] {
+		if n := int(*count); n > cards[d.Node] {
 			cards[d.Node] = n
 		}
 	}

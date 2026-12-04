@@ -1,10 +1,12 @@
 package ingestion
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -355,4 +357,121 @@ func TestBuildHourlyNodeDigests_HourIsMeanOfIntervalTotals(t *testing.T) {
 		assert.Equal(t, int64(25000), d.MemUsageP95KiB)
 		assert.Equal(t, int32(2), d.MaxPodCount)
 	}
+}
+
+// #1094: the node digest carries the physical GPU-card count (distinct
+// gpu_uuid on the node-day) beside the operator's advertised allocatable
+// count. The two numbers stay apart here (2 cards, 8 slots) so a regression to
+// slots cannot pass by coincidence.
+func TestAggregateNodeDigests_GPUCardsFromDistinctUUIDs(t *testing.T) {
+	interval := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+
+	rows := []MetricRow{
+		{IntervalStart: interval, Node: "gpu-a", GPUUUID: "GPU-111", NodeAllocatableGPUCount: 8, CPUUsageMC: 100, MemUsageKiB: 500},
+		{IntervalStart: interval.Add(time.Hour), Node: "gpu-a", GPUUUID: "GPU-111", NodeAllocatableGPUCount: 8, CPUUsageMC: 90, MemUsageKiB: 500},
+		{IntervalStart: interval.Add(2 * time.Hour), Node: "gpu-a", GPUUUID: "GPU-222", NodeAllocatableGPUCount: 8, CPUUsageMC: 80, MemUsageKiB: 500},
+	}
+
+	result := AggregateNodeDigests(rows)
+	key := NodeDayKey{Node: "gpu-a", BucketDate: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)}
+	acc, ok := result[key]
+	require.True(t, ok)
+
+	cards := nodeGPUCards(acc.gpuUUIDs)
+	require.NotNil(t, cards, "distinct UUIDs must produce a physical card count")
+	assert.Equal(t, int64(2), *cards,
+		"two distinct UUIDs are two physical cards, however many containers share them")
+
+	slots := nodeGPUCount(acc.MaxGPUAllocatable)
+	require.NotNil(t, slots)
+	assert.Equal(t, int64(8), *slots,
+		"the advertised allocatable count stays 8 — the fields must not collapse")
+}
+
+func TestAggregateNodeDigests_GPUCardsPerNodeDay(t *testing.T) {
+	day1 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	day2 := day1.AddDate(0, 0, 1)
+
+	rows := []MetricRow{
+		{IntervalStart: day1, Node: "gpu-a", GPUUUID: "GPU-111"},
+		{IntervalStart: day1, Node: "gpu-b", GPUUUID: "GPU-333"},
+		{IntervalStart: day2, Node: "gpu-a", GPUUUID: "GPU-111"},
+		{IntervalStart: day2, Node: "gpu-a", GPUUUID: "GPU-222"},
+	}
+
+	result := AggregateNodeDigests(rows)
+	require.Len(t, result, 3)
+
+	key := func(day time.Time) NodeDayKey {
+		return NodeDayKey{Node: "gpu-a", BucketDate: time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)}
+	}
+	require.NotNil(t, result[key(day1)].gpuUUIDs)
+	assert.Equal(t, int64(1), *nodeGPUCards(result[key(day1)].gpuUUIDs),
+		"one card on day 1; the other node's UUID must not leak in")
+	require.NotNil(t, result[key(day2)].gpuUUIDs)
+	assert.Equal(t, int64(2), *nodeGPUCards(result[key(day2)].gpuUUIDs),
+		"two cards on day 2 — the count is per node-day")
+
+	keyB := NodeDayKey{Node: "gpu-b", BucketDate: day1}
+	if acc, ok := result[keyB]; ok {
+		if acc.gpuUUIDs != nil {
+			assert.Equal(t, int64(1), *nodeGPUCards(acc.gpuUUIDs))
+		}
+	}
+}
+
+func TestAggregateNodeDigests_GPUCardsNilWithoutUUIDs(t *testing.T) {
+	interval := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+
+	rows := []MetricRow{
+		{IntervalStart: interval, Node: "gpu-a", NodeAllocatableGPUCount: 4},
+	}
+
+	result := AggregateNodeDigests(rows)
+	key := NodeDayKey{Node: "gpu-a", BucketDate: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)}
+	acc := result[key]
+	require.NotNil(t, acc)
+	assert.Nil(t, nodeGPUCards(acc.gpuUUIDs),
+		"no UUID evidence leaves the card count unknown so consumers fall back to slots")
+}
+
+// TestFlushNodeDigests_PersistsGPUCards proves the flush path writes the
+// physical card count beside the advertised slot count (#1094): the INSERT's
+// column list and parameter list have to agree, which compiles either way and
+// only a round trip can catch.
+func TestFlushNodeDigests_PersistsGPUCards(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	orgID := "org-node-digest-gpu-cards"
+	clusterUUID := testutil.TestClusterUUID
+	start := testutil.RecentStart()
+	day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
+
+	rows := []MetricRow{
+		{IntervalStart: day, Node: "gpu-flush-1", GPUUUID: "GPU-aaa", NodeAllocatableGPUCount: 8, CPUUsageMC: 100, MemUsageKiB: 500},
+		{IntervalStart: day.Add(time.Hour), Node: "gpu-flush-1", GPUUUID: "GPU-aaa", NodeAllocatableGPUCount: 8, CPUUsageMC: 90, MemUsageKiB: 500},
+		{IntervalStart: day.Add(2 * time.Hour), Node: "gpu-flush-1", GPUUUID: "GPU-bbb", NodeAllocatableGPUCount: 8, CPUUsageMC: 80, MemUsageKiB: 500},
+	}
+	acc := AggregateNodeDigests(rows)
+	require.Len(t, acc, 1)
+
+	require.NoError(t, FlushNodeDigests(ctx, pool, acc, orgID, clusterUUID, 0.93))
+
+	var cards, slots *int64
+	err := pool.QueryRow(ctx, `
+		SELECT node_gpu_cards, node_gpu_count
+		FROM daily_node_digests
+		WHERE org_id = $1 AND cluster_uuid = $2 AND node = 'gpu-flush-1'
+		  AND bucket_date = $3 AND schedule_type = 'all_hours'`,
+		orgID, clusterUUID, day.Format("2006-01-02")).Scan(&cards, &slots)
+	require.NoError(t, err)
+
+	require.NotNil(t, cards, "the flush must persist the physical card count")
+	assert.Equal(t, int64(2), *cards, "two distinct UUIDs are two physical cards")
+	require.NotNil(t, slots)
+	assert.Equal(t, int64(8), *slots, "the advertised allocatable count is persisted unchanged")
 }

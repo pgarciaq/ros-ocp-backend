@@ -259,3 +259,56 @@ func TestGPUTimeslicingTierBFallback_Integration(t *testing.T) {
 	require.NotNil(t, savingsCents, "the Tier-B fallback must price the rec — pre-#942 this was NULL/zero")
 	assert.Greater(t, *savingsCents, int64(0), "Tier-B GPU savings are non-zero")
 }
+
+// TestClusterGPUCountMonths_PrefersPhysicalCards pins the #1094 denominator:
+// the rate divides GPU spend by physical card-months, not by advertised
+// nvidia.com/gpu slots. A time-sliced node advertising 8 slots for 2 cards must
+// contribute 2, or the derived per-GPU rate falls below what koku charged and
+// every GPU saving is understated.
+func TestClusterGPUCountMonths_PrefersPhysicalCards(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-tierb-physical-cards"
+	clusterUUID := testutil.TestClusterUUID
+	start := testutil.RecentStart()
+
+	seedTierBAccountCluster(t, pool, orgID, clusterUUID)
+	ensureTierBNodeDigestPartitions(t, pool, start, start.AddDate(0, 0, 29))
+
+	// gpu-sliced: 8 advertised slots for 2 physical cards → 2 card-days/day.
+	// gpu-no-uuid: no UUID evidence → slot count 3 is the only signal.
+	for i := 0; i < 30; i++ {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO daily_node_digests (
+				bucket_date, org_id, cluster_uuid, node, schedule_type,
+				cpu_usage_p50_mc, cpu_usage_p95_mc, mem_usage_p50_kib, mem_usage_p95_kib,
+				max_cpu_allocatable_mc, max_mem_allocatable_kib, max_cpu_requests_mc, max_mem_requests_kib,
+				max_pod_count, sample_count, node_gpu_count, node_gpu_cards
+			) VALUES ($1, $2, $3, 'gpu-sliced', 'all_hours',
+				1000, 2000, 1000, 2000, 4000, 8000, 1000, 2000, 10, 24, 8, 2)
+			ON CONFLICT DO NOTHING`,
+			start.AddDate(0, 0, i), orgID, clusterUUID)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `
+			INSERT INTO daily_node_digests (
+				bucket_date, org_id, cluster_uuid, node, schedule_type,
+				cpu_usage_p50_mc, cpu_usage_p95_mc, mem_usage_p50_kib, mem_usage_p95_kib,
+				max_cpu_allocatable_mc, max_mem_allocatable_kib, max_cpu_requests_mc, max_mem_requests_kib,
+				max_pod_count, sample_count, node_gpu_count
+			) VALUES ($1, $2, $3, 'gpu-no-uuid', 'all_hours',
+				1000, 2000, 1000, 2000, 4000, 8000, 1000, 2000, 10, 24, 3)
+			ON CONFLICT DO NOTHING`,
+			start.AddDate(0, 0, i), orgID, clusterUUID)
+		require.NoError(t, err)
+	}
+
+	months, err := engine.ClusterGPUCountMonths(ctx, pool, orgID, clusterUUID, start, start.AddDate(0, 0, 29))
+	require.NoError(t, err)
+	// (2 physical cards + 3 fallback slots) × 30 days ÷ 30 = 5 GPU-count-months.
+	// Counting advertised slots would give (8+3) = 11.
+	assert.InDelta(t, 5.0, months, 0.001,
+		"physical cards (2) outrank advertised slots (8); the no-UUID node falls back to 3")
+}

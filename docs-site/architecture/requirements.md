@@ -1245,7 +1245,7 @@ Documented in [known-issues.md § GPU: Deferred / Future Work](../historical/fea
 
 | # | Item | Consumer | Why deferred |
 |---|------|----------|--------------|
-| 1 | **Node GPU count** (`node_gpu_count` from node allocatable `nvidia.com/gpu`) | Node GPU savings; Tier 2 MachineSet GPU-aware consolidation | Informational-only until Tier 2 MachineSet + GPU-aware node consolidation engine exist |
+| 1 | **Node GPU inventory** (`node_gpu_cards`, physical cards from distinct `gpu_uuid`; `node_gpu_count` from node allocatable `nvidia.com/gpu` as fallback) | Node GPU savings; Tier 2 MachineSet GPU-aware consolidation | **No longer deferred (#1094):** physical cards bound node GPU savings and split the observed GPU spend for the Tier-B rate. The allocatable count is cards × replicas on a time-sliced node, so it is only the fallback when a payload carries no UUIDs |
 | 2 | **Multi-GPU container consolidation** (REQ-5.5 / F25) | ML training pods with 4–8 GPU requests and partial utilization | Niche (<5% of GPU workloads); per-device UUID collection not in operator; 1-GPU/container covers inference |
 | 3 | **MIG list SQL pagination** (`GET .../gpu/mig`) | 10k+ GPU container fleets | In-memory filter/sort/paginate is <50ms today; SQL page keys or materialized MIG table deferred until scale demands it |
 

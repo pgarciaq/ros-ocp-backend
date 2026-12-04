@@ -24,9 +24,14 @@ type nodeDayAccumulator struct {
 	MaxMemAllocatableKiB int64
 	MaxPodCapacity       int64
 	MaxGPUAllocatable    int64
-	InstanceType         string
-	MachineSetName       string
-	NodeRole             string
+	// gpuUUIDs is the distinct set of physical GPU cards observed on this
+	// node-day (a time-sliced replica shares its card's UUID). It is the
+	// inventory the time-slicing bound and the Tier-B rate use (#1094);
+	// MaxGPUAllocatable stays the operator's advertised slot count.
+	gpuUUIDs       map[string]struct{}
+	InstanceType   string
+	MachineSetName string
+	NodeRole       string
 	// PressureState is the worst node-pressure ordinal observed all day:
 	// 0 none, 1 PIDPressure, 2 DiskPressure, 3 MemoryPressure.
 	PressureState int
@@ -87,6 +92,12 @@ func (a *nodeDayAccumulator) addWeighted(r Row, weight float64) {
 	}
 	if r.NodeAllocatableGPUCount > a.MaxGPUAllocatable {
 		a.MaxGPUAllocatable = r.NodeAllocatableGPUCount
+	}
+	if r.GPUUUID != "" {
+		if a.gpuUUIDs == nil {
+			a.gpuUUIDs = make(map[string]struct{})
+		}
+		a.gpuUUIDs[r.GPUUUID] = struct{}{}
 	}
 	if s := PressureOrdinal(r.NodePressureMemory, r.NodePressureDisk, r.NodePressurePID); s > a.PressureState {
 		a.PressureState = s
@@ -176,6 +187,18 @@ func nodeGPUCount(maxGPU int64) *int64 {
 	return nil
 }
 
+// nodeGPUCardCount returns the physical GPU-card count observed on the
+// node-day: the distinct gpu_uuid values across the day's GPU container rows.
+// nil when no row carried a UUID, so consumers fall back to the operator's
+// reported allocatable count (#1094).
+func nodeGPUCardCount(uuids map[string]struct{}) *int64 {
+	if len(uuids) == 0 {
+		return nil
+	}
+	n := int64(len(uuids))
+	return &n
+}
+
 // DailyNodeDigests groups container ROS rows by (node, day). Rows with an empty
 // Node are skipped. Missing allocatable falls back to capacity * allocatableFactor
 // (processor default 0.93). Matches internal/ingestion node aggregation math.
@@ -234,6 +257,7 @@ func DailyNodeDigestsWeighted(rows []Row, allocatableFactor float64, weightFn Sa
 			NodeRole:          acc.NodeRole,
 			SampleCount:       sampleCount,
 			NodeGPUCount:      nodeGPUCount(acc.MaxGPUAllocatable),
+			NodeGPUCards:      nodeGPUCardCount(acc.gpuUUIDs),
 			PressureState:     acc.PressureState,
 		})
 	}

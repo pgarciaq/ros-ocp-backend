@@ -1,6 +1,6 @@
 # GPU time-slicing recommendations
 
-> **Last verified:** 2026-08-06
+> **Last verified:** 2026-12-04
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing` (list),
@@ -54,6 +54,12 @@ all organizations; omit `cluster_uuid` to process all clusters in the scope.
 When GPU cost-model rates are available at ingest, `estimated_savings_cents` and
 `savings_per_gpu_cents` are stored on the live row and exposed as `MoneyAmount` on the list API.
 When rates are unavailable, savings columns are NULL and dollar fields are omitted from responses.
+
+The savings bound and the per-GPU rate use the node's **physical card count** — the distinct
+`gpu_uuid` values observed on the node-day — not the advertised `nvidia.com/gpu` slot count,
+which is cards × replicas on a time-sliced node. Koku charges GPU cost per `gpu_uuid` line item,
+so physical cards are also the basis of the spend being split. A payload without UUIDs falls back
+to the reported allocatable count ([#1094](https://github.com/pgarciaq/ros-ocp-backend/issues/1094)).
 
 Time-slicing savings are **not** included in `GET .../savings-summary` fleet totals.
 

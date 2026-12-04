@@ -50,7 +50,8 @@ type nodeCardsDigest struct {
 	node      string
 	day       int
 	schedule  string
-	cards     *int
+	cards     *int // node_gpu_count: the operator's advertised allocatable count
+	physCards *int // node_gpu_cards: physical cards from distinct gpu_uuid (#1094)
 	sampleCnt int
 }
 
@@ -64,11 +65,13 @@ func insertNodeCardsDigest(t *testing.T, pool *pgxpool.Pool, start time.Time, d 
 	_, err := pool.Exec(ctx, `
 		INSERT INTO daily_node_digests (
 			bucket_date, org_id, cluster_uuid, node, schedule_type,
-			sample_count, node_gpu_count
-		) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7)
+			sample_count, node_gpu_count, node_gpu_cards
+		) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8)
 		ON CONFLICT (org_id, cluster_uuid, node, bucket_date, schedule_type) DO UPDATE
-		SET sample_count = EXCLUDED.sample_count, node_gpu_count = EXCLUDED.node_gpu_count`,
-		start.AddDate(0, 0, d.day), d.orgID, d.cluster, d.node, schedule, d.sampleCnt, d.cards)
+		SET sample_count = EXCLUDED.sample_count,
+		    node_gpu_count = EXCLUDED.node_gpu_count,
+		    node_gpu_cards = EXCLUDED.node_gpu_cards`,
+		start.AddDate(0, 0, d.day), d.orgID, d.cluster, d.node, schedule, d.sampleCnt, d.cards, d.physCards)
 	require.NoError(t, err, "insert digest for %s", d.node)
 }
 
@@ -156,4 +159,63 @@ func TestQueryNodeGPUCards_InventorySemantics(t *testing.T) {
 	empty, err := QueryNodeGPUCards(ctx, pool, nodeCardsOrgA, "cccccccc-0000-4000-8000-00000000000c", start, end)
 	require.NoError(t, err)
 	assert.Empty(t, empty)
+}
+
+// TestQueryNodeGPUCards_PrefersPhysicalCards pins the #1094 precedence: the
+// physical card count from distinct gpu_uuid wins, and the operator's
+// advertised allocatable count (cards × time-slicing replicas) is only the
+// fallback for payloads that carry no UUIDs. The fixture keeps the two numbers
+// apart (2 cards / 8 slots) so a regression to slots cannot pass by accident.
+func TestQueryNodeGPUCards_PrefersPhysicalCards(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	start := testutil.RecentStart()
+	end := start.AddDate(0, 0, 2)
+	ensureNodeCardsPartitions(t, pool, start.AddDate(0, 0, -40), end)
+
+	digests := []nodeCardsDigest{
+		// Time-sliced node: 8 advertised slots, 2 physical cards observed.
+		{orgID: nodeCardsOrgA, cluster: nodeCardsClusterA, node: "gpu-sliced", day: 0, cards: intPtr(8), physCards: intPtr(2), sampleCnt: 24},
+		// Payload without UUID evidence: physical count unknown, fall back.
+		{orgID: nodeCardsOrgA, cluster: nodeCardsClusterA, node: "gpu-no-uuid", day: 0, cards: intPtr(4), sampleCnt: 24},
+		// Same node over two days, physical count only on the first: the
+		// physical observation still wins over the advertised slots.
+		{orgID: nodeCardsOrgA, cluster: nodeCardsClusterA, node: "gpu-mixed", day: 0, cards: intPtr(8), physCards: intPtr(2), sampleCnt: 24},
+		{orgID: nodeCardsOrgA, cluster: nodeCardsClusterA, node: "gpu-mixed", day: 1, cards: intPtr(8), sampleCnt: 24},
+	}
+	for _, d := range digests {
+		insertNodeCardsDigest(t, pool, start, d)
+	}
+
+	cards, err := QueryNodeGPUCards(ctx, pool, nodeCardsOrgA, nodeCardsClusterA, start, end)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{
+		"gpu-sliced":  2, // 2 physical cards, not the 8 advertised slots
+		"gpu-no-uuid": 4, // fallback: no UUIDs, allocatable count is all we know
+		"gpu-mixed":   2, // physical observation wins over a later no-UUID day
+	}, cards, "physical card count from distinct gpu_uuid outranks advertised slots")
+}
+
+// TestQueryNodeGPUCards_PhysicalCountWithoutSlots is the case where only UUID
+// evidence exists (no allocatable count reported at all): the physical count
+// must still surface, and its absence from the fallback expression would be a
+// NULL scan rather than a wrong number.
+func TestQueryNodeGPUCards_PhysicalCountWithoutSlots(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	start := testutil.RecentStart()
+	end := start
+	ensureNodeCardsPartitions(t, pool, start.AddDate(0, 0, -40), end)
+
+	insertNodeCardsDigest(t, pool, start, nodeCardsDigest{
+		orgID: nodeCardsOrgA, cluster: nodeCardsClusterA, node: "gpu-cards-only",
+		day: 0, physCards: intPtr(3), sampleCnt: 24,
+	})
+
+	cards, err := QueryNodeGPUCards(ctx, pool, nodeCardsOrgA, nodeCardsClusterA, start, end)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"gpu-cards-only": 3}, cards,
+		"a physical count with no advertised slot count still enters the inventory")
 }

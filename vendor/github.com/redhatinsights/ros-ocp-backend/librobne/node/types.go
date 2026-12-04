@@ -93,6 +93,11 @@ type DigestRow struct {
 	NodeRole          string
 	SampleCount       int64
 	NodeGPUCount      *int64
+	// NodeGPUCards is the physical card count observed on the node-day
+	// (distinct gpu_uuid), nil when no row carried a UUID. Time-slicing
+	// savings and the Tier-B rate use it; NodeGPUCount is the operator's
+	// advertised allocatable count and the fallback (#1094).
+	NodeGPUCards *int64
 	// PressureState is the worst node-pressure ordinal observed all day
 	// (0 none, 1 PID, 2 Disk, 3 Memory). See nodePressureOrdinal.
 	PressureState int

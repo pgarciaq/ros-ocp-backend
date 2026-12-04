@@ -36,8 +36,13 @@ type NodeDayAccumulator struct {
 	MaxMemAllocatableKiB int64
 	MaxPodCapacity       int64
 	MaxGPUAllocatable    int64
-	InstanceType         string
-	MachineSetName       string
+	// gpuUUIDs is the distinct set of physical GPU cards observed on this
+	// node-day (a time-sliced replica shares its card's UUID). It is the
+	// inventory the time-slicing bound and the Tier-B rate use (#1094);
+	// MaxGPUAllocatable stays the operator's advertised slot count.
+	gpuUUIDs       map[string]struct{}
+	InstanceType   string
+	MachineSetName string
 	// PressureState is the worst node-pressure ordinal observed all day:
 	// 0 none, 1 PIDPressure, 2 DiskPressure, 3 MemoryPressure.
 	PressureState int
@@ -106,6 +111,12 @@ func (a *NodeDayAccumulator) AddRowWeighted(r MetricRow, weight float64) {
 	}
 	if r.NodeAllocatableGPUCount > 0 && r.NodeAllocatableGPUCount > a.MaxGPUAllocatable {
 		a.MaxGPUAllocatable = r.NodeAllocatableGPUCount
+	}
+	if r.GPUUUID != "" {
+		if a.gpuUUIDs == nil {
+			a.gpuUUIDs = make(map[string]struct{})
+		}
+		a.gpuUUIDs[r.GPUUUID] = struct{}{}
 	}
 	if s := libcsv.PressureOrdinal(r.NodePressureMemory, r.NodePressureDisk, r.NodePressurePID); s > a.PressureState {
 		a.PressureState = s
@@ -351,8 +362,8 @@ func flushNodeDigestsOnSender(
 				max_cpu_allocatable_mc, max_mem_allocatable_kib,
 				max_cpu_requests_mc, max_mem_requests_kib,
 				max_pod_count, pod_capacity, instance_type, machineset_name, sample_count, node_gpu_count,
-				pressure_state
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+				node_gpu_cards, pressure_state
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
 			ON CONFLICT (org_id, cluster_uuid, node, bucket_date, schedule_type)
 			DO UPDATE SET
 				cpu_usage_p50_mc = EXCLUDED.cpu_usage_p50_mc,
@@ -371,12 +382,13 @@ func flushNodeDigestsOnSender(
 				machineset_name = EXCLUDED.machineset_name,
 				sample_count = EXCLUDED.sample_count,
 				node_gpu_count = EXCLUDED.node_gpu_count,
+				node_gpu_cards = EXCLUDED.node_gpu_cards,
 				pressure_state = EXCLUDED.pressure_state`,
 				key.BucketDate.Format("2006-01-02"), orgID, clusterUUID, key.Node, string(scheduleType),
 				cpuP50, cpuP95, cpuMax, memP50, memP95, memMax,
 				allocCPU, allocMem,
 				maxCPUReq, maxMemReq, maxPods, podCapacityVal, instanceType, machinesetName, sampleCount,
-				nodeGPUCount(acc.MaxGPUAllocatable), acc.PressureState,
+				nodeGPUCount(acc.MaxGPUAllocatable), nodeGPUCards(acc.gpuUUIDs), acc.PressureState,
 			)
 			queued++
 		}
@@ -412,4 +424,16 @@ func nodeGPUCount(maxGPU int64) *int64 {
 		return &maxGPU
 	}
 	return nil
+}
+
+// nodeGPUCards returns the physical GPU-card count observed on the node-day:
+// the distinct gpu_uuid values across the day's GPU container rows. nil when
+// no row carried a UUID, so consumers fall back to the operator's reported
+// allocatable count (#1094).
+func nodeGPUCards(uuids map[string]struct{}) *int64 {
+	if len(uuids) == 0 {
+		return nil
+	}
+	n := int64(len(uuids))
+	return &n
 }

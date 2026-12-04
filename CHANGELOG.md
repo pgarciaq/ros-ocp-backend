@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **GPU savings and the Tier-B GPU rate count physical cards, not advertised
+  slots ([#1094](https://github.com/pgarciaq/ros-ocp-backend/issues/1094)):** the
+  node digest stored the operator's `nvidia.com/gpu` allocatable count, which on
+  a time-sliced node is cards × replicas. Node time-slicing savings were bounded
+  by that number, and the Tier-B rate divided the cluster's observed GPU spend by
+  it, so a node advertising 8 slots for 2 cards could claim (replicas − 1) × its
+  GPU spend while the derived per-GPU rate fell below what koku charged. Node
+  digests now carry `node_gpu_cards` — the distinct `gpu_uuid` values observed on
+  the node-day, the same cards koku prices `cost_model_gpu_cost` for (one charge
+  per `gpu_uuid` usage line, prorated by GPU uptime). Both ingestion writers
+  persist it (server and the `robne` CLI; migration 000230), and
+  `QueryNodeGPUCards` / `ClusterGPUCountMonths` prefer it, falling back to
+  `node_gpu_count` for payloads that carry no UUIDs. `node_gpu_count` remains the
+  reported allocatable count in node responses.
+
 - **robne release notes no longer drop a tag whose publish never happened
   ([#1107](https://github.com/pgarciaq/ros-ocp-backend/issues/1107)):** the tag
   is pushed before the build, so a cancelled or failed build leg leaves a tag

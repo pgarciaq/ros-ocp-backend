@@ -11,14 +11,17 @@ import (
 )
 
 // ClusterGPUCountMonths returns the cluster's GPU inventory over the window
-// in GPU-count-months (#942): Σ node_gpu_count across the daily node digests
-// (all_hours schedule) ÷ 30. Missing days simply contribute nothing — the
-// spend the rate is divided against comes from the same operator payloads,
-// so both sides cover the same observed days.
+// in GPU-count-months (#942): Σ card-days across the daily node digests
+// (all_hours schedule) ÷ 30. The card count is the physical count from
+// distinct gpu_uuid when present (#1094) — the same cards koku charges
+// cost_model_gpu_cost for, prorated by pod uptime — with the reported
+// allocatable count as the fallback for payloads without UUIDs. Missing days
+// simply contribute nothing — the spend the rate is divided against comes from
+// the same operator payloads, so both sides cover the same observed days.
 func ClusterGPUCountMonths(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, start, end time.Time) (float64, error) {
 	var gpuDays int64
 	err := pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(node_gpu_count), 0)
+		SELECT COALESCE(SUM(COALESCE(node_gpu_cards, node_gpu_count)), 0)
 		FROM daily_node_digests
 		WHERE org_id = $1
 		  AND cluster_uuid = $2

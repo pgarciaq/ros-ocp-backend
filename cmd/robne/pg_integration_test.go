@@ -1625,3 +1625,52 @@ func TestSleepAttestationParity_CoverageOnlyUserRowIsUnknown(t *testing.T) {
 	assert.Nil(t, got,
 		"a coverage-only USER workload-day reads unknown — the server never advises over it (#847 review P3)")
 }
+
+// TestPersist_NodeGPUCardsRoundTrip pins #1094 across the CLI boundary: the
+// physical card count must survive persist → read, and nodeGPUCards must prefer
+// it over the advertised allocatable count (which on a time-sliced node is
+// cards × replicas). The fixture keeps the numbers apart (2 cards / 8 slots).
+func TestPersist_NodeGPUCardsRoundTrip(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "1234567"
+	cluster := testutil.TestClusterUUID
+	day := time.Date(2024, 2, 15, 0, 0, 0, 0, time.UTC)
+
+	slots := int64(8)
+	cards := int64(2)
+	sliced := node.DigestRow{
+		BucketDate: day, Node: "gpu-sliced", SampleCount: 24,
+		NodeGPUCount: &slots, NodeGPUCards: &cards,
+	}
+	slotsOnly := node.DigestRow{
+		BucketDate: day, Node: "gpu-slots-only", SampleCount: 24, NodeGPUCount: &slots,
+	}
+	require.NoError(t, persistRecommendations(ctx, commonFlags{output: poolDSN(t, pool, "")}, recommendResult{
+		OrgID:         orgID,
+		ClusterID:     cluster,
+		Now:           day,
+		NodeDigests:   []node.DigestRow{sliced, slotsOnly},
+		BHNodeDigests: []node.DigestRow{sliced, slotsOnly},
+	}))
+
+	got, err := pgdigest.ReadNodeDigests(ctx, pool, orgID, cluster, day, day)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+
+	byNode := map[string]node.DigestRow{}
+	for _, d := range got {
+		byNode[d.Node] = d
+	}
+
+	require.NotNil(t, byNode["gpu-sliced"].NodeGPUCards, "the physical card count must round-trip")
+	assert.Equal(t, int64(2), *byNode["gpu-sliced"].NodeGPUCards)
+	require.NotNil(t, byNode["gpu-sliced"].NodeGPUCount)
+	assert.Equal(t, int64(8), *byNode["gpu-sliced"].NodeGPUCount, "the slot count stays as reported")
+	assert.Nil(t, byNode["gpu-slots-only"].NodeGPUCards, "no UUID evidence leaves the card count unknown")
+
+	assert.Equal(t, map[string]int{
+		"gpu-sliced":     2, // physical cards win over the 8 advertised slots
+		"gpu-slots-only": 8, // fallback when the payload carries no UUIDs
+	}, nodeGPUCards(got), "the CLI time-slicing bound prefers physical cards")
+}

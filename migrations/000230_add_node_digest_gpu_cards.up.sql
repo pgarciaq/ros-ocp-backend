@@ -1,0 +1,17 @@
+-- #1094: the Tier-A time-slicing bound and the Tier-B rate denominator used
+-- `node_gpu_count`, the operator's advertised `nvidia.com/gpu` allocatable
+-- count. On a time-sliced node that is cards × replicas, not physical cards,
+-- so the bound could reach (replicas − 1) × the node's GPU cost.
+--
+-- `node_gpu_cards` is the physical card count observed on the node-day: the
+-- distinct `gpu_uuid` values across the day's GPU container rows (a
+-- time-sliced replica shares its card's UUID). It is the same set of cards the
+-- GPU cost model charges for — koku prices `cost_model_gpu_cost` per
+-- `openshift_gpu_usage_line_items` row, keyed on `gpu_uuid` — so the bound and
+-- the derived rate rest on the same basis as the money.
+--
+-- NULL means "no row carried a UUID" (operator predating the column, or no GPU
+-- container rows). Consumers fall back to `node_gpu_count` in that case, which
+-- keeps today's behavior for old payloads. `node_gpu_count` stays the reported
+-- allocatable count (node detail display and the legacy fallback).
+ALTER TABLE daily_node_digests ADD COLUMN IF NOT EXISTS node_gpu_cards BIGINT;

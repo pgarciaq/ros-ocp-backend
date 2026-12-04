@@ -32,7 +32,7 @@ func ReadNodeDigestsWithSchedule(ctx context.Context, q Querier, orgID, clusterU
 			COALESCE(max_cpu_requests_mc, 0), COALESCE(max_mem_requests_kib, 0),
 			COALESCE(max_pod_count, 0), COALESCE(pod_capacity, 0),
 			instance_type, machineset_name, node_role,
-			COALESCE(sample_count, 0), node_gpu_count
+			COALESCE(sample_count, 0), node_gpu_count, node_gpu_cards
 		FROM daily_node_digests
 		WHERE org_id = $1 AND cluster_uuid = $2
 		  AND bucket_date >= $3 AND bucket_date <= $4
@@ -55,7 +55,7 @@ func ReadNodeDigestsWithSchedule(ctx context.Context, q Querier, orgID, clusterU
 			&d.MaxCPURequestsMC, &d.MaxMemRequestsKiB,
 			&d.MaxPodCount, &d.PodCapacity,
 			&inst, &ms, &role,
-			&d.SampleCount, &d.NodeGPUCount,
+			&d.SampleCount, &d.NodeGPUCount, &d.NodeGPUCards,
 		); err != nil {
 			return nil, fmt.Errorf("pgdigest: scan node digest: %w", err)
 		}

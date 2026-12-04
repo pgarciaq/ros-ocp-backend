@@ -226,21 +226,24 @@ func countGPURecs(m map[GPUContainerKey][]*GPURec) int {
 	return n
 }
 
-// QueryNodeGPUCards returns each node's GPU card count (nvidia.com/gpu
-// allocatable) over the window, from the all-hours node digests. This is the
-// inventory that bounds node-level GPU savings: a node cannot save more GPU
-// spend than its cards are worth, and time-slicing routinely produces more
-// candidate containers than the node has cards (#1002). Nodes without a
+// QueryNodeGPUCards returns each node's physical GPU card count over the
+// window, from the all-hours node digests. This is the inventory that bounds
+// node-level GPU savings: a node cannot save more GPU spend than its cards are
+// worth, and time-slicing routinely produces more candidate containers than the
+// node has cards (#1002). The count is the distinct gpu_uuid observed on the
+// node-day (#1094) — the same cards koku charges cost_model_gpu_cost for;
+// node_gpu_count (advertised allocatable = cards × replicas on a time-sliced
+// node) is the fallback for payloads that carry no UUIDs. Nodes without a
 // reported count are absent from the map; callers treat that as unknown.
 func QueryNodeGPUCards(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, start, end time.Time) (map[string]int, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT node, MAX(node_gpu_count)
+		SELECT node, COALESCE(MAX(node_gpu_cards), MAX(node_gpu_count))
 		FROM daily_node_digests
 		WHERE org_id = $1
 		  AND cluster_uuid = $2
 		  AND bucket_date >= $3 AND bucket_date <= $4
 		  AND schedule_type = 'all_hours'
-		  AND node_gpu_count > 0
+		  AND (node_gpu_cards > 0 OR node_gpu_count > 0)
 		GROUP BY node`,
 		orgID, clusterUUID, start.Format("2006-01-02"), end.Format("2006-01-02"))
 	if err != nil {

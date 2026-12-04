@@ -1,6 +1,6 @@
 # GPU Classification Thresholds
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-04
 
 This document describes how ROS-OCP-Backend classifies GPU workload utilization for the **container** `gpu` plugin (Pods, Jobs, and OpenShift AI workloads on the same code path).
 
@@ -166,7 +166,7 @@ Full tracking table:
 
 | # | Item | Consumer | Why deferred |
 |---|------|----------|--------------|
-| 1 | Node `node_gpu_count` (allocatable GPUs per node) | Tier 2 MachineSet GPU-aware consolidation; node GPU savings | No consumer until Tier 2 + GPU-aware node engine |
+| 1 | Node GPU inventory: `node_gpu_cards` (physical cards, distinct `gpu_uuid` on the node-day) with `node_gpu_count` (advertised allocatable slots) as fallback | Node time-slicing savings bound; Tier-B GPU rate denominator; Tier 2 MachineSet GPU-aware consolidation | **No longer deferred (#1002, #1094):** physical cards bound node GPU savings and split the observed GPU spend. The allocatable count is cards × replicas on a time-sliced node, so it is only the fallback when a payload carries no UUIDs |
 | 2 | Multi-GPU / cross-GPU consolidation (per-device DCGM; no node bin-packing) | ML pods requesting 4–8 GPUs; containers each using a slice on a different GPU | <5% of workloads; engine sizes MIG per container only; VMs have notification **54** |
 | 3 | MIG list API SQL-backed pagination (`GET .../gpu/mig` loads all rows then paginates in Go) | Fleets with 10k+ MIG-capable containers | Tens–low hundreds of MIG containers today; in-memory path is <50ms |
 
