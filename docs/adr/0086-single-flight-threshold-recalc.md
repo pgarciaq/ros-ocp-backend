@@ -41,3 +41,14 @@ At most one recalc in-flight per scope. Subsequent requests coalesced into a tra
 ## References
 
 - [internal/engine/threshold_recalc_guard.go](internal/engine/threshold_recalc_guard.go)
+
+## Update (2026-12-04, #1109 — dependent recalc ordering; decision text above immutable)
+
+An idle-settings change now dispatches the **namespace** recalc only after the
+**container** and **gpu** runs have drained, because namespace rolls up the
+`idle_state` those runs write. For that to be a real ordering guarantee, a
+trigger that joins an in-flight run waits for that run *and* the trailing pass
+it requested before returning, instead of returning as soon as `pending` is
+set; the run is still owned by the first trigger and the handler still never
+waits. Single-type `TriggerThresholdRecalculationAsync` callers keep the
+original fire-and-forget contract.

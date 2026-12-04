@@ -26,6 +26,9 @@ type thresholdRecalcFlight struct {
 	mu      sync.Mutex
 	running bool
 	pending bool
+	// done is closed when the run in flight drains, including a pending rerun.
+	// A caller that must order work after this type waits on it (#1109).
+	done chan struct{}
 }
 
 var thresholdRecalcFlights sync.Map // map[string]*thresholdRecalcFlight
@@ -39,6 +42,12 @@ func resetThresholdRecalcFlightsForTest() {
 	thresholdRecalcFlights = sync.Map{}
 }
 
+// triggerThresholdRecalcCoalesced runs one recalculation for the org and type,
+// joining a run that is already in flight instead of starting a second. A
+// joining caller returns only once that run has drained — including the rerun
+// its own trigger requested — so a caller that dispatches dependent work after
+// it (namespace after container/GPU, #1109) cannot read rows from before the
+// rerun.
 func triggerThresholdRecalcCoalesced(ctx context.Context, pool *pgxpool.Pool, orgID, recType string) {
 	key := thresholdRecalcFlightKey(orgID, recType)
 	flightIface, _ := thresholdRecalcFlights.LoadOrStore(key, &thresholdRecalcFlight{})
@@ -47,15 +56,25 @@ func triggerThresholdRecalcCoalesced(ctx context.Context, pool *pgxpool.Pool, or
 	flight.mu.Lock()
 	if flight.running {
 		flight.pending = true
+		done := flight.done
 		flight.mu.Unlock()
 		thresholdRecalcCoalescedTotal.WithLabelValues(recType).Inc()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
 		return
 	}
 	flight.running = true
+	flight.done = make(chan struct{})
+	done := flight.done
 	flight.mu.Unlock()
 
 	for {
 		RecalculateThresholdsForOrg(ctx, pool, orgID, recType)
+		if hook := thresholdRecalcDoneHookFn(); hook != nil {
+			hook(orgID, recType)
+		}
 		fleetsummary.InvalidateOrg(orgID)
 		fleetheatmap.InvalidateOrg(orgID)
 		clustercache.InvalidateOrg(orgID)
@@ -67,6 +86,7 @@ func triggerThresholdRecalcCoalesced(ctx context.Context, pool *pgxpool.Pool, or
 			continue
 		}
 		flight.running = false
+		close(done)
 		flight.mu.Unlock()
 		return
 	}

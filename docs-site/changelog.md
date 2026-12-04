@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Idle-settings recalculation orders the namespace rollup after the container
+  runs it aggregates ([#1109](https://github.com/pgarciaq/ros-ocp-backend/issues/1109)):**
+  `PUT`/`DELETE /recommendations/openshift/settings/idle-detection` fired the
+  five recalcs as independent goroutines, and the namespace recalc — which
+  rolls up container and GPU `idle_state` — is the fastest of them. It could
+  write namespace rows from the **pre-change** container states and then stay
+  stale until the next recalc or ingest; the lab measured namespace finishing
+  ~2.4 s before the container recalc. Namespace is now dispatched only after
+  the container and GPU runs have drained, and a trigger that joins an
+  in-flight run waits for that run (and the trailing pass it requested) before
+  returning, so the ordering holds under rapid settings changes too. `node` and
+  `pvc` still run independently, the handler still answers without waiting, and
+  the single-type trigger keeps its fire-and-forget contract.
+
 - **A partial snapshot-settings PUT no longer freezes compiled defaults into
   the tenant row ([#1093](https://github.com/pgarciaq/ros-ocp-backend/issues/1093)):**
   `PUT /recommendations/openshift/settings/snapshot` writes only the fields in

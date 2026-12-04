@@ -57,6 +57,9 @@ var (
 
 	// thresholdRecalcRunHook runs at the start of each RecalculateThresholdsForOrg invocation (tests only).
 	thresholdRecalcRunHook func(orgID, recType string)
+
+	// thresholdRecalcDoneHook runs after a type's recalculation run returns (tests only).
+	thresholdRecalcDoneHook func(orgID, recType string)
 )
 
 // RegisterRecalcHandler registers a per-cluster recalculation function for the given
@@ -111,15 +114,31 @@ func ClearThresholdRecalcRunHookForTest() {
 	thresholdRecalcHookMu.Unlock()
 }
 
-// TriggerThresholdRecalculationAsync starts background recalculation after threshold settings change.
-// The PUT handler returns immediately; work runs in a detached goroutine.
-func TriggerThresholdRecalculationAsync(pool *pgxpool.Pool, orgID, recType string) {
-	if pool == nil || orgID == "" || recType == "" {
-		return
-	}
-	if !config.GetConfig().ThresholdRecalculationEnabled {
-		return
-	}
+// SetThresholdRecalcDoneHookForTest registers a hook invoked after a type's
+// recalculation run returns (tests only).
+func SetThresholdRecalcDoneHookForTest(hook func(orgID, recType string)) {
+	thresholdRecalcHookMu.Lock()
+	thresholdRecalcDoneHook = hook
+	thresholdRecalcHookMu.Unlock()
+}
+
+// ClearThresholdRecalcDoneHookForTest removes the recalc done test hook.
+func ClearThresholdRecalcDoneHookForTest() {
+	thresholdRecalcHookMu.Lock()
+	thresholdRecalcDoneHook = nil
+	thresholdRecalcHookMu.Unlock()
+}
+
+func thresholdRecalcDoneHookFn() func(orgID, recType string) {
+	thresholdRecalcHookMu.Lock()
+	hook := thresholdRecalcDoneHook
+	thresholdRecalcHookMu.Unlock()
+	return hook
+}
+
+// fireThresholdRecalcTrigger runs the trigger-time side effects shared by the
+// per-type and ordered entry points: the test hook and cache invalidation.
+func fireThresholdRecalcTrigger(orgID, recType string) {
 	thresholdRecalcHookMu.Lock()
 	hook := thresholdRecalcHook
 	thresholdRecalcHookMu.Unlock()
@@ -129,6 +148,59 @@ func TriggerThresholdRecalculationAsync(pool *pgxpool.Pool, orgID, recType strin
 	fleetsummary.InvalidateOrg(orgID)
 	fleetheatmap.InvalidateOrg(orgID)
 	clustercache.InvalidateOrg(orgID)
+}
+
+// idleRecalcTypes are the recalcs an idle-settings change runs.
+var idleRecalcTypes = []string{"container", "gpu", "namespace", "node", "pvc"}
+
+// TriggerIdleRecalculationAsync schedules the recalcs an idle-settings change
+// needs. Namespace rolls up the container and GPU idle_state it reads
+// (AggregateNamespaceIdleState), so it is dispatched only after those two runs
+// have drained; firing all five independently let namespace write rows from the
+// pre-change container states and stay stale until the next recalc (#1109).
+// node and pvc do not feed the rollup and keep running independently.
+func TriggerIdleRecalculationAsync(pool *pgxpool.Pool, orgID string) {
+	if pool == nil || orgID == "" {
+		return
+	}
+	if !config.GetConfig().ThresholdRecalculationEnabled {
+		return
+	}
+	for _, recType := range idleRecalcTypes {
+		fireThresholdRecalcTrigger(orgID, recType)
+	}
+	asyncjobs.Go(func(ctx context.Context) {
+		var prereq, others sync.WaitGroup
+		run := func(recType string, prerequisite bool) {
+			defer others.Done()
+			if prerequisite {
+				defer prereq.Done()
+			}
+			triggerThresholdRecalcCoalesced(ctx, pool, orgID, recType)
+		}
+		others.Add(4)
+		prereq.Add(2)
+		go run("container", true)
+		go run("gpu", true)
+		go run("node", false)
+		go run("pvc", false)
+
+		prereq.Wait()
+		triggerThresholdRecalcCoalesced(ctx, pool, orgID, "namespace")
+		others.Wait()
+	})
+}
+
+// TriggerThresholdRecalculationAsync starts background recalculation after threshold settings change.
+// The PUT handler returns immediately; work runs in a detached goroutine.
+func TriggerThresholdRecalculationAsync(pool *pgxpool.Pool, orgID, recType string) {
+	if pool == nil || orgID == "" || recType == "" {
+		return
+	}
+	if !config.GetConfig().ThresholdRecalculationEnabled {
+		return
+	}
+	fireThresholdRecalcTrigger(orgID, recType)
 	asyncjobs.Go(func(ctx context.Context) {
 		triggerThresholdRecalcCoalesced(ctx, pool, orgID, recType)
 	})

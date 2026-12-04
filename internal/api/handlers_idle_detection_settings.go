@@ -102,11 +102,7 @@ func PutIdleDetectionSettings(c echo.Context) error {
 		})
 	}
 
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "container")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "gpu")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "namespace")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "node")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "pvc")
+	engine.TriggerIdleRecalculationAsync(pool, orgID)
 
 	return c.JSON(http.StatusOK, resp)
 }
@@ -149,10 +145,6 @@ func DeleteIdleDetectionSettings(c echo.Context) error {
 			"message": "settings deleted but unable to read back",
 		})
 	}
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "container")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "gpu")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "namespace")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "node")
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, "pvc")
+	engine.TriggerIdleRecalculationAsync(pool, orgID)
 	return c.JSON(http.StatusOK, resp)
 }
