@@ -7,7 +7,7 @@
     **Data source:** koku-metrics-operator snapshot inventory CSV (`ocp_snapshot_inventory.csv`)  
     **Update frequency:** Once per operator upload cycle (default every 6 hours)  
     **Plugin:** `snapshot` (priority 40; enable via `ROS_ENABLED_PLUGINS` or empty allowlist)  
-    **API:** `GET .../snapshots`, `GET .../snapshots/summary`, `GET|PUT|DELETE .../settings/snapshot`  
+    **API:** `GET .../snapshots`, `GET .../snapshots/summary`, `GET|PUT|DELETE .../settings/snapshot`, `DELETE .../settings/snapshot/cost-rate`  
     **Configurable:** Yes — per-org Settings API + admin env vars (`ROS_SNAPSHOT_*`)  
     **Savings:** Reclaimable monthly holding cost from `restore_size_bytes` × `cost_per_gib_month_usd` when savings estimates are enabled
 
@@ -124,6 +124,7 @@ for those two endpoint shapes and examples.
 GET    /settings/snapshot
 PUT    /settings/snapshot
 DELETE /settings/snapshot
+DELETE /settings/snapshot/cost-rate
 ```
 
 | Field | Purpose |
@@ -135,7 +136,7 @@ DELETE /settings/snapshot
 | `cost_per_gib_month_usd` | Monthly $/GiB for holding cost estimates; `null` when neither the tenant nor the environment set one |
 | `cost_per_gib_month_usd_source` | `tenant`, `env`, or `unset` — which value is in force |
 | `inventory_fresh_hours` | Hours of recent inventory used for classify/reconcile |
-| `locked_fields` | Settings fixed by `ROS_SNAPSHOT_*` env vars (PUT returns 403) |
+| `locked_fields` | Settings fixed by `ROS_SNAPSHOT_*` env vars (settings writes return 403) |
 
 PUT is a partial update: a threshold the request omits stays *unset* rather than
 being written with the compiled default, so the field keeps tracking the current
@@ -150,6 +151,11 @@ a tenant value (`source: "tenant"`) or the `ROS_SNAPSHOT_COST_PER_GIB_MONTH` loc
 storage rate. Sending `null` (or omitting the field) on PUT leaves the stored
 rate untouched, so echoing the GET payload back cannot turn "unset" into an
 explicit `$0.05`.
+
+To return to per-cluster pricing, `DELETE /settings/snapshot/cost-rate` clears
+only the org's rate and leaves the age thresholds as tuned; `GET` then reports
+`null` with source `unset`. `DELETE /settings/snapshot` remains the full reset
+that drops every snapshot override.
 
 Administrators lock thresholds with `ROS_SNAPSHOT_ORPHAN_AGE_DAYS`, `ROS_SNAPSHOT_STALE_DAYS`,
 `ROS_SNAPSHOT_NEVER_RESTORED_DAYS`, `ROS_SNAPSHOT_REDUNDANT_THRESHOLD`,

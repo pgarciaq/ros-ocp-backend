@@ -4446,6 +4446,26 @@
         }
       }
     },
+    "/recommendations/openshift/settings/snapshot/cost-rate": {
+      "delete": {
+        "tags": [
+          "Snapshot Settings"
+        ],
+        "summary": "Clear the organization cost rate",
+        "description": "Removes only the organization's cost-per-GiB override, leaving the age thresholds untouched. Snapshot savings are then priced from the `ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock, or from each cluster's cost-model storage rate when the lock is absent, and `GET /settings/snapshot` reports `cost_per_gib_month_usd: null` with source `unset`. A rate locked by an environment variable answers 403.",
+        "responses": {
+          "401": {
+            "description": "User is not authorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/SettingsWriteForbidden"
+          },
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
     "/recommendations/openshift/namespaces": {
       "get": {
         "tags": [

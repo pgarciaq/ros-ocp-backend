@@ -373,7 +373,8 @@ Source: [`classifySnapshot()`](../../librobne/snapshot/classify.go),
 [`snapshot_settings.go`](../../internal/engine/snapshot/snapshot_settings.go).
 
 Settings precedence: env (locked) → per-org DB (`snapshot_settings`) → compiled default.
-Settings API: `GET/PUT /recommendations/openshift/settings/snapshot`.
+Settings API: `GET/PUT/DELETE /recommendations/openshift/settings/snapshot`;
+`DELETE …/settings/snapshot/cost-rate` clears only the org rate.
 
 List API: `GET /recommendations/openshift/snapshots`. Namespace/cluster rollup for
 prioritization: `GET /recommendations/openshift/snapshots/summary` (aggregates

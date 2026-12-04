@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
+	"github.com/redhatinsights/ros-ocp-backend/internal/engine/snapshot"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
 
@@ -56,6 +58,7 @@ func setupSettingsRBACEcho(t *testing.T, pool *pgxpool.Pool, orgID string, perms
 	v1.PUT("/recommendations/openshift/settings/terms", PutTermSettings)
 	v1.GET("/recommendations/openshift/settings/snapshot", GetSnapshotSettings)
 	v1.PUT("/recommendations/openshift/settings/snapshot", PutSnapshotSettings)
+	v1.DELETE("/recommendations/openshift/settings/snapshot/cost-rate", DeleteSnapshotCostRate)
 	RegisterBusinessHoursRoutes(v1, NewBusinessHoursSettingsHandler(&recordingReshipTrigger{}))
 	return e
 }
@@ -168,6 +171,32 @@ func TestSnapshotSettings_PUT_ReadOnlyUser_Returns403(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// TestSnapshotCostRate_DELETE_ReadOnlyUser_Returns403 covers the narrow clear:
+// removing the org rate is a settings write, so a read-only caller must be
+// stopped before the row is touched (#1092).
+func TestSnapshotCostRate_DELETE_ReadOnlyUser_Returns403(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-rbac-snapshot-clear-rate-deny"
+	e := setupSettingsRBACEcho(t, pool, orgID, readOnlyPermissions())
+
+	explicit := 0.33
+	require.NoError(t, snapshot.UpdateSnapshotSettings(context.Background(), pool, orgID,
+		snapshot.SnapshotSettingsUpdate{CostPerGiBMonthUSD: &explicit}))
+
+	req := httptest.NewRequest(http.MethodDelete,
+		"/api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+
+	resp, err := snapshot.GetSnapshotSettingsForAPI(context.Background(), pool, orgID)
+	require.NoError(t, err)
+	require.NotNil(t, resp.CostPerGiBMonthUSD, "a denied delete must not clear the stored rate")
+	// The column is REAL (float32), so compare at REAL precision rather than
+	// treating the round-trip widening as a failed write.
+	assert.InDelta(t, explicit, *resp.CostPerGiBMonthUSD, 1e-6)
 }
 
 func TestRequireSettingsWrite_DeniedStopsCaller(t *testing.T) {

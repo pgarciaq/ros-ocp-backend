@@ -89,6 +89,7 @@ Base path: `/api/cost-management/v1/recommendations/openshift/settings/`
 |-------|---------|--------|---------|
 | `/settings/terms?recommendation_type=<plugin>` | GET, PUT, DELETE | **Existing** | Per-tenant term windows (short / medium / long). Valid plugins: any enabled `TermProvider` (`container`, `namespace`, `node`, `gpu`, `pvc`, `vm`; `vm` additionally has `/settings/vm/terms` with `short_term`/`medium_term`/`long_term` names). |
 | `/settings/snapshot` | GET, PUT, DELETE | **Existing** | Snapshot staleness thresholds (orphan age, never-restored days, stale days, redundant count, cost per GiB/month). |
+| `/settings/snapshot/cost-rate` | DELETE | **Existing** | Clears only the org cost rate, so snapshot savings fall back to the env lock or each cluster's cost-model storage rate; age thresholds are untouched. |
 | `/settings/vm` | GET, PUT, DELETE | **Existing** | VM rightsizing thresholds, memory floors, disk, I/O, instance-type matching (`vm` plugin). |
 | `/settings/vm/terms` | GET, PUT, DELETE | **Existing** | VM recommendation term windows (`vm` plugin). |
 | `/settings/business-hours` | GET, PUT, DELETE | **Existing** | Org-default business-hours schedule. |
@@ -197,6 +198,7 @@ The HTTP response returns immediately; long-running work runs in the background 
 | `/settings/quota` | Async recalc (quota) |
 | `/settings/cluster-quota` | Async recalc (cluster-quota) |
 | `/settings/snapshot` | Async recalc (snapshot) |
+| `/settings/snapshot/cost-rate` | Async recalc (snapshot) |
 | `/settings/hcp-correlation` | No recalc; hourly correlator job picks up values (≤1h documented delay) |
 | `/settings/idle-detection` | Async recalc (container, gpu, namespace, node, pvc) |
 | `/settings/vm` | Cache invalidation; next ingest applies |
@@ -265,6 +267,7 @@ admin env-var locks on read. The in-process settings cache is invalidated for th
 | Route | DELETE clears |
 |-------|----------------|
 | `/settings/snapshot` | Per-org snapshot staleness overrides |
+| `/settings/snapshot/cost-rate` | Only the per-org `cost_per_gib_month_usd` (thresholds stay) |
 | `/settings/vm` | VM threshold / disk / I/O / instance-type overrides |
 | `/settings/vm/terms` | VM term-window overrides (separate from generic terms table) |
 | `/settings/terms?recommendation_type=<plugin>` | Generic term rows for that plugin |
@@ -780,6 +783,8 @@ See [VM recommendations design](https://github.com/pgarciaq/ros-ocp-backend/blob
 
 VolumeSnapshot staleness classification. Snapshot thresholds are tenant-configurable
 via `GET/PUT /settings/snapshot` (tier 2) or admin env vars (tier 1).
+`DELETE /settings/snapshot` resets every override; `DELETE /settings/snapshot/cost-rate`
+removes only the rate, which is how an org returns to per-cluster cost-model pricing.
 
 | Setting | Default | Env var | API endpoint | JSON field | Lockable |
 |---------|---------|---------|--------------|------------|----------|

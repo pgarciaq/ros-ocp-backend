@@ -58,6 +58,7 @@ func setupSnapshotSettingsTestEcho(t *testing.T, orgID string) *echo.Echo {
 	v1.GET("/recommendations/openshift/settings/snapshot", GetSnapshotSettings)
 	v1.PUT("/recommendations/openshift/settings/snapshot", PutSnapshotSettings)
 	v1.DELETE("/recommendations/openshift/settings/snapshot", DeleteSnapshotSettings)
+	v1.DELETE("/recommendations/openshift/settings/snapshot/cost-rate", DeleteSnapshotCostRate)
 	return e
 }
 
@@ -284,4 +285,63 @@ func TestDeleteSnapshotSettings_ResetsToDefaults(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &resp))
 	assert.Equal(t, float64(snapshot.SnapshotSettingsDefaults.StaleDays), resp["stale_days"])
+}
+
+// TestDeleteSnapshotCostRate_ClearsRateKeepsThresholds is the HTTP contract for
+// the narrow clear (#1092): the Auto option on the settings page must be able to
+// drop the org rate without wiping the age thresholds the tenant tuned.
+func TestDeleteSnapshotCostRate_ClearsRateKeepsThresholds(t *testing.T) {
+	unsetSnapshotCostEnvForAPITest(t)
+	orgID := "org-snapshot-settings-clear-rate-" + uuid.New().String()[:8]
+	e := setupSnapshotSettingsTestEcho(t, orgID)
+
+	engine.SetThresholdRecalcHookForTest(func(string, string) {})
+	defer engine.ClearThresholdRecalcHookForTest()
+
+	putBody := bytes.NewReader([]byte(`{"cost_per_gib_month_usd": 0.25, "stale_days": 45}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/snapshot", putBody)
+	putReq.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	putRec := httptest.NewRecorder()
+	e.ServeHTTP(putRec, putReq)
+	require.Equal(t, http.StatusOK, putRec.Code, "body: %s", putRec.Body.String())
+
+	delReq := httptest.NewRequest(http.MethodDelete,
+		"/api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate", nil)
+	delRec := httptest.NewRecorder()
+	e.ServeHTTP(delRec, delReq)
+	require.Equal(t, http.StatusNoContent, delRec.Code, "body: %s", delRec.Body.String())
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/settings/snapshot", nil)
+	getRec := httptest.NewRecorder()
+	e.ServeHTTP(getRec, getReq)
+	require.Equal(t, http.StatusOK, getRec.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &resp))
+	assert.Nil(t, resp["cost_per_gib_month_usd"],
+		"after the clear the rate must be null, not the tenant's 0.25")
+	assert.Equal(t, "unset", resp["cost_per_gib_month_usd_source"])
+	assert.Equal(t, float64(45), resp["stale_days"],
+		"the narrow clear must not reset the thresholds the tenant tuned")
+}
+
+// TestDeleteSnapshotCostRate_EnvLockedFieldIsForbidden keeps the admin lock
+// honest for the new route: the operator's ROS_SNAPSHOT_COST_PER_GIB_MONTH must
+// be as unremovable as it is unoverwritable, and the response names the field.
+func TestDeleteSnapshotCostRate_EnvLockedFieldIsForbidden(t *testing.T) {
+	t.Setenv("ROS_SNAPSHOT_COST_PER_GIB_MONTH", "0.2")
+	orgID := "org-snapshot-settings-clear-rate-locked-" + uuid.New().String()[:8]
+	e := setupSnapshotSettingsTestEcho(t, orgID)
+
+	delReq := httptest.NewRequest(http.MethodDelete,
+		"/api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate", nil)
+	delRec := httptest.NewRecorder()
+	e.ServeHTTP(delRec, delReq)
+	require.Equal(t, http.StatusForbidden, delRec.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(delRec.Body.Bytes(), &resp))
+	locked, ok := resp["locked_fields"].([]any)
+	require.True(t, ok, "the 403 must name the locked fields: %s", delRec.Body.String())
+	assert.Contains(t, locked, "cost_per_gib_month_usd")
 }

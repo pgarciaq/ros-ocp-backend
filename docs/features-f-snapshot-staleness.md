@@ -164,8 +164,10 @@ tune them.
 ### Settings API
 
 ```
-GET  /api/cost-management/v1/recommendations/openshift/settings/snapshot
-PUT  /api/cost-management/v1/recommendations/openshift/settings/snapshot
+GET    /api/cost-management/v1/recommendations/openshift/settings/snapshot
+PUT    /api/cost-management/v1/recommendations/openshift/settings/snapshot
+DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot
+DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate
 ```
 
 **GET response (no tenant or env rate — savings priced per cluster):**
@@ -231,6 +233,14 @@ reports the stored tenant value (`source: "tenant"`) or the env-locked value
 `source: "unset"` when neither is in force — including when the compiled default
 would apply. Sending `null` (or omitting the field) on PUT writes nothing, so a
 client that echoes the GET payload cannot pin the rate to `$0.05`.
+
+Clearing the rate is a separate, narrower operation:
+`DELETE /settings/snapshot/cost-rate` writes the `-1` sentinel for the rate only,
+leaving every age threshold the tenant tuned in place, so the UI's Auto option
+costs nothing but the override. `DELETE /settings/snapshot` still removes the
+whole row. PUT cannot express the narrow clear — an absent field means "keep",
+an explicit `null` binds to the same nil pointer, and `-1` is outside the
+accepted `0..1000` range — which is why the route exists rather than a flag.
 
 ## Cost Rate Configuration
 
@@ -594,6 +604,9 @@ covers both classification thresholds and cost rate.
 
 `DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot` removes
 per-org overrides and restores compiled defaults.
+`DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate`
+removes only the org cost rate, keeping the thresholds; both answer `204` and
+trigger the same snapshot recalculation.
 
 ## RBAC
 

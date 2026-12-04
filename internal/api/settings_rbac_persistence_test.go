@@ -38,7 +38,31 @@ const settingsRBACCluster = "11111111-1111-4111-8111-111111111111"
 
 type settingsRBACMutationCase struct {
 	name, path, table, seed, change string
-	putRecalc, deleteRecalc, bh     bool
+	// statePath is where the seed PUT and the GET sanity read happen when they
+	// differ from the mutated path — a DELETE-only route has no GET or PUT.
+	statePath                string
+	putRecalc, deleteRecalc  bool
+	bh                       bool
+	deleteOnly, narrowDelete bool
+}
+
+// mutationMethods lists the settings writes a case exercises. The narrow
+// snapshot cost-rate clear only supports DELETE, so covering it must not
+// pretend a PUT exists on that path.
+func (c settingsRBACMutationCase) mutationMethods() []string {
+	if c.deleteOnly {
+		return []string{http.MethodDelete}
+	}
+	return []string{http.MethodPut, http.MethodDelete}
+}
+
+// seedPath is where the case's seed PUT lands (and where the GET sanity read
+// goes): the mutated path unless the case overrides it.
+func (c settingsRBACMutationCase) seedPath() string {
+	if c.statePath != "" {
+		return c.statePath
+	}
+	return c.path
 }
 
 func settingsRBACMutationCases() []settingsRBACMutationCase {
@@ -67,11 +91,18 @@ func settingsRBACMutationCases() []settingsRBACMutationCase {
 			change: `{"terms":[{"name":"short","window_days":3,"min_data_days":1}]}`,
 		})
 	}
-	hcpSeed := `{"h_p99_threshold_s":0.5,"h_baseline_multiple":4,"c_cpu_pct":85,"c_etcd_p99_s":0.02,"window_h":2,"skew_m":10,"freshness_h":4,"expiry_h":48,"z_idle_req_per_day":50,"z_idle_cpu_floor_mc":25,"z_short_window_days":5,"z_short_required_days":3,"z_idle_window_days":14,"sleep_window_days":10,"sleep_bh_activity_floor_mc":20,"sleep_outside_bh_idle_floor_mc":5}`
+	hcpSeed := `{"h_p99_threshold_s":0.5,"h_baseline_multiple":4,"c_cpu_pct":85,"c_etcd_p99_s":0.02,"window_h":2,"skew_m":10,"freshness_h":4,"expiry_h":48,"z_idle_req_per_day":50,"z_idle_cpu_floor_mc":15,"z_short_window_days":5,"z_short_required_days":3,"z_idle_window_days":14,"sleep_window_days":10,"sleep_bh_activity_floor_mc":20,"sleep_outside_bh_idle_floor_mc":5}`
 	cases = append(cases,
 		settingsRBACMutationCase{name: "vm", path: settingsRBACRoot + "vm", table: "recommendation_thresholds", seed: `{"disk":{"projection_window_days":21}}`, change: `{"disk":{"projection_window_days":22}}`},
 		settingsRBACMutationCase{name: "vm/terms", path: settingsRBACRoot + "vm/terms", table: "org_recommendation_terms", seed: `{"terms":[{"name":"short_term","window_days":2,"min_data_days":1}]}`, change: `{"terms":[{"name":"short_term","window_days":3,"min_data_days":1}]}`},
 		settingsRBACMutationCase{name: "snapshot", path: settingsRBACRoot + "snapshot", table: "snapshot_settings", seed: `{"stale_days":120}`, change: `{"stale_days":121}`, putRecalc: true},
+		// #1092: the narrow clear removes only the org cost rate. It has no PUT
+		// or GET of its own, and the settings row must survive it, so it is a
+		// delete-only, row-preserving case — the harness's "DELETE empties the
+		// table" assertion would be wrong here.
+		settingsRBACMutationCase{name: "snapshot/cost-rate", path: settingsRBACRoot + "snapshot/cost-rate", statePath: settingsRBACRoot + "snapshot",
+			table: "snapshot_settings", seed: `{"stale_days":120,"cost_per_gib_month_usd":0.25}`,
+			deleteOnly: true, narrowDelete: true, deleteRecalc: true},
 		settingsRBACMutationCase{name: "idle-detection", path: settingsRBACRoot + "idle-detection", table: "recommendation_thresholds", seed: `{"idle_detection":{"thresholds":{"cpu_utilization_percent":5}}}`, change: `{"idle_detection":{"thresholds":{"cpu_utilization_percent":7}}}`, putRecalc: true, deleteRecalc: true},
 		settingsRBACMutationCase{name: "hcp-correlation", path: settingsRBACRoot + "hcp-correlation", table: "recommendation_thresholds", seed: hcpSeed, change: strings.Replace(hcpSeed, `"h_p99_threshold_s":0.5`, `"h_p99_threshold_s":0.6`, 1)},
 	)
@@ -207,7 +238,7 @@ func TestSettingsRBAC_MutationsPreserveState(t *testing.T) {
 		path := strings.SplitN(tc.path, "?", 2)[0]
 		path = strings.ReplaceAll(path, settingsRBACCluster, "{cluster_id}")
 		path = strings.ReplaceAll(path, "/namespaces/rbac-ns", "/namespaces/{namespace}")
-		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		for _, method := range tc.mutationMethods() {
 			covered[method+" "+strings.TrimPrefix(path, "/api/cost-management/v1")] = true
 		}
 	}
@@ -225,13 +256,13 @@ func TestSettingsRBAC_MutationsPreserveState(t *testing.T) {
 		}
 	}
 	for _, tc := range cases {
-		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		for _, method := range tc.mutationMethods() {
 			t.Run(tc.name+"/"+method, func(t *testing.T) {
 				orgID := "org-settings-rbac-" + uuid.NewString()
 				if tc.bh {
 					seedSettingsRBACCluster(t, pool, orgID)
 				}
-				seed := settingsRBACRequest(e, orgID, "settings-writer", http.MethodPut, tc.path, tc.seed)
+				seed := settingsRBACRequest(e, orgID, "settings-writer", http.MethodPut, tc.seedPath(), tc.seed)
 				require.True(t, seed.Code == http.StatusOK || seed.Code == http.StatusAccepted, "valid unlocked seed PUT: %d %s", seed.Code, seed.Body.String())
 				settingsRBACDrain(t)
 				if tc.bh {
@@ -241,7 +272,7 @@ func TestSettingsRBAC_MutationsPreserveState(t *testing.T) {
 				}
 				before := settingsRBACState(t, pool, orgID)
 				require.NotEqual(t, "[]", before[tc.table], "denied DELETE must target an existing override")
-				read := settingsRBACRequest(e, orgID, "settings-reader", http.MethodGet, tc.path, "")
+				read := settingsRBACRequest(e, orgID, "settings-reader", http.MethodGet, tc.seedPath(), "")
 				require.Equal(t, http.StatusOK, read.Code, read.Body.String())
 				effects.recalc.Store(0)
 				effects.reship.Store(0)
@@ -265,13 +296,16 @@ func TestSettingsRBAC_MutationsPreserveState(t *testing.T) {
 					assert.Equal(t, "true", denied.Header().Get("Deprecation"))
 				}
 
-				// The exact attempted PUT must be valid; locks/validation cannot explain no mutation.
-				control := settingsRBACRequest(e, orgID, "settings-writer", http.MethodPut, tc.path, tc.change)
-				require.True(t, control.Code == http.StatusOK || control.Code == http.StatusAccepted, "positive PUT control: %d %s", control.Code, control.Body.String())
-				settingsRBACDrain(t)
-				assert.NotEqual(t, settingsRBACPolicyRows(t, before[tc.table]), settingsRBACPolicyRows(t, settingsRBACState(t, pool, orgID)[tc.table]), "writer PUT must change a real stored policy value, not only a timestamp")
-				if tc.putRecalc {
-					assert.Positive(t, effects.recalc.Load(), "positive writer control must exercise recalculation")
+				// The exact attempted PUT must be valid; locks/validation cannot explain
+				// no mutation. A delete-only route has no PUT to run here.
+				if !tc.deleteOnly {
+					control := settingsRBACRequest(e, orgID, "settings-writer", http.MethodPut, tc.path, tc.change)
+					require.True(t, control.Code == http.StatusOK || control.Code == http.StatusAccepted, "positive PUT control: %d %s", control.Code, control.Body.String())
+					settingsRBACDrain(t)
+					assert.NotEqual(t, settingsRBACPolicyRows(t, before[tc.table]), settingsRBACPolicyRows(t, settingsRBACState(t, pool, orgID)[tc.table]), "writer PUT must change a real stored policy value, not only a timestamp")
+					if tc.putRecalc {
+						assert.Positive(t, effects.recalc.Load(), "positive writer control must exercise recalculation")
+					}
 				}
 				if tc.bh {
 					assert.Positive(t, effects.reship.Load(), "positive writer control must exercise reship")
@@ -279,7 +313,7 @@ func TestSettingsRBAC_MutationsPreserveState(t *testing.T) {
 				}
 				if method == http.MethodDelete {
 					effects.recalc.Store(0)
-					control = settingsRBACRequest(e, orgID, "settings-writer", http.MethodDelete, tc.path, "")
+					control := settingsRBACRequest(e, orgID, "settings-writer", http.MethodDelete, tc.path, "")
 					require.True(t, control.Code == http.StatusOK || control.Code == http.StatusNoContent, "positive DELETE control: %d %s", control.Code, control.Body.String())
 					settingsRBACDrain(t)
 					remaining := settingsRBACState(t, pool, orgID)[tc.table]
@@ -297,6 +331,18 @@ func TestSettingsRBAC_MutationsPreserveState(t *testing.T) {
 						assert.Equal(t, "00:00:00", rows[0]["start_time"])
 						assert.Equal(t, "23:59:00", rows[0]["end_time"])
 						assert.NotNil(t, rows[0]["reship_pending_since"])
+					} else if tc.narrowDelete {
+						// #1092: the narrow clear is a field-level reset, so the row
+						// must survive with the sentinel rate and the seeded
+						// thresholds intact. Asserting emptiness here would pass for
+						// a full-reset implementation that quietly drops them.
+						var rows []map[string]any
+						require.NoError(t, json.Unmarshal([]byte(remaining), &rows))
+						require.Len(t, rows, 1, "the narrow clear must keep the settings row")
+						cost, ok := rows[0]["cost_per_gib_month_usd"].(float64)
+						require.True(t, ok, "cost_per_gib_month_usd should be numeric in the row: %v", rows[0]["cost_per_gib_month_usd"])
+						assert.Negative(t, cost, "the narrow clear must write the unset sentinel, not keep the seeded rate")
+						assert.Equal(t, float64(120), rows[0]["stale_days"], "the narrow clear must keep the age thresholds the tenant tuned")
 					} else {
 						assert.Equal(t, "[]", remaining, "writer DELETE must remove the real override")
 					}

@@ -41,7 +41,7 @@ On each ingestion cycle, ROS ingests `ocp_snapshot_inventory.csv`, classifies ea
 | Redundant cap | `redundant_threshold` | `ROS_SNAPSHOT_REDUNDANT_THRESHOLD` (3) | Max snapshots per PVC before older ones are redundant |
 | Cost rate | `cost_per_gib_month_usd` | `ROS_SNAPSHOT_COST_PER_GIB_MONTH` (0.05) | Monthly holding cost per GiB (v1 estimate); the settings response reports it as `null` with `cost_per_gib_month_usd_source: "unset"` when no tenant/env rate is in force |
 
-**Enablement:** Include `snapshot` in `ROS_ENABLED_PLUGINS` (or leave the allowlist empty for all native plugins). Disabled plugins return **404** on snapshot routes. Per-tenant overrides: `GET|PUT|DELETE /recommendations/openshift/settings/snapshot`. See [Configurability — Snapshot](../architecture/configurability.md#snapshot).
+**Enablement:** Include `snapshot` in `ROS_ENABLED_PLUGINS` (or leave the allowlist empty for all native plugins). Disabled plugins return **404** on snapshot routes. Per-tenant overrides: `GET|PUT|DELETE /recommendations/openshift/settings/snapshot`; `DELETE /recommendations/openshift/settings/snapshot/cost-rate` clears only the rate. See [Configurability — Snapshot](../architecture/configurability.md#snapshot).
 
 ## Endpoints
 
@@ -51,6 +51,7 @@ GET /api/cost-management/v1/recommendations/openshift/snapshots/summary
 GET /api/cost-management/v1/recommendations/openshift/snapshots/age-distribution
 GET /api/cost-management/v1/recommendations/openshift/snapshots/cost-by-type
 GET|PUT|DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot
+DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate
 ```
 
 Snapshot recommendation quality metrics (adoption-only via disappearance):

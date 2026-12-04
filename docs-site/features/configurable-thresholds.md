@@ -1,6 +1,6 @@
 # Configurable Thresholds
 
-> **Last verified:** 2026-11-15
+> **Last verified:** 2026-12-04
 
 !!! info "Quick Facts"
     **API:** Per-plugin `GET/PUT/DELETE` under `/api/cost-management/v1/recommendations/openshift/settings/`  
@@ -74,7 +74,8 @@ side effects per route (see [async behavior](#async-behavior-after-put) below).
 
 **DELETE** removes tier-2 overrides; effective values revert to compiled defaults unless
 env-locked. Returns `204` on some routes and `200` with the reset body on others — see
-the reference doc.
+the reference doc. `/settings/snapshot/cost-rate` is the one narrow delete: it removes
+only the org cost rate and leaves the snapshot age thresholds in place.
 
 When `ROS_SETTINGS_LOCKED=true` (or a per-plugin `ROS_SETTINGS_LOCKED_<TYPE>` opt-out
 is inverted), PUT/DELETE return `403` with `settings are locked by platform administrator`.

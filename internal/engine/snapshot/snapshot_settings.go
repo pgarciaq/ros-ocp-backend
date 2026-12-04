@@ -366,6 +366,30 @@ func GetSnapshotSettingsForAPI(ctx context.Context, pool *pgxpool.Pool, orgID st
 	}, nil
 }
 
+// ClearSnapshotCostRate removes only the org's cost-per-GiB override, leaving
+// the age thresholds alone.
+//
+// PUT cannot express this: a field absent from the body means "keep", an
+// explicit null binds to the same nil pointer, and the stored unset sentinel is
+// rejected by range validation. Koku's settings API removes a single override
+// with a narrow endpoint of its own (settings/tags/disable/,
+// settings/tags/mappings/child/remove/), and this repo already does the same for
+// business-hours cluster overrides, so the rate gets a narrow DELETE rather than
+// a second write path through PUT (#1092).
+//
+// An org with no settings row is already unset, so the no-row case is a no-op
+// rather than an error: the caller's contract is "after this call the rate is
+// unset", and it already is.
+func ClearSnapshotCostRate(ctx context.Context, pool *pgxpool.Pool, orgID string) error {
+	if _, err := pool.Exec(ctx, `
+		UPDATE snapshot_settings
+		SET cost_per_gib_month_usd = $2, updated_at = NOW()
+		WHERE org_id = $1`, orgID, snapshotCostUnset); err != nil {
+		return fmt.Errorf("clearing snapshot cost rate: %w", err)
+	}
+	return nil
+}
+
 // DeleteSnapshotSettings removes tenant snapshot settings overrides.
 func DeleteSnapshotSettings(ctx context.Context, pool *pgxpool.Pool, orgID string) error {
 	_, err := pool.Exec(ctx, `DELETE FROM snapshot_settings WHERE org_id = $1`, orgID)

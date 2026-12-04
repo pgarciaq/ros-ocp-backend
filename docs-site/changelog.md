@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Snapshot settings gain a narrow cost-rate clear
+  ([#1092](https://github.com/pgarciaq/ros-ocp-backend/issues/1092)):** `DELETE
+  /recommendations/openshift/settings/snapshot/cost-rate` removes only the org's
+  `cost_per_gib_month_usd` override, so snapshot savings fall back to the
+  `ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock or each cluster's cost-model storage
+  rate while the age thresholds the tenant tuned stay in place. `GET` then
+  reports `null` with `cost_per_gib_month_usd_source: "unset"`. PUT could not
+  express this: an absent field means "keep", an explicit `null` binds to the
+  same nil pointer, and the stored unset sentinel is outside the accepted range,
+  so clearing one field needed its own endpoint — the same shape koku uses for
+  single settings overrides and business-hours already uses for cluster
+  overrides. `DELETE /settings/snapshot` remains the full reset, and both
+  trigger the snapshot recalculation.
+
 ### Fixed
 
 - **HCP zombie and sleep advisories can no longer overwrite each other

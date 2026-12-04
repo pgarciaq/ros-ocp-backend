@@ -91,6 +91,7 @@ func registerDisabledPluginRouteGuards(v1 *echo.Group) {
 		v1.GET("/recommendations/openshift/settings/snapshot", disabledPluginRoute404("snapshot"))
 		v1.PUT("/recommendations/openshift/settings/snapshot", disabledPluginRoute404("snapshot"))
 		v1.DELETE("/recommendations/openshift/settings/snapshot", disabledPluginRoute404("snapshot"))
+		v1.DELETE("/recommendations/openshift/settings/snapshot/cost-rate", disabledPluginRoute404("snapshot"))
 	}
 	if !pluginRecommendationRoutesActive("quota") {
 		v1.GET("/recommendations/openshift/quota", disabledPluginRoute404("quota"))

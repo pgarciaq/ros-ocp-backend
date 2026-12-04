@@ -73,6 +73,57 @@ func DeleteSnapshotSettings(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
+// DeleteSnapshotCostRate handles
+// DELETE /recommendations/openshift/settings/snapshot/cost-rate.
+//
+// It clears only the org's cost-per-GiB override so the rate falls back to the
+// env lock or each cluster's cost-model storage rate, leaving the age
+// thresholds the tenant tuned untouched. GET then reports a null rate with
+// source "unset" (#1092).
+func DeleteSnapshotCostRate(c echo.Context) error {
+	if err := requireSettingsWrite(c); err != nil {
+		return err
+	}
+	if engine.IsSettingsLocked("snapshot") {
+		return respondSettingsLockedForbidden(c)
+	}
+	if snapshot.IsFieldLocked("cost_per_gib_month_usd") {
+		return c.JSON(http.StatusForbidden, echo.Map{
+			"status":        "error",
+			"message":       "one or more fields are locked by environment configuration and cannot be modified via the API",
+			"locked_fields": []string{"cost_per_gib_month_usd"},
+		})
+	}
+	xrhid, err := requireXRHID(c)
+	if err != nil {
+		return err
+	}
+	orgID := xrhid.Identity.OrgID
+	hlog := requestLogger(c, orgID)
+
+	pool := db.GetPool()
+	if pool == nil {
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
+			"status":  "error",
+			"message": "database connection unavailable",
+		})
+	}
+
+	if err := snapshot.ClearSnapshotCostRate(c.Request().Context(), pool, orgID); err != nil {
+		hlog.Errorf("clear snapshot cost rate failed: %v", err)
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
+			"status":  "error",
+			"message": "unable to clear snapshot cost rate",
+		})
+	}
+
+	// The cleared rate changes what snapshot savings are priced at, exactly as a
+	// PUT does, so the same recalculation is triggered.
+	engine.TriggerThresholdRecalculationAsync(pool, orgID, "snapshot")
+
+	return c.NoContent(http.StatusNoContent)
+}
+
 // PutSnapshotSettings handles PUT /recommendations/openshift/settings/snapshot.
 func PutSnapshotSettings(c echo.Context) error {
 	if err := requireSettingsWrite(c); err != nil {

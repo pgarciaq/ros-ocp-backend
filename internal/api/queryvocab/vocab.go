@@ -377,6 +377,7 @@ var Routes = map[string]Rule{
 		Params: []string{"recommendation_type"},
 	},
 	"DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot":                                                  {Note: "settings mutation: request body, no query parameters"},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate":                                        {Note: "settings mutation: request body, no query parameters"},
 	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours":                                            {Note: "settings mutation: request body, no query parameters"},
 	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id":                       {Note: "settings mutation: request body, no query parameters"},
 	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace": {Note: "settings mutation: request body, no query parameters"},
