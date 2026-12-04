@@ -81,7 +81,7 @@ func seedCompatSortContainers(t *testing.T, pool *pgxpool.Pool, hcpNamespace boo
 	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, org_id, cluster_uuid, cluster_alias, source_id, last_reported_at, hcp_namespaces)
 		VALUES (1, $1, $2, 'compat-sort-cluster', 'src-1', now(), $3::text[])
 		ON CONFLICT DO NOTHING`,
-		testutil.TestOrgID, testutil.TestClusterUUID, hcpNamespaceOrNil(hcpNamespace))
+		testutil.TestOrgID, testutil.TestClusterUUID, compatSortHCPNamespaces(hcpNamespace))
 	require.NoError(t, err)
 
 	now := time.Now().UTC()
@@ -131,7 +131,10 @@ func seedCompatSortContainers(t *testing.T, pool *pgxpool.Pool, hcpNamespace boo
 	}
 }
 
-func hcpNamespaceOrNil(on bool) interface{} {
+// compatSortHCPNamespaces seeds clusters.hcp_namespaces. A non-nil empty array
+// is the non-HCP case: nil would fall through to the model's hcp_mode default
+// and scope the row as HCP anyway.
+func compatSortHCPNamespaces(on bool) interface{} {
 	if !on {
 		return []string{}
 	}
