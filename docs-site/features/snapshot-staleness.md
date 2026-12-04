@@ -137,6 +137,11 @@ DELETE /settings/snapshot
 | `inventory_fresh_hours` | Hours of recent inventory used for classify/reconcile |
 | `locked_fields` | Settings fixed by `ROS_SNAPSHOT_*` env vars (PUT returns 403) |
 
+PUT is a partial update: a threshold the request omits stays *unset* rather than
+being written with the compiled default, so the field keeps tracking the current
+release's default (and `GET` reports that default). Only the fields a tenant sent
+become their explicit choice.
+
 The settings endpoints are org-level and have no cluster context, while the
 cost-model rate is resolved per cluster. So `cost_per_gib_month_usd` reports only
 a tenant value (`source: "tenant"`) or the `ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock

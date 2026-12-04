@@ -52,15 +52,17 @@ func storedCostPerGiBMonth(columnValue float64) (float64, bool) {
 
 // SnapshotSettingsRow is the DB shape for the snapshot_settings table.
 //
-// CostPerGiBMonthUSD carries snapshotCostUnset when the tenant has never set a
-// rate; every other column holds the value written for the org.
+// A threshold the tenant never set is NULL ("unset") since #1093: the resolver
+// coalesces NULL to the compiled default, so a default change still reaches an
+// org that only ever sent a partial update. The pointer fields carry that
+// distinction; CostPerGiBMonthUSD keeps its own sentinel (#1001).
 type SnapshotSettingsRow struct {
-	OrphanAgeDays       int     `json:"orphan_age_days"`
-	NeverRestoredDays   int     `json:"never_restored_days"`
-	StaleDays           int     `json:"stale_days"`
-	RedundantThreshold  int     `json:"redundant_threshold"`
+	OrphanAgeDays       *int    `json:"orphan_age_days"`
+	NeverRestoredDays   *int    `json:"never_restored_days"`
+	StaleDays           *int    `json:"stale_days"`
+	RedundantThreshold  *int    `json:"redundant_threshold"`
 	CostPerGiBMonthUSD  float64 `json:"cost_per_gib_month_usd"`
-	InventoryFreshHours int     `json:"inventory_fresh_hours"`
+	InventoryFreshHours *int    `json:"inventory_fresh_hours"`
 }
 
 // CostRateSource names where the effective snapshot cost rate comes from.
@@ -205,11 +207,7 @@ func resolveSnapshotSettings(
 
 		if err == nil {
 			dbHasRow = true
-			result.OrphanAgeDays = dbRow.OrphanAgeDays
-			result.NeverRestoredDays = dbRow.NeverRestoredDays
-			result.StaleDays = dbRow.StaleDays
-			result.RedundantThreshold = dbRow.RedundantThreshold
-			result.InventoryFreshHours = dbRow.InventoryFreshHours
+			applyStoredSnapshotThresholds(&result, dbRow)
 		} else if err != pgx.ErrNoRows {
 			// A driver failure is not "no row": reporting defaults here would
 			// show values the tenant cannot save and the API would 200.
@@ -253,6 +251,27 @@ func resolveSnapshotSettings(
 	}
 
 	return resolvedSnapshotSettings{SnapshotSettings: result, costRateSource: costRateSource}, nil
+}
+
+// applyStoredSnapshotThresholds overlays the thresholds the tenant actually set.
+// A NULL column means "never set", so the compiled default seeded by the caller
+// stays in place and a later default change still reaches the org (#1093).
+func applyStoredSnapshotThresholds(dest *SnapshotSettings, row SnapshotSettingsRow) {
+	if row.OrphanAgeDays != nil {
+		dest.OrphanAgeDays = *row.OrphanAgeDays
+	}
+	if row.NeverRestoredDays != nil {
+		dest.NeverRestoredDays = *row.NeverRestoredDays
+	}
+	if row.StaleDays != nil {
+		dest.StaleDays = *row.StaleDays
+	}
+	if row.RedundantThreshold != nil {
+		dest.RedundantThreshold = *row.RedundantThreshold
+	}
+	if row.InventoryFreshHours != nil {
+		dest.InventoryFreshHours = *row.InventoryFreshHours
+	}
 }
 
 // ResolveCostPerGiBMonth resolves the snapshot cost rate for ingestion/classification.
@@ -382,7 +401,10 @@ func UpdateSnapshotSettings(ctx context.Context, pool *pgxpool.Pool, orgID strin
 }
 
 // snapshotSettingsInsertClause writes a full row for an org that has none yet;
-// buildSnapshotSettingsUpsert appends the DO UPDATE SET body.
+// buildSnapshotSettingsUpsert appends the DO UPDATE SET body. A column left out
+// of the request is written as NULL ("never set"), not the compiled default:
+// the resolver is the only place a default is chosen, so a default change still
+// reaches an org that only ever sent a partial update (#1093).
 const snapshotSettingsInsertClause = `INSERT INTO snapshot_settings (
 			org_id, orphan_age_days, never_restored_days, stale_days,
 			redundant_threshold, cost_per_gib_month_usd, inventory_fresh_hours, updated_at
@@ -393,8 +415,8 @@ const snapshotSettingsInsertClause = `INSERT INTO snapshot_settings (
 // buildSnapshotSettingsUpsert returns the partial upsert statement and its
 // arguments. The SET clause names only the columns present in the request, so a
 // partial PUT cannot overwrite (and thereby freeze) a field the tenant never
-// set. The VALUES clause carries insertRow(): a new row gets the compiled
-// defaults for absent thresholds and snapshotCostUnset for an absent rate.
+// set. The VALUES clause carries insertRow(): a new row gets NULL for absent
+// thresholds and snapshotCostUnset for an absent rate.
 func buildSnapshotSettingsUpsert(orgID string, update SnapshotSettingsUpdate) (string, []any) {
 	row := update.insertRow()
 
@@ -420,36 +442,22 @@ func buildSnapshotSettingsUpsert(orgID string, update SnapshotSettingsUpdate) (s
 }
 
 // insertRow materializes the row written when the org has no settings row yet:
-// absent thresholds take the compiled defaults (what the column DEFAULT holds
-// today), while an absent cost rate is stored as snapshotCostUnset rather than
-// the compiled default, which is what pinned $0.05 over tenant cost models
-// (#1001).
+// absent thresholds stay NULL ("never set") so the resolver keeps choosing the
+// compiled default — freezing it into the row at write time is what made a
+// later default change skip these orgs (#1093). An absent cost rate is stored
+// as snapshotCostUnset rather than the compiled default, which is what pinned
+// $0.05 over tenant cost models (#1001).
 func (update SnapshotSettingsUpdate) insertRow() SnapshotSettingsRow {
 	row := SnapshotSettingsRow{
-		OrphanAgeDays:       SnapshotSettingsDefaults.OrphanAgeDays,
-		NeverRestoredDays:   SnapshotSettingsDefaults.NeverRestoredDays,
-		StaleDays:           SnapshotSettingsDefaults.StaleDays,
-		RedundantThreshold:  SnapshotSettingsDefaults.RedundantThreshold,
-		CostPerGiBMonthUSD:  snapshotCostUnset,
-		InventoryFreshHours: SnapshotSettingsDefaults.InventoryFreshHours,
+		CostPerGiBMonthUSD: snapshotCostUnset,
 	}
-	if update.OrphanAgeDays != nil {
-		row.OrphanAgeDays = *update.OrphanAgeDays
-	}
-	if update.NeverRestoredDays != nil {
-		row.NeverRestoredDays = *update.NeverRestoredDays
-	}
-	if update.StaleDays != nil {
-		row.StaleDays = *update.StaleDays
-	}
-	if update.RedundantThreshold != nil {
-		row.RedundantThreshold = *update.RedundantThreshold
-	}
+	row.OrphanAgeDays = update.OrphanAgeDays
+	row.NeverRestoredDays = update.NeverRestoredDays
+	row.StaleDays = update.StaleDays
+	row.RedundantThreshold = update.RedundantThreshold
+	row.InventoryFreshHours = update.InventoryFreshHours
 	if update.CostPerGiBMonthUSD != nil {
 		row.CostPerGiBMonthUSD = *update.CostPerGiBMonthUSD
-	}
-	if update.InventoryFreshHours != nil {
-		row.InventoryFreshHours = *update.InventoryFreshHours
 	}
 	return row
 }

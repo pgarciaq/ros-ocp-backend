@@ -128,6 +128,62 @@ func TestPutSnapshotSettings_NullRateStaysUnset(t *testing.T) {
 	assert.Negative(t, stored, "the null round trip must not write a rate")
 }
 
+// unsetSnapshotThresholdEnvForAPITest keeps the #1093 "unsent resolves to the
+// compiled default" cases independent of a CI threshold lock.
+func unsetSnapshotThresholdEnvForAPITest(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"ROS_SNAPSHOT_ORPHAN_AGE_DAYS",
+		"ROS_SNAPSHOT_NEVER_RESTORED_DAYS",
+		"ROS_SNAPSHOT_STALE_DAYS",
+		"ROS_SNAPSHOT_REDUNDANT_THRESHOLD",
+		"ROS_SNAPSHOT_INVENTORY_FRESH_HOURS",
+	} {
+		prev, ok := os.LookupEnv(key)
+		if !ok {
+			continue
+		}
+		require.NoError(t, os.Unsetenv(key))
+		env, value := key, prev
+		t.Cleanup(func() { _ = os.Setenv(env, value) })
+	}
+}
+
+// TestPutSnapshotSettings_PartialUpdateLeavesUnsentThresholdsUnset is the HTTP
+// half of #1093: the fields the request did not send are recorded as unset, not
+// written as the compiled defaults, and the response still reports the defaults
+// the resolver chose. Before the fix the row looked fully configured after one
+// partial PUT.
+func TestPutSnapshotSettings_PartialUpdateLeavesUnsentThresholdsUnset(t *testing.T) {
+	unsetSnapshotThresholdEnvForAPITest(t)
+	orgID := "org-snapshot-settings-partial-" + uuid.New().String()[:8]
+	e := setupSnapshotSettingsTestEcho(t, orgID)
+
+	engine.SetThresholdRecalcHookForTest(func(string, string) {})
+	defer engine.ClearThresholdRecalcHookForTest()
+
+	putBody := bytes.NewReader([]byte(`{"stale_days": 45}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/snapshot", putBody)
+	putReq.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	putRec := httptest.NewRecorder()
+	e.ServeHTTP(putRec, putReq)
+	require.Equal(t, http.StatusOK, putRec.Code, "body: %s", putRec.Body.String())
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(putRec.Body.Bytes(), &resp))
+	assert.Equal(t, float64(45), resp["stale_days"])
+	assert.Equal(t, float64(snapshot.SnapshotSettingsDefaults.OrphanAgeDays), resp["orphan_age_days"],
+		"the response still reports the compiled default for an unsent threshold")
+
+	var storedOrphan, storedFresh *int
+	require.NoError(t, database.Pool.QueryRow(context.Background(), `
+		SELECT orphan_age_days, inventory_fresh_hours
+		FROM snapshot_settings WHERE org_id = $1`, orgID,
+	).Scan(&storedOrphan, &storedFresh))
+	assert.Nil(t, storedOrphan, "an unsent threshold must be stored unset, not frozen to the default")
+	assert.Nil(t, storedFresh, "an unsent threshold must be stored unset")
+}
+
 func TestPutSnapshotSettings_UpdatesSettings(t *testing.T) {
 	orgID := "org-snapshot-settings-put-" + uuid.New().String()[:8]
 	e := setupSnapshotSettingsTestEcho(t, orgID)

@@ -169,22 +169,25 @@ func TestSnapshotSettingsPartialUpdate_LockCheckSeesOnlyProvidedFields(t *testin
 }
 
 // TestSnapshotSettingsInsertRow_CostRateUnset pins the insert branch: absent
-// thresholds take the compiled defaults, an absent rate is stored unset.
+// thresholds stay NULL ("never set", so the resolver keeps choosing the compiled
+// default, #1093) and an absent rate is stored unset (#1001).
 func TestSnapshotSettingsInsertRow_CostRateUnset(t *testing.T) {
 	row := SnapshotSettingsUpdate{}.insertRow()
 
 	assert.Equal(t, snapshotCostUnset, row.CostPerGiBMonthUSD)
 	assert.NotEqual(t, SnapshotSettingsDefaults.CostPerGiBMonth, row.CostPerGiBMonthUSD,
 		"an absent rate must not be stored as the compiled default")
-	assert.Equal(t, SnapshotSettingsDefaults.OrphanAgeDays, row.OrphanAgeDays)
-	assert.Equal(t, SnapshotSettingsDefaults.NeverRestoredDays, row.NeverRestoredDays)
-	assert.Equal(t, SnapshotSettingsDefaults.StaleDays, row.StaleDays)
-	assert.Equal(t, SnapshotSettingsDefaults.RedundantThreshold, row.RedundantThreshold)
-	assert.Equal(t, SnapshotSettingsDefaults.InventoryFreshHours, row.InventoryFreshHours)
+	assert.Nil(t, row.OrphanAgeDays, "an absent threshold must be stored unset")
+	assert.Nil(t, row.NeverRestoredDays, "an absent threshold must be stored unset")
+	assert.Nil(t, row.StaleDays, "an absent threshold must be stored unset")
+	assert.Nil(t, row.RedundantThreshold, "an absent threshold must be stored unset")
+	assert.Nil(t, row.InventoryFreshHours, "an absent threshold must be stored unset")
 
 	staleDays := 45
 	row = SnapshotSettingsUpdate{StaleDays: &staleDays}.insertRow()
-	assert.Equal(t, 45, row.StaleDays)
+	require.NotNil(t, row.StaleDays)
+	assert.Equal(t, 45, *row.StaleDays)
+	assert.Nil(t, row.OrphanAgeDays, "the fields the tenant did not send stay unset")
 	assert.Equal(t, snapshotCostUnset, row.CostPerGiBMonthUSD,
 		"the insert branch must keep the rate unset for a partial update")
 
@@ -222,4 +225,38 @@ func TestResolveCostPerGiBMonth_UnsetSentinelFallsThrough(t *testing.T) {
 		"an unset stored rate must fall through to the cost-model rate")
 	assert.InDelta(t, SnapshotSettingsDefaults.CostPerGiBMonth, ResolveCostPerGiBMonth(cfg, false, 0, nil), 1e-9,
 		"without cost data the compiled default still applies")
+}
+
+// TestApplyStoredSnapshotThresholds_NullKeepsCallerValue proves the second half
+// of #1093: a NULL column means "never set", so whatever the caller seeded —
+// the compiled default, or a changed one — survives the overlay. Seeding with
+// values that differ from today's defaults is the point: a row written by a
+// partial PUT cannot pin a default at write time, so a later default change
+// still reaches the org.
+func TestApplyStoredSnapshotThresholds_NullKeepsCallerValue(t *testing.T) {
+	dest := SnapshotSettings{
+		OrphanAgeDays:       11,
+		NeverRestoredDays:   22,
+		StaleDays:           33,
+		RedundantThreshold:  44,
+		InventoryFreshHours: 55,
+	}
+	applyStoredSnapshotThresholds(&dest, SnapshotSettingsRow{})
+
+	assert.Equal(t, 11, dest.OrphanAgeDays)
+	assert.Equal(t, 22, dest.NeverRestoredDays)
+	assert.Equal(t, 33, dest.StaleDays)
+	assert.Equal(t, 44, dest.RedundantThreshold)
+	assert.Equal(t, 55, dest.InventoryFreshHours)
+
+	orphan, stale := 7, 90
+	applyStoredSnapshotThresholds(&dest, SnapshotSettingsRow{
+		OrphanAgeDays: &orphan,
+		StaleDays:     &stale,
+	})
+	assert.Equal(t, 7, dest.OrphanAgeDays, "a stored value overlays the caller's value")
+	assert.Equal(t, 90, dest.StaleDays)
+	assert.Equal(t, 22, dest.NeverRestoredDays, "a NULL column leaves the caller's value alone")
+	assert.Equal(t, 44, dest.RedundantThreshold)
+	assert.Equal(t, 55, dest.InventoryFreshHours)
 }

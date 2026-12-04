@@ -798,6 +798,9 @@ via `GET/PUT /settings/snapshot` (tier 2) or admin env vars (tier 1).
 | Snapshot stale grace without fresh inventory (hours) <br><em>Defer stale classification this long when inventory ingest is down (48h).</em> | 48 | `ROS_SNAPSHOT_STALE_GRACE_HOURS` | — | — | No |
 
 \* Tenant fields via **`PUT /settings/snapshot`** unless the matching env var is set.
+A partial `PUT` stores only the fields it carries; an omitted threshold stays
+unset and resolves to the compiled default at read time, so changing a default
+reaches every org that never set that field.
 
 See [Snapshot staleness](../features/snapshot-staleness.md).
 

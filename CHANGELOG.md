@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A partial snapshot-settings PUT no longer freezes compiled defaults into
+  the tenant row ([#1093](https://github.com/pgarciaq/ros-ocp-backend/issues/1093)):**
+  `PUT /recommendations/openshift/settings/snapshot` writes only the fields in
+  the request, but a new row filled the omitted thresholds from the table
+  `DEFAULT`s, so an org that sent only `stale_days` also got
+  `orphan_age_days=7`, `never_restored_days=30`, `redundant_threshold=3` and
+  `inventory_fresh_hours=6` recorded as its own configuration. Behaviour was
+  identical while the table and compiled defaults agreed, but a later default
+  change would reach every org with no row and skip every org that ever sent a
+  partial update, and the row could not answer "which fields did the tenant
+  set?". Unset thresholds are now `NULL` (the columns drop `NOT NULL` and their
+  `DEFAULT`s; the resolver is the single source of the compiled default), so
+  `GET` still reports the current default and only fields the tenant sent are
+  stored. Explicit values and the rate sentinel from #1001 are unchanged.
+
 - **Idle-detection settings reject unknown nested keys
   ([#1108](https://github.com/pgarciaq/ros-ocp-backend/issues/1108)):**
   `PUT /recommendations/openshift/settings/idle-detection` accepted the same
