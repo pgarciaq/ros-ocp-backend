@@ -204,7 +204,8 @@ org_id: "1234567"                 # required for PostgreSQL write (Phase 2a); op
 cluster_uuid: "local-cluster"     # any string for stdout (a)(b). When --output postgres:// it MUST be an RFC 4122 UUID (product column is UUID). Hard error otherwise — do not invent a UUID from this string.
 
 # Clock for decay / staleness only. CLI flag --now overrides this.
-# Term windows stay on the latest digest day (same as the processor).
+# Container/namespace term windows stay on the latest digest day; VM term
+# windows end on this clock (same as the processor, #1013).
 # If both omitted: max interval_end (else interval_start) across ingested rows.
 now: null                         # RFC3339, or omit
 
@@ -346,19 +347,19 @@ Librobne already has **two clocks** (same as the processor). Phase 1 must match 
 
 **Amendment (#1013, 2026-12-05):** the table above describes the container family (container / namespace), whose windows still end at the latest digest day. **VM term windows now end on the run clock**: the processor anchors them on the run date, and the CLI passes its resolved clock (`--now` > YAML `now` > max `interval_end`), so `--now` *does* slide VM windows and can drop every term of a VM whose newest digest is older than the window. A VM recommendation therefore always describes a window that ends on the run date, and its `last_recommended_at` is that run clock. See `docs-site/features/virtual-machines.md` and `docs-site/features/robne-cli.md`.
 
-Default `Now` is **max `interval_end`** in the files. Then all three practical clocks line up: windows end at the last data day, decay treats that day as age 0, staleness does not fire. That is the “score last week’s tarball as if the cluster is current” case.
+Default `Now` is **max `interval_end`** in the files. Then all three practical clocks line up: windows end at the last data day, decay treats that day as age 0, staleness does not fire. That is the “score last week’s tarball as if the cluster is current” case. For the container family that is exact; for VM the windows end on that clock, so a tarball whose newest VM digest is older than a lookback yields no VM recommendation at that term — the processor behaves the same.
 
 Pass `--now` (or YAML `now`) only when you want a **different freshness clock**:
 
-| You pass | Windows | Decay / staleness |
-|----------|---------|-------------------|
-| *(omit — default)* | Last N days of data | Data is “fresh” as of the last row |
-| `--now` = last `interval_end` | Same | Same (explicit pin for CI) |
-| `--now` = wall clock, data is a week old | Still last N days of *data* | Rows look old; likely **stale**. This is what the processor would say if that tarball arrived today. |
+| You pass | Container windows | VM windows | Decay / staleness |
+|----------|-------------------|------------|-------------------|
+| *(omit — default)* | Last N days of data | End at max `interval_end` (the last data day) | Data is “fresh” as of the last row |
+| `--now` = last `interval_end` | Same | Same | Same (explicit pin for CI) |
+| `--now` = wall clock, data is a week old | Still last N days of *data* | Last N days ending today, so a week-old VM has no recommendation | Rows look old; likely **stale**. This is what the processor would say if that tarball arrived today. |
 
 Removing `--now` would leave only the default (max `interval_end`) **or** a silent `time.Now()`. Silent wall clock is forbidden. Default-only would drop the “pin the clock” / “score as of today” cases. The flag is cheap; for the container family the weirdness is only if docs claim it slides windows — they must not (the VM amendment above is the one place it does, matching the processor).
 
-**`--now` is not a row filter.** It does not drop CSV lines. Rows outside a term’s window (relative to latest digest day) are unused **for that term**. All rows are still ingested.
+**`--now` is not a row filter.** It does not drop CSV lines. Rows outside a term’s window — container windows end at the latest digest day, VM windows end at the resolved clock — are unused **for that term**. All rows are still ingested.
 
 Resolution order:
 
