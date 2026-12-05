@@ -1,6 +1,6 @@
 # Snapshot Staleness
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **What it does:** Classifies VolumeSnapshots as orphaned, never-restored, redundant, stale, managed, or active  
@@ -188,6 +188,8 @@ caller may read (`openshift.cluster:*:*`, consistent with quota, PVC, and node p
 - **No ROS permissions:** Identity middleware returns **403**.
 
 Project-level filtering via `openshift.project` applies where configured on shared list patterns.
+
+A node-only identity (`openshift.node` with no cluster or project grant) names no namespace and no cluster, so the snapshot list, summary, age-distribution, cost-by-type and quality paths answer their empty shape (#1119), never an unfiltered organization inventory.
 
 ## Savings estimates
 

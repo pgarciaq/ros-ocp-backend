@@ -175,6 +175,11 @@ func buildHCPCapacityRow(s model.HCPCapacitySnapshot, now time.Time, mceMayBeSta
 // hcpCapacityAllowedClusters resolves the org's clusters intersected with
 // the user's openshift.cluster read grants, before any data read.
 func hcpCapacityAllowedClusters(ctx context.Context, orgID string, userPerms map[string][]string) ([]string, error) {
+	// #1119: node-only holds no cluster-grain grant; empty (not nil) so the
+	// caller's filter composition cannot read it as unscoped.
+	if workloadGrainDenied(userPerms) {
+		return []string{}, nil
+	}
 	all, err := getClustersForOrg(ctx, orgID)
 	if err != nil {
 		return nil, err

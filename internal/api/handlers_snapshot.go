@@ -358,9 +358,10 @@ func snapshotRBACClusterFilter(userPerms map[string][]string, argIdx int) (sql s
 	if _, ok := userPerms["*"]; ok {
 		return "", nil, nextIdx, false
 	}
-	// #753: absent-grant identities hold no data-read eligibility — deny
-	// (same shape as the explicit-empty branch below).
-	if !rbac.OpenShiftDataAccessEligible(userPerms) {
+	// #1119: node-only holds no workload-grain grant — deny (same shape as the
+	// explicit-empty branch below). The cluster/namespace lattice predicate is
+	// the #1020 discriminator, shared with the container/namespace builders.
+	if !rbac.OpenShiftContainerNamespaceEligible(userPerms) {
 		return "", nil, nextIdx, true
 	}
 	clusterPerms, hasCluster := userPerms["openshift.cluster"]

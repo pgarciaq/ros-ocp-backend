@@ -581,6 +581,8 @@ VM list supports `filter[tag:<key>]=value` when tags are enabled in Cost Managem
 
 List, detail, and history filter clusters using `openshift.cluster` permissions (same as other ROS OpenShift endpoints). A dedicated `openshift.vm` permission is planned; tracked as **COST-7240**. Until then, cluster-scoped roles are sufficient for VM recommendations.
 
+A node-only identity (`openshift.node` with no cluster or project grant) names no namespace and no cluster, so the VM list, grouped variants, instance-types catalog, detail and history paths answer their empty shape (`200` with `data: []`), never an unfiltered organization inventory (#1119).
+
 ### Cost in Koku vs ROS savings
 
 **Koku cost reporting** for VMs uses direct cost model rates (`vm_cost_per_month`, `vm_core_cost_per_hour`, and usage-based CPU/memory/GPU rates). VMs do **not** receive platform or worker **overhead distribution** applied to container projects — that is intentional: VMs usually map to dedicated node capacity, and distributing shared overhead again would double-count node-level costs.

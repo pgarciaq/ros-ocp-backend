@@ -189,9 +189,18 @@ oc rollout status deployment/cost-onprem-ros-processor -n cost-onprem --timeout=
 oc rollout status deployment/cost-onprem-ros-api -n cost-onprem --timeout=120s
 ```
 
-Mismatch escape hatch (arm64 node, or quay unreachable): build locally with
-`podman build -t ros-ocp-backend:$TAG -f Dockerfile .` after verifying
-`uname -m` against node arch, then push as above with a unique tag.
+Mismatch escape hatch (arm64 node, or quay unreachable): build on a host whose
+`uname -m` matches the node arch, with `podman build -t ros-ocp-backend:$TAG -f
+Dockerfile .` (no `--platform`), then push as above with a unique tag.
+
+For an arm64 SNO that host is the **libvirt hypervisor itself** — aarch64, with a
+checkout and podman already installed (the cluster's `ACCESS.md` names it). Do
+not cross-build with `--platform linux/arm64` on an x86_64 workstation: every
+`go build` step then runs under `qemu-aarch64-static`, turning a few minutes into
+roughly ten (observed 2026-12-05, 11 min vs. the native build on the same
+tag/commit). When the working tree is uncommitted, `git archive HEAD` plus a
+tar overlay of the changed files is enough to stage it there (the hypervisor has
+no `git`).
 
 ## Metrics operator is the data source
 

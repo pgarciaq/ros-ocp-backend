@@ -1,6 +1,6 @@
 # ClusterResourceQuota Recommendations
 
-> **Last verified:** 2026-12-01
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/cluster-quota/`  
@@ -376,6 +376,8 @@ grant does not imply its parent cluster: with `RBAC_ENABLE=true`, an identity ho
 rather than a cluster-wide row. Callers with a cluster grant are unaffected, and
 `openshift.project` does not narrow this surface — use the namespace-grain
 [ResourceQuota recommendations](quota-recommendations.md#rbac), which do narrow by project.
+
+A node-only identity names nodes, not clusters, so the cluster-quota list and detail answer their empty shape (`200` with `data: []` on the list, `404` on detail) to it as well (#1119).
 
 ## Related documentation
 

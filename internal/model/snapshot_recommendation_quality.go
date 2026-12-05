@@ -53,7 +53,10 @@ func applySnapshotQualityRBAC(query *gorm.DB, userPerms map[string][]string) *go
 	}
 	// #753: Koku's lattice starts empty — absent OpenShift grants are not
 	// unrestricted access. Settings-only identities get a deny-all clause.
-	if !rbac.OpenShiftDataAccessEligible(userPerms) {
+	// #1119: node-only names nodes, not clusters — snapshot quality is
+	// cluster-grain, so a node-only identity is denied here too (the same
+	// per-resource predicate as the container/namespace builders, #1020).
+	if !rbac.OpenShiftContainerNamespaceEligible(userPerms) {
 		return query.Where("1 = 0")
 	}
 	clusterPerms, hasCluster := userPerms["openshift.cluster"]

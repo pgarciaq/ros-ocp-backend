@@ -90,7 +90,7 @@ func GetNodeHourlyUtilization(c echo.Context) error {
 	// their hours would interleave two clusters under one series. #977: the
 	// ambiguity is judged after exclude subtracts, so excluding one of two
 	// aliased clusters is a deterministic answer.
-	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, userPerms, c)
+	detailScope, scopeErr := detailScopeForNodeGrainRequest(ctx, pool, orgID, userPerms, c)
 	if scopeErr != nil {
 		hlog.Errorf("GetNodeHourlyUtilization: resolve cluster filter: %v", scopeErr)
 		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")

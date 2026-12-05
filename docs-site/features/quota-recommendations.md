@@ -1,6 +1,6 @@
 # ResourceQuota Recommendations
 
-> **Last verified:** 2026-12-01
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/quota/`  
@@ -230,6 +230,10 @@ granted namespace is readable on every readable cluster.
 cluster: an identity holding `openshift.project` with no `openshift.cluster` grant gets an empty
 `/cluster-quota` list and a `404` on its detail, because a CRQ row aggregates every namespace on
 the cluster. See [the cluster-quota RBAC grain](cluster-resource-quota.md#rbac-grain).
+
+A node-only identity (`openshift.node` with no cluster or project grant) names no namespace and
+no cluster, so the quota list, group-by, CSV, detail and trend paths answer their empty shape
+(#1119), and so do the cluster-quota paths.
 
 The detail endpoint renders one quota, so `filter[cluster]` there must resolve to exactly
 one readable cluster: an alias matching several answers `400` (pass a UUID or a narrower

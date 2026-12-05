@@ -21,6 +21,26 @@ denials need a service-account identity, the RBAC payload shape, and the
 plugin CI: the shared job cannot pull `quay.io/cloudservices/iqe-core` from this
 network (`unauthorized`), so a local run is the evidence path.
 
+**Validation status (2026-12-05, #1119):** `test_node_only_rbac.py` grew from 3
+to 19 legs (the workload-grain deny matrix, the #789 fleet/savings exception,
+and the three route pairs). On the pre-fix image
+(`quay.io/pgarciaq/ros-ocp-backend:phase17-1120b-202612052134`) it ran **8
+failed, 6 passed, 5 skipped**; the same file on the fix image ran **14 passed,
+5 skipped** (~21s) — three times: twice on the `--platform linux/arm64`
+cross-build (`phase17-1119-202612052222`, before and after the pre-fix
+deployment, which also proves the fixture tears its role/group/principal down)
+and once on the native hypervisor build (`phase17-1119b-202612052242`) with the
+same counts. The pre-fix failures name the leak in
+their assertion text: PVC list **50 rows**, quota list **100 rows**, cluster
+quota, VM list, snapshot quality, workload types, and the `/pvcs`–`/quality/pvcs`
+and `/vm`–`/quality/vms` pair disagreements. The 5 skips are snapshot legs: the
+lab org's seeded data has no `snapshot_recommendation_sets` rows, so the "the
+org has data to leak" precondition is unmet — the in-repo Go tests cover those
+shapes. Run it with `ENV_FOR_DYNACONF=cost_onprem`; `local` fails at fixture
+setup (`ValidationError` on `attributes.first_name`) against the current
+`/iqe-local-config` key shape, which is the trap named near the top of this
+page.
+
 ## Nexus access and VPN access are separate
 
 - **Nexus-free:** use the prebuilt IQE Core image and local checkouts of the

@@ -116,6 +116,12 @@ func TestGetSnapshotRecommendationQuality_RBACScope(t *testing.T) {
 			perms:    map[string][]string{"openshift.node": {"node-a"}, "openshift.cluster": {}},
 			wantRows: 0,
 		},
+		{
+			name:     "node-only identity is denied", // #1119
+			perms:    map[string][]string{"openshift.node": {"node-a"}},
+			wantRows: 0,
+			ruleOut:  "pre-fix a node-only grant read org-wide snapshot quality rows",
+		},
 	}
 
 	for _, tc := range cases {

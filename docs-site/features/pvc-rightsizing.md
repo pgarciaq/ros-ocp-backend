@@ -1,6 +1,6 @@
 # PVC Right-Sizing
 
-> **Last verified:** 2026-09-17
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **What it does:** Identifies over-provisioned, under-provisioned (near-full), and orphaned PersistentVolumeClaims  
@@ -421,3 +421,9 @@ scope (#752's composition rule). A project-restricted caller sees only their
 namespaces' PVCs; an empty project grant set denies; absent or `*` grants
 mean unscoped. Node-grain surfaces (node-utilization, GPU MIG) are
 deliberately not project-scoped — see the grain split on #789/#873.
+
+A node-only identity (`openshift.node` with no cluster or project grant) names
+no cluster and no namespace, so the PVC list, group-by and CSV paths answer
+their empty shape (`200` with `data: []`), never an unfiltered organization
+inventory (#1119). The same rule governs the `/pvcs/detail` and
+`/quality/pvcs` siblings.

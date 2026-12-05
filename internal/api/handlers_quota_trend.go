@@ -19,6 +19,11 @@ import (
 // indistinguishable through the resolver itself, not just the handler guard.
 func quotaTrendScope(c echo.Context, orgID string) []string {
 	userPerms := get_user_permissions(c)
+	// #1119: node-only holds no namespace-grain grant; a non-nil empty scope
+	// makes the resolver match nothing (indistinguishable from an unknown ID).
+	if workloadGrainDenied(userPerms) {
+		return []string{}
+	}
 	if !fleetSummaryNeedsClusterFilter(userPerms) {
 		return nil
 	}

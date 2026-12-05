@@ -344,6 +344,11 @@ func GetVMRecommendations(c echo.Context) error {
 		})
 	}
 	allowedClusters := filterClustersByRBAC(allClusters, userPerms)
+	// #1119: node-only holds no namespace-grain grant — empty rather than the
+	// unfiltered org set filterClustersByRBAC returns for an absent cluster key.
+	if workloadGrainDenied(userPerms) {
+		allowedClusters = []string{}
+	}
 	if len(allowedClusters) == 0 {
 		setRecommendationNoStore(c)
 		return c.JSON(http.StatusOK, VMRecommendationListResponse{

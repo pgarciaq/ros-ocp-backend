@@ -547,9 +547,43 @@ func detailScopeForRequest(
 }
 
 // detailScopeForIdentity is detailScopeForRequest with an explicit identity,
-// for the two per-cluster history routes: they also accept the legacy
-// cluster_id spelling, which no other route reads.
+// for the per-cluster history routes: they also accept the legacy cluster_id
+// spelling, which no other route reads.
+//
+// #1119: a node-only identity holds no cluster-grain grant, so the resolved
+// detail is not-found. The empty allowed set still runs the full resolution so
+// an invalid filter value keeps its 400 before the empty-scope answer, the #977
+// precedence. Node-grain history surfaces opt out through the node-grain
+// variants below.
 func detailScopeForIdentity(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	userPerms map[string][]string,
+	identity string,
+	c echo.Context,
+) (detailClusterScope, error) {
+	if workloadGrainDenied(userPerms) {
+		return resolveDetailClusterScope(ctx, pool, orgID, []string{}, false, []string{identity}, c)
+	}
+	return detailScopeForNodeGrainIdentity(ctx, pool, orgID, userPerms, identity, c)
+}
+
+// detailScopeForNodeGrainRequest is detailScopeForRequest for the node-grain
+// surfaces (a per-node series): a node-only grant keeps reading them (#1020).
+func detailScopeForNodeGrainRequest(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	userPerms map[string][]string,
+	c echo.Context,
+) (detailClusterScope, error) {
+	return detailScopeForNodeGrainIdentity(ctx, pool, orgID, userPerms, clusterIdentityValue(c), c)
+}
+
+// detailScopeForNodeGrainIdentity is the unconditional resolution shared by the
+// node-grain detail/history routes.
+func detailScopeForNodeGrainIdentity(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	orgID string,

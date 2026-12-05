@@ -63,10 +63,11 @@ type tagWarningScopeResolver func(ctx context.Context) (tagWarningScope, error)
 // case the CLUSTER dimension transitively catches the deny, because every
 // caller derives its cluster-scoped flag from fleetSummaryNeedsClusterFilter
 // or dataClusterScope, both of which return scoped for ineligible
-// identities (filterClustersByRBAC → empty). A future caller passing
-// clusterScoped=false for an ineligible, project-absent identity would
-// resurrect the #828 bug class through the requestTagWarningScope gate —
-// do not add such a caller without re-checking this.
+// identities (filterClustersByRBAC → empty); requestTagWarningScope adds the
+// #1119 node-only case explicitly. A future caller passing clusterScoped=false
+// for an ineligible, project-absent identity would resurrect the #828 bug class
+// through the requestTagWarningScope gate — do not add such a caller without
+// re-checking this.
 func projectNamespaceScope(userPerms map[string][]string) []string {
 	cfg := config.GetConfig()
 	if !cfg.RBACEnabled {
@@ -113,7 +114,15 @@ func staticTagWarningScope(userPerms map[string][]string, clusterScoped bool, al
 // filter alone, with no cluster query.
 func requestTagWarningScope(c echo.Context, orgID string) tagWarningScopeResolver {
 	userPerms := get_user_permissions(c)
-	clusterScoped := fleetSummaryNeedsClusterFilter(userPerms)
+	// #1119: a node-only identity holds no workload-grain grant, so on the
+	// workload lists it is denied and must not receive the data-derived
+	// catalog. Denying also over-warns on the one node-grain caller of this
+	// resolver (GPU MIG): a node grant names no cluster that could scope the
+	// catalog, the documented #834 node-grain limitation. That is the safe
+	// direction — the alternative reveals the org catalog on the denied
+	// workload surfaces.
+	workloadDenied := workloadGrainDenied(userPerms)
+	clusterScoped := fleetSummaryNeedsClusterFilter(userPerms) || workloadDenied
 	namespaces := projectNamespaceScope(userPerms)
 	if !clusterScoped && namespaces == nil {
 		return func(context.Context) (tagWarningScope, error) { return tagWarningScope{}, nil }
@@ -121,6 +130,10 @@ func requestTagWarningScope(c echo.Context, orgID string) tagWarningScopeResolve
 	return func(ctx context.Context) (tagWarningScope, error) {
 		var scope tagWarningScope
 		scope.namespaces = namespaces
+		if workloadDenied {
+			scope.clusters = []string{}
+			return scope, nil
+		}
 		if clusterScoped {
 			all, err := getClustersForOrg(ctx, orgID)
 			if err != nil {

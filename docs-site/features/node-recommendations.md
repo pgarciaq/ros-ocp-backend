@@ -1,6 +1,6 @@
 # Node Consolidation & Right-Sizing
 
-> **Last verified:** 2026-12-03
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/nodes`  
@@ -538,7 +538,15 @@ grants, and are **not** narrowed by `openshift.project` grants: nodes do not
 belong to projects. This matches Koku's permission model, where OCP report
 data carries no project access filtering (and the container/namespace lists'
 project scoping is a ROS-native refinement for namespace-scoped resources —
-PVCs, per #873, are aligned to it; node-grain surfaces are not). The PVC
-list's node-only handling is still open — that surface scopes through the
-project/cluster helpers rather than the container builders, tracked in
-[#1119](https://github.com/pgarciaq/ros-ocp-backend/issues/1119).
+PVCs, per #873, are aligned to it; node-grain surfaces are not).
+
+Koku's `openshift.node` grant names nodes only, so a node-only identity holds
+no cluster- or namespace-grain data grant. The workload-grain surfaces that
+scope through the shared cluster/project helpers — PVC, ResourceQuota,
+ClusterResourceQuota, VM, snapshot, workload-type, HCP capacity and HCP
+advisory lists, plus their detail/trend/quality siblings — answer their empty
+shape to a node-only identity (#1119), the same rule containers and namespaces
+follow (#1020). Node-grain surfaces (this page, machinesets, GPU MIG, the
+fleet heatmap) keep serving node-only callers, and the fleet summary and
+savings rollup stay org-level by the #789 decision. All three are deliberate,
+not leftovers of the helper gap.

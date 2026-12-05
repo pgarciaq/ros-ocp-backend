@@ -90,7 +90,7 @@ func GetNodeGPUTimeslicingRecommendationHistory(c echo.Context) error {
 	// alias resolving to several readable clusters returns every one of them,
 	// and a lookup failure is a 503, not an empty page (#953). The three filter
 	// modes resolve with the identity, so repeats union and exclude subtracts.
-	detailScope, scopeErr := detailScopeForIdentity(ctx, pool, orgID, userPerms, clusterUUID, c)
+	detailScope, scopeErr := detailScopeForNodeGrainIdentity(ctx, pool, orgID, userPerms, clusterUUID, c)
 	if scopeErr != nil {
 		hlog.Errorf("GetNodeGPUTimeslicingRecommendationHistory: resolve cluster filter: %v", scopeErr)
 		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")

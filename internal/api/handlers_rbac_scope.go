@@ -5,8 +5,26 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 )
+
+// workloadGrainDenied reports whether the caller holds no grant at cluster or
+// namespace (workload) grain (#1119).
+//
+// Koku's lattice is per resource, and openshift.node names nodes only (#1020):
+// a node-only identity is a legitimate caller of the node-grain surfaces
+// (nodes, machinesets, GPU time-slicing) while holding no grant that names a
+// cluster, a namespace, or the workloads inside one. The shared helpers below
+// used to read an absent openshift.cluster/openshift.project grant as "no
+// filter", so a node-only identity read the whole organization (#1119).
+//
+// RBAC disabled, the global wildcard, and a non-empty cluster or project grant
+// all clear it. The predicate lives in internal/rbac so this check and the
+// container/namespace builders (#1020) cannot drift.
+func workloadGrainDenied(userPerms map[string][]string) bool {
+	return !rbac.OpenShiftContainerNamespaceEligible(userPerms)
+}
 
 // dataClusterScope resolves the caller's allowed clusters for any data
 // reader that consumes them (#752; promoted from #753's
@@ -27,6 +45,12 @@ import (
 // (the engine's `len(x) > 0` pattern, e.g. GPU MIG) must early-return their
 // empty shape instead — see ADR-0352's consequences.
 func dataClusterScope(ctx context.Context, orgID string, userPerms map[string][]string) ([]string, bool, error) {
+	// #1119: a node-only identity holds no cluster- or namespace-grain grant.
+	// Scoped with an empty set (not unscoped) so every caller renders its own
+	// empty shape instead of serving org-wide rows.
+	if workloadGrainDenied(userPerms) {
+		return []string{}, true, nil
+	}
 	if !fleetSummaryNeedsClusterFilter(userPerms) {
 		return nil, false, nil
 	}
@@ -46,6 +70,11 @@ func dataClusterScope(ctx context.Context, orgID string, userPerms map[string][]
 // applies these grants; node-grain surfaces are not project-scoped (#789
 // grain split).
 func dataProjectScope(userPerms map[string][]string) ([]string, bool) {
+	// #1119: node-only holds no namespace grant — scope to nothing rather than
+	// reading the absent openshift.project key as unrestricted.
+	if workloadGrainDenied(userPerms) {
+		return []string{}, true
+	}
 	projectPerms, ok := userPerms["openshift.project"]
 	if !ok || utils.StringInSlice("*", projectPerms) {
 		return nil, false
@@ -60,6 +89,10 @@ func dataProjectScope(userPerms map[string][]string) ([]string, bool) {
 // RBAC-filtered queryset makes get_object 404).
 func readerClusterAllowed(c echo.Context, cluster string) bool {
 	userPerms := get_user_permissions(c)
+	// #1119: node-only is denied at cluster/namespace grain outright.
+	if workloadGrainDenied(userPerms) {
+		return false
+	}
 	if !fleetSummaryNeedsClusterFilter(userPerms) {
 		return true
 	}

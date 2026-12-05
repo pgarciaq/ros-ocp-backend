@@ -321,6 +321,11 @@ project grant does not imply its parent cluster. With `RBAC_ENABLE=true` an iden
 keeps the surface unchanged, and `openshift.project` does not narrow it. Namespace-grain
 [ResourceQuota recommendations](quota-recommendations.md#rbac) do narrow by project.
 
+A node-only identity (`openshift.node` with no cluster grant) is denied the same way and for the
+same reason: `dataProjectScope` reports it as namespace-scoped with an empty set (it holds no
+namespace grant, #1119), so `clusterGrainDeniedForProjectOnly` fires and `dataClusterScope`
+returns an empty allowed set — list `200` empty, detail `404`.
+
 ## Related documentation
 
 - [Namespace ResourceQuota recommendations](quota-recommendations.md)

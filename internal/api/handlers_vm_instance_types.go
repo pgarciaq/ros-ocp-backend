@@ -54,6 +54,15 @@ func GetClusterInstanceTypes(c echo.Context) error {
 		})
 	}
 
+	// #1119: node-only holds no cluster-grain grant; the instance-types catalog
+	// is cluster-grain, so a node-only caller reads the empty shape.
+	if workloadGrainDenied(get_user_permissions(c)) {
+		return c.JSON(http.StatusOK, clusterInstanceTypesResponse{
+			ClusterUUID:   clusterUUID.String(),
+			InstanceTypes: []clusterInstanceTypeItem{},
+			Preferences:   clusterPreferencesSummary{},
+		})
+	}
 	// #753 review: this route previously bypassed every RBAC data helper —
 	// the requested cluster must be within the caller's scope.
 	if fleetSummaryNeedsClusterFilter(get_user_permissions(c)) {
