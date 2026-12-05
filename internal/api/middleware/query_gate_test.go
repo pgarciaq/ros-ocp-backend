@@ -60,7 +60,19 @@ func TestUnsupportedQueryKeys(t *testing.T) {
 		{"bare params untouched", map[string][]string{"_": {"123"}, "limit": {"10"}, "anything": {"x"}}, nil},
 		{"accepted order_by", map[string][]string{"order_by[cost]": {"asc"}}, nil},
 		{"accepted group_by", map[string][]string{"group_by[cluster]": {"*"}}, nil},
-		{"tag filter never rejected", map[string][]string{"filter[tag:any-key]": {"v"}, "filter[exact:tag:other]": {"v"}}, nil},
+		{
+			// Every spelling here is read by ParseKokuTagFilterParams (#1120) —
+			// acceptance without a reader was the defect, so the two tables
+			// must name the same four forms.
+			"tag filter never rejected",
+			map[string][]string{
+				"filter[tag:any-key]":       {"v"},
+				"filter[exact:tag:other]":   {"v"},
+				"exclude[tag:third-key]":    {"v"},
+				"exclude[exact:tag:fourth]": {"v"},
+			},
+			nil,
+		},
 		{
 			"unknown filter",
 			map[string][]string{"filter[bogus]": {"v"}},

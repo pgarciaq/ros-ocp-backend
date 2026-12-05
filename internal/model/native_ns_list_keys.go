@@ -136,10 +136,8 @@ func ApplyTagFiltersToNSKeys(query *gorm.DB, orgID string, filters []TagFilter) 
 }
 
 func applyAPITagFiltersToNSKeys(query *gorm.DB, filters []TagFilter) *gorm.DB {
-	for _, f := range filters {
-		if f.Key == "" || len(f.Values) == 0 {
-			continue
-		}
+	include, exclude := splitTagFilterDirections(filters)
+	for _, f := range include {
 		if len(f.Values) == 1 && f.Values[0] == "*" {
 			query = query.Where(tagKeyExistsGorm("onk.resolved_tags"), f.Key)
 			continue
@@ -150,6 +148,13 @@ func applyAPITagFiltersToNSKeys(query *gorm.DB, filters []TagFilter) *gorm.DB {
 		}
 		query = query.Where(pred, args...)
 	}
+	for _, f := range exclude {
+		pred, args := tagValueContainmentGorm("onk.resolved_tags", f)
+		if pred == "" {
+			continue
+		}
+		query = query.Where("NOT COALESCE("+pred+", false)", args...)
+	}
 	return query
 }
 
@@ -159,16 +164,18 @@ func applyDBTagFiltersToNSKeys(query *gorm.DB, orgID string, filters []TagFilter
 		log.Warnf("ApplyTagFiltersToNSKeys: invalid org_id %q: %v", orgID, err)
 		return query
 	}
-	for _, f := range filters {
-		if f.Key == "" || len(f.Values) == 0 {
-			continue
-		}
+	include, exclude := splitTagFilterDirections(filters)
+	for _, f := range include {
 		// Same source, window and key-enabled check as every other db-mode
 		// filter site (#815). The catalog's cluster/namespace arrays are
 		// rebuilt over the whole reporting window, so unnest() pairs a
 		// cluster with a namespace it may not own (#867).
 		b := newGormTagFragmentBuilder()
 		query = query.Where(b.labelSummaryTagMatch(schema, "onk.cluster_uuid::text", "onk.namespace_name", f), b.args...)
+	}
+	for _, f := range exclude {
+		b := newGormTagFragmentBuilder()
+		query = query.Where("NOT "+b.labelSummaryTagMatch(schema, "onk.cluster_uuid::text", "onk.namespace_name", f), b.args...)
 	}
 	return query
 }

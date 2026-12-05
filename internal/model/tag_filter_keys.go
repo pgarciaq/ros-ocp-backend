@@ -28,21 +28,28 @@ func MatchingContainerKeys(ctx context.Context, pool *pgxpool.Pool, orgID string
 	argIdx := 2
 
 	if config.TagsSource() == "api" {
-		for _, f := range filters {
-			if f.Key == "" || len(f.Values) == 0 {
-				continue
-			}
+		include, exclude := splitTagFilterDirections(filters)
+		for _, f := range include {
 			if len(f.Values) == 1 && f.Values[0] == "*" {
 				query += fmt.Sprintf(" AND ock.resolved_tags ? $%d", argIdx)
 				args = append(args, f.Key)
 				argIdx++
 				continue
 			}
-			pred, predArgs, n := tagValueContainmentPgx("ock.resolved_tags", f, argIdx)
+			pred, predArgs, n := tagValueContainmentPgx(f, argIdx)
 			if n == 0 {
 				continue
 			}
 			query += " AND " + pred
+			args = append(args, predArgs...)
+			argIdx += n
+		}
+		for _, f := range exclude {
+			pred, predArgs, n := tagValueContainmentPgx(f, argIdx)
+			if n == 0 {
+				continue
+			}
+			query += " AND NOT COALESCE(" + pred + ", false)"
 			args = append(args, predArgs...)
 			argIdx += n
 		}
@@ -51,16 +58,20 @@ func MatchingContainerKeys(ctx context.Context, pool *pgxpool.Pool, orgID string
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range filters {
-			if f.Key == "" || len(f.Values) == 0 {
-				continue
-			}
+		include, exclude := splitTagFilterDirections(filters)
+		for _, f := range include {
 			// Same source, window and key-enabled check as every other db-mode
 			// filter site (#815). The catalog's cluster/namespace arrays are
 			// rebuilt over the whole reporting window, so unnest() pairs a
 			// cluster with a namespace it may not own (#867).
 			b := newPgxTagFragmentBuilder(argIdx)
 			query += " AND " + b.labelSummaryTagMatch(schema, "ock.cluster_uuid::text", "ock.namespace", f)
+			args = append(args, b.args...)
+			argIdx += len(b.args)
+		}
+		for _, f := range exclude {
+			b := newPgxTagFragmentBuilder(argIdx)
+			query += " AND NOT " + b.labelSummaryTagMatch(schema, "ock.cluster_uuid::text", "ock.namespace", f)
 			args = append(args, b.args...)
 			argIdx += len(b.args)
 		}

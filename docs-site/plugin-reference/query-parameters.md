@@ -85,7 +85,7 @@ GET /api/cost-management/v1/recommendations/openshift
 | Staleness | `stale` | `filter[stale]` | Container and namespace lists: `false` (default) excludes stale rows, `only` returns only stale rows, `true` disables the filter. A row becomes stale when its cluster stops reporting (14 days by default, `ROS_CLUSTER_LIVENESS_HOURS`) or when a cycle stops refreshing it (`ROS_STALENESS_THRESHOLD_HOURS`, default 48h) |
 | Category | `category` | `filter[category]` | Unified node classification filter ([details](#node-utilization-filters)). Values: `idle`, `overcommitted`, `stranded_cpu`, `stranded_memory`, `underutilized`, `optimized` |
 | Recommendation type | `recommendation_type` | `filter[recommendation_type]` | Recommendation category (PVC/snapshot endpoints) |
-| Tag | `tag=key:value` (repeatable) | `filter[tag:<key>]` | Tag key filter (when tags feature enabled) |
+| Tag | `tag=key:value` (repeatable) | `filter[tag:<key>]` | Tag key filter (when tags feature enabled). The exclude spelling `exclude[tag:<key>]` subtracts matching rows and keeps rows without the key; `filter[exact:tag:<key>]` is the same match as `filter[tag:<key>]` (see [Tag filtering](../features/tag-filtering.md)) |
 | Exact match | `exact:<field>` | `filter[exact:<field>]` | Exact match instead of partial (for `cluster`, honoured on every surface — list, aggregate and single-object — see [cluster filter](#cluster-filter)) |
 | Exclude | — | `exclude[<field>]` | Exclude matching values (same cluster scope as exact) |
 | Sort | `order_by` + `order_how` | `order_by[<field>]` | Sort field; value is `asc` or `desc` |

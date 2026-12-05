@@ -1,9 +1,9 @@
 # Tag filtering
 
-> **Last verified:** 2026-11-26
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
-    **Filter syntax:** `filter[tag:key]=value` (bracket notation, preferred) or `?tag=key:value` (legacy flat)  
+    **Filter syntax:** `filter[tag:key]=value` to include, `exclude[tag:key]=value` to exclude (bracket notation, preferred); `?tag=key:value` for the legacy flat include form  
     **Data source:** Push-synced `org_container_keys.resolved_tags` (`ROS_TAGS_SOURCE=api`, chart/deployed default); or Koku's pod and storage-volume label summaries, windowed to report periods in `[last_month_start, this_month_end]` (`db`, binary unset / advanced)  
     **Feature gate:** `ROS_TAGS_ENABLED=true` (default: `true`)  
     **Supported plugins:** Containers, Namespaces, Nodes, VMs, GPU MIG, GPU Time-Slicing, PVC, Quota, Cluster-Quota  
@@ -27,6 +27,7 @@ Use Koku bracket notation (preferred) or legacy flat `?tag=` parameters:
 GET /api/cost-management/v1/recommendations/openshift?filter[tag:environment]=production
 GET /api/cost-management/v1/recommendations/openshift?filter[tag:environment]=production,staging
 GET /api/cost-management/v1/recommendations/openshift?filter[tag:team]=platform
+GET /api/cost-management/v1/recommendations/openshift?exclude[tag:environment]=production
 GET /api/cost-management/v1/recommendations/openshift?tag=environment:production
 ```
 
@@ -36,6 +37,17 @@ GET /api/cost-management/v1/recommendations/openshift?tag=environment:production
 | `filter[tag:key]=a,b` | OR within the same key |
 | Multiple `filter[tag:*]` keys | AND across keys |
 | `filter[tag:key]=*` | Key present (any value) |
+| `exclude[tag:key]=value` | Drop rows whose key carries the value; rows **without** the key are kept |
+| `exclude[tag:key]=a,b` | Drop rows carrying **any** of the values (OR within the key) |
+| `filter[exact:tag:key]=value` | Same as `filter[tag:key]` — tag matching is always exact |
+
+**Exclusion is subtractive, not a negative match.** `exclude[tag:environment]=production`
+removes namespaces whose `environment` resolves to `production` and keeps both the
+namespaces with another value and the namespaces with no tag row for that key at all —
+the same contract Koku's report API applies to `exclude[...]`. An excluded wildcard
+(`exclude[tag:key]=*`) is ignored: "exclude every row that carries the key" would be a
+different, destructive request. Include and exclude compose with AND, and both spellings
+behave identically in `api` and `db` tag sources.
 
 Full parameter reference: [Query parameters](../plugin-reference/query-parameters.md).
 

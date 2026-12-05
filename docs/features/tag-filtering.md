@@ -147,6 +147,12 @@ one predicate every db-mode site calls — `MatchingContainerKeys`, `ApplyTagFil
 - **No inter-service auth** — ROS reads PostgreSQL directly; no ServiceAccount tokens or push endpoints.
 - **No Koku-side tag sync config** — Koku Celery push tasks are no-ops when `ROS_TAGS_SOURCE=db`.
 - **Single point of dependency** — ROS list latency includes JOIN cost against Koku tables (indexed; see [query performance](../operations/query-performance.md)).
+- **Include and exclude are separate blocks** — `TagFilter.Exclude` reaches every builder; a
+  filter direction is applied as its own predicate, and the exclude block negates a whole
+  `EXISTS` (never a column predicate, which would evaluate NULL for rows without the key and
+  drop them). In `api` mode the negation is wrapped in `COALESCE(…, false)` for the same
+  reason (`resolved_tags` may be NULL before the first push). Wildcard excludes are dropped
+  in `splitTagFilterDirections`, matching koku's `_set_prefix_based_exclusions` (#1120).
 
 The coupling risk and startup probe are documented publicly under
 [Caveats and operational risks](../../docs-site/features/tag-filtering.md#caveats-and-operational-risks).

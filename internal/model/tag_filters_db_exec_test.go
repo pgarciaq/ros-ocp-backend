@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
+	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/tags"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
@@ -651,4 +652,203 @@ func TestApplyTagFiltersToNSKeys_DBMode_NoPositionalArrayPairing(t *testing.T) {
 
 	assert.ElementsMatch(t, [][2]string{{dbTagClusterA, dbTagNSA}, {dbTagClusterB, dbTagNSB}}, pairs,
 		"only the label summaries' true pairs may match; unnest() would also return (A, ns-b) and (B, ns-a)")
+}
+
+// seedDBTagExcludeWorld adds the exclusion states to the two-cluster world:
+//
+//	ns-a: environment=production  (excluded by the filter)
+//	ns-b: environment=staging     (kept — same key, another value)
+//	ns-c: no tag row at all       (kept — koku's exclusion preserves no-key rows)
+func seedDBTagExcludeWorld(t *testing.T, pool *pgxpool.Pool, schema string) {
+	t.Helper()
+	seedDBTagTwoClusterWorld(t, pool, schema)
+
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `UPDATE `+schema+`.reporting_ocpusagepodlabel_summary
+		SET values = ARRAY['staging'] WHERE namespace = $1`, dbTagNSB)
+	require.NoError(t, err)
+
+	_, err = pool.Exec(ctx, `UPDATE org_container_keys SET resolved_tags = '{"environment":"production"}'::jsonb WHERE namespace = $1`, dbTagNSA)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `UPDATE org_container_keys SET resolved_tags = '{"environment":"staging"}'::jsonb WHERE namespace = $1`, dbTagNSB)
+	require.NoError(t, err)
+}
+
+// TestApplyTagFiltersToKeys_ExcludeKeepsUntaggedRows is #1120's core assertion
+// for the gorm keys site: `exclude[tag:environment]=production` must drop the
+// namespace that carries that value and keep both the namespace with another
+// value and the namespace with no tag row — in api mode and db mode alike.
+func TestApplyTagFiltersToKeys_ExcludeKeepsUntaggedRows(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	gdb := testutil.OpenTestGORM(pool)
+	schema := setupKokuLabelSchema(t, pool)
+	seedDBTagExcludeWorld(t, pool, schema)
+
+	filters := []model.TagFilter{{Key: "environment", Values: []string{"production"}, Exclude: true}}
+	want := [][2]string{{dbTagClusterB, dbTagNSB}, {dbTagClusterC, dbTagNSC}}
+
+	dbPairs := dbTagRunKeysFilter(t, gdb, "db", filters)
+	apiPairs := dbTagRunKeysFilter(t, gdb, "api", filters)
+
+	assert.ElementsMatch(t, want, dbPairs,
+		"db mode: the matching namespace must be dropped; the other value and the untagged one must survive")
+	assert.ElementsMatch(t, want, apiPairs,
+		"api mode must agree with db mode on exclusion (the seeded resolved_tags mirror the label summaries)")
+}
+
+// TestTagFilterExistsClause_ExcludeExecuted runs the raw-$N clause with an
+// exclusion filter (the nodes/vm/pvc/quota handler path) and pins the
+// comma-separated-namespaces twin on the same fixture.
+func TestTagFilterExistsClause_ExcludeExecuted(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	schema := setupKokuLabelSchema(t, pool)
+	seedDBTagExcludeWorld(t, pool, schema)
+
+	filters := []model.TagFilter{{Key: "environment", Values: []string{"production"}, Exclude: true}}
+	want := [][2]string{{dbTagClusterB, dbTagNSB}, {dbTagClusterC, dbTagNSC}}
+
+	for _, source := range []string{"api", "db"} {
+		t.Run(source, func(t *testing.T) {
+			config.ResetTagsForTest()
+			t.Setenv("ROS_TAGS_ENABLED", "true")
+			t.Setenv("ROS_TAGS_SOURCE", source)
+
+			clause, args, next := model.TagFilterExistsClause(testutil.TestOrgID, "o.cluster_uuid", "o.namespace", filters, 1)
+			require.NotEmpty(t, clause)
+			require.Contains(t, clause, "NOT EXISTS", "the clause must negate a whole EXISTS block, never a column predicate")
+			assert.Equal(t, len(args)+1, next)
+
+			sql := `SELECT o.cluster_uuid::text, o.namespace FROM org_container_keys o WHERE o.org_id = '` +
+				testutil.TestOrgID + `' AND ` + clause
+			rows, err := pool.Query(context.Background(), sql, args...)
+			require.NoError(t, err, "the exclusion clause must execute: %s", clause)
+			defer func() { rows.Close() }()
+
+			var got [][2]string
+			for rows.Next() {
+				var cluster, ns string
+				require.NoError(t, rows.Scan(&cluster, &ns))
+				got = append(got, [2]string{cluster, ns})
+			}
+			require.NoError(t, rows.Err())
+			assert.ElementsMatch(t, want, got)
+		})
+	}
+
+	t.Run("comma namespaces", func(t *testing.T) {
+		config.ResetTagsForTest()
+		t.Setenv("ROS_TAGS_ENABLED", "true")
+		t.Setenv("ROS_TAGS_SOURCE", "api")
+
+		for _, tc := range []struct {
+			name    string
+			cluster string
+			ns      string
+			want    bool
+		}{
+			{"excluded namespace", dbTagClusterA, dbTagNSA, false},
+			{"other value", dbTagClusterB, dbTagNSB, true},
+			{"untagged namespace", dbTagClusterC, dbTagNSC, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				clause, args, _ := model.TagFilterExistsClauseForCommaSeparatedNamespaces(
+					testutil.TestOrgID, "'"+tc.cluster+"'", "'"+tc.ns+"'", filters, 1)
+				require.NotEmpty(t, clause)
+				var matched bool
+				require.NoError(t, pool.QueryRow(context.Background(), `SELECT `+clause, args...).Scan(&matched))
+				assert.Equal(t, tc.want, matched)
+			})
+		}
+	})
+}
+
+// TestMatchingContainerKeys_ExcludeExecuted covers the post-filter path the
+// node recommendation handlers use: the allowed container-key set must obey
+// exclusions too, or the exclusion silently stops narrowing there.
+func TestMatchingContainerKeys_ExcludeExecuted(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	schema := setupKokuLabelSchema(t, pool)
+	seedDBTagExcludeWorld(t, pool, schema)
+
+	filters := []model.TagFilter{{Key: "environment", Values: []string{"production"}, Exclude: true}}
+
+	for _, source := range []string{"api", "db"} {
+		t.Run(source, func(t *testing.T) {
+			config.ResetTagsForTest()
+			t.Setenv("ROS_TAGS_ENABLED", "true")
+			t.Setenv("ROS_TAGS_SOURCE", source)
+
+			keys, err := model.MatchingContainerKeys(context.Background(), pool, testutil.TestOrgID, filters)
+			require.NoError(t, err)
+			require.NotNil(t, keys)
+			assert.True(t, keys.Contains(dbTagClusterB, dbTagNSB, "w-b", "c-b"), "the other value must stay allowed")
+			assert.True(t, keys.Contains(dbTagClusterC, dbTagNSC, "w-c", "c-c"), "the untagged container must stay allowed")
+			assert.False(t, keys.Contains(dbTagClusterA, dbTagNSA, "w-a", "c-a"), "the excluded container must be gone")
+		})
+	}
+}
+
+// TestApplyTagFiltersToClusterNamespace_APIExclude_Executed covers the api-mode
+// wrapper's exclude block. No exec test reached it before: the keys site was
+// covered, but this wrapper (the namespace list/history site) builds its own
+// EXISTS/NOT EXISTS pair, and a double negation there inverts the result —
+// dropping the namespaces that should survive and keeping the excluded one.
+func TestApplyTagFiltersToClusterNamespace_APIExclude_Executed(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	gdb := testutil.OpenTestGORM(pool)
+	schema := setupKokuLabelSchema(t, pool)
+	seedDBTagExcludeWorld(t, pool, schema)
+
+	// The api-mode wrapper builds its EXISTS on database.GetDB().
+	prev := db.DB
+	db.DB = gdb
+	t.Cleanup(func() { db.DB = prev })
+
+	config.ResetTagsForTest()
+	t.Setenv("ROS_TAGS_ENABLED", "true")
+	t.Setenv("ROS_TAGS_SOURCE", "api")
+
+	for _, tc := range []struct {
+		name    string
+		filters []model.TagFilter
+		want    [][2]string
+		why     string
+	}{
+		{
+			name:    "exclude only",
+			filters: []model.TagFilter{{Key: "environment", Values: []string{"production"}, Exclude: true}},
+			want:    [][2]string{{dbTagClusterB, dbTagNSB}, {dbTagClusterC, dbTagNSC}},
+			why:     "the excluded namespace must go; another value and the untagged namespace must stay",
+		},
+		{
+			name: "include key present, exclude a value",
+			filters: []model.TagFilter{
+				{Key: "environment", Values: []string{"*"}},
+				{Key: "environment", Values: []string{"production"}, Exclude: true},
+			},
+			want: [][2]string{{dbTagClusterB, dbTagNSB}},
+			why:  "the positive block still applies: only namespaces carrying the key survive, minus the excluded value",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := gdb.Table("org_container_keys o").
+				Select("o.cluster_uuid::text, o.namespace").
+				Where("o.org_id = ?", testutil.TestOrgID)
+			query = model.ApplyTagFiltersToClusterNamespace(query, testutil.TestOrgID, tc.filters,
+				"o.cluster_uuid", "o.namespace")
+
+			rows, err := query.Rows()
+			require.NoError(t, err)
+			defer func() { _ = rows.Close() }()
+
+			var got [][2]string
+			for rows.Next() {
+				var cluster, ns string
+				require.NoError(t, rows.Scan(&cluster, &ns))
+				got = append(got, [2]string{cluster, ns})
+			}
+			require.NoError(t, rows.Err())
+			assert.ElementsMatch(t, tc.want, got, "%s", tc.why)
+		})
+	}
 }

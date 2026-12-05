@@ -244,3 +244,68 @@ func TestAPITagFilters_WildcardRendersExecutableSQL(t *testing.T) {
 		})
 	}
 }
+
+// #1120: the query gate accepts every tag spelling (ADR-0227 keeps it
+// lenient), so the reader must honor them all. Before the fix only
+// `filter[tag:` was read: `exclude[tag:…]` served the rows the client
+// excluded and `filter[exact:tag:…]` filtered nothing — a 200 that claims the
+// narrowing was understood, the #1030 failure mode.
+func TestParseKokuTagFilterParams_HonorsEveryAcceptedTagSpelling(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		param   string
+		exclude bool
+	}{
+		{"plain filter", "filter[tag:environment]", false},
+		{"exact filter", "filter[exact:tag:environment]", false},
+		{"plain exclude", "exclude[tag:environment]", true},
+		{"exact exclude", "exclude[exact:tag:environment]", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			filters, err := model.ParseKokuTagFilterParams(map[string][]string{tc.param: {"production"}})
+			require.NoError(t, err)
+			require.Len(t, filters, 1, "%s must be parsed, not silently ignored (#1120)", tc.param)
+			assert.Equal(t, "environment", filters[0].Key)
+			assert.Equal(t, []string{"production"}, filters[0].Values)
+			assert.Equal(t, tc.exclude, filters[0].Exclude,
+				"%s: the reader must carry the direction the gate accepted", tc.param)
+		})
+	}
+}
+
+func TestMergeTagFilters_KeepsIncludeAndExcludeApart(t *testing.T) {
+	t.Parallel()
+
+	merged := model.MergeTagFilters([]model.TagFilter{
+		{Key: "environment", Values: []string{"production"}},
+		{Key: "environment", Values: []string{"staging"}, Exclude: true},
+		{Key: "environment", Values: []string{"qa"}},
+	})
+	require.Len(t, merged, 2, "an exclude must not union into the include for the same key")
+	assert.Equal(t, []string{"production", "qa"}, merged[0].Values)
+	assert.False(t, merged[0].Exclude)
+	assert.Equal(t, []string{"staging"}, merged[1].Values)
+	assert.True(t, merged[1].Exclude)
+}
+
+func TestTagFilterExistsClause_ExcludeRendersNegatedExists(t *testing.T) {
+	config.ResetTagsForTest()
+	t.Setenv("ROS_TAGS_ENABLED", "true")
+	t.Setenv("ROS_TAGS_SOURCE", "api")
+
+	clause, args, next := model.TagFilterExistsClause("1234567", "nr.cluster_uuid", "nr.namespace", []model.TagFilter{
+		{Key: "environment", Values: []string{"production"}},
+		{Key: "team", Values: []string{"legacy"}, Exclude: true},
+	}, 1)
+	require.NotEmpty(t, clause)
+	assert.Equal(t, 2, strings.Count(clause, "EXISTS"),
+		"include and exclude must be two EXISTS blocks (one negated), not one blended block: %s", clause)
+	assert.Contains(t, clause, "NOT EXISTS",
+		"an exclude must negate an EXISTS — negating a column predicate would drop untagged rows via NULL: %s", clause)
+	assert.Equal(t, strings.Count(clause, "("), strings.Count(clause, ")"), "unbalanced parentheses: %s", clause)
+	assert.Equal(t, len(args)+1, next, "the next-free-position convention must span both EXISTS blocks")
+}

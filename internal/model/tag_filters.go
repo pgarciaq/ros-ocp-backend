@@ -17,9 +17,14 @@ import (
 const TagFiltersQueryKey = "__tag_filters__"
 
 // TagFilter represents one tag key predicate. Multiple values use OR; multiple filters use AND.
+// Exclude flips the predicate: rows carrying one of the values are dropped, while rows without
+// the key at all are kept (koku's `exclude[tag:key]` contract).
 type TagFilter struct {
 	Key    string
 	Values []string
+	// Exclude marks an `exclude[tag:key]` predicate. Wildcard values are not
+	// excludable (koku skips them), so an excluded "*" is a no-op.
+	Exclude bool
 }
 
 // labelSummaryWindow returns the ADR-0353 month-snapped report-period window:
@@ -172,15 +177,48 @@ func ParseTagFilters(raw []string) ([]TagFilter, error) {
 	return filters, nil
 }
 
-// ParseKokuTagFilterParams parses ?filter[tag:key]=value1,value2 query params.
+// tagFilterKeyForms lists the key spellings the query gate accepts (ADR-0227
+// keeps the gate lenient about tag keys and their spellings) with the
+// direction each carries. `exact:` does not change tag semantics — tag values
+// are matched exactly already — so it folds into its base direction; only the
+// `exclude[` family turns the predicate subtractive.
+var tagFilterKeyForms = []struct {
+	prefix  string
+	exclude bool
+}{
+	{"filter[tag:", false},
+	{"filter[exact:tag:", false},
+	{"exclude[tag:", true},
+	{"exclude[exact:tag:", true},
+}
+
+// splitTagFilterKey resolves one query key to its direction and tag key.
+// ok is false for keys outside every accepted spelling.
+func splitTagFilterKey(key string) (exclude bool, tagKey string, ok bool) {
+	if !strings.HasSuffix(key, "]") {
+		return false, "", false
+	}
+	inner := key[:len(key)-1]
+	for _, form := range tagFilterKeyForms {
+		if strings.HasPrefix(inner, form.prefix) {
+			return form.exclude, strings.TrimSpace(inner[len(form.prefix):]), true
+		}
+	}
+	return false, "", false
+}
+
+// ParseKokuTagFilterParams parses the tag family in every spelling the gate
+// accepts: ?filter[tag:key]=value1,value2 (include), ?filter[exact:tag:key]=…
+// (same, equality is the tag matcher's only mode), and their ?exclude[
+// counterparts. Reading only `filter[tag:` made exclude and exact parameters
+// pass the gate and filter nothing (#1120) — the #1030 failure mode.
 func ParseKokuTagFilterParams(queryParams map[string][]string) ([]TagFilter, error) {
-	const prefix = "filter[tag:"
 	filters := make([]TagFilter, 0)
 	for key, values := range queryParams {
-		if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, "]") {
+		exclude, tagKey, ok := splitTagFilterKey(key)
+		if !ok {
 			continue
 		}
-		tagKey := strings.TrimSpace(key[len(prefix) : len(key)-1])
 		if tagKey == "" {
 			return nil, fmt.Errorf("invalid tag filter key %q", key)
 		}
@@ -196,32 +234,59 @@ func ParseKokuTagFilterParams(queryParams map[string][]string) ([]TagFilter, err
 		if len(tagValues) == 0 {
 			return nil, fmt.Errorf("tag filter %q requires at least one value", key)
 		}
-		filters = append(filters, TagFilter{Key: tagKey, Values: tagValues})
+		filters = append(filters, TagFilter{Key: tagKey, Values: tagValues, Exclude: exclude})
 	}
 	return filters, nil
 }
 
-// MergeTagFilters combines filters with the same key by unioning values.
+// MergeTagFilters combines filters with the same key and direction by
+// unioning values. An exclude never merges into an include: the two carry
+// opposite predicates.
 func MergeTagFilters(filters []TagFilter) []TagFilter {
 	if len(filters) == 0 {
 		return nil
 	}
-	merged := make(map[string][]string, len(filters))
-	order := make([]string, 0, len(filters))
+	type mergeKey struct {
+		key     string
+		exclude bool
+	}
+	merged := make(map[mergeKey][]string, len(filters))
+	order := make([]mergeKey, 0, len(filters))
 	for _, filter := range filters {
 		if filter.Key == "" || len(filter.Values) == 0 {
 			continue
 		}
-		if _, ok := merged[filter.Key]; !ok {
-			order = append(order, filter.Key)
+		mk := mergeKey{key: filter.Key, exclude: filter.Exclude}
+		if _, ok := merged[mk]; !ok {
+			order = append(order, mk)
 		}
-		merged[filter.Key] = appendUnique(merged[filter.Key], filter.Values...)
+		merged[mk] = appendUnique(merged[mk], filter.Values...)
 	}
 	out := make([]TagFilter, 0, len(order))
-	for _, key := range order {
-		out = append(out, TagFilter{Key: key, Values: merged[key]})
+	for _, mk := range order {
+		out = append(out, TagFilter{Key: mk.key, Values: merged[mk], Exclude: mk.exclude})
 	}
 	return out
+}
+
+// splitTagFilterDirections separates the two predicate polarities every apply
+// site needs. Wildcard excludes are dropped: koku skips them, because "exclude
+// every row carrying the key" has no defined meaning there.
+func splitTagFilterDirections(filters []TagFilter) (include, exclude []TagFilter) {
+	for _, f := range filters {
+		if f.Key == "" || len(f.Values) == 0 {
+			continue
+		}
+		if !f.Exclude {
+			include = append(include, f)
+			continue
+		}
+		if len(f.Values) == 1 && f.Values[0] == "*" {
+			continue
+		}
+		exclude = append(exclude, f)
+	}
+	return include, exclude
 }
 
 func appendUnique(existing []string, values ...string) []string {
@@ -332,10 +397,8 @@ func tagKeyExistsGorm(column string) string {
 // #814: values are stored as sorted arrays; see tagValueContainmentGorm
 // for the both-shapes match.
 func applyAPITagFiltersToKeys(query *gorm.DB, filters []TagFilter) *gorm.DB {
-	for _, f := range filters {
-		if f.Key == "" || len(f.Values) == 0 {
-			continue
-		}
+	include, exclude := splitTagFilterDirections(filters)
+	for _, f := range include {
 		if len(f.Values) == 1 && f.Values[0] == "*" {
 			query = query.Where(tagKeyExistsGorm("ock.resolved_tags"), f.Key)
 			continue
@@ -345,6 +408,15 @@ func applyAPITagFiltersToKeys(query *gorm.DB, filters []TagFilter) *gorm.DB {
 			continue
 		}
 		query = query.Where(pred, args...)
+	}
+	for _, f := range exclude {
+		pred, args := tagValueContainmentGorm("ock.resolved_tags", f)
+		if pred == "" {
+			continue
+		}
+		// COALESCE keeps rows whose resolved_tags is NULL (nothing pushed yet):
+		// NOT (NULL) is NULL, and a WHERE NULL drops the row.
+		query = query.Where("NOT COALESCE("+pred+", false)", args...)
 	}
 	return query
 }
@@ -356,13 +428,18 @@ func applyDBTagFiltersToKeys(query *gorm.DB, orgID string, filters []TagFilter) 
 		return query
 	}
 
-	for _, f := range filters {
-		if f.Key == "" || len(f.Values) == 0 {
-			continue
-		}
+	include, exclude := splitTagFilterDirections(filters)
+	for _, f := range include {
 		b := newGormTagFragmentBuilder()
 		fragment := b.labelSummaryTagMatch(schema, "ock.cluster_uuid::text", "ock.namespace", f)
 		query = query.Where(fragment, b.args...)
+	}
+	for _, f := range exclude {
+		b := newGormTagFragmentBuilder()
+		fragment := b.labelSummaryTagMatch(schema, "ock.cluster_uuid::text", "ock.namespace", f)
+		// labelSummaryTagMatch is an EXISTS (never NULL), so plain negation
+		// keeps the namespaces that carry no row for the key.
+		query = query.Where("NOT "+fragment, b.args...)
 	}
 	return query
 }
@@ -374,13 +451,36 @@ func ApplyTagFiltersToClusterNamespace(query *gorm.DB, orgID string, filters []T
 		return query
 	}
 	if config.TagsSource() == "api" {
-		subq := database.GetDB().Table("org_container_keys ock").
-			Select("1").
-			Where("ock.org_id = ?", orgID).
-			Where(clusterColumn + " = ock.cluster_uuid").
-			Where(namespaceColumn + " = ock.namespace")
-		subq = applyAPITagFiltersToKeys(subq, filters)
-		return query.Where("EXISTS (?)", subq)
+		include, exclude := splitTagFilterDirections(filters)
+		if len(include) > 0 {
+			subq := database.GetDB().Table("org_container_keys ock").
+				Select("1").
+				Where("ock.org_id = ?", orgID).
+				Where(clusterColumn + " = ock.cluster_uuid").
+				Where(namespaceColumn + " = ock.namespace")
+			subq = applyAPITagFiltersToKeys(subq, include)
+			query = query.Where("EXISTS (?)", subq)
+		}
+		if len(exclude) > 0 {
+			// A separate negated block: the include rows are already narrowed,
+			// and folding the negation into the same EXISTS would ask for a row
+			// that both matches and does not. The block itself must match
+			// POSITIVELY — the single negation is the NOT EXISTS — so the
+			// sub-filters go in with Exclude cleared.
+			positive := make([]TagFilter, len(exclude))
+			for i, f := range exclude {
+				f.Exclude = false
+				positive[i] = f
+			}
+			excludeSubq := database.GetDB().Table("org_container_keys ock").
+				Select("1").
+				Where("ock.org_id = ?", orgID).
+				Where(clusterColumn + " = ock.cluster_uuid").
+				Where(namespaceColumn + " = ock.namespace")
+			excludeSubq = applyAPITagFiltersToKeys(excludeSubq, positive)
+			query = query.Where("NOT EXISTS (?)", excludeSubq)
+		}
+		return query
 	}
 	return applyDBTagFiltersToClusterNamespace(query, orgID, filters, clusterColumn, namespaceColumn)
 }
@@ -397,13 +497,16 @@ func applyDBTagFiltersToClusterNamespace(
 		return query
 	}
 
-	for _, f := range filters {
-		if f.Key == "" || len(f.Values) == 0 {
-			continue
-		}
+	include, exclude := splitTagFilterDirections(filters)
+	for _, f := range include {
 		b := newGormTagFragmentBuilder()
 		fragment := b.labelSummaryTagMatch(schema, clusterColumn+"::text", namespaceColumn, f)
 		query = query.Where(fragment, b.args...)
+	}
+	for _, f := range exclude {
+		b := newGormTagFragmentBuilder()
+		fragment := b.labelSummaryTagMatch(schema, clusterColumn+"::text", namespaceColumn, f)
+		query = query.Where("NOT "+fragment, b.args...)
 	}
 	return query
 }
@@ -414,10 +517,53 @@ func TagFilterExistsClause(orgID, clusterExpr, namespaceExpr string, filters []T
 	if len(filters) == 0 || !config.TagsFeatureEnabled() {
 		return "", nil, nextArg
 	}
-	if config.TagsSource() == "api" {
-		return tagFilterAPIExistsClause(orgID, clusterExpr, namespaceExpr, filters, nextArg)
+	return composeExistsClauses(filters, nextArg, func(fs []TagFilter, next int) (string, []interface{}, int) {
+		if config.TagsSource() == "api" {
+			return tagFilterAPIExistsClause(orgID, clusterExpr, namespaceExpr, fs, next)
+		}
+		return tagFilterDBExistsClause(orgID, clusterExpr, namespaceExpr, fs, next)
+	})
+}
+
+// existsBlockBuilder builds one EXISTS block for a filter direction.
+type existsBlockBuilder func(filters []TagFilter, nextArg int) (string, []interface{}, int)
+
+// composeExistsClauses ANDs one positive block with one negated block, each
+// over its own filter direction. The negation must apply to the whole EXISTS:
+// negating a column predicate inside it would evaluate NULL for rows that
+// never carried the key and drop them — the opposite of what exclude means
+// (koku keeps the no-key rows).
+func composeExistsClauses(filters []TagFilter, nextArg int, build existsBlockBuilder) (string, []interface{}, int) {
+	include, exclude := splitTagFilterDirections(filters)
+
+	var blocks []string
+	var args []interface{}
+	idx := nextArg
+	for _, dir := range []struct {
+		filters []TagFilter
+		negate  bool
+	}{
+		{filters: include},
+		{filters: exclude, negate: true},
+	} {
+		if len(dir.filters) == 0 {
+			continue
+		}
+		clause, blockArgs, next := build(dir.filters, idx)
+		if clause == "" {
+			continue
+		}
+		if dir.negate {
+			clause = "NOT " + clause
+		}
+		blocks = append(blocks, clause)
+		args = append(args, blockArgs...)
+		idx = next
 	}
-	return tagFilterDBExistsClause(orgID, clusterExpr, namespaceExpr, filters, nextArg)
+	if len(blocks) == 0 {
+		return "", nil, nextArg
+	}
+	return "(" + strings.Join(blocks, " AND ") + ")", args, idx
 }
 
 // tagValueContainmentPgx is the numbered-placeholder twin of
@@ -425,7 +571,8 @@ func TagFilterExistsClause(orgID, clusterExpr, namespaceExpr string, filters []T
 // any-of predicate, with $n::jsonb placeholders starting at startIdx.
 // Returns the number of args emitted (0 when no value survived
 // marshaling).
-func tagValueContainmentPgx(column string, f TagFilter, startIdx int) (string, []interface{}, int) {
+func tagValueContainmentPgx(f TagFilter, startIdx int) (string, []interface{}, int) {
+	const column = "ock.resolved_tags"
 	var clauses []string
 	var args []interface{}
 	idx := startIdx
@@ -470,7 +617,7 @@ func tagFilterAPIExistsClause(orgID, clusterExpr, namespaceExpr string, filters 
 			idx++
 			continue
 		}
-		pred, predArgs, n := tagValueContainmentPgx("ock.resolved_tags", f, idx)
+		pred, predArgs, n := tagValueContainmentPgx(f, idx)
 		if n == 0 {
 			continue
 		}
@@ -528,10 +675,12 @@ func TagFilterExistsClauseForCommaSeparatedNamespaces(
 	if len(filters) == 0 || !config.TagsFeatureEnabled() {
 		return "", nil, nextArg
 	}
-	if config.TagsSource() == "api" {
-		return tagFilterAPIExistsClauseCommaNamespaces(orgID, clusterExpr, namespacesExpr, filters, nextArg)
-	}
-	return tagFilterDBExistsClauseCommaNamespaces(orgID, clusterExpr, namespacesExpr, filters, nextArg)
+	return composeExistsClauses(filters, nextArg, func(fs []TagFilter, next int) (string, []interface{}, int) {
+		if config.TagsSource() == "api" {
+			return tagFilterAPIExistsClauseCommaNamespaces(orgID, clusterExpr, namespacesExpr, fs, next)
+		}
+		return tagFilterDBExistsClauseCommaNamespaces(orgID, clusterExpr, namespacesExpr, fs, next)
+	})
 }
 
 func tagFilterAPIExistsClauseCommaNamespaces(
@@ -558,7 +707,7 @@ func tagFilterAPIExistsClauseCommaNamespaces(
 			idx++
 			continue
 		}
-		pred, predArgs, n := tagValueContainmentPgx("ock.resolved_tags", f, idx)
+		pred, predArgs, n := tagValueContainmentPgx(f, idx)
 		if n == 0 {
 			continue
 		}
