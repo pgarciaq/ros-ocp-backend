@@ -738,7 +738,9 @@ func ApplyNativeRBAC(query *gorm.DB, userPerms map[string][]string, nsColumn ...
 
 	// #753: Koku's lattice starts empty — absent OpenShift grants are not
 	// unrestricted access. Settings-only identities get a deny-all clause.
-	if !rbac.OpenShiftDataAccessEligible(userPerms) {
+	// #1020: workload-grain surfaces are denied for node-only identities too —
+	// openshift.node names nodes, not containers or namespaces.
+	if !rbac.OpenShiftContainerNamespaceEligible(userPerms) {
 		return query.Where("1 = 0")
 	}
 

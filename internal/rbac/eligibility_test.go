@@ -104,3 +104,90 @@ func TestOpenShiftDataAccessEligible(t *testing.T) {
 			"RBAC disabled: absent grants do not restrict (dev/test mode)")
 	})
 }
+
+// TestOpenShiftContainerNamespaceEligible pins #1020's per-surface predicate.
+//
+// OpenShiftDataAccessEligible answers "holds any data grant", which is the
+// right question for the node surfaces. The container and namespace surfaces
+// need a narrower one: only openshift.cluster and openshift.project name a
+// workload or a namespace. A node-only identity is data-read eligible and must
+// still be denied on those surfaces instead of reading the whole org.
+func TestOpenShiftContainerNamespaceEligible(t *testing.T) {
+	withRBAC(t, func() {
+		cases := []struct {
+			name    string
+			perms   map[string][]string
+			want    bool
+			ruleOut string
+		}{
+			{
+				name:    "node only grant",
+				perms:   map[string][]string{"openshift.node": {"node-a"}},
+				want:    false,
+				ruleOut: "openshift.node names nodes, not workloads or namespaces (pre-fix: any affirmative grant authorized container/namespace reads)",
+			},
+			{
+				name:    "node wildcard",
+				perms:   map[string][]string{"openshift.node": {"*"}},
+				want:    false,
+				ruleOut: "a wildcard node grant is still node-grain only",
+			},
+			{
+				name:    "node plus settings",
+				perms:   map[string][]string{"openshift.node": {"node-a"}, "settings.read": {"*"}},
+				want:    false,
+				ruleOut: "settings grants add no workload access",
+			},
+			{
+				name:    "cluster grant",
+				perms:   map[string][]string{"openshift.cluster": {"11111111-1111-1111-1111-111111111111"}},
+				want:    true,
+				ruleOut: "a cluster grant authorizes the containers and namespaces inside it",
+			},
+			{
+				name:    "project grant",
+				perms:   map[string][]string{"openshift.project": {"ns-a"}},
+				want:    true,
+				ruleOut: "a project grant authorizes that namespace's containers",
+			},
+			{
+				name:    "explicit empty node list",
+				perms:   map[string][]string{"openshift.node": {}},
+				want:    false,
+				ruleOut: "an empty grant is not eligibility",
+			},
+			{
+				name:    "settings only",
+				perms:   map[string][]string{"settings.read": {"*"}, "settings.write": {"*"}},
+				want:    false,
+				ruleOut: "settings roles hold no data grant at all",
+			},
+			{
+				name:    "no permissions",
+				perms:   map[string][]string{},
+				want:    false,
+				ruleOut: "no grant means no data",
+			},
+			{
+				name:    "global wildcard",
+				perms:   map[string][]string{"*": {}},
+				want:    true,
+				ruleOut: "the pass-through wildcard stays unrestricted",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.Equal(t, tc.want, OpenShiftContainerNamespaceEligible(tc.perms), tc.ruleOut)
+			})
+		}
+	})
+
+	t.Run("rbac disabled", func(t *testing.T) {
+		cfg := config.GetConfig()
+		orig := cfg.RBACEnabled
+		cfg.RBACEnabled = false
+		defer func() { cfg.RBACEnabled = orig }()
+		assert.True(t, OpenShiftContainerNamespaceEligible(map[string][]string{"openshift.node": {"node-a"}}),
+			"RBAC disabled: nothing restricts (dev/test mode)")
+	})
+}

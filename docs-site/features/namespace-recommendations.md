@@ -1,6 +1,6 @@
 # Namespace Recommendations
 
-> **Last verified:** 2026-11-30
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/namespaces` (list),
@@ -203,6 +203,16 @@ Those columns feed digest ingestion; they do **not** replace the separate
 [quota plugin](quota-recommendations.md) for ResourceQuota right-sizing.
 
 ---
+
+## RBAC grain
+
+Namespace rows are **workload-grain**: `openshift.cluster` scopes them to the
+caller's clusters and `openshift.project` narrows them to the caller's
+namespaces. `openshift.node` is a **view gate on node listings** in Koku's
+permission model — it names no namespace — so a node-only identity receives an
+empty list (`200` with `data: []`), never an unfiltered one (#1020). This is the
+same owner decision that keeps node surfaces node-grain
+([node recommendations](node-recommendations.md#rbac-grain)).
 
 ## Related
 

@@ -1,6 +1,6 @@
 # Container Right-Sizing
 
-> **Last verified:** 2026-11-30
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift` (list),
@@ -442,6 +442,19 @@ the validation value with zero backend changes.
 
 Use [safety gates](../planned-features/vpa-recommendations.md#safety-gates) before promoting
 from `Off` to `Initial` or `Auto`, or before applying ROS recommendations via automation.
+
+## RBAC grain
+
+Container rows require a grant that names the workloads they belong to:
+`openshift.cluster` scopes them to the caller's clusters and `openshift.project`
+narrows them to the caller's namespaces. `openshift.node` is a **view gate on
+node listings** in Koku's permission model — it names no workload and no
+namespace — so a node-only identity receives an empty list (`200` with
+`data: []`), never an unfiltered one (#1020). This is the same owner decision
+that keeps node surfaces node-grain
+([node recommendations](node-recommendations.md#rbac-grain)) and the fleet
+savings rollup org-level
+([savings estimations](savings-estimations.md#rbac-grain)).
 
 ## Related
 

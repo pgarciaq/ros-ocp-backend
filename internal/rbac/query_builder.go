@@ -40,7 +40,21 @@ func AddRBACFilter(query *gorm.DB, userPermissions map[string][]string, resource
 	// In-place clause per this function's existing mutation contract (the
 	// cluster filters below rely on it too); Session-cloned inputs are not
 	// a supported caller shape.
-	if !OpenShiftDataAccessEligible(userPermissions) {
+	//
+	// #1020: the deny-all predicate is per surface. openshift.node authorizes
+	// node-grain data only, so a node-only identity keeps the node path below
+	// and is denied on the container/namespace path.
+	//
+	// No production caller passes ResourceNode today: node surfaces scope
+	// themselves through openshiftNodeRBACScope/filterClustersByRBAC. The branch
+	// stays because a caller that does pass it must still be node-grain, not
+	// silently workload-grain.
+	if resourceType == ResourceNode {
+		if !OpenShiftDataAccessEligible(userPermissions) {
+			query.Where("1 = 0")
+			return nil
+		}
+	} else if !OpenShiftContainerNamespaceEligible(userPermissions) {
 		query.Where("1 = 0")
 		return nil
 	}

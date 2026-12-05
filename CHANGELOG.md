@@ -24,6 +24,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A node-only OpenShift grant reads no container or namespace rows
+  ([#1020](https://github.com/pgarciaq/ros-ocp-backend/issues/1020)):** the
+  RBAC helpers treated any affirmative OpenShift grant as data-eligible and
+  then, finding neither `openshift.cluster` nor `openshift.project`, emitted no
+  `WHERE` clause at all — an identity whose only grant was `openshift.node`
+  read every container and namespace recommendation in the org, in both the
+  legacy GORM builders and the native ones. Eligibility is now per surface:
+  `OpenShiftContainerNamespaceEligible` requires a cluster or project grant, so
+  a node-only identity gets the existing `1 = 0` denial on the container list,
+  the namespace list (native and keys paths) and the namespace compat list,
+  while the node surfaces keep their `gpu_container_digests.node_name`
+  filtering and a cluster wildcard still wins. A node grant cannot be mapped
+  onto a recommendation row (the native table has no node column), so an empty
+  answer is the honest one.
+
 - **robne: `plugin_terms.container` is reachable
   ([#1115](https://github.com/pgarciaq/ros-ocp-backend/issues/1115)):** the
   `terms:` / `plugin_terms.container` ambiguity guard keyed on

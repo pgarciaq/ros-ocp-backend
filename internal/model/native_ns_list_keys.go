@@ -230,7 +230,9 @@ func applyNativeNamespaceKeysRBAC(query *gorm.DB, userPerms map[string][]string)
 	}
 
 	// #753: absent OpenShift grants are not unrestricted access.
-	if !rbac.OpenShiftDataAccessEligible(userPerms) {
+	// #1020: the namespace-keys surface is workload-grain, so a node-only
+	// identity is denied rather than unfiltered.
+	if !rbac.OpenShiftContainerNamespaceEligible(userPerms) {
 		return query.Where("1 = 0")
 	}
 

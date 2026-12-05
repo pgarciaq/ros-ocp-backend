@@ -538,4 +538,7 @@ grants, and are **not** narrowed by `openshift.project` grants: nodes do not
 belong to projects. This matches Koku's permission model, where OCP report
 data carries no project access filtering (and the container/namespace lists'
 project scoping is a ROS-native refinement for namespace-scoped resources —
-PVCs, per #873, are aligned to it; node-grain surfaces are not).
+PVCs, per #873, are aligned to it; node-grain surfaces are not). The PVC
+list's node-only handling is still open — that surface scopes through the
+project/cluster helpers rather than the container builders, tracked in
+[#1119](https://github.com/pgarciaq/ros-ocp-backend/issues/1119).
