@@ -49,6 +49,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   value readers now iterate one alias set, and the flat legacy
   `exact:<field>` spelling binds too instead of being silently dropped.
 
+- **A filtered namespace request no longer falls back to rows the filter
+  excluded ([#1029](https://github.com/pgarciaq/ros-ocp-backend/issues/1029)):**
+  the namespace list fell back to the legacy Kruize path whenever the native
+  query returned zero rows, but the legacy mapper has no reader for `category`,
+  `idle_state`, `engine` or `term` — so `filter[category]=idle` against an org
+  with no idle rows answered with every namespace, idle or not. The fallback
+  now applies only when the legacy mapper can honour every filter the request
+  carries, keeping the legacy-only population (#874) served: `cluster` and
+  `project` in every accepted spelling, `stale` in its include spelling only,
+  and the `term`/`engine` projection the legacy path pins
+  (`short`/`short_term`, `cost`) — which is what the UI sends by default. A
+  term or engine outside that projection, or an exact/exclude spelling of
+  those filters, keeps the native (empty) answer.
+
 - **robne: `plugin_terms.container` is reachable
   ([#1115](https://github.com/pgarciaq/ros-ocp-backend/issues/1115)):** the
   `terms:` / `plugin_terms.container` ambiguity guard keyed on

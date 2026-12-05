@@ -204,6 +204,14 @@ Those columns feed digest ingestion; they do **not** replace the separate
 
 ---
 
+## Native-first responses
+
+The native query answers the namespace list. The legacy Kruize path serves an
+org whose rows have not been reconciled yet, and only when the request carries
+no filter that path cannot honour: `category`, `idle_state`, `engine` and
+`term` are native-only, so a filtered request that legitimately matches nothing
+returns an empty list instead of rows the filter excluded (#1029).
+
 ## RBAC grain
 
 Namespace rows are **workload-grain**: `openshift.cluster` scopes them to the

@@ -737,8 +737,9 @@ func serveLegacyDetail(c echo.Context, orgID, idStr string, userPerms map[string
 }
 
 // GetNamespaceRecommendationSetListWithFallback tries the native namespace
-// engine first. If it returns zero results, falls back to the legacy Kruize
-// JSONB path.
+// engine first. A zero result falls back to the legacy Kruize JSONB path only
+// when that path can honour the request: a filter it cannot express keeps the
+// native (empty) answer (#1029).
 func GetNamespaceRecommendationSetListWithFallback(c echo.Context) error {
 	xrhid, err := requireXRHID(c)
 	if err != nil {
@@ -783,7 +784,11 @@ func GetNamespaceRecommendationSetListWithFallback(c echo.Context) error {
 		return serveNativeNamespaceList(c, page, apiListOptions, currency)
 	}
 
-	if len(model.TagFiltersFromParams(queryParams)) > 0 {
+	if !shouldFallbackToLegacyNamespace(c, page.Count, len(model.TagFiltersFromParams(queryParams)) > 0) {
+		// The native page is either non-empty or the request carries a filter
+		// the legacy mapper cannot honour — its honest answer is the native one
+		// (#1029). Tag filters have always pinned the native response: the
+		// legacy path cannot express them.
 		return serveNativeNamespaceList(c, page, apiListOptions, currency)
 	}
 
