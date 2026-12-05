@@ -24,6 +24,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A concurrent run for one manifest no longer disturbs staged samples
+  ([#1006](https://github.com/pgarciaq/ros-ocp-backend/issues/1006)):** the
+  container staging table was keyed by `manifest_id` only and every batch
+  construction cleared it, so a duplicate message on another Kafka partition or
+  a retry landing on a second processor replica deleted the first run's staged
+  samples — and because the finalize read was also manifest-scoped, an overlap
+  could instead compute a digest over both runs' samples. Staged rows are now
+  run-scoped (`run_id`, `created_at`), every insert/select/count/delete keys on
+  the run, and residue from a killed process is swept by age instead of being
+  cleared blindly. The new namespace staging table is run-scoped from birth.
+
 - **The GPU time-slicing list sorts by the savings it displays
   ([#1111](https://github.com/pgarciaq/ros-ocp-backend/issues/1111)):** clicking
   the savings header on the time-slicing table returned `400 invalid order_by`

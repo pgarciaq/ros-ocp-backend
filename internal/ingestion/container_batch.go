@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -57,6 +58,10 @@ type ContainerDigestBatch struct {
 	orgID       string
 	clusterUUID string
 	manifestID  string
+	// runID scopes the staged samples to THIS batch instance (#1006): a
+	// second run for the same manifest must neither delete nor read the
+	// first run's rows.
+	runID string
 
 	groupedAll map[DigestKey][]metricSample
 	groupedBH  map[DigestKey][]metricSample
@@ -76,10 +81,12 @@ type ContainerDigestBatch struct {
 	digestBatchesStaged int
 }
 
-// NewContainerDigestBatch builds the manifest's shared stream state. Any
-// staged rows left by a previous failed attempt are removed — the retry
-// re-processes the un-done files from scratch (UNLOGGED staging truncates on
-// crash anyway; this covers soft failures).
+// NewContainerDigestBatch builds the manifest's shared stream state. Staged
+// rows are owned by this RUN (#1006): every statement is scoped to runID, so
+// overlapping runs for one manifest — duplicate messages on other partitions,
+// retries on a second replica — cannot delete or read each other's samples.
+// Rows left by a killed run are scratch and are swept after the retention
+// window; UNLOGGED staging truncates on a Postgres restart anyway.
 func NewContainerDigestBatch(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, manifestID string, opts ParseDigestOptions) (*ContainerDigestBatch, error) {
 	// #758 review finding: Postgres normalizes UUID columns to lowercase,
 	// so staged keys come back lowercase — normalize the in-memory keys the
@@ -91,6 +98,7 @@ func NewContainerDigestBatch(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 		orgID:       orgID,
 		clusterUUID: clusterUUID,
 		manifestID:  manifestID,
+		runID:       uuid.NewString(),
 		groupedAll:  make(map[DigestKey][]metricSample, defaultGroupedAllCapacity),
 		groupedBH:   make(map[DigestKey][]metricSample, defaultGroupedBHCapacity),
 	}
@@ -126,8 +134,8 @@ func NewContainerDigestBatch(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 			b.writeGPUBH = true
 		}
 	}
-	if err := deleteStagedContainerSamples(ctx, pool, manifestID); err != nil {
-		return nil, fmt.Errorf("clear staged samples for manifest %s: %w", manifestID, err)
+	if err := sweepStaleContainerSamples(ctx, pool); err != nil {
+		return nil, fmt.Errorf("sweep stale staged samples: %w", err)
 	}
 	return b, nil
 }
@@ -204,15 +212,15 @@ func (b *ContainerDigestBatch) stageDigestGroups(ctx context.Context) error {
 			for _, s := range samples {
 				batch.Queue(`
 				INSERT INTO container_metric_samples_staging (
-					manifest_id, org_id, cluster_uuid, namespace, workload, workload_type,
+					run_id, manifest_id, org_id, cluster_uuid, namespace, workload, workload_type,
 					container_name, bucket_date, schedule_type,
 					interval_start, pod,
 					cpu_request_mc, cpu_usage_mc, cpu_throttle_mc,
 					mem_request_kib, mem_usage_kib, mem_rss_kib,
 					oom_count, restart_count,
 					workload_pod_count, desired_replicas, available_replicas
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
-					b.manifestID, key.OrgID, key.ClusterUUID, key.Namespace, key.Workload, key.WorkloadType,
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+					b.runID, b.manifestID, key.OrgID, key.ClusterUUID, key.Namespace, key.Workload, key.WorkloadType,
 					key.ContainerName, key.BucketDate, string(key.ScheduleType),
 					s.IntervalStart, s.Pod,
 					s.CPURequestMC, s.CPUUsageMC, s.CPUThrottleMC,
@@ -234,9 +242,9 @@ func (b *ContainerDigestBatch) stageDigestGroups(ctx context.Context) error {
 	}()
 	if stageErr != nil {
 		// Partial staging cleanup (#758 review finding): committed chunks
-		// plus intact maps would double-count at finalize. Best effort — a
-		// failing delete surfaces on the next batch construction anyway.
-		if delErr := deleteStagedContainerSamples(ctx, b.pool, b.manifestID); delErr != nil {
+		// plus intact maps would double-count at finalize. Scoped to this
+		// run (#1006) — another run's staged rows are not ours to delete.
+		if delErr := deleteStagedContainerRun(ctx, b.pool, b.runID); delErr != nil {
 			logging.ForOrg(b.orgID, b.clusterUUID).Errorf(
 				"ContainerDigestBatch: failed to clean partial staging after stage error: %v", delErr)
 		}
@@ -278,6 +286,10 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 	singleTx := false
 	if b.digestBatchesStaged > 0 {
 		if err := b.finalizeStagedGroups(ctx); err != nil {
+			// Scratching this run's staged rows keeps a failed attempt from
+			// lingering until the retention sweep; the retry takes a fresh
+			// run ID and re-processes the un-done files from scratch (#1006).
+			b.cleanupStagedRun(ctx)
 			return err
 		}
 	} else {
@@ -353,13 +365,22 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 	}
 
 	if b.digestBatchesStaged > 0 {
-		if err := deleteStagedContainerSamples(ctx, b.pool, b.manifestID); err != nil {
-			return fmt.Errorf("delete staged samples for manifest %s: %w", b.manifestID, err)
+		if err := deleteStagedContainerRun(ctx, b.pool, b.runID); err != nil {
+			return fmt.Errorf("delete staged samples for run %s: %w", b.runID, err)
 		}
 	}
 	logging.ForOrg(b.orgID, b.clusterUUID).Infof(
 		"ContainerDigestBatch: finalized %d rows (staged batches: %d)", b.totalRows, b.digestBatchesStaged)
 	return nil
+}
+
+// cleanupStagedRun best-effort deletes this run's staged samples; a failure is
+// logged because the retention sweep is the backstop.
+func (b *ContainerDigestBatch) cleanupStagedRun(ctx context.Context) {
+	if err := deleteStagedContainerRun(ctx, b.pool, b.runID); err != nil {
+		logging.ForOrg(b.orgID, b.clusterUUID).Errorf(
+			"ContainerDigestBatch: failed to clean staged samples for run %s: %v", b.runID, err)
+	}
 }
 
 // finalizeStagedGroups streams the staged samples per key (ORDER BY key),
@@ -374,12 +395,12 @@ func (b *ContainerDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 	// a mismatch leaves no partial digests behind a failed flush.
 	var preCount int
 	if err := b.pool.QueryRow(ctx,
-		`SELECT count(*) FROM container_metric_samples_staging WHERE manifest_id = $1`,
-		b.manifestID).Scan(&preCount); err != nil {
+		`SELECT count(*) FROM container_metric_samples_staging WHERE manifest_id = $1 AND run_id = $2`,
+		b.manifestID, b.runID).Scan(&preCount); err != nil {
 		return fmt.Errorf("pre-count staged samples: %w", err)
 	}
 	if preCount != b.stagedSamples {
-		return fmt.Errorf("staged sample count mismatch: wrote %d, staged %d (staging lost — retrying)",
+		return fmt.Errorf("staged sample count mismatch: wrote %d, staged %d (this run's staging lost — retrying)",
 			b.stagedSamples, preCount)
 	}
 
@@ -390,9 +411,9 @@ func (b *ContainerDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 			mem_request_kib, mem_usage_kib, mem_rss_kib,
 			oom_count, restart_count, workload_pod_count, desired_replicas, available_replicas
 		FROM container_metric_samples_staging
-		WHERE manifest_id = $1
+		WHERE manifest_id = $1 AND run_id = $2
 		ORDER BY namespace, workload, workload_type, container_name, bucket_date, schedule_type`,
-		b.manifestID)
+		b.manifestID, b.runID)
 	if err != nil {
 		return fmt.Errorf("read staged samples: %w", err)
 	}
@@ -468,7 +489,7 @@ func (b *ContainerDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 	// (which the #858 pre-count above cannot). Any mismatch is a hard
 	// error (transient → the manifest retry re-processes from scratch).
 	if read != b.stagedSamples {
-		return fmt.Errorf("staged sample count mismatch: wrote %d, read back %d (staging lost — retrying)",
+		return fmt.Errorf("staged sample count mismatch: wrote %d, read back %d (this run's staging lost — retrying)",
 			b.stagedSamples, read)
 	}
 
@@ -485,11 +506,25 @@ func (b *ContainerDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 	return nil
 }
 
-func deleteStagedContainerSamples(ctx context.Context, pool *pgxpool.Pool, manifestID string) error {
-	if manifestID == "" {
+func deleteStagedContainerRun(ctx context.Context, pool *pgxpool.Pool, runID string) error {
+	if runID == "" {
 		return nil
 	}
 	_, err := pool.Exec(ctx,
-		`DELETE FROM container_metric_samples_staging WHERE manifest_id = $1`, manifestID)
+		`DELETE FROM container_metric_samples_staging WHERE run_id = $1`, runID)
+	return err
+}
+
+// containerStagingRetention bounds crash residue. A run deletes its own rows
+// on every exit path (stage error, finalize error, success), so only a killed
+// process leaves rows behind; those are swept once they are older than this.
+// The sweep never touches an active run's rows (#1006): an ingest that runs
+// longer than the window fails its own count check and is retried, which is
+// visible rather than silent.
+const containerStagingRetention = "24 hours"
+
+func sweepStaleContainerSamples(ctx context.Context, pool *pgxpool.Pool) error {
+	_, err := pool.Exec(ctx,
+		`DELETE FROM container_metric_samples_staging WHERE created_at < now() - interval '`+containerStagingRetention+`'`)
 	return err
 }
