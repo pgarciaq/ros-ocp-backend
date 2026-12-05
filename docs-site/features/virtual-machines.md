@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-> **Last verified:** 2026-12-01
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -317,6 +317,13 @@ Default term windows (plugin `TermProvider`):
 | long_term | 30 days | 15 |
 
 Max lookback: **90** days. Configure windows via Settings API terms endpoints.
+
+Each term window ends on the **run date**, not on the VM's newest digest day. Days between the
+newest digest and the run date are simply absent, so a VM whose data stopped (deleted, monitoring
+lost, powered off without rows) stops qualifying for a term once fewer than its minimum data days
+fall inside the window — it is not sized or re-stamped from a window that ended weeks ago. A
+previously stored row keeps its earlier `last_recommended_at`, which is the run clock of the last
+run that actually observed the window.
 
 See [Dual Engine](dual-engine.md) for the shared cost/performance model.
 

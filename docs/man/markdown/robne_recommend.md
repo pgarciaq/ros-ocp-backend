@@ -23,7 +23,7 @@ robne recommend [flags]
   -h, --help                 help for recommend
       --input stringArray    directory, .csv, .tar.gz, or postgres:// URL (recompute from stored digests); repeatable — the first payload is the primary (recommendation cluster), later payloads are advisory context (e.g. the HCP management cluster's topology)
       --no-user-config       skip user YAML/JSON (same as ROBNE_NO_USER_CONFIG=1)
-      --now string           RFC3339 decay/staleness clock (does not slide term windows; default is max interval_end)
+      --now string           RFC3339 decay/staleness clock; VM term windows end here (default is max interval_end)
       --output string        postgres:// or postgresql:// URL for a CLI-owned database (use case c)
       --pg-url-file string   file containing a postgres URL (password off argv)
       --plugins string       comma-separated allowlist (default: all shipped plugins; omit to skip missing inputs)

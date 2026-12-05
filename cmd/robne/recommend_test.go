@@ -494,30 +494,29 @@ func vmUsageHeader() string {
 	return "interval_start,interval_end,vm_name,namespace,node_name,guest_os,cpu_usage_mc,cpu_request_mc,cpu_limit_mc,memory_usage_kib,memory_request_kib,memory_available_kib,disk_allocated_bytes,filesystem_used_bytes,filesystem_capacity_bytes,disk_read_iops,disk_write_iops,disk_read_bytes_per_sec,disk_write_bytes_per_sec"
 }
 
-func vmTwoDayCSV() string {
+func vmUsageCSV(start time.Time, days int) string {
 	const name = "web-vm"   // all fixtures share one VM
 	const ns = "production" // all fixtures share one namespace
 	var b strings.Builder
 	b.WriteString(vmUsageHeader())
 	b.WriteByte('\n')
-	// 4 days: clears the documented VM short_term minimum (3 days) under
-	// the per-plugin term tables (#705); the old 2-day fixture only cleared
-	// the buggy container-table minimum of 1.
-	for day := 1; day <= 4; day++ {
+	// 4 days by default: clears the documented VM short_term minimum (3 days)
+	// under the per-plugin term tables (#705); the old 2-day fixture only
+	// cleared the buggy container-table minimum of 1.
+	for day := 0; day < days; day++ {
+		d := start.AddDate(0, 0, day)
 		for h := 0; h < 24; h++ {
-			start := fmt.Sprintf("2026-05-%02dT%02d:00:00Z", day, h)
-			endH := h + 1
-			endDay := day
-			if h == 23 {
-				endH = 0
-				endDay = day + 1
-			}
-			end := fmt.Sprintf("2026-05-%02dT%02d:00:00Z", endDay, endH)
+			s := d.Add(time.Duration(h) * time.Hour)
+			e := s.Add(time.Hour)
 			fmt.Fprintf(&b, "%s,%s,%s,%s,worker-1,linux,1500,2000,4000,1048576,2097152,,10737418240,,,,,,\n",
-				start, end, name, ns)
+				s.Format("2006-01-02T15:04:05Z"), e.Format("2006-01-02T15:04:05Z"), name, ns)
 		}
 	}
 	return b.String()
+}
+
+func vmTwoDayCSV() string {
+	return vmUsageCSV(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), 4)
 }
 
 func TestRecommend_VMPluginStdout(t *testing.T) {
@@ -768,7 +767,10 @@ func TestRecommend_QuotaUsesContainerAggregates(t *testing.T) {
 func TestRecommend_DefaultPluginsRunsVMFiles(t *testing.T) {
 	cwd := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(oneDayCSV("app", "api", "cluster-a")), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_vm_usage.csv"), []byte(vmTwoDayCSV()), 0o600))
+	// #1013: the VM term window ends on the run clock the flags resolve
+	// (2026-08-01T02:00Z below), so the VM rows must sit inside it rather
+	// than three months earlier as the old anchor-at-last-digest rule allowed.
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_vm_usage.csv"), []byte(vmUsageCSV(time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), 4)), 0o600))
 
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("ROBNE_NO_USER_CONFIG", "1")

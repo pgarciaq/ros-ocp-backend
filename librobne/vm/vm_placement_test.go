@@ -153,7 +153,7 @@ func TestRecommendVM_PlacementFlags(t *testing.T) {
 	cfg := DefaultVMRecConfig()
 	cfg.NUMANodeMemoryGiB = 4
 
-	rec, err := RecommendVM(digests, cfg, vmTestTerm(), vmEngineCost, nil, nil, NewClusterContext(cluster), nil)
+	rec, err := RecommendVM(digests, cfg, vmTestTerm(), vmEngineCost, nil, nil, NewClusterContext(cluster), nil, vmAsOf(digests))
 	require.NoError(t, err)
 	require.NotNil(t, rec)
 	assert.True(t, rec.IsRedundantPlacement)

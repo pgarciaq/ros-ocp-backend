@@ -1490,7 +1490,10 @@ func recommendVMsFrom(fl fileLoad, digests []vm.DailyVMDigest) ([]vm.VMRecommend
 	for _, days := range grouped {
 		for _, term := range terms {
 			for _, eng := range engines {
-				rec, err := vm.RecommendVM(days, cfg, term, eng, nil, nil, clusterCtx, nil)
+				// CLI replay anchors VM windows on the resolved engine clock
+				// (--now > YAML now > newest row), not the wall clock: the
+				// files are often historical (#1013).
+				rec, err := vm.RecommendVM(days, cfg, term, eng, nil, nil, clusterCtx, nil, fl.now)
 				if err != nil {
 					return nil, err
 				}

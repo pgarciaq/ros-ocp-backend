@@ -24,6 +24,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A VM term window ends on the run date, not on the VM's last data day
+  ([#1013](https://github.com/pgarciaq/ros-ocp-backend/issues/1013)):** the
+  window filter ended at the newest digest, so a VM whose data stopped — a
+  deleted guest, a lost agent, a powered-off VM that emits no rows — was still
+  sized from a "7-day short_term window" that ended weeks earlier and stamped
+  with the current run time. A window is now
+  `[run date - (lookback - 1), run date]`, so such a VM stops qualifying for a
+  term once fewer than its minimum data days fall inside the window, and a
+  stored row keeps the `last_recommended_at` of the last run that actually
+  observed it. Term lengths and minimums are unchanged;
+  `librobne/vm.RecommendVM` now takes the run clock explicitly, so the server
+  run, the business-hours detail read and the `robne` CLI anchor identically.
+
 - **A node-only OpenShift grant reads no container or namespace rows
   ([#1020](https://github.com/pgarciaq/ros-ocp-backend/issues/1020)):** the
   RBAC helpers treated any affirmative OpenShift grant as data-eligible and

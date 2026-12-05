@@ -1,11 +1,14 @@
 package vm
 
 import (
+	"time"
+
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/gpu"
 	libvm "github.com/redhatinsights/ros-ocp-backend/librobne/vm"
 )
 
 // RecommendVM computes a VM recommendation from aggregated daily digests.
+// now is the run clock: the term window ends on it (#1013).
 func RecommendVM(
 	digests []Digest,
 	cfg VMRecConfig,
@@ -15,6 +18,7 @@ func RecommendVM(
 	prefCtx *VMPreferenceContext,
 	clusterCtx *ClusterContext,
 	nodeMemGiBByNode map[string]float64,
+	now time.Time,
 ) (*Recommendation, error) {
 	for i := range digests {
 		if digests[i].GPUModel != "" {
@@ -26,5 +30,5 @@ func RecommendVM(
 			}
 		}
 	}
-	return libvm.RecommendVM(digests, cfg, term, engine, clusterTypes, prefCtx, clusterCtx, nodeMemGiBByNode)
+	return libvm.RecommendVM(digests, cfg, term, engine, clusterTypes, prefCtx, clusterCtx, nodeMemGiBByNode, now)
 }

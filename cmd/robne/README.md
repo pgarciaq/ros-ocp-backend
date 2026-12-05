@@ -49,9 +49,10 @@ Public page: [`docs-site/features/robne-cli.md`](../../docs-site/features/robne-
 
 `--now` is the decay/staleness clock (default: max `interval_end` for files, or
 `MaxAnyDigestDate` for Postgres `--input`). Path B after file INSERT still uses
-container `max(bucket_date)` for the container recompute window. It does not slide term windows (those
-stay on each container’s latest digest day). With Postgres it also sets the
-inclusive SELECT end. Spec §3 / §5.
+container `max(bucket_date)` for the container recompute window. It does not slide
+container/namespace term windows (those stay on each container’s latest digest day),
+but it does anchor **VM** term windows, which end on the run clock (#1013). With
+Postgres it also sets the inclusive SELECT end. Spec §3 / §5.
 
 `--format json` writes a versioned envelope (`version`, `cluster_id`, `now`,
 `skipped_rows`, `recommendations`) with snake_case row keys matching CSV.

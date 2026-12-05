@@ -49,7 +49,7 @@ robne explain [flags]
       --namespace string             namespace
       --no-user-config               skip user YAML/JSON (same as ROBNE_NO_USER_CONFIG=1)
       --node string                  node name (node explain; GPU timeslicing)
-      --now string                   RFC3339 decay/staleness clock (does not slide term windows; default is max interval_end)
+      --now string                   RFC3339 decay/staleness clock; VM term windows end here (default is max interval_end)
       --observed-at string           hcp capacity observation timestamp (RFC3339; default latest)
       --pg-url-file string           file containing a postgres URL (password off argv)
       --plugins string               exactly one entity type (default: container). YAML plugins: does not select the type

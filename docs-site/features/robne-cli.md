@@ -213,7 +213,7 @@ robne explain --input ./ocp_ros_usage.csv --plugins container \
 robne explain --input ./ocp_ros_namespace_usage.csv --plugins namespace \
   --namespace kube-system --term short --engine cost
 
-# Optional decay/staleness clock and rate card (see spec §3 — --now does not slide term windows)
+# Optional decay/staleness clock and rate card (spec §3 — --now anchors VM term windows, not container ones)
 robne recommend --input ./csvs/ --now 2026-08-01T00:00:00Z \
   --rate-card card.json --format json
 
@@ -282,21 +282,26 @@ How files stack (replace vs merge): [Config overlay](#config-overlay-yaml-and-ra
 
 ## `--now` (decay / staleness clock)
 
-`--now` does **not** slide term windows.
-
-The processor already uses two clocks; the CLI matches that:
+Container and namespace term windows end on each container's **latest digest day** — the last
+N days of *that container's data* — so `--now` does not slide them. **VM term windows do slide:**
+they end on the resolved engine clock, `[now-(lookback-1), now]`, so a VM whose newest digest is
+older than a term's window produces no recommendation for that term instead of one built from data
+that far back ([#1013](https://github.com/pgarciaq/ros-ocp-backend/issues/1013)). The processor
+does the same with its run clock.
 
 | Mechanism | Anchor |
 |-----------|--------|
-| **Term windows** (`short` / `medium` / `long`) | Each container’s **latest digest day** — last 1 / 7 / 15 days of *that container’s data* |
-| **Decay weighting and staleness** | `EngineConfig.Now` (`--now`, YAML `now`, or max `interval_end`) |
+| **Container / namespace term windows** | Each container’s **latest digest day** — last days of *that container’s data* |
+| **VM term windows** | The resolved engine clock (`--now`, YAML `now`, or max `interval_end`) |
+| **Decay weighting and staleness** | The same resolved engine clock (`EngineConfig.Now`) |
 
 Default `Now` is the last `interval_end` in the files (or `MaxAnyDigestDate` when
 `--input` is Postgres; Path B after file INSERT still uses container `max(bucket_date)`). Then the clocks agree: a tarball
 from last week is scored as if the cluster is still current. Pass `--now` only to **pin**
 that instant (CI), to bound a Postgres SELECT window, or to ask “what would the processor say if this data arrived *today*?”
 (wall-clock `--now` with old data → heavy decay and likely stale). It does **not** drop
-rows from term windows.
+rows from container term windows; for VM it bounds the term windows, so a `--now` far past the
+data drops every VM term.
 
 1. `--now` (RFC3339)
 2. `now` in YAML

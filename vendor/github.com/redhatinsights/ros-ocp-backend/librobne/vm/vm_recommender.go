@@ -30,6 +30,11 @@ const (
 )
 
 // RecommendVM computes a VM recommendation from aggregated daily digests.
+//
+// now is the run clock. The term window ends on now (day-granular), not on the
+// newest digest, so a VM whose data stopped before the window contributes no
+// recommendation for that term (#1013). last_recommended_at is stamped with
+// now: a recommendation always describes the window ending at the run date.
 func RecommendVM(
 	digests []Digest,
 	cfg VMRecConfig,
@@ -39,12 +44,13 @@ func RecommendVM(
 	prefCtx *VMPreferenceContext,
 	clusterCtx *ClusterContext,
 	nodeMemGiBByNode map[string]float64,
+	now time.Time,
 ) (*Recommendation, error) {
 	if len(digests) == 0 {
 		return nil, fmt.Errorf("recommend VM: no digests")
 	}
 
-	windowed := filterVMDigestsByWindow(digests, term.LookbackDays)
+	windowed := filterVMDigestsByWindow(digests, term.LookbackDays, now)
 	if len(windowed) < term.MinDataDays {
 		return nil, nil
 	}
@@ -296,7 +302,6 @@ func RecommendVM(
 	}
 	notifications = appendVMPlacementNotifications(notifications, placementNotifs)
 
-	now := time.Now().UTC()
 	dataDays := len(windowed)
 	guestAgentUsed := useAgentData
 	idleDetected := isIdle
@@ -377,12 +382,15 @@ func vmIsWindows(guestOS string) bool {
 	return strings.Contains(strings.ToLower(guestOS), "windows")
 }
 
-func filterVMDigestsByWindow(rows []Digest, windowDays int) []Digest {
+// filterVMDigestsByWindow keeps the digests inside the term window that ends
+// on the run date, day-granular: [now-(windowDays-1), now]. The end must be the
+// run date, not the newest digest, or a VM whose data stopped weeks ago is
+// sized from a window nobody observed recently (#1013).
+func filterVMDigestsByWindow(rows []Digest, windowDays int, now time.Time) []Digest {
 	if len(rows) == 0 || windowDays < 1 {
 		return nil
 	}
-	latest := latestVMDigest(rows)
-	endDay := latest.BucketDate.Truncate(24 * time.Hour)
+	endDay := now.Truncate(24 * time.Hour)
 	cutoffDay := endDay.AddDate(0, 0, -(windowDays - 1))
 
 	out := make([]Digest, 0, len(rows))

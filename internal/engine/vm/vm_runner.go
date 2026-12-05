@@ -35,7 +35,8 @@ func RunVMRecommendations(ctx context.Context, pool *pgxpool.Pool, orgID string,
 	if maxDays < 1 {
 		maxDays = 30
 	}
-	since := time.Now().UTC().AddDate(0, 0, -maxDays).Truncate(24 * time.Hour)
+	now := time.Now().UTC()
+	since := now.AddDate(0, 0, -maxDays).Truncate(24 * time.Hour)
 
 	digests, err := QueryDailyVMDigests(ctx, pool, orgID, clusterUUID, since)
 	if err != nil {
@@ -90,7 +91,7 @@ func RunVMRecommendations(ctx context.Context, pool *pgxpool.Pool, orgID string,
 		}
 		for _, term := range terms {
 			for _, eng := range vmEngines {
-				rec, recErr := RecommendVM(vmDigests, cfg, term, eng, clusterTypes, prefCtx, clusterCtx, nodeMemGiBByNode)
+				rec, recErr := RecommendVM(vmDigests, cfg, term, eng, clusterTypes, prefCtx, clusterCtx, nodeMemGiBByNode, now)
 				if recErr != nil {
 					return fmt.Errorf("recommend VM %s/%s: %w", vmDigests[0].Namespace, vmDigests[0].VMName, recErr)
 				}
@@ -118,7 +119,6 @@ func RunVMRecommendations(ctx context.Context, pool *pgxpool.Pool, orgID string,
 		start, end := engine.RecalcDateRange()
 		costData = engine.FetchRecalcCostData(ctx, orgID, clusterUUID.String(), start, end)
 	}
-	now := time.Now().UTC()
 	ApplyVMSavings(recs, costData, appCfg.SavingsEstimatesEnabled, engine.HoursInMonth(now.Year(), now.Month()))
 	AppendVMPowerOffNotifications(recs)
 

@@ -46,7 +46,10 @@ func TestVMTerms_ThirteenDayWindowWithholdsLong(t *testing.T) {
 			SampleCount: 24,
 		})
 	}
-	recs, err := recommendVMsFrom(termsFixtureLoad(t, base.AddDate(0, 0, 13)), digests)
+	// #1013: windows end on the run date. Run as of the last digest day
+	// (Oct 26) so the documented 7-day short window covers seven days of
+	// this 13-day fixture; a run one day later legitimately covers six.
+	recs, err := recommendVMsFrom(termsFixtureLoad(t, base.AddDate(0, 0, 12)), digests)
 	require.NoError(t, err)
 
 	byTerm := map[string]*vm.VMRecommendation{}

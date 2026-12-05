@@ -124,7 +124,7 @@ func enrichVMDetailWithBusinessHours(
 		nodeMemGiBByNode = buildNodeMemoryGiBMap(nodeDigests)
 	}
 
-	rec, recErr := RecommendVM(bhDigests, cfg, tw, engineName, clusterTypes, prefCtx, clusterCtx, nodeMemGiBByNode)
+	rec, recErr := RecommendVM(bhDigests, cfg, tw, engineName, clusterTypes, prefCtx, clusterCtx, nodeMemGiBByNode, end)
 	if recErr != nil {
 		return nil, fmt.Errorf("recommend VM business hours: %w", recErr)
 	}

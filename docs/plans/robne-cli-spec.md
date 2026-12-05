@@ -333,7 +333,7 @@ container maximum.
 
 ## 3. `--now` (decay / staleness clock)
 
-**Keep the flag.** Do not remove it. It is the decay/staleness clock, not the term-window anchor.
+**Keep the flag.** Do not remove it. It is the decay/staleness clock, not the container term-window anchor.
 
 Librobne already has **two clocks** (same as the processor). Phase 1 must match that, not invent a CLI-only “slide the windows with `--now`” behavior.
 
@@ -343,6 +343,8 @@ Librobne already has **two clocks** (same as the processor). Phase 1 must match 
 | **Decay `decay_half_life_hours`** | Age = `Now − row.BucketDate` | Hours closer to `Now` weigh more. |
 | **Staleness `staleness_hours`** | `Now − ClusterLastReported` (CLI sets last-reported to max `interval_end`) | If the cluster is older than the threshold relative to `Now`, the rec is stale. |
 | **Idle `min_observation_days`** | Count of digest **rows in the idle window** (that window also ends at latest digest day) | **None.** Not measured back from `Now`. |
+
+**Amendment (#1013, 2026-12-05):** the table above describes the container family (container / namespace), whose windows still end at the latest digest day. **VM term windows now end on the run clock**: the processor anchors them on the run date, and the CLI passes its resolved clock (`--now` > YAML `now` > max `interval_end`), so `--now` *does* slide VM windows and can drop every term of a VM whose newest digest is older than the window. A VM recommendation therefore always describes a window that ends on the run date, and its `last_recommended_at` is that run clock. See `docs-site/features/virtual-machines.md` and `docs-site/features/robne-cli.md`.
 
 Default `Now` is **max `interval_end`** in the files. Then all three practical clocks line up: windows end at the last data day, decay treats that day as age 0, staleness does not fire. That is the “score last week’s tarball as if the cluster is current” case.
 
@@ -354,7 +356,7 @@ Pass `--now` (or YAML `now`) only when you want a **different freshness clock**:
 | `--now` = last `interval_end` | Same | Same (explicit pin for CI) |
 | `--now` = wall clock, data is a week old | Still last N days of *data* | Rows look old; likely **stale**. This is what the processor would say if that tarball arrived today. |
 
-Removing `--now` would leave only the default (max `interval_end`) **or** a silent `time.Now()`. Silent wall clock is forbidden. Default-only would drop the “pin the clock” / “score as of today” cases. The flag is cheap; the weirdness is only if docs claim it slides windows. They must not.
+Removing `--now` would leave only the default (max `interval_end`) **or** a silent `time.Now()`. Silent wall clock is forbidden. Default-only would drop the “pin the clock” / “score as of today” cases. The flag is cheap; for the container family the weirdness is only if docs claim it slides windows — they must not (the VM amendment above is the one place it does, matching the processor).
 
 **`--now` is not a row filter.** It does not drop CSV lines. Rows outside a term’s window (relative to latest digest day) are unused **for that term**. All rows are still ingested.
 
@@ -878,7 +880,7 @@ The koku patch ([#466](https://github.com/pgarciaq/ros-ocp-backend/issues/466)) 
 1. Parent #99 + children as in §0.
 2. Phase 1 scope as in §9 (container / files / YAML / rate card / `--now` only) — **shipped**.
 3. YAML schema §2 (unknown keys = error; user overlay; **replace whole top-level keys**, no deep-merge of `sizing:`; `cmd/robne/robne.yaml.sample`). Public overlay docs: features/robne-cli.md.
-4. `--now` is the decay/staleness clock (`EngineConfig.Now`); term windows stay anchored at latest digest day (same as the processor). Never wall clock as silent fallback (§3).
+4. `--now` is the decay/staleness clock (`EngineConfig.Now`); container/namespace term windows stay anchored at latest digest day (same as the processor). VM term windows end on the engine clock (same as the processor; #1013 amendment, §3). Never wall clock as silent fallback (§3).
 5. NISE column gap: six operator header names landed in [#465](https://github.com/pgarciaq/ros-ocp-backend/issues/465) (§4). One row per container still; N UUID rows are [#502](https://github.com/pgarciaq/ros-ocp-backend/issues/502).
 6. Phase 1 = JSON/CSV/table **(a)(b)**. PostgreSQL is **2a** ([#471](https://github.com/pgarciaq/ros-ocp-backend/issues/471)) for **(c)**: embed `migrations/`, `--apply-schema` for bootstrap/upgrade, never Down, ensure cluster `source_id=robne`, refuse foreign `source_id`, native upsert. **No SQLite. No CLI UI.** Digest **INSERT** is pgdigest ([#463](https://github.com/pgarciaq/ros-ocp-backend/issues/463)) **shipped (containers)** plus other-entity INSERT ([#481](https://github.com/pgarciaq/ros-ocp-backend/issues/481)) **shipped**. Digest **SELECT** is **2d** ([#474](https://github.com/pgarciaq/ros-ocp-backend/issues/474)) **shipped (containers)** plus other-entity Path A ([#482](https://github.com/pgarciaq/ros-ocp-backend/issues/482)) **shipped**.
 7. Rate card JSON in dollars (§6): **`clusters` map**; overlay **merges by cluster id** (later file replaces that cluster object, not nested maps); `by_architecture` **replaces** `default_*` for that arch (not added); GPU `by_model` same rule. User `~/.config/robne/rate-card.json`. Sample `cmd/robne/rate-card.json.sample`. No `~/.rate-card.yaml`. No global scalar card.
