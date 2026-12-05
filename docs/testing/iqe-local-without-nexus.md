@@ -697,3 +697,76 @@ podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-con
 
 The advisory tests self-skip with a pointer here when the fixture is absent or
 expired. The RBAC scoping legs need the 18485 rbac-api port-forward as well.
+
+## The VM run-clock pin — a processor outcome, not an API mock (#1013)
+
+`test_vm_run_clock_window.py` pins the served half of #1013: VM term windows
+end on the **run clock**, not on the VM's newest digest. The in-repo test
+(`librobne/vm/vm_recommender_run_clock_test.go`) covers the helper; only a real
+processor run shows the served list, because the engine writes
+`vm_recommendations`.
+
+The fixture drives the deployed processor end to end (per-run synthetic
+cluster, torn down in `finally`):
+
+1. writes a VM CSV with one **fresh** VM (20 daily digests ending today) and one
+   **stale** VM (20 daily digests ending 20 days ago);
+2. uploads it to the `ros-data` bucket and mints an in-cluster presigned URL
+   (`ROS_CSV_ALLOWED_HOSTS` admits the MinIO service host, not the forwarded one);
+3. publishes an `hccm.ros.events` message with `manifest_id`,
+   `expected_files` and `object_keys` — all three matter: without
+   `object_keys` the manifest key mixes the presigned query string in and the
+   file never reaches `done`; without `manifest_id` the recommendation engine is
+   never dispatched;
+4. seeds a `clusters` row so `filter[cluster]` resolves and the alias renders;
+5. polls the ros-api list until the fresh VM appears, then asserts the served
+   row set.
+
+The stale VM is chosen so the **pre-#1013 window would have qualified**: 20
+digest days, and the longest default term looks back 30 days with a 15-day
+minimum. If the fixture ever drifts (a shorter stale span), the pre-fix build
+would also produce nothing and the denial assertion stops proving anything —
+the test therefore asserts the fixture's own digest bounds before asserting the
+absence.
+
+Setup is the #949 DB path plus `oc` (kubeconfig copied into the runner) and
+MinIO/Kafka reachability through it:
+
+```bash
+oc port-forward -n cost-onprem pod/cost-onprem-database-0 15432:5432 &
+podman cp ~/.kube/config <runner>:/tmp/kubeconfig
+podman exec -e ENV_FOR_DYNACONF=cost_onprem -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
+  -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false -e RBAC_API_URL=http://127.0.0.1:18485 \
+  -e KUBECONFIG=/tmp/kubeconfig \
+  -e IQE_ROS_DB_DSN=postgresql://ros_user@127.0.0.1:15432/costonprem_ros \
+  <runner> /iqe_venv/bin/iqe tests plugin ros_ocp \
+  /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_vm_run_clock_window.py \
+  -p iqe_ros_ocp
+```
+
+Optional knobs (defaults match the SNO lab): `IQE_ROS_API_URL`
+(`http://127.0.0.1:18484/api/cost-management/v1`), `IQE_ROS_ORG_ID`
+(`1234567`), `IQE_ROS_K8S_NAMESPACE` (`cost-onprem`),
+`IQE_ROS_KAFKA_NAMESPACE` (`kafka`), `IQE_ROS_KAFKA_POD`,
+`IQE_ROS_KAFKA_PRODUCER`, `IQE_ROS_MINIO_BUCKET` (`ros-data`),
+`IQE_ROS_MINIO_INTERNAL_URL` (`http://minio.cost-onprem.svc.cluster.local:9000`),
+`IQE_ROS_MINIO_SECRET` (`cost-onprem-storage-credentials`), and
+`IQE_ROS_VM_CLOCK_TOLERANCE_SECS` (`600`, the `last_recommended_at` tolerance).
+
+**Skip vs fail.** Unreachable DB/MinIO/Kafka, no `oc` context, a missing
+driver, or a CSV that never lands as digests ⇒ SKIP with this pointer (fixture
+infrastructure). An empty list for a VM whose digests **did** land is the
+product failure, and it fails.
+
+Validated live 2026-12-05 on the arm64 SNO lab:
+
+- `phase17-1119b-202612052242` (post-#1013, `a7e3d918`): **3 passed** in a row
+  (13.3–19.0s), zero residue across `clusters`, `daily_vm_digests`,
+  `vm_recommendations`, `report_file_status`;
+- `pgarciaq-rosocp-superpowers-phase17-20261205-175518-29334d9` (pre-#1013
+  parent of `71738ea9`, processor swapped in place): **1 failed** —
+  `served ['iqe1013-fresh-…', 'iqe1013-stale-…']`, naming the stale VM and
+  citing #1013. The processor and API deployments were restored afterwards.
+
+The pin is processor-side: the API only reads `vm_recommendations`, so a
+backend change to the engine needs no API redeploy to reproduce the difference.
