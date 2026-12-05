@@ -107,6 +107,31 @@ func parallelIngestFiles(
 				}
 			}
 		}
+
+		// #1005: the manifest's namespace CSVs digest in ONE batch — per-file
+		// streams replaced the same namespace/day digest key, so count-based
+		// producer splits lost every part but the last (percentiles,
+		// sample_count and the ResourceQuota snapshot). The batch's staging
+		// threshold keeps memory bounded (same design as containers, #758).
+		if plugin.EnabledFor("namespace") {
+			namespaceFiles, otherFiles := partitionNamespaceFiles(remaining)
+			if len(namespaceFiles) > 0 {
+				tErr, pErr := processNamespaceFileBatch(ctx, pool, log, kafkaMsg, manifestID, namespaceFiles)
+				if pErr {
+					permanentFailed = true
+				}
+				remaining = otherFiles
+				if len(remaining) == 0 {
+					if groupTransient != nil {
+						return groupTransient, permanentFailed
+					}
+					return tErr, permanentFailed
+				}
+				if tErr != nil && groupTransient == nil {
+					groupTransient = tErr
+				}
+			}
+		}
 	}
 
 	appCfg := config.GetConfig()
@@ -438,6 +463,121 @@ func processContainerFileBatch(
 	// when files actually ingested: an all-done replay runs no plugin, and
 	// clearing unconditionally could hide a later hook failure (#758 review
 	// finding).
+	if len(succeeded) > 0 {
+		if err := engine.SetClusterIngestHooksFailed(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, false); err != nil {
+			log.Warnf("unable to clear ingest_hooks_failed: %v", err)
+		}
+	}
+	return nil, permanentFailed
+}
+
+// partitionNamespaceFiles splits the namespace CSVs out of the manifest's
+// files for the digest batch (#1005); everything else keeps the per-file path.
+func partitionNamespaceFiles(files []vmFamilyFile) (namespaceFiles, otherFiles []vmFamilyFile) {
+	for _, f := range files {
+		if utils.DetermineCSVType(f.file) == types.PayloadTypeNamespace {
+			namespaceFiles = append(namespaceFiles, f)
+			continue
+		}
+		otherFiles = append(otherFiles, f)
+	}
+	return namespaceFiles, otherFiles
+}
+
+// processNamespaceFileBatch digests a manifest's namespace CSVs in ONE batch
+// (#1005, #758's namespace analog): per-file streams computed and replaced the
+// same namespace/day digest key, so count-based producer splits lost every
+// file but the last — percentiles, sample_count and the quota snapshot.
+// Files are marked done only after a successful Flush; the batch's staging
+// threshold bounds memory.
+func processNamespaceFileBatch(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	log *logrus.Entry,
+	kafkaMsg types.KafkaMsg,
+	manifestID string,
+	namespaceFiles []vmFamilyFile,
+) (transientErr error, permanentFailed bool) {
+	batch, err := ingestion.NewNamespaceDigestBatch(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, manifestID)
+	if err != nil {
+		// Schedule-cache load / stale-sweep failure is environmental.
+		log.Errorf("namespace batch setup failed: %v", err)
+		return err, false
+	}
+
+	// Crash-window correctness (same rule as the container batch, #758
+	// review finding): done-marking is per-file, but a retry that skipped
+	// done files individually would digest only the un-done subset and
+	// REPLACE the complete distribution. Skip only when EVERY batch file is
+	// done; any un-done file re-processes the whole set (upserts are
+	// idempotent).
+	allDone := true
+	for _, f := range namespaceFiles {
+		filename := filenameForFileIndex(kafkaMsg, f.file, f.idx)
+		if !shouldSkipProcessedFile(ctx, pool, manifestID, filename) {
+			allDone = false
+			break
+		}
+	}
+	if allDone {
+		log.Infof("skipping fully-processed namespace batch for manifest %s (%d files)",
+			manifestID, len(namespaceFiles))
+		return nil, false
+	}
+
+	var succeeded []string
+	for _, f := range namespaceFiles {
+		if err := ctx.Err(); err != nil {
+			return err, false
+		}
+		filename := filenameForFileIndex(kafkaMsg, f.file, f.idx)
+		markFileProcessing(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeNamespace))
+		err := func() error {
+			var body io.ReadCloser
+			if err := metrics.ObservePhase(metrics.PhaseDownload, func() error {
+				var err error
+				body, err = utils.ReadCSVBodyFromUrl(f.file)
+				return err
+			}); err != nil {
+				csvFetchError.Inc()
+				return fmt.Errorf("fetch namespace CSV: %w", err)
+			}
+			defer func() { _ = body.Close() }()
+			return metrics.ObservePhase(metrics.PhaseParseDigest, func() error {
+				_, err := batch.AddFile(ctx, body)
+				return err
+			})
+		}()
+		if err != nil {
+			if isTransientKafkaProcessingError(err) {
+				return err, false
+			}
+			handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeNamespace), err)
+			permanentFailed = true
+			continue
+		}
+		succeeded = append(succeeded, filename)
+	}
+
+	if err := batch.Flush(ctx); err != nil {
+		if isTransientKafkaProcessingError(err) {
+			return err, false
+		}
+		// Permanent flush failure fails the whole batch's succeeded files:
+		// none were marked done, and their data did not land.
+		for _, filename := range succeeded {
+			handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeNamespace), err)
+		}
+		return nil, true
+	}
+	for _, filename := range succeeded {
+		markFileDone(ctx, pool, log, manifestID, filename)
+	}
+	// Mirror the plugin dispatch's post-ingest flag clearing. The namespace
+	// plugin declares no IngestHooks today, so this is parity rather than a
+	// data path. Only when files actually ingested: an all-done replay runs
+	// no plugin, and clearing unconditionally could hide a later hook failure
+	// (#758 review finding).
 	if len(succeeded) > 0 {
 		if err := engine.SetClusterIngestHooksFailed(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, false); err != nil {
 			log.Warnf("unable to clear ingest_hooks_failed: %v", err)

@@ -1,0 +1,3 @@
+DROP INDEX IF EXISTS idx_namespace_samples_staging_created;
+DROP INDEX IF EXISTS idx_namespace_samples_staging_manifest_run;
+DROP TABLE IF EXISTS namespace_metric_samples_staging;

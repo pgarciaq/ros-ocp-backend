@@ -24,6 +24,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Namespace digests keep every part of a split manifest
+  ([#1005](https://github.com/pgarciaq/ros-ocp-backend/issues/1005)):** when
+  the operator split a namespace CSV at its packaging threshold, each part was
+  digested on its own and the full-replacement upsert kept only the last one —
+  the stored namespace-day distribution carried part N's `sample_count`,
+  percentiles, peak and ResourceQuota snapshot instead of the day's. Namespace
+  files now digest in one batch per manifest (the container and VM family
+  batches already did), with the manifest's staging threshold bounding memory;
+  a partially-done replay re-processes the whole set rather than replacing the
+  complete distribution with the un-done subset. The standalone per-file ingest
+  keeps its documented last-writer semantics.
+
 - **A concurrent run for one manifest no longer disturbs staged samples
   ([#1006](https://github.com/pgarciaq/ros-ocp-backend/issues/1006)):** the
   container staging table was keyed by `manifest_id` only and every batch

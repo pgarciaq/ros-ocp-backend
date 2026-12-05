@@ -23,11 +23,16 @@ func appendNamespaceUsageDigestRow(
 	row NamespaceMetricRow,
 	orgID, clusterUUID string,
 ) {
-	key := namespaceUsageDedupeKey(row)
-	if _, ok := dedupeSeen[key]; ok {
-		return
+	// A nil map means the caller dedupes per key at digest time (the manifest
+	// batch, #1005) — a row-keyed map held across a whole manifest would grow
+	// with the sample count and defeat the staging bound.
+	if dedupeSeen != nil {
+		key := namespaceUsageDedupeKey(row)
+		if _, ok := dedupeSeen[key]; ok {
+			return
+		}
+		dedupeSeen[key] = struct{}{}
 	}
-	dedupeSeen[key] = struct{}{}
 
 	bucketDate := time.Date(
 		row.IntervalStart.Year(), row.IntervalStart.Month(), row.IntervalStart.Day(),
