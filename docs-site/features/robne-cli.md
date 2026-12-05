@@ -1,6 +1,6 @@
 # robne CLI — Standalone Offline/Batch Recommendations
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-05
 
 !!! success "Status: Phase 1, 2a, container pgdigest INSERT/SELECT, 2b stdout, 2c other-entity rec upsert, other-entity digest INSERT, other-entity Path A SELECT, snapshot stdout, business hours, Phase 3 `diff` / container `explain`, other-entity `explain`, `robne version`, and HCP fleet-capacity ([#700](https://github.com/pgarciaq/ros-ocp-backend/issues/700)) shipped"
     Parent issue: [#99](https://github.com/pgarciaq/ros-ocp-backend/issues/99).
@@ -256,6 +256,8 @@ plugin_terms:
       min_data_days: 5
 ```
 Unknown keys are errors. Omitted keys use librobne compiled defaults. **Default `--plugins` is all shipped plugins** (omit the flag and YAML `plugins:`). Implicit default skips a missing dedicated CSV / empty Path A table; an explicit list errors.
+
+Every `terms:` / `plugin_terms.container` entry must name `replica_target_utilization_pct` in **10..95**; an omitted field decodes to `0` and is a validation error naming the field and range. Non-container `plugin_terms` entries (VM, PVC, …) do not compute replicas and may omit it.
 
 **Business hours** (`business_hours:`) is cluster-wide YAML, not a `--plugins` name and not Settings JSON nesting. Omit the key for compiled default off. When `enabled: true`, robne always keeps an unweighted `all_hours` stream and adds a second `business_hours` stream (sample `interval_start` vs the YAML window in the YAML IANA zone; `--now` does not classify hours). JSON `version` is **10** for container/namespace BH siblings (`business_hours_recommendations`, `business_hours_namespace_recommendations`) and **11** when node, gpu, or vm is also on ([#487](https://github.com/pgarciaq/ros-ocp-backend/issues/487)). Node/GPU/timeslicing/VM keys (`business_hours_node_recommendations`, `business_hours_gpu_recommendations`, `business_hours_gpu_timeslicing_recommendations`, `business_hours_vm_recommendations`) are **full CLI DTOs** — not the product thin nest. Arrays, never `null`; omit a key when that plugin is off; empty after weighting is still `[]` (never copy all-hours into a BH key). BH rows with sizing set `notification_codes` to **79** / **80** / **81** / **82** only ([#492](https://github.com/pgarciaq/ros-ocp-backend/issues/492)); all-hours siblings omit the key. `container_recommendations` / `namespace_recommendations` stay all_hours. `--format csv` / `table` is a hard error (one entity and one schedule stream — use JSON). Overnight (`end_time < start_time`) is allowed; the window is local wall clock in the YAML IANA zone (not elapsed duration; DST may skip or repeat an hour). Equal start/end is not. Invalid IANA timezone is an error. Overlay replaces the whole `business_hours:` key. YAML `business_hours` with explicit `--plugins node` / `gpu` / `vm` is **allowed**. Remaining entity YAML blocks (`node:`, `gpu:`, `pvc:`, `vm:`, `quota:`, `cluster-quota:`, `snapshot:`) stay errors until
 that entity’s settings schema unlocks — with one deliberate exception
@@ -682,7 +684,7 @@ After YAML files load, `--plugins` and `--now` override `plugins` and `now`.
 | | `robne.yaml` | `rate-card.json` |
 |--|--------------|------------------|
 | **Merge unit** | Top-level key (`sizing`, `idle`, `terms`, …) | Cluster id under `clusters` |
-| Inside that unit | Later value **replaces the whole key**. No deep-merge of `sizing:` | Later **cluster object replaces that cluster**. No deep-merge of `cpu.by_architecture` |
+| Inside that unit | Later value **replaces the whole key**. No deep-merge of `sizing:` — except `idle:`, which merges per field | Later **cluster object replaces that cluster**. No deep-merge of `cpu.by_architecture` |
 | Keys only in the earlier file | Kept, if the later file omitted that top-level key | Other cluster ids **remain** |
 
 **YAML — whole `sizing:` replaced:**
@@ -726,6 +728,14 @@ the project block. User `min_margin` is **gone** unless you repeat it.
     **error** (it would otherwise zero `min_margin`, floors, and the rest). Copy the
     sample’s full `sizing:` block, or omit the `sizing:` key entirely to keep compiled
     defaults. Do not rely on a partial overlay.
+
+!!! note "`idle:` merges field by field"
+    `idle:` is the exception to whole-key replacement. A file that sets only
+    `exclude_namespaces` keeps the compiled `enabled`, thresholds, `burst_ratio`,
+    `min_observation_days` and `exclude_workload_types`; a field you do write
+    replaces that field. An explicit empty list (`exclude_namespaces: []`) clears
+    the default list. The sample’s `sizing:` rule does not apply here — omitting
+    `idle:` still keeps the compiled block.
 
 **Rate card — merge by cluster id, replace whole cluster:**
 

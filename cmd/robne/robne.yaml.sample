@@ -42,7 +42,7 @@ terms:
     window_days: 1
     min_data_days: 1
     decay_half_life_hours: 0
-    replica_target_utilization_pct: 70
+    replica_target_utilization_pct: 70  # required in every entry, 10..95
   - name: medium
     window_days: 7
     min_data_days: 3
@@ -82,6 +82,8 @@ sizing:
   sparse_data_threshold: 2
 
 idle:
+  # idle: merges per field over these compiled defaults — set only what changes
+  # (an omitted enabled/threshold/exclusion keeps the value below).
   enabled: true
   zombie_cpu_p95_mc: 1
   zombie_cpu_peak_mc: 10

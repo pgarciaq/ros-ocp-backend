@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
@@ -158,4 +159,37 @@ func TestComputeReplicaConfidence_Phase2_DeploymentIgnoresCV(t *testing.T) {
 	}
 
 	assert.Equal(t, "high", computeReplicaConfidence(&rec, digest))
+}
+
+// TestComputeRecommendedReplicas_OutOfRangeTargetFallsBackToDefault pins
+// #1016: a target utilization outside [Min, Max] (0 is what an omitted YAML
+// field produces) must not reach the division as a zero denominator. The
+// library falls back to the documented default, the same 70 the product
+// config validation uses for an out-of-range ROS_REPLICA_TARGET_UTILIZATION_PCT.
+func TestComputeRecommendedReplicas_OutOfRangeTargetFallsBackToDefault(t *testing.T) {
+	cases := []struct {
+		name string
+		pct  int
+	}{
+		{"zero", 0},
+		{"negative", -5},
+		{"below min", 5},
+		{"above max", 96},
+		{"way above max", 100},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := types.ContainerRec{
+				WorkloadType:     "deployment",
+				PodCountAvg:      2,
+				RecCPURequestMC:  100,
+				RecMemRequestKiB: 1024,
+			}
+			digest := types.DigestRow{CPUUsageP95MC: 150, MemUsageP95KiB: 1024}
+
+			require.NotPanics(t, func() { ComputeRecommendedReplicas(&rec, tc.pct, digest) })
+			assert.Equal(t, int64(5), rec.RecommendedReplicas,
+				"the default 70%% target yields 5 replicas; the raw value would yield a different count")
+		})
+	}
 }

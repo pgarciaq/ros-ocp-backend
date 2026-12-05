@@ -204,6 +204,18 @@ func TestCompute_HCPCapacityAllSkewDroppedDiagnosis(t *testing.T) {
 	assert.NotContains(t, err.Error(), "no capacity snapshot")
 }
 
+func TestCompute_HCPCapacityAllSkewDroppedDiagnosis_ImplicitPlugins(t *testing.T) {
+	// #1012: the implicit plugin set auto-enables hcp because capacity rows
+	// loaded, so the same all-skew-dropped payload must diagnose instead of
+	// exiting 0 with an envelope that silently omits hcp_recommendations.
+	result, err := runCapacityRecommend(t, "testdata/hcp-capacity", "2026-10-26T10:00:00Z", nil)
+	_ = result
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "future-dated")
+	assert.Contains(t, err.Error(), "clock skew")
+	assert.NotContains(t, err.Error(), "no capacity snapshot")
+}
+
 func TestRecommend_CapacityWarningsPrintedToStderr(t *testing.T) {
 	// W4 (spec-locked): Load warnings print to stderr right after Load —
 	// a poisoned capacity file beside valid rows warns and continues.

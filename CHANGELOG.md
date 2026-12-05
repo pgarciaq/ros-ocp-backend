@@ -24,6 +24,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **robne: a partial `idle:` block keeps the other compiled defaults
+  ([#1011](https://github.com/pgarciaq/ros-ocp-backend/issues/1011)):** `idle:`
+  was a whole-key replacement like `sizing:`, but without sizing's completeness
+  guard — setting only one field zeroed every omitted threshold and exclusion,
+  and omitting `enabled` silently turned idle detection off. `idle:` now merges
+  per field over the compiled block: a field present in the file replaces that
+  field (an explicit empty list clears the default list), and absent fields
+  keep their defaults. An omitted `idle:` key still keeps the whole block.
+
+- **robne: the all-skew-dropped capacity diagnosis fires on the implicit
+  plugin path too
+  ([#1012](https://github.com/pgarciaq/ros-ocp-backend/issues/1012)):** when
+  every HCP capacity row was future-dated beyond the 5-minute tolerance, an
+  implicit run auto-enabled the plugin (rows existed at load time), dropped
+  them all in the compute step, and exited 0 with an envelope that silently
+  omitted `hcp_recommendations`. The clock-skew error is no longer reserved for
+  runs that named `hcp`: the operator did not choose to drop the data, so the
+  run now exits non-zero with the same diagnosis.
+
+- **robne: an out-of-range `replica_target_utilization_pct` is a validation
+  error, not a divide-by-zero
+  ([#1016](https://github.com/pgarciaq/ros-ocp-backend/issues/1016)):** the
+  field was never validated, so `0` — what an omitted YAML field decodes to —
+  reached the replica math as a zero denominator and panicked. Every `terms:`
+  and `plugin_terms.container` entry must now name a value in 10..95 (the range
+  the Settings API and `ROS_REPLICA_TARGET_UTILIZATION_PCT` use); the bundled
+  `librobne` calculation also falls back to the documented 70 for an
+  out-of-range value, so an embedding caller cannot divide by zero either.
+
 - **Namespace digests keep every part of a split manifest
   ([#1005](https://github.com/pgarciaq/ros-ocp-backend/issues/1005)):** when
   the operator split a namespace CSV at its packaging threshold, each part was

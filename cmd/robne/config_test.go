@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
 
 func TestYAMLOverlay_ReplacesWholeTopLevelKey(t *testing.T) {
@@ -34,6 +36,43 @@ func TestYAMLOverlay_IncompleteSizingError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "sizing:")
 	assert.Contains(t, err.Error(), "min_margin")
+}
+
+// TestYAMLOverlay_PartialIdleKeepsDefaults pins #1011: idle: merges per
+// field over the compiled defaults, so a block that names only one setting
+// cannot zero the omitted thresholds or silently disable idle detection.
+func TestYAMLOverlay_PartialIdleKeepsDefaults(t *testing.T) {
+	cwd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "robne.yaml"),
+		[]byte("idle:\n  exclude_namespaces:\n    - team-a\n"), 0o600))
+	cfg, err := loadFileConfig(overlayEnv{Home: t.TempDir(), Cwd: cwd, NoUser: true}, "")
+	require.NoError(t, err)
+
+	def := types.DefaultIdleConfig()
+	assert.True(t, cfg.Idle.Enabled, "an omitted enabled must keep the compiled default")
+	assert.Equal(t, def.ZombieCPUP95MC, cfg.Idle.ZombieCPUP95MC)
+	assert.Equal(t, def.ZombieCPUPeakMC, cfg.Idle.ZombieCPUPeakMC)
+	assert.Equal(t, def.IdleCPUUtilPct, cfg.Idle.IdleCPUUtilPct)
+	assert.Equal(t, def.IdleMemUtilPct, cfg.Idle.IdleMemUtilPct)
+	assert.Equal(t, def.BurstRatio, cfg.Idle.BurstRatio)
+	assert.Equal(t, def.MinObservationDays, cfg.Idle.MinObservationDays)
+	assert.Equal(t, []string{"team-a"}, cfg.Idle.ExcludeNamespaces,
+		"the supplied list replaces the default list")
+	assert.Equal(t, def.ExcludeWorkloadTypes, cfg.Idle.ExcludeWorkloadTypes,
+		"an omitted list keeps the default exclusions")
+}
+
+// TestYAMLOverlay_ExplicitEmptyIdleListClearsDefaults keeps the merge honest:
+// a present empty list means "no exclusions", not "unspecified".
+func TestYAMLOverlay_ExplicitEmptyIdleListClearsDefaults(t *testing.T) {
+	cwd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "robne.yaml"),
+		[]byte("idle:\n  exclude_namespaces: []\n"), 0o600))
+	cfg, err := loadFileConfig(overlayEnv{Home: t.TempDir(), Cwd: cwd, NoUser: true}, "")
+	require.NoError(t, err)
+
+	assert.Empty(t, cfg.Idle.ExcludeNamespaces)
+	assert.Equal(t, types.DefaultIdleConfig().ExcludeWorkloadTypes, cfg.Idle.ExcludeWorkloadTypes)
 }
 
 func completeSizingYAML(cpuCost, minMargin float64) string {

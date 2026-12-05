@@ -329,8 +329,39 @@ func overlayYAMLFile(base map[string]any, path string, termsPresent, pluginsPres
 		*pluginsPresent = true
 	}
 	for k, v := range overlay {
+		if k == "idle" {
+			if err := mergeIdleBlock(base, v, path); err != nil {
+				return err
+			}
+			continue
+		}
 		base[k] = v
 	}
+	return nil
+}
+
+// mergeIdleBlock merges a file's idle: block per field over the compiled
+// defaults (#1011). Unlike sizing, whose block must be complete, idle: has a
+// meaningful compiled default for every field and a partial block is the
+// natural thing to write ("exclude one more namespace"). A key present in the
+// file replaces that key's default; an absent key keeps it, so an omitted
+// `enabled` stays on and omitted thresholds are not zeroed. An explicit empty
+// list still clears the default list.
+func mergeIdleBlock(base map[string]any, v any, path string) error {
+	if v == nil {
+		return fmt.Errorf("%s: idle: must be a mapping (omit the key to keep compiled defaults)", path)
+	}
+	m, ok := asStringMap(v)
+	if !ok {
+		return fmt.Errorf("%s: idle: must be a mapping (omit the key to keep compiled defaults)", path)
+	}
+	if def, ok := asStringMap(base["idle"]); ok {
+		for k, val := range m {
+			def[k] = val
+		}
+		return nil
+	}
+	base["idle"] = m
 	return nil
 }
 
@@ -451,6 +482,9 @@ func validateFileConfig(cfg fileConfig) error {
 		}
 	}
 	if err := validatePluginTerms(cfg); err != nil {
+		return err
+	}
+	if err := validateReplicaTargets(cfg); err != nil {
 		return err
 	}
 	return validateBusinessHours(cfg)

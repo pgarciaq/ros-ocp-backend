@@ -139,13 +139,15 @@ func capacityRowToServe(row roscsv.HCPCapacityRow) (hcpcapacity.ServeObservation
 // computeHCPCapacity assembles the series, computes every observation,
 // and derives the serve-time shape via the shared rules. The MCE
 // may-be-stale caution runs over the in-payload series (the API runs it
-// over its DB window query — same rule, single source). When hcp is
-// explicit and every loaded row was skew-dropped, the clock-skew
-// diagnosis error fires — never "no capacity snapshot" (round-9 W2; the
-// zero-rows case is requireExplicitFilePlugins', which runs pre-compute).
+// over its DB window query — same rule, single source). When every loaded
+// row was skew-dropped, the clock-skew diagnosis error fires on the
+// implicit plugin set too (#1012): the operator did not choose "drop
+// everything", so the run must not exit 0 with the capacity sibling
+// silently missing. The zero-rows case is requireExplicitFilePlugins',
+// which runs pre-compute.
 func computeHCPCapacity(fl fileLoad, now time.Time, clusterID string) ([]HCPCapacityOut, error) {
 	series, skewDrops := assembleCapacitySeries(fl.capacityRows, now)
-	if len(series) == 0 && fl.pluginsExplicit && len(skewDrops) > 0 {
+	if len(series) == 0 && len(skewDrops) > 0 {
 		return nil, fmt.Errorf("all %d capacity rows were rejected as future-dated beyond the %s tolerance (cluster clock skew?)", len(skewDrops), roscsv.HCPCapacitySkewTolerance)
 	}
 

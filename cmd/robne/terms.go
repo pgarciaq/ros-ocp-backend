@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	libcontainer "github.com/redhatinsights/ros-ocp-backend/librobne/container"
 	libengine "github.com/redhatinsights/ros-ocp-backend/librobne/engine"
 	libpvc "github.com/redhatinsights/ros-ocp-backend/librobne/pvc"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
@@ -122,6 +123,38 @@ func validatePluginTerms(cfg fileConfig) error {
 				return fmt.Errorf("plugin_terms.%s: min_data_days must be in 1..window_days (%d) — the entry replaces the plugin's table, specify it fully", name, t.WindowDays)
 			}
 		}
+	}
+	return nil
+}
+
+// validateReplicaTargets enforces the replica-target contract (#1016): every
+// term entry that can reach the container replica math — the top-level
+// container-family terms: list and plugin_terms.container — must name a value
+// inside the documented range. An omitted field decodes to 0 and used to reach
+// the division as a zero denominator. Non-container plugin_terms entries are
+// exempt: their engines never compute replicas, so the field is meaningless
+// there and the sample's VM/PVC overrides omit it.
+func validateReplicaTargets(cfg fileConfig) error {
+	for _, t := range cfg.Terms {
+		if err := validateReplicaTargetPct("terms", t); err != nil {
+			return err
+		}
+	}
+	for _, t := range cfg.PluginTerms["container"] {
+		if err := validateReplicaTargetPct("plugin_terms.container", t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateReplicaTargetPct(where string, t termYAML) error {
+	if t.ReplicaTargetUtilizationPct < libcontainer.MinReplicaTargetUtilizationPct ||
+		t.ReplicaTargetUtilizationPct > libcontainer.MaxReplicaTargetUtilizationPct {
+		return fmt.Errorf("%s: %s: replica_target_utilization_pct must be in %d..%d, got %d",
+			where, t.Name,
+			libcontainer.MinReplicaTargetUtilizationPct, libcontainer.MaxReplicaTargetUtilizationPct,
+			t.ReplicaTargetUtilizationPct)
 	}
 	return nil
 }

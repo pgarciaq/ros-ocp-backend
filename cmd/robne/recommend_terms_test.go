@@ -258,3 +258,49 @@ func TestPluginTerms_YAMLLoadAndResolve(t *testing.T) {
 	assert.Equal(t, []int{7, 15, 30}, windowDays(effectiveEngineTerms("vm", fileConfig{})),
 		"defaults are untouched by an unrelated config file")
 }
+
+// TestTerms_ReplicaTargetUtilizationBounds pins #1016: every term entry
+// that reaches the container engine must name a replica target inside the
+// documented [10, 95] range. Zero is what an omitted field yields and used
+// to reach the replica math as a zero denominator.
+func TestTerms_ReplicaTargetUtilizationBounds(t *testing.T) {
+	load := func(t *testing.T, yaml string) error {
+		t.Helper()
+		cwd := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "robne.yaml"), []byte(yaml), 0o600))
+		_, err := loadFileConfig(overlayEnv{NoUser: true, Cwd: cwd}, "")
+		return err
+	}
+
+	t.Run("top-level terms rejects zero", func(t *testing.T) {
+		err := load(t, "terms:\n  - name: short\n    window_days: 1\n    min_data_days: 1\n    replica_target_utilization_pct: 0\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "replica_target_utilization_pct")
+		assert.Contains(t, err.Error(), "10..95")
+	})
+
+	t.Run("top-level terms rejects above max", func(t *testing.T) {
+		err := load(t, "terms:\n  - name: short\n    window_days: 1\n    min_data_days: 1\n    replica_target_utilization_pct: 96\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "replica_target_utilization_pct")
+		assert.Contains(t, err.Error(), "10..95")
+	})
+
+	t.Run("plugin_terms container rejects zero", func(t *testing.T) {
+		cfg := fileConfig{PluginTerms: map[string][]termYAML{
+			"container": {{Name: "short", WindowDays: 1, MinDataDays: 1}},
+		}}
+		err := validateReplicaTargets(cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "replica_target_utilization_pct")
+		assert.Contains(t, err.Error(), "10..95")
+	})
+
+	t.Run("in-range value loads", func(t *testing.T) {
+		require.NoError(t, load(t, "terms:\n  - name: short\n    window_days: 1\n    min_data_days: 1\n    replica_target_utilization_pct: 70\n"))
+	})
+
+	t.Run("non-container plugin_terms stays exempt", func(t *testing.T) {
+		require.NoError(t, load(t, "plugin_terms:\n  vm:\n    - name: short_term\n      window_days: 10\n      min_data_days: 5\n"))
+	})
+}

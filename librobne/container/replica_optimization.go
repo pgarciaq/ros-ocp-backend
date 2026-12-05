@@ -42,6 +42,15 @@ func ComputeRecommendedReplicas(rec *types.ContainerRec, targetUtilPct int, late
 		return
 	}
 
+	// #1016: an omitted YAML field decodes to 0 and any out-of-range value
+	// would either divide by zero or yield a count the CLI would reject.
+	// Embedding callers bypass the CLI validation, so fall back to the
+	// documented default — the same 70 the product config validation uses
+	// for an out-of-range ROS_REPLICA_TARGET_UTILIZATION_PCT.
+	if targetUtilPct < MinReplicaTargetUtilizationPct || targetUtilPct > MaxReplicaTargetUtilizationPct {
+		targetUtilPct = DefaultReplicaTargetUtilizationPct
+	}
+
 	cpuNumer := int64(latestDigest.CPUUsageP95MC) * int64(currentReplicas) * 100
 	cpuDenom := int64(rec.RecCPURequestMC) * int64(targetUtilPct)
 	minReplicasCPU := (cpuNumer + cpuDenom - 1) / cpuDenom
