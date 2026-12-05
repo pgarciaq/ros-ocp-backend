@@ -173,7 +173,7 @@ Prometheus queries, external runtime detection, or upstream fixes.
 
 | Issue | Impact | Severity | REQs |
 |-------|--------|----------|------|
-| Namespace recs can be disabled per-org | Cloud: Unleash `rosocp.namespace_disabled` kill switch. On-prem: always on. | By design — kill switch for cloud rollback | REQ-1.13 |
+| Namespace recs can be disabled per-org ~~(removed)~~ | **Historical:** Cloud used an Unleash `rosocp.namespace_disabled` kill switch; the flag no longer exists. A deployment disables namespace recs with `ROS_DISABLED_PLUGINS=namespace` — see [Known Limitations](../known-issues.md). | Historical — superseded | REQ-1.13 |
 | Node recommendation cold start (3 days) | New clusters return empty results from **`GET /recommendations/openshift/nodes`** (node utilization) until 3 days of data accumulates | Low — by design for accuracy | REQ-8c.3 |
 | Legacy Kruize code still present | `internal/utils/kruize/`, `internal/services/recommendation_poller.go` still contain Kruize client code. Native engine runs alongside, not instead of. | Low — no runtime impact when native engine is active | REQ-10.1 – REQ-10.5 |
 | `workload_metrics` JSONB table not removed | Legacy table and model (`model/workload_metrics.go`) still exist. New engine bypasses it entirely but it is not dropped. | Low — no storage growth when native engine handles ingestion | REQ-2.4 |
@@ -347,9 +347,12 @@ existing `workload-pod-count` query.
 or feature flag needed for on-prem. `RecommendAllNamespaces()` produces
 namespace-level recommendations from `daily_namespace_digests`.
 
-**Feature gating:** On cloud (console.redhat.com), namespace recs can be
-disabled per-org via the Unleash kill switch `rosocp.namespace_disabled`.
-On-prem has no Unleash, so namespace recs are unconditionally enabled.
+**Feature gating (historical):** On cloud (console.redhat.com), namespace recs
+used to be gated per-org by the Unleash kill switch `rosocp.namespace_disabled`.
+That flag was removed; a deployment now disables namespace recommendations with
+`ROS_DISABLED_PLUGINS=namespace` (or by omitting `namespace` from
+`ROS_ENABLED_PLUGINS`), which also stops its ingestion and serves 404s on its API
+prefixes. See [Known Limitations](../known-issues.md).
 
 **API status:** Fully implemented. `GET /openshift/namespace/recommendations`
 and `GET /recommendations/openshift/namespace/:recommendation-id` endpoints

@@ -1,7 +1,7 @@
 # Scale Test Plan for Performance & Scalability Engineering
 
-> **Last verified:** 2026-09-14
-> **Last updated:** 2026-07-11  
+> **Last verified:** 2026-12-05
+> **Last updated:** 2026-12-05  
 > **Author:** ROS-OCP-Backend team  
 > **Audience:** Red Hat Performance & Scalability Engineering  
 > **Status:** Ready for review
@@ -452,15 +452,18 @@ spec:
         image: ros-ocp-backend:perftest
         command: ["rosocp", "start", "processor"]
         env:
-        - name: ROS_DB_HOST
+        # The processor reads the unprefixed DB_* names. ROS_DB_MAX_CONNS below is
+        # the only ROS_-prefixed database setting; ROS_DB_HOST and friends are not
+        # bound (#1049) and would leave the container dialling localhost:15432.
+        - name: DB_HOST
           value: "postgresql.cost-onprem.svc"
-        - name: ROS_DB_PORT
+        - name: DB_PORT
           value: "5432"
-        - name: ROS_DB_NAME
+        - name: DB_NAME
           value: "ros"
-        - name: ROS_DB_USER
+        - name: DB_USER
           value: "ros"
-        - name: ROS_DB_PASSWORD
+        - name: DB_PASSWORD
           valueFrom:
             secretKeyRef:
               name: ros-db-credentials

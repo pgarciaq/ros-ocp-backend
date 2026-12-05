@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/go-viper/mapstructure/v2"
 	"github.com/joho/godotenv"
 	"github.com/spf13/viper"
 
@@ -679,26 +678,29 @@ func initConfig() {
 		viper.SetDefault("SOURCES_EVENT_TOPIC", "platform.sources.event-stream")
 
 		// Kafka SASL/TLS config (env vars set by Helm chart when kafka.sasl is configured)
-		_ = viper.BindEnv("KafkaSecurityProtocol", "KAFKA_SECURITY_PROTOCOL")
-		_ = viper.BindEnv("KafkaSASLMechanism", "KAFKA_SASL_MECHANISM")
-		_ = viper.BindEnv("KafkaUsername", "KAFKA_SASL_USERNAME")
-		_ = viper.BindEnv("KafkaPassword", "KAFKA_SASL_PASSWORD")
-		_ = viper.BindEnv("KafkaCA", "KAFKA_SSL_CA_LOCATION")
+		bindEnvAlias("KafkaSecurityProtocol", "KAFKA_SECURITY_PROTOCOL")
+		bindEnvAlias("KafkaSASLMechanism", "KAFKA_SASL_MECHANISM")
+		bindEnvAlias("KafkaUsername", "KAFKA_SASL_USERNAME")
+		bindEnvAlias("KafkaPassword", "KAFKA_SASL_PASSWORD")
+		bindEnvAlias("KafkaCA", "KAFKA_SSL_CA_LOCATION")
 
-		// DB Config
-		_ = viper.BindEnv("DBHost", "DB_HOST")
+		// DB Config. These names are unprefixed: DB_HOST, not ROS_DB_HOST
+		// (#1049). Predictable here is useful — the docs guard in
+		// internal/config/docs_env_test.go rejects a published spelling that
+		// is not bound.
+		bindEnvAlias("DBHost", "DB_HOST")
 		viper.SetDefault("DBHost", "localhost")
-		_ = viper.BindEnv("DBPort", "DB_PORT")
+		bindEnvAlias("DBPort", "DB_PORT")
 		viper.SetDefault("DBPort", "15432")
-		_ = viper.BindEnv("DBName", "DB_NAME")
+		bindEnvAlias("DBName", "DB_NAME")
 		viper.SetDefault("DBName", "postgres")
-		_ = viper.BindEnv("DBUser", "DB_USER")
+		bindEnvAlias("DBUser", "DB_USER")
 		viper.SetDefault("DBUser", "postgres")
-		_ = viper.BindEnv("DBPassword", "DB_PASSWORD")
+		bindEnvAlias("DBPassword", "DB_PASSWORD")
 		viper.SetDefault("DBPassword", "postgres")
-		_ = viper.BindEnv("DBssl", "DB_SSL")
+		bindEnvAlias("DBssl", "DB_SSL")
 		viper.SetDefault("DBssl", "disable")
-		_ = viper.BindEnv("DBCACert", "DB_CA_CERT")
+		bindEnvAlias("DBCACert", "DB_CA_CERT")
 		viper.SetDefault("DBCACert", "")
 
 		// default RBAC Config
@@ -1023,25 +1025,20 @@ func initConfig() {
 	)
 
 	// Hack till viper issue get fix - https://github.com/spf13/viper/issues/761
-	envKeysMap := &map[string]interface{}{}
-	var probeCfg Config
-	if err := mapstructure.Decode(&probeCfg, envKeysMap); err != nil {
-		log.Printf("config: mapstructure decode for env key probe: %v", err)
-	}
-	for k := range *envKeysMap {
+	for k := range StructEnvKeys() {
 		if bindErr := viper.BindEnv(k); bindErr != nil {
 			log.Printf("config: viper.BindEnv(%s): %v", k, bindErr)
 		}
 	}
 	// Legacy env names kept for backward compatibility.
-	_ = viper.BindEnv("KubernetesSATokenPath", "KUBERNETES_SA_TOKEN_PATH", "KUBERNETES_SERVICE_ACCOUNT_TOKEN_PATH")
-	_ = viper.BindEnv("CSVDownloadTimeoutSecs", "ROS_CSV_DOWNLOAD_TIMEOUT_SECS", "ROS_CSV_DOWNLOAD_TIMEOUT_SECONDS")
+	bindEnvAlias("KubernetesSATokenPath", "KUBERNETES_SA_TOKEN_PATH", "KUBERNETES_SERVICE_ACCOUNT_TOKEN_PATH")
+	bindEnvAlias("CSVDownloadTimeoutSecs", "ROS_CSV_DOWNLOAD_TIMEOUT_SECS", "ROS_CSV_DOWNLOAD_TIMEOUT_SECONDS")
 	// Requirements spec name; ROS_STALENESS_THRESHOLD_HOURS remains the primary env var.
-	_ = viper.BindEnv("ROS_STALENESS_THRESHOLD_HOURS", "ROS_STALENESS_THRESHOLD_HOURS", "ROS_STALE_DATA_THRESHOLD_HOURS")
+	bindEnvAlias("ROS_STALENESS_THRESHOLD_HOURS", "ROS_STALENESS_THRESHOLD_HOURS", "ROS_STALE_DATA_THRESHOLD_HOURS")
 	// Deprecated: ROS_STALE_ARCHIVE_DAYS renamed to ROS_STALE_CLEANUP_DAYS (behavior is delete, not archive).
-	_ = viper.BindEnv("ROS_STALE_CLEANUP_DAYS", "ROS_STALE_CLEANUP_DAYS", "ROS_STALE_ARCHIVE_DAYS")
+	bindEnvAlias("ROS_STALE_CLEANUP_DAYS", "ROS_STALE_CLEANUP_DAYS", "ROS_STALE_ARCHIVE_DAYS")
 	// Deprecated: DB_POOL_SIZE was a legacy Helm/Clowder name; prefer ROS_DB_MAX_CONNS.
-	_ = viper.BindEnv("ROS_DB_MAX_CONNS", "ROS_DB_MAX_CONNS", "DB_POOL_SIZE")
+	bindEnvAlias("ROS_DB_MAX_CONNS", "ROS_DB_MAX_CONNS", "DB_POOL_SIZE")
 
 	if err := viper.Unmarshal(&cfg); err != nil {
 		log.Fatalf("config: cannot unmarshal configuration: %v", err)

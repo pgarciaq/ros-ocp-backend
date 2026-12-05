@@ -1,6 +1,6 @@
 # Upgrade Runbook: Kruize-era → Native Engine
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-05
 
 This document describes how to safely upgrade a running ros-ocp-backend
 instance from a Kruize-era database schema to the native engine schema.
@@ -152,13 +152,19 @@ kubectl logs -f deployment/cost-onprem-ros-processor -n <namespace> --tail=20
 ## Step 7: Verify End-to-End
 
 ```bash
-# Check API responds
-curl -s http://<ros-api-url>/api/cost-management/v1/recommendations/openshift/status
+# 1. API up: app-level probe — no identity, no data dependency.
+curl -sf http://<ros-api-url>/status          # {"api-server":"working"}
 
-# Check recommendations are being generated (after next ingestion cycle)
-curl -s -H "x-rh-identity: <token>" \
-  http://<ros-api-url>/api/cost-management/v1/recommendations/openshift/ | python3 -m json.tool
+# 2. Recommendation data present (after the next ingestion cycle).
+#    -f makes a 4xx/5xx a non-zero exit; an empty data array is still a pass.
+curl -sf -H "x-rh-identity: <token>" \
+  "http://<ros-api-url>/api/cost-management/v1/recommendations/openshift?limit=1" | python3 -m json.tool
 ```
+
+A 200 from step 1 says only that the process serves HTTP. If step 1 fails, the API is down;
+if it passes and step 2 is empty, no ingestion has reached the engine yet — that is a data
+question, not a deployment failure. (There is no `/recommendations/openshift/status` route:
+that path matches `:recommendation-id` and answers `400 bad recommendation_id`.)
 
 ---
 

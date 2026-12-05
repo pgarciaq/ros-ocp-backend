@@ -16,9 +16,10 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 )
 
-// registeredV1Routes builds the v1 route set exactly as StartAPIServer does and
-// returns its patterns as "METHOD /path".
-func registeredV1Routes(t *testing.T) map[string]bool {
+// routeCensus builds the route set exactly as StartAPIServer does and returns
+// the Echo instance, so callers can inspect the full pattern list (including the
+// app-level probes and the pre-auth v1 routes).
+func routeCensus(t *testing.T) *echo.Echo {
 	t.Helper()
 	t.Setenv("ROS_ENABLED_PLUGINS", "")
 	t.Setenv("ROS_DISABLED_PLUGINS", "")
@@ -31,12 +32,20 @@ func registeredV1Routes(t *testing.T) map[string]bool {
 	engine.InitThresholdDefaults(config.GetConfig())
 
 	e := echo.New()
-	// The pre-auth v1 routes are registered outside the v1 group; include them or
-	// their rows would read as stale and a new one would escape the census.
+	// The app-level probes and pre-auth v1 routes are registered outside the v1
+	// group; include them or their rows would read as stale and a new one would
+	// escape the census.
+	RegisterHealthRoutes(e)
 	RegisterPreAuthRoutes(e)
 	v1 := e.Group("/api/cost-management/v1")
 	RegisterV1Routes(v1, nil)
+	return e
+}
 
+// registeredV1Routes returns the census's v1 patterns as "METHOD /path".
+func registeredV1Routes(t *testing.T) map[string]bool {
+	t.Helper()
+	e := routeCensus(t)
 	out := make(map[string]bool, len(e.Routes()))
 	for _, r := range e.Routes() {
 		if !strings.HasPrefix(r.Path, "/api/cost-management/v1/") {

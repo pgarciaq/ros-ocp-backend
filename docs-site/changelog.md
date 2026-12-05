@@ -1241,6 +1241,78 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   "limit to one cluster", and the [#947](https://github.com/pgarciaq/ros-ocp-backend/issues/947)
   entry above is narrowed to the two lists it actually changed.
 
+- **The configurability table publishes VM term env spellings the startup
+  validator rejects
+  ([#1047](https://github.com/pgarciaq/ros-ocp-backend/issues/1047)):**
+  [`configurability.md`](architecture/configurability.md) documented
+  `ROS_TERMS_VM_SHORT_TERM_WINDOW_DAYS`, `…_MEDIUM_TERM_…`, `…_LONG_TERM_…`
+  and two `ROS_TERMS_VM_*_…` families. Those are the VM plugin's
+  `DefaultTerms` **display** names; `LoadTermConfig` only ever reads the ord
+  names, so `ROS_TERMS_VM_SHORT_*` is the operative spelling and the validator
+  rejects the `_TERM_` form as unknown — copying the table was a boot failure.
+  The table now lists the twelve concrete names, and says why the display
+  names are not env names. `engine.TermEnvTargets()` is exported as the single
+  definition of the valid set (the validator and the docs guard both read it)
+  so a published spelling and an accepted spelling cannot drift again.
+
+- **The upgrade runbook's "is the API up?" check targets a route that does not
+  exist ([#1048](https://github.com/pgarciaq/ros-ocp-backend/issues/1048)):**
+  the final verification step curled
+  `/api/cost-management/v1/recommendations/openshift/status`, which no static
+  route serves — Echo matches `status` as `:recommendation-id`, so a healthy
+  stack answered `400 bad recommendation_id`. The step now curls the app-level
+  probe `/status` (no identity, no data dependency) and states what each check
+  does and does not prove. The probes live in `RegisterHealthRoutes` so a test
+  can enumerate the same route set the server registers.
+
+- **The scale-test manifests set DB variables nothing reads
+  ([#1049](https://github.com/pgarciaq/ros-ocp-backend/issues/1049)):** the
+  perfscale runbook's manifests exported `ROS_DB_HOST`, `ROS_DB_PORT`,
+  `ROS_DB_NAME`, `ROS_DB_USER` and `ROS_DB_PASSWORD`. The config layer binds
+  the unprefixed `DB_*` names, so every one of those was silently ignored and
+  the processor dialled `localhost:15432` while the manifest named
+  `postgresql.cost-onprem.svc`. The manifests now use `DB_*`, with a comment
+  naming `ROS_DB_MAX_CONNS` as the one ROS_-prefixed database setting.
+  `config.BoundEnvNames()` reports the alias registry the bindings are
+  recorded in, so the published names are now checkable.
+
+- **The quickstart and its troubleshooting table point at a control that does
+  not exist ([#1050](https://github.com/pgarciaq/ros-ocp-backend/issues/1050)):**
+  `quickstart.md` set `DISABLE_NAMESPACE_RECOMMENDATION=false` in `.env` and
+  told a reader whose namespace CSV was skipped to do the same "plus
+  unleash-edge". The variable was documented but never implemented (#187), and
+  the plugin system replaced it, so the advice could not work: no code path
+  reads it. The quickstart now states the default set (natives on, `kruize` off
+  unless allowlisted) and shows the denylist as the way to stop a domain, and
+  the troubleshooting row points at the plugin allowlist/denylist, naming the
+  processor's `Plugin registry: enabled plugins:` line as the source of truth.
+  The same removed Unleash switch (`rosocp.namespace_disabled`) is corrected in
+  `known-issues.md`, `historical/feature-status-archive.md` and
+  `architecture/requirements.md`.
+
+- **The configuration page's plugin list and allowlist example were both
+  incomplete ([#1051](https://github.com/pgarciaq/ros-ocp-backend/issues/1051)):**
+  "Available plugins" omitted `hcp` and `slo`, and the
+  "disable namespace recommendations" example was
+  `ROS_ENABLED_PLUGINS=container,gpu,node,pvc,snapshot`. An allowlist is
+  total — `Registry.EnabledFor` returns `allow[name]` whenever it is non-empty
+  — so copying that example also switched off `quota`, `cluster-quota`, `vm`,
+  `hcp` and `slo`. The list is now the registry, and the example is the whole
+  native set minus `namespace` (never `kruize`, which is fatal beside natives),
+  with the totality stated.
+
+- **Documentation-derived guards replace the four lies above with four
+  failures:** each correction ships a test that reads the published page and
+  fails on a reintroduced lie — `ROS_TERMS_*` spellings against
+  `engine.TermEnvTargets` (`internal/engine/term_env_docs_test.go`), documented
+  `docs-site/operations/` URLs against the registered route census
+  (`internal/api/docs_routes_test.go`), env names in the perfscale manifests
+  and the quickstart against `config.BoundEnvNames`
+  (`internal/config/docs_env_test.go`), and the configuration page's plugin
+  lists against `plugin.All()` (`internal/plugins/plugin_docs_test.go`).
+  Each guard asserts it found the tokens it audits, so a moved section fails
+  loudly instead of passing vacuously.
+
 ### Changed
 
 - **A fleet reduction is withheld when the remaining nodes cannot absorb the

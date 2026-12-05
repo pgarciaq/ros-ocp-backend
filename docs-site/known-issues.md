@@ -1,6 +1,6 @@
 # Known Limitations
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-05
 
 Current product and operational caveats for the native recommendation engine.
 This is **not** a full feature-status matrix.
@@ -17,7 +17,7 @@ This is **not** a full feature-status matrix.
 
 | Issue | Impact | Severity |
 |-------|--------|----------|
-| Namespace recs can be disabled per-org | Cloud: Unleash `rosocp.namespace_disabled`. On-prem: always on. | By design |
+| Namespace recs can be disabled for a deployment | `ROS_DISABLED_PLUGINS=namespace` (or omitting `namespace` from `ROS_ENABLED_PLUGINS`) stops namespace ingestion, its API prefixes answer 404, and its rows leave the UI. There is no per-org switch — the Unleash `rosocp.namespace_disabled` flag was removed, and `DISABLE_NAMESPACE_RECOMMENDATION` was documented but never implemented | By design |
 | Node recommendation cold start (~3 days) | `GET .../nodes` empty until enough digest history | Low — by design |
 | No recommendations while every pod looks green | CSV `Succeeded` + pod `Running` only prove OLM installed the bundle; the operator can still have never reconciled. An empty `CostManagementMetricsConfig` `.status` means nothing was uploaded — see [Operator looks green but nothing uploads](testing/validating-native-engine.md#operator-looks-green-but-nothing-uploads) | Medium — check `.status` before debugging the engine |
 | Operator log repeats `is forbidden: … cannot list resource` | Only the logger field decides: `collector.*` is best-effort (one CSV column stays empty, e.g. `machineset_name` → [#739](https://github.com/pgarciaq/ros-ocp-backend/issues/739)); any other logger is a reconcile stall that blocks uploads | Low (best-effort) → High (stall) |

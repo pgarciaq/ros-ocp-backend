@@ -42,6 +42,40 @@ func validateTermEnvValue(field, value string, maxWin int) error {
 	return nil
 }
 
+// TermEnvTarget describes one admin term variable the resolver can honour:
+// ROS_TERMS_<PLUGIN>_<TERM>_<FIELD>.
+type TermEnvTarget struct {
+	Name   string
+	Plugin string
+	Term   string
+	Field  string
+	MaxWin int
+}
+
+// TermEnvTargets returns the complete valid admin term env variable set: every
+// term-bearing plugin the registry currently registers, crossed with the
+// resolver's term ord names and fields. The startup validator and the docs
+// guard (internal/engine/term_env_docs_test.go) both read this one set, so a
+// published spelling and an accepted spelling cannot drift (#1047).
+func TermEnvTargets() []TermEnvTarget {
+	var out []TermEnvTarget
+	for _, tp := range plugin.ByTrait[plugin.TermProvider]() {
+		maxWin := PluginMaxWindowDays(tp.Name())
+		for _, termName := range termNames {
+			for _, field := range termEnvFields {
+				out = append(out, TermEnvTarget{
+					Name:   config.TermEnvPrefix(tp.Name(), termName) + field,
+					Plugin: tp.Name(),
+					Term:   termName,
+					Field:  field,
+					MaxWin: maxWin,
+				})
+			}
+		}
+	}
+	return out
+}
+
 // ValidateTermEnvConfig validates every ROS_TERMS_* environment variable at
 // startup (#792). Each variable must target a registered term-bearing
 // plugin, a term the resolver iterates, and a known field — and its value
@@ -69,21 +103,9 @@ func validateTermEnvValue(field, value string, maxWin int) error {
 // keys, no viper-bound file/flag source); if that ever changes, this
 // os.Environ scan must follow.
 func ValidateTermEnvConfig() error {
-	type termEnvTarget struct {
-		pluginName string
-		termName   string
-		field      string
-		maxWin     int
-	}
-	valid := make(map[string]termEnvTarget)
-	for _, tp := range plugin.ByTrait[plugin.TermProvider]() {
-		maxWin := PluginMaxWindowDays(tp.Name())
-		for _, termName := range termNames {
-			for _, field := range termEnvFields {
-				name := config.TermEnvPrefix(tp.Name(), termName) + field
-				valid[name] = termEnvTarget{tp.Name(), termName, field, maxWin}
-			}
-		}
+	valid := make(map[string]TermEnvTarget)
+	for _, t := range TermEnvTargets() {
+		valid[t.Name] = t
 	}
 
 	for _, kv := range os.Environ() {
@@ -101,10 +123,10 @@ func ValidateTermEnvConfig() error {
 				"invalid admin term configuration: unknown variable %s (it targets no term-bearing plugin, term, or field%s)",
 				name, termProviderListForError())
 		}
-		if err := validateTermEnvValue(t.field, value, t.maxWin); err != nil {
+		if err := validateTermEnvValue(t.Field, value, t.MaxWin); err != nil {
 			return fmt.Errorf(
 				"invalid admin term configuration: %s=%q (%s term %q, field %s): %s",
-				name, value, t.pluginName, t.termName, t.field, err)
+				name, value, t.Plugin, t.Term, t.Field, err)
 		}
 	}
 	return nil

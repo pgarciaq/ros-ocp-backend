@@ -145,6 +145,16 @@ func registerBusinessHoursRouteGuards(v1 *echo.Group) {
 	v1.DELETE("/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace", bh404)
 }
 
+// RegisterHealthRoutes registers the app-level probes. They live outside the
+// /api/cost-management/v1 prefix and require no identity, which makes them the
+// right first check in an operator runbook: a 200 says the process serves HTTP,
+// nothing about data (#1048).
+func RegisterHealthRoutes(app *echo.Echo) {
+	app.GET("/status", GetAppStatus)
+	app.GET("/healthz", GetHealthz)
+	app.GET("/readyz", GetReadyz)
+}
+
 // RegisterPreAuthRoutes mounts the v1 routes that answer before the identity
 // middleware, where there is no org context to scope them to: the served
 // OpenAPI document and the notification-code reference table.
@@ -210,9 +220,9 @@ func StartAPIServer(ctx context.Context) {
 	}
 	app.Use(middleware.CORSWithConfig(corsCfg))
 
-	app.GET("/status", GetAppStatus)
-	app.GET("/healthz", GetHealthz)
-	app.GET("/readyz", GetReadyz)
+	// App-level probes: outside the v1 prefix, no identity required. The
+	// upgrade runbook's first "is it up?" check targets these (#1048).
+	RegisterHealthRoutes(app)
 	RegisterPreAuthRoutes(app)
 
 	// Internal routes (no identity/RBAC middleware). Tag sync is gated by ROS_TAGS_ENABLED in handler.

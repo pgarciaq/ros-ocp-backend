@@ -1,6 +1,6 @@
 # Configurability Reference
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-05
 
 Complete environment variable reference for ROS-OCP Backend recommendation engines,
 classification thresholds, retention, and platform settings.
@@ -728,10 +728,10 @@ Plugin defaults (`internal/plugins/vm/plugin.go`): `short_term` 7d/3 min-data, `
 
 | Setting | Default (short / medium / long) | Env var pattern | API endpoint | JSON field | Lockable |
 |---------|--------------------------------|-----------------|--------------|------------|----------|
-| Window days <br><em>VM horizons 7/15/30d—longer than containers.</em> | 7 / 15 / 30 | `ROS_TERMS_VM_SHORT_TERM_WINDOW_DAYS`, `ROS_TERMS_VM_MEDIUM_TERM_WINDOW_DAYS`, `ROS_TERMS_VM_LONG_TERM_WINDOW_DAYS` | `/settings/vm/terms` | `terms[].window_days` | Yes |
-| Min data days <br><em>Min telemetry days 3/7/15 per VM horizon.</em> | 3 / 7 / 15 | `ROS_TERMS_VM_*_MIN_DATA_DAYS` | `/settings/vm/terms` | `terms[].min_data_days` | Yes |
-| Decay half-life (hours) <br><em>Default 0/0/0; set decay to weight recent VM usage.</em> | 0 / 0 / 0 | `ROS_TERMS_VM_*_DECAY_HALFLIFE_HOURS` | `/settings/vm/terms` | `terms[].decay_halflife_hours` | Yes |
-Term names in PUT body: `short_term`, `medium_term`, `long_term`. Locked when any env var is set for that term or when `ROS_SETTINGS_LOCKED_VM=true` under global lock (generic `ROS_SETTINGS_LOCKED_TERMS` does **not** apply to this route).
+| Window days <br><em>VM horizons 7/15/30d—longer than containers.</em> | 7 / 15 / 30 | `ROS_TERMS_VM_SHORT_WINDOW_DAYS`, `ROS_TERMS_VM_MEDIUM_WINDOW_DAYS`, `ROS_TERMS_VM_LONG_WINDOW_DAYS` | `/settings/vm/terms` | `terms[].window_days` | Yes |
+| Min data days <br><em>Min telemetry days 3/7/15 per VM horizon.</em> | 3 / 7 / 15 | `ROS_TERMS_VM_SHORT_MIN_DATA_DAYS`, `ROS_TERMS_VM_MEDIUM_MIN_DATA_DAYS`, `ROS_TERMS_VM_LONG_MIN_DATA_DAYS` | `/settings/vm/terms` | `terms[].min_data_days` | Yes |
+| Decay half-life (hours) <br><em>Default 0/0/0; set decay to weight recent VM usage.</em> | 0 / 0 / 0 | `ROS_TERMS_VM_SHORT_DECAY_HALFLIFE_HOURS`, `ROS_TERMS_VM_MEDIUM_DECAY_HALFLIFE_HOURS`, `ROS_TERMS_VM_LONG_DECAY_HALFLIFE_HOURS` | `/settings/vm/terms` | `terms[].decay_halflife_hours` | Yes |
+Term names in PUT body: `short_term`, `medium_term`, `long_term`; term env vars use the ord names (`ROS_TERMS_VM_SHORT_*`), not a `_TERM_` display-name spelling, which the startup validator rejects — see [Term env vars](#reference-table-columns). Locked when any env var is set for that term or when `ROS_SETTINGS_LOCKED_VM=true` under global lock (generic `ROS_SETTINGS_LOCKED_TERMS` does **not** apply to this route).
 
 ### VM — admin-only (no Settings API field)
 

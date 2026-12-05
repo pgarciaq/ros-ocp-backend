@@ -10,7 +10,7 @@ snapshot staleness, etc.), see [Configurability Reference](../architecture/confi
 This document focuses on **platform wiring**, **performance tuning**, and
 **operational controls**.
 
-> **Last verified:** 2026-11-25
+> **Last verified:** 2026-12-05
 
 ---
 
@@ -185,7 +185,7 @@ Recommendation domains are toggled at runtime via two environment variables that
 | `ROS_ENABLED_PLUGINS` | (empty) | Comma-separated **allowlist**. When empty, all native plugins run. When non-empty, **only** listed plugins run. |
 | `ROS_DISABLED_PLUGINS` | (empty) | Comma-separated **denylist**. Applied only when the allowlist is **empty**: subtracts plugins from the default set. Ignored when `ROS_ENABLED_PLUGINS` is set. |
 
-**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `kruize`
+**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`, `kruize`
 
 - **`kruize`** is mutually exclusive with native plugins. When enabled, only Kruize runs.
 - **`kruize` plus native plugins** in `ROS_ENABLED_PLUGINS` causes a **fatal startup error** (process exits).
@@ -194,11 +194,15 @@ Recommendation domains are toggled at runtime via two environment variables that
 **Disable namespace recommendations** (either approach):
 
 ```bash
-# Denylist (default allowlist = all native plugins)
+# Denylist (default allowlist = all native plugins). Prefer this: it says
+# exactly what stops.
 ROS_DISABLED_PLUGINS=namespace
 
-# Allowlist (omit namespace)
-ROS_ENABLED_PLUGINS=container,gpu,node,pvc,snapshot
+# Allowlist. This is TOTAL: every plugin you omit stops ingesting and its API
+# prefix answers 404 — including quota, cluster-quota, vm, hcp and slo. The list
+# below is the whole native set minus namespace; kruize stays out because
+# allowlisting it beside native plugins is a fatal startup error.
+ROS_ENABLED_PLUGINS=container,node,gpu,pvc,quota,cluster-quota,snapshot,vm,hcp,slo
 ```
 
 | Variable | Default | Purpose |

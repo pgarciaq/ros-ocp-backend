@@ -1,6 +1,6 @@
 # Quick Start Tutorial
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-05
 
 This walkthrough takes you from a fresh clone to **recommendations in the API** using
 local PostgreSQL, the **native Go engine**, and NISE-generated test data. For deeper
@@ -63,17 +63,19 @@ cp .env.example .env
 
 Ensure `.env` points at your PostgreSQL instance (default `DB_PORT=15432` with compose).
 
-Enable native plugins (do **not** include `kruize` unless you intentionally want the
-legacy engine):
+Native plugins run by default; `kruize` is the one that stays off unless you
+allowlist it. Do **not** enable it unless you intentionally want the legacy
+engine — Kruize and the native plugins cannot run together. To turn a native
+domain off for this deployment, use the denylist:
 
 ```bash
 # .env
-ROS_ENABLED_PLUGINS=container,namespace
-DISABLE_NAMESPACE_RECOMMENDATION=false
+# Stop namespace recommendations (namespace stays in the allowlist's default set).
+ROS_DISABLED_PLUGINS=namespace
 ```
 
 On startup the processor logs enabled plugins, for example:
-`Plugin registry: enabled plugins: [container, namespace]`.
+`Plugin registry: enabled plugins: [container, namespace, node, gpu, …]`.
 
 ## 2. Start infrastructure
 
@@ -295,7 +297,7 @@ Other endpoints: `/recommendations/openshift/nodes`, `/gpu`, `/quota/`, `/cluste
 | `connection refused :8888` | nginx not running | `docker compose … up -d nginx` |
 | `connection refused :8080` on legacy branch | Kruize required on upstream `main` | Checkout native-engine branch or start Kruize |
 | Processor silent after upload | Koku missing (Path B) | Use Path A (Kafka publish) |
-| Namespace CSV skipped | Feature disabled | `DISABLE_NAMESPACE_RECOMMENDATION=false` + unleash-edge |
+| Namespace CSV skipped | `namespace` is off in the plugin allowlist/denylist | Remove `namespace` from `ROS_DISABLED_PLUGINS`, or add it to `ROS_ENABLED_PLUGINS` — an allowlist enables **only** what it lists. The processor's `Plugin registry: enabled plugins:` line is the source of truth |
 | Ingress `415` | Missing upload types env | Set `INGRESS_VALID_UPLOAD_TYPES=hccm,rosocp` |
 | No replay after fix | Kafka offset committed | Publish a new message |
 
