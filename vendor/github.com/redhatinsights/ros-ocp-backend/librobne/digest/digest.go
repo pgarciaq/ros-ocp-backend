@@ -102,8 +102,9 @@ func capWeightedPairs(pairs []weightedPair) []weightedPair {
 }
 
 // ComputeWeightedDigest computes percentiles using per-sample weights.
-// Samples with weight <= 0 are excluded. When all retained weights are 1.0,
-// results match [ComputeDigest] on the same values.
+// Samples with weight <= 0 are excluded. Uniform retained weights of ANY
+// scale produce exactly [ComputeDigest]'s result on the retained values:
+// scaling every weight by a constant cannot move a percentile (#1017).
 func ComputeWeightedDigest(values []int64, weights []float64) Digest {
 	n := len(values)
 	if n == 0 || len(weights) != n {
@@ -135,19 +136,25 @@ func ComputeWeightedDigest(values []int64, weights []float64) Digest {
 	var sum int64
 	var weightedSum int64
 	var totalWeight int64
-	allOnes := true
+	// Uniform retained weights are the unweighted digest, whatever their
+	// absolute scale (#1017). Before this, only weights exactly equal to
+	// 1.0 took the unweighted mean/percentile path; a uniformly off-hours
+	// container-day (every weight = OffHoursWeight) routed to the weighted
+	// nearest-rank and disagreed with the all-hours digest of the same
+	// samples.
+	uniform := true
 	for _, p := range pairs {
 		sum += p.v
 		weightedSum += p.v * p.w
 		totalWeight += p.w
-		if p.w != weightScale {
-			allOnes = false
+		if p.w != pairs[0].w {
+			uniform = false
 		}
 	}
 
 	mean := int64(0)
 	if totalWeight > 0 {
-		if allOnes {
+		if uniform {
 			mean = sum / int64(pn)
 		} else {
 			mean = (weightedSum + totalWeight/2) / totalWeight
@@ -155,7 +162,7 @@ func ComputeWeightedDigest(values []int64, weights []float64) Digest {
 	}
 
 	var p50, p60, p95, p98, p99 int64
-	if allOnes {
+	if uniform {
 		p50 = percentileFromWeightedPairs(pairs, 0.50)
 		p60 = percentileFromWeightedPairs(pairs, 0.60)
 		p95 = percentileFromWeightedPairs(pairs, 0.95)
@@ -259,7 +266,17 @@ func percentileFromWeightedPairs(pairs []weightedPair, pct float64) int64 {
 	return pairs[rank].v
 }
 
-// weightedPercentilesFromPairs returns p50, p60, p95, p98, p99 in one cumulative-weight pass.
+// weightedPercentilesFromPairs selects, for each percentile, the sample
+// that owns the target position in the weighted cumulative distribution —
+// on the same inclusive index scale as PercentileFromSorted (#1017).
+//
+// Sample i owns the index interval [before_i, after_i), where cumulative
+// weight is normalized so the whole distribution spans n index units:
+// uniform weights of any scale place sample i at [i, i+1). The percentile
+// owns pct*(n-1), the position the unweighted path floors. The old target
+// (pct*totalWeight, inclusive nearest-rank) landed one sample higher for
+// uniform non-1.0 weights, so a business-hours digest disagreed with the
+// all-hours digest of identical samples.
 func weightedPercentilesFromPairs(pairs []weightedPair, totalWeight int64) (p50, p60, p95, p98, p99 int64) {
 	if totalWeight <= 0 {
 		return 0, 0, 0, 0, 0
@@ -270,12 +287,12 @@ func weightedPercentilesFromPairs(pairs []weightedPair, totalWeight int64) (p50,
 		return v, v, v, v, v
 	}
 
-	targets := [5]int64{
-		(50 * totalWeight) / 100,
-		(60 * totalWeight) / 100,
-		(95 * totalWeight) / 100,
-		(98 * totalWeight) / 100,
-		(99 * totalWeight) / 100,
+	targets := [5]float64{
+		weightedIndexTarget(totalWeight, n, 0.50),
+		weightedIndexTarget(totalWeight, n, 0.60),
+		weightedIndexTarget(totalWeight, n, 0.95),
+		weightedIndexTarget(totalWeight, n, 0.98),
+		weightedIndexTarget(totalWeight, n, 0.99),
 	}
 	results := [5]int64{}
 	last := pairs[n-1].v
@@ -283,7 +300,7 @@ func weightedPercentilesFromPairs(pairs []weightedPair, totalWeight int64) (p50,
 	cum := int64(0)
 	for i := range pairs {
 		cum += pairs[i].w
-		for next < 5 && cum >= targets[next] {
+		for next < 5 && float64(cum) > targets[next] {
 			results[next] = pairs[i].v
 			next++
 		}
@@ -295,6 +312,18 @@ func weightedPercentilesFromPairs(pairs []weightedPair, totalWeight int64) (p50,
 	return results[0], results[1], results[2], results[3], results[4]
 }
 
+// weightedIndexTarget converts the unweighted index position pct*(n-1)
+// into cumulative-weight units: the distribution's weights are read as
+// totalWeight/n per index unit, so adjacent uniform-weight samples sit one
+// index unit apart.
+func weightedIndexTarget(totalWeight int64, n int, pct float64) float64 {
+	return pct * float64(n-1) * float64(totalWeight) / float64(n)
+}
+
+// WeightedPercentileFromSorted returns the weighted percentile of a
+// pre-sorted slice using the same inclusive index convention as
+// PercentileFromSorted: uniform weights of any scale reproduce it exactly,
+// and scaling every weight by a constant cannot move the result (#1017).
 func WeightedPercentileFromSorted(sorted []int64, weights []float64, pct float64) int64 {
 	n := len(sorted)
 	if n == 0 {
@@ -303,18 +332,15 @@ func WeightedPercentileFromSorted(sorted []int64, weights []float64, pct float64
 	if n == 1 {
 		return sorted[0]
 	}
-
-	allOnes := true
-	for _, w := range weights {
-		if w != 1.0 {
-			allOnes = false
-			break
-		}
+	// PercentileFromSorted clamps these edges to the first/last value; do
+	// the same so accumulated float weights cannot drift a pct=1 target
+	// below the final sample's cumulative weight.
+	if pct <= 0 {
+		return sorted[0]
 	}
-	if allOnes {
-		return PercentileFromSorted(sorted, pct)
+	if pct >= 1 {
+		return sorted[n-1]
 	}
-
 	var total float64
 	for _, w := range weights {
 		total += w
@@ -322,11 +348,11 @@ func WeightedPercentileFromSorted(sorted []int64, weights []float64, pct float64
 	if total <= 0 {
 		return 0
 	}
-	target := pct * total
+	target := pct * float64(n-1) * total / float64(n)
 	cum := 0.0
 	for i, w := range weights {
 		cum += w
-		if cum >= target {
+		if cum > target {
 			return sorted[i]
 		}
 	}
