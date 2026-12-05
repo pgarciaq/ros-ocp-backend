@@ -109,6 +109,27 @@ func cleanupClusterAnalytics(db *gorm.DB, orgID, clusterUUID string) error {
 	return nil
 }
 
+type clusterAnalyticsCleanup func(db *gorm.DB, orgID, clusterUUID string) error
+
+// cleanupDestroyedCluster removes a destroyed source's analytics and the Kruize
+// experiments that belong to it. Experiment names live on the `workloads` rows,
+// and the analytics cleanup's last step deletes exactly those rows, so the names
+// are resolved first (#1008): reading them after the cleanup returns nothing and
+// the destroyed source's experiments accumulate in Kruize forever.
+func cleanupDestroyedCluster(db *gorm.DB, orgID, clusterUUID string, clusterID uint, cleanup clusterAnalyticsCleanup, deleteExperiment func(string)) error {
+	workloads, err := model.GetWorkloadsByClusterID(clusterID)
+	if err != nil {
+		return fmt.Errorf("unable to get workloads for cluster: %w", err)
+	}
+	if err := cleanup(db, orgID, clusterUUID); err != nil {
+		return fmt.Errorf("analytics cleanup failed: %w", err)
+	}
+	for _, workload := range workloads {
+		deleteExperiment(workload.ExperimentName)
+	}
+	return nil
+}
+
 func StartSourcesListenerService(ctx context.Context) {
 	log := logging.GetLogger()
 	cfg := config.GetConfig()
@@ -164,18 +185,9 @@ func sourcesListener(_ context.Context, msg *k.Message, _ *k.Consumer) {
 					log.Errorf("unable to resolve rh_accounts row for tenant_id=%d: %v", cluster.TenantID, err)
 					return
 				}
-				if err := cleanupClusterAnalytics(db, account.OrgId, cluster.ClusterUUID); err != nil {
-					logging.ForOrg(account.OrgId, cluster.ClusterUUID).Errorf("analytics cleanup failed: %v", err)
+				if err := cleanupDestroyedCluster(db, account.OrgId, cluster.ClusterUUID, cluster.ID, cleanupClusterAnalytics, kruize.DeleteExperimentFromKruize); err != nil {
+					log.Errorf("%v", err)
 					return
-				}
-				workloads, err := model.GetWorkloadsByClusterID(cluster.ID)
-				if err != nil {
-					log.Errorf("unable to get workloads for cluster: %v. Error: %v", cluster, err)
-					return
-				}
-
-				for _, workload := range workloads {
-					kruize.DeleteExperimentFromKruize(workload.ExperimentName)
 				}
 
 				if err := cluster.DeleteCluster(); err != nil {

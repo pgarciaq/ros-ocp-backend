@@ -24,6 +24,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A destroyed source deletes its Kruize experiments instead of leaking them
+  ([#1008](https://github.com/pgarciaq/ros-ocp-backend/issues/1008)):** the
+  Sources `Application.destroy` handler ran the analytics cleanup first — whose
+  last step deletes the cluster's `workloads` rows — and only then read those
+  rows to find the experiment names to delete, so the loop always saw nothing
+  and every destroyed Kruize-era source kept its experiments in Kruize. The
+  names are now resolved before the cleanup and the deletions run after it; a
+  failed cleanup still returns before any deletion, so the retry keeps the names
+  it needs.
+
 - **A VM term window ends on the run date, not on the VM's last data day
   ([#1013](https://github.com/pgarciaq/ros-ocp-backend/issues/1013)):** the
   window filter ended at the newest digest, so a VM whose data stopped — a
