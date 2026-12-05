@@ -30,7 +30,9 @@ func GPUThresholdsFromConfig(cfg *config.Config) GPUThresholds {
 // Returns nil if no GPU data is present.
 func RecommendGPU(digests []GPUDigestRow) *GPURec {
 	if len(digests) > 0 {
-		_ = MatchGPUModel(digests[0].GPUModelName)
+		// Report the model the recommendation is built from (the most
+		// recent row, #1015), not the oldest row in the window.
+		_ = MatchGPUModel(libgpu.LatestGPUDigest(digests).GPUModelName)
 	}
 	return libgpu.RecommendGPU(digests)
 }

@@ -110,3 +110,69 @@ func TestComputeWeightedDigest_AllOnesMatchesUnweighted(t *testing.T) {
 		t.Fatalf("weighted all-ones %+v != unweighted %+v", got, want)
 	}
 }
+
+// TestComputeWeightedDigest_UniformScaleInvariance pins #1017: a uniform
+// weight is a schedule scale, not evidence. Scaling every sample's weight
+// by a constant must not move any percentile, so an all-off-hours
+// container-day (every weight = OffHoursWeight) must produce the same
+// digest as the all-hours stream on identical samples. Distinct values
+// per index and several n keep an off-by-one index from hiding behind
+// ties; n=1 and n=2 cover the rank edges.
+func TestComputeWeightedDigest_UniformScaleInvariance(t *testing.T) {
+	ns := []int{1, 2, 3, 5, 10, 11, 96}
+	ws := []float64{0.1, 0.2, 0.5, 0.75, 1.0, 2.5}
+	for _, n := range ns {
+		values := make([]int64, n)
+		for i := range values {
+			values[i] = int64(i*37 + 3)
+		}
+		want := ComputeDigest(append([]int64(nil), values...))
+		for _, w := range ws {
+			weights := make([]float64, n)
+			for i := range weights {
+				weights[i] = w
+			}
+			got := ComputeWeightedDigest(append([]int64(nil), values...), weights)
+			if got != want {
+				t.Fatalf("n=%d uniform w=%v: weighted %+v != unweighted %+v", n, w, got, want)
+			}
+		}
+	}
+}
+
+// TestComputeWeightedDigest_ScaleInvariance pins the other half of #1017
+// for non-uniform weights: multiplying every weight by a constant is the
+// same evidence re-expressed, so the digest must not change.
+func TestComputeWeightedDigest_ScaleInvariance(t *testing.T) {
+	values := []int64{3, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610}
+	weights := []float64{1, 1, 1, 0.2, 0.2, 0.2, 1, 0.5, 0.5, 1, 0.2}
+	base := ComputeWeightedDigest(append([]int64(nil), values...), weights)
+	for _, scale := range []float64{2, 0.5, 10} {
+		scaled := make([]float64, len(weights))
+		for i, w := range weights {
+			scaled[i] = w * scale
+		}
+		got := ComputeWeightedDigest(append([]int64(nil), values...), scaled)
+		if got != base {
+			t.Fatalf("scale %v: %+v != base %+v", scale, got, base)
+		}
+	}
+}
+
+// TestWeightedPercentileFromSorted_UniformMatchesUnweighted pins the same
+// index convention on the exported helper (the CSV activity path).
+func TestWeightedPercentileFromSorted_UniformMatchesUnweighted(t *testing.T) {
+	values := []int64{5, 11, 17, 23, 29, 31, 47, 53, 59, 67}
+	for _, pct := range []float64{0, 0.5, 0.6, 0.9, 0.95, 0.98, 0.99, 1} {
+		want := PercentileFromSorted(values, pct)
+		for _, w := range []float64{0.1, 0.5, 1, 2.5} {
+			weights := make([]float64, len(values))
+			for i := range weights {
+				weights[i] = w
+			}
+			if got := WeightedPercentileFromSorted(values, weights, pct); got != want {
+				t.Fatalf("pct=%v uniform w=%v: got %d want %d", pct, w, got, want)
+			}
+		}
+	}
+}

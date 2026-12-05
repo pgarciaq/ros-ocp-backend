@@ -273,7 +273,7 @@ func loadFileConfig(env overlayEnv, configFlag string) (fileConfig, error) {
 	if pluginsPresent && len(cfg.Plugins) == 0 {
 		return fileConfig{}, fmt.Errorf("plugins: is empty; omit the key to enable all shipped plugins")
 	}
-	if err := validateFileConfig(cfg); err != nil {
+	if err := validateFileConfig(cfg, termsPresent); err != nil {
 		return fileConfig{}, err
 	}
 	return cfg, nil
@@ -462,7 +462,7 @@ func mapToFileConfig(m map[string]any) (fileConfig, error) {
 	return cfg, nil
 }
 
-func validateFileConfig(cfg fileConfig) error {
+func validateFileConfig(cfg fileConfig, termsPresent bool) error {
 	for _, p := range []struct {
 		name string
 		v    float64
@@ -481,7 +481,7 @@ func validateFileConfig(cfg fileConfig) error {
 			return fmt.Errorf("unknown plugin %q", name)
 		}
 	}
-	if err := validatePluginTerms(cfg); err != nil {
+	if err := validatePluginTerms(cfg, termsPresent); err != nil {
 		return err
 	}
 	if err := validateReplicaTargets(cfg); err != nil {

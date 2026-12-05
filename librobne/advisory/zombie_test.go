@@ -159,11 +159,19 @@ func TestZombie_SilentStaleSnapshot(t *testing.T) {
 	assert.Nil(t, EvaluateZombieStandard(in), "no fresh association snapshot means no evaluation")
 }
 
-func TestZombie_SilentNoAssociation(t *testing.T) {
+// TestZombie_MediumOnEmptyAssociation pins #1014: an empty association
+// namespace list is decided inside evalZombieStillOn (known=false), exactly
+// as the server's evaluateZombieForHC does, so snapshot + idle without CP
+// proof fires medium. The server twin is
+// internal/engine/correlate/zombie_test.go:TestZombie_MediumOnEmptyAssociationForHC.
+func TestZombie_MediumOnEmptyAssociation(t *testing.T) {
 	now := time.Now()
 	in := zInput(now, zHostedIdle(now, 14, 0, nil), zMgmtOn(now, 14, 500))
 	in.AssocNamespaces = nil
-	assert.Nil(t, EvaluateZombieStandard(in), "no association namespaces means the still-on leg cannot run")
+	got := EvaluateZombieStandard(in)
+	require.NotNil(t, got, "no association namespaces means still-on unknown: medium, never silence")
+	assert.Equal(t, "medium", got.Confidence)
+	assert.Equal(t, int64(0), got.Details["control_plane_cpu_request_mc"])
 }
 
 func TestZombie_APIMaxDailyContext(t *testing.T) {

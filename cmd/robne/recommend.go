@@ -886,8 +886,13 @@ type fileLoad struct {
 	// raw NodePool rows (short lane), and the 72h snapshot freshness.
 	hcContextDigests  []types.KeyedDigest
 	hcAssocNamespaces []string
-	hcNodepoolRows    []csv.NodepoolRow
-	hcSnapshotFresh   bool
+	// hcAssocMapNonEmpty mirrors the server's len(hcMap) > 0 guard
+	// (#1014): at least one complete topology entry resolves a namespace,
+	// to any HC. Empty namespaces for the primary are only "unknown"
+	// (medium) when association data exists at all.
+	hcAssocMapNonEmpty bool
+	hcNodepoolRows     []csv.NodepoolRow
+	hcSnapshotFresh    bool
 	// #723 window proof: the latest complete snapshot's observation time
 	// for the primary and the strict incarnation rule.
 	hcSnapshotObserved   time.Time

@@ -326,6 +326,59 @@ func TestComputeZombieAdvisory_NoContextPayloadIsSilent(t *testing.T) {
 	assert.Empty(t, result.HCPAdvisories, "no context payload means no fresh snapshot: silence, never an error")
 }
 
+// writeMgmtManifest replaces the fixture's mgmt topology — the association
+// shape is the subject of the #1014 cases.
+func writeMgmtManifest(t *testing.T, dir, snapshot string) {
+	t.Helper()
+	manifest := `{"cluster_id": "cccccccc-1111-1111-1111-111111111111", "cr_status": {"topology": {"hcpSnapshot": [` + snapshot + `]}}}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600))
+}
+
+// TestComputeZombieAdvisory_EmptyAssociationFiresMedium pins #1014 end to
+// end: a fresh complete snapshot pins the primary HC with NO namespace while
+// another namespace resolves to a different HC, so the association map is
+// non-empty and the primary's namespace list is empty. The server's
+// evaluateZombieForHC reaches the medium branch for that shape; the offline
+// assembly must too. Before the fix the early return in librobne's
+// evaluateZombieLanes reported nothing.
+func TestComputeZombieAdvisory_EmptyAssociationFiresMedium(t *testing.T) {
+	guestDir, mgmtDir := writeZombieFixture(t, zombieDays14(), "0.001", "0.5", "")
+	writeMgmtManifest(t, mgmtDir,
+		`{"hcpNamespace": "", "hostedClusterID": "bbbbbbbb-1111-1111-1111-111111111111", "hcUID": "uid-hc-1", "observedAt": "2026-10-29T12:00:00Z", "complete": true},`+
+			`{"hcpNamespace": "clusters-other", "hostedClusterID": "dddddddd-9999-9999-9999-999999999999", "hcUID": "uid-hc-9", "observedAt": "2026-10-29T12:00:00Z", "complete": true}`)
+	f := commonFlags{
+		inputs:       []string{guestDir, mgmtDir},
+		noUserConfig: true,
+		now:          "2026-10-30T00:00:00Z",
+	}
+	result, err := executeRecommend(f)
+	require.NoError(t, err)
+	require.Len(t, result.HCPAdvisories, 1, "fresh snapshot + idle + no namespaces for this HC fires medium")
+	adv := result.HCPAdvisories[0]
+	assert.Equal(t, "review_unused_hosted_cluster", adv.Verdict)
+	assert.Equal(t, "medium", adv.Confidence)
+	assert.Equal(t, int64(0), adv.Details["control_plane_cpu_request_mc"])
+}
+
+// TestComputeZombieAdvisory_NoAssociationMapIsSilent pins the other half of
+// #1014: when no complete entry resolves any namespace, the server's
+// evaluateZombieForHC returns before the still-on leg (len(hcMap) == 0), so
+// the offline assembly stays silent rather than inventing a medium advisory
+// from a snapshot that carries no association data at all.
+func TestComputeZombieAdvisory_NoAssociationMapIsSilent(t *testing.T) {
+	guestDir, mgmtDir := writeZombieFixture(t, zombieDays14(), "0.001", "0.5", "")
+	writeMgmtManifest(t, mgmtDir,
+		`{"hcpNamespace": "", "hostedClusterID": "bbbbbbbb-1111-1111-1111-111111111111", "hcUID": "uid-hc-1", "observedAt": "2026-10-29T12:00:00Z", "complete": true}`)
+	f := commonFlags{
+		inputs:       []string{guestDir, mgmtDir},
+		noUserConfig: true,
+		now:          "2026-10-30T00:00:00Z",
+	}
+	result, err := executeRecommend(f)
+	require.NoError(t, err)
+	assert.Empty(t, result.HCPAdvisories, "an association map with no namespaces is the server's len(hcMap)==0 guard: silence")
+}
+
 func TestComputeZombieAdvisory_ShortLaneFires(t *testing.T) {
 	// 3 days of guest data only: the standard 14d lane is silent (missing
 	// days read unknown); the pool-zero short lane fires over its window.

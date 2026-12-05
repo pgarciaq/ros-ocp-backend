@@ -294,11 +294,17 @@ func TestMinMaxAvgOfMap(t *testing.T) {
 
 func TestComputeWeightedDigest_KnownFixture(t *testing.T) {
 	// Values 10..20 with weights 1.0 on 10..15 and 0.2 on 16..20.
-	// Cumulative-weight p95 target 0.95 * 7.0 = 6.65 → first value with cum >= 6.65 is 18.
+	// #1017 index convention: the p95 position is 0.95*(11-1) = 9.5 on an
+	// index scale where uniform weights put sample i at [i, i+1). The
+	// low-weight tail compresses that scale (six full samples span index
+	// 0..9.43), so the position 9.5 falls in the first tail sample, 16.
+	// Before #1017 the inclusive nearest-rank target (0.95*7.0 = 6.65
+	// weight units) landed on 19 and disagreed with the unweighted digest
+	// of the same samples.
 	values := []int64{10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
 	weights := []float64{1, 1, 1, 1, 1, 1, 0.2, 0.2, 0.2, 0.2, 0.2}
 	d := ComputeWeightedDigest(values, weights)
-	assert.Equal(t, int64(19), d.P95)
+	assert.Equal(t, int64(16), d.P95)
 }
 
 func TestComputeWeightedDigest_MatchesUnweightedWhenAllOnes(t *testing.T) {
@@ -381,6 +387,7 @@ func computeWeightedDigestBaseline(values []int64, weights []float64) Digest {
 	var sum int64
 	var weightedSum int64
 	var totalWeight int64
+	uniform := true
 	for i, v := range sortedVals {
 		sum += v
 		scaledW := int64(math.Round(sortedWeights[i] * float64(weightScale)))
@@ -389,17 +396,13 @@ func computeWeightedDigestBaseline(values []int64, weights []float64) Digest {
 		}
 		weightedSum += v * scaledW
 		totalWeight += scaledW
+		if scaledW != int64(math.Round(sortedWeights[0]*float64(weightScale))) {
+			uniform = false
+		}
 	}
 	mean := int64(0)
 	if totalWeight > 0 {
-		allOnes := true
-		for _, w := range sortedWeights {
-			if w != 1.0 {
-				allOnes = false
-				break
-			}
-		}
-		if allOnes {
+		if uniform {
 			mean = sum / int64(len(sortedVals))
 		} else {
 			mean = (weightedSum + totalWeight/2) / totalWeight

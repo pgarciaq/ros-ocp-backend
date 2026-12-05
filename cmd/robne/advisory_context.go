@@ -53,6 +53,15 @@ func loadAdvisoryContext(fl *fileLoad, _ commonFlags, extraInputs []string, prim
 		// Tier (latest-wins over the topology entries naming the primary).
 		if m := loaded.Manifest; m != nil {
 			for _, e := range m.Topology.HCPSnapshot {
+				// #1014: the server's evaluateZombieForHC guards on
+				// len(hcMap) == 0 before the still-on leg. Resolve the
+				// same signal here — any complete entry with a namespace,
+				// whichever HC it names — so a namespace-less snapshot
+				// for the primary alone cannot be mistaken for "map
+				// non-empty, no namespaces for this HC".
+				if e.Complete && e.HCPNamespace != "" {
+					fl.hcAssocMapNonEmpty = true
+				}
 				if e.HostedClusterID != primaryClusterID || !e.Complete {
 					continue
 				}
@@ -177,10 +186,17 @@ func computeSleepAdvisory(fl fileLoad) []advisory.Advisory {
 // the primary's hosted digests and the loaded context facts (#722). Both
 // lanes evaluate independently (standard 14d + pool-zero short); silence
 // on any missing input mirrors the server's never-fail-on-evidence
-// posture — no fresh snapshot, no association, or no digests means no
-// advisory row, never an error.
+// posture — no fresh snapshot or no digests means no advisory row, never
+// an error.
+//
+// An empty namespace list for the primary is NOT silence (#1014): with a
+// non-empty association map the server hands the empty slice to
+// evalZombieStillOn and fires medium. The two caller-level guards here are
+// the server's own: hcAssocMapNonEmpty is evaluateZombieForHC's
+// len(hcMap) > 0 check, and the per-HC emptiness is decided inside
+// evaluateZombieLanes.
 func computeZombieAdvisory(fl fileLoad) []advisory.Advisory {
-	if !fl.hcSnapshotFresh || len(fl.containerDigests) == 0 {
+	if !fl.hcSnapshotFresh || len(fl.containerDigests) == 0 || !fl.hcAssocMapNonEmpty {
 		return nil
 	}
 	syncedExact, syncedPrefixes := splitPlatformNamespaces(zombiePlatformEntries(fl))

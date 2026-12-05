@@ -167,6 +167,74 @@ func TestRecommendGPU_NoGPUData(t *testing.T) {
 	assert.Nil(t, RecommendGPU([]GPUDigestRow{}))
 }
 
+// TestRecommendGPU_MixedModelsUsesMostRecent pins #1015: the feeding query
+// orders interval_start ASC, so the OLDEST row used to decide the model,
+// the MIG profile, and (through GPUModelName) the time-slicing group. The
+// recommendation must describe the hardware the container runs on now and
+// flag the mixed window. V100 (no MIG) → H100 (MIG) makes the two choices
+// distinguishable: with the oldest row the recommended profile is empty.
+func TestRecommendGPU_MixedModelsUsesMostRecent(t *testing.T) {
+	base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	idle := func(day time.Time, model, profile string) GPUDigestRow {
+		return GPUDigestRow{
+			IntervalStart:       day,
+			GPUModelName:        model,
+			GPUProfileName:      profile,
+			TensorPipeActiveAvg: bp(0.05),
+			DRAMActiveAvg:       bp(0.1),
+			SMActiveAvg:         bp(0.01),
+			SMActiveMax:         bp(0.02),
+			FBUsageMaxMiB:       2048,
+		}
+	}
+	digests := []GPUDigestRow{
+		idle(base, "Tesla V100-SXM2-32GB", ""),
+		idle(base.AddDate(0, 0, 1), "Tesla V100-SXM2-32GB", ""),
+		idle(base.AddDate(0, 0, 3), "NVIDIA H100 80GB HBM3", "3g.40gb"),
+	}
+	rec := RecommendGPU(digests)
+	require.NotNil(t, rec)
+	assert.Equal(t, "NVIDIA H100 80GB HBM3", rec.GPUModelName, "model must come from the newest row")
+	assert.Equal(t, "3g.40gb", rec.CurrentGPUProfile, "profile must come from the same row as the model")
+	assert.True(t, rec.MixedGPUModels)
+	assert.Equal(t, GPUClassIdle, rec.Classification)
+	assert.NotEqual(t, "", rec.RecommendedGPUProfile,
+		"H100 supports MIG; V100 (the old oldest-row choice) does not")
+
+	groups := GroupGPURecsByNodeAndModel(
+		map[GPUContainerKey][]*GPURec{
+			{Namespace: "ns", Workload: "wl", ContainerName: "c"}: {rec},
+		},
+		map[GPUContainerKey]string{
+			{Namespace: "ns", Workload: "wl", ContainerName: "c"}: "node-1",
+		},
+		map[string]time.Time{"node-1": time.Now()},
+		map[string]int{"node-1": 1},
+		"cluster-1",
+	)
+	require.Len(t, groups, 1)
+	assert.Equal(t, "NVIDIA H100 80GB HBM3", groups[0].GPUModel,
+		"the time-slicing group must follow the current model")
+}
+
+func TestRecommendGPU_SingleModelNotMixed(t *testing.T) {
+	base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	var digests []GPUDigestRow
+	for i := 0; i < 3; i++ {
+		digests = append(digests, GPUDigestRow{
+			IntervalStart:  base.AddDate(0, 0, i),
+			GPUModelName:   "NVIDIA A100-SXM4-80GB",
+			GPUProfileName: "1g.10gb",
+			FBUsageMaxMiB:  1024,
+		})
+	}
+	rec := RecommendGPU(digests)
+	require.NotNil(t, rec)
+	assert.Equal(t, "NVIDIA A100-SXM4-80GB", rec.GPUModelName)
+	assert.Equal(t, "1g.10gb", rec.CurrentGPUProfile)
+	assert.False(t, rec.MixedGPUModels)
+}
+
 func TestRecommendGPU_Tier2_V100(t *testing.T) {
 	digests := []GPUDigestRow{
 		{

@@ -97,6 +97,21 @@ func seedZombieRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID,
 	seedZombieSnapshot(t, ctx, pool, orgID, mgmt, hc, assocNS, "z-manifest-"+t.Name(), time.Now().UTC().Add(-time.Hour))
 }
 
+// seedZombieDigestWindow writes the window's hosted digest rows for one
+// cluster, without touching snapshots (callers own the association shape).
+func seedZombieDigestWindow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID, cluster string, spec map[int]map[nswl]zombieWorkloadDay) {
+	t.Helper()
+	start, _ := zombieWindow()
+	for i := 0; i < zombieWindowDays; i++ {
+		day := start.AddDate(0, 0, i)
+		ms := time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, ingestion.EnsureDigestPartitionMonth(ctx, pool, ms))
+		if rows, ok := spec[i]; ok {
+			seedZombieDigestDay(t, ctx, pool, orgID, cluster, day.Format("2006-01-02"), rows)
+		}
+	}
+}
+
 // seedZombieSnapshot writes one fresh complete association snapshot.
 func seedZombieSnapshot(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID, mgmt, hc, ns, manifest string, observed time.Time) {
 	t.Helper()
@@ -249,6 +264,39 @@ func TestZombie_MediumWithoutMgmtProof(t *testing.T) {
 	fired, err := RunZombieCycle(ctx, pool)
 	require.NoError(t, err)
 	assert.Equal(t, 1, fired, "snapshot+idle without CP proof fires medium, never silent-high")
+	advs := zombieAdvisories(t, ctx, pool, org)
+	require.Len(t, advs, 1)
+	assert.Equal(t, "medium", advs[0]["confidence"])
+}
+
+// TestZombie_MediumOnEmptyAssociationForHC pins #1014 on the server side:
+// an HC enumerated from a fresh snapshot whose association map holds no
+// namespaces for it still fires medium. The offline twin is
+// librobne/advisory/zombie_test.go:TestZombie_MediumOnEmptyAssociation —
+// same input shape (fresh snapshot, idle hosted digests, empty association
+// list), same advisory.
+func TestZombie_MediumOnEmptyAssociationForHC(t *testing.T) {
+	org := testutil.TestOrgID + "-z-emptyassoc"
+	hc := "dddddddd-6666-6666-6666-666666666666"
+	otherHC := "dddddddd-7777-7777-7777-777777777777"
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	seedZombieDigestWindow(t, ctx, pool, org, hc, idleHosted(0, nil))
+	// The HC is pinned with no namespace (freshly created / association not
+	// resolved yet); another namespace resolves to a DIFFERENT HC, so the
+	// association map is non-empty overall but empty for this HC.
+	observed := time.Now().UTC().Add(-time.Hour)
+	seedZombieSnapshot(t, ctx, pool, org, zMgmt6, hc, "", "z-empty-"+t.Name(), observed)
+	seedZombieSnapshot(t, ctx, pool, org, zMgmt6, otherHC, "other-ns", "z-other-"+t.Name(), observed)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM daily_container_digests WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM manifest_hcp_snapshots WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM hcp_correlation_advisories WHERE org_id = $1`, org)
+	})
+
+	fired, err := RunZombieCycle(ctx, pool)
+	require.NoError(t, err)
+	assert.Equal(t, 1, fired, "snapshot+idle with no associated namespaces fires medium, never silence")
 	advs := zombieAdvisories(t, ctx, pool, org)
 	require.Len(t, advs, 1)
 	assert.Equal(t, "medium", advs[0]["confidence"])

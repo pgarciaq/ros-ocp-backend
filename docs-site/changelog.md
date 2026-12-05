@@ -24,6 +24,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **robne: `plugin_terms.container` is reachable
+  ([#1115](https://github.com/pgarciaq/ros-ocp-backend/issues/1115)):** the
+  `terms:` / `plugin_terms.container` ambiguity guard keyed on
+  `len(cfg.Terms) > 0`, but the compiled defaults always populate `terms:`, so
+  every YAML that set a container term window was rejected with "both set"
+  before it could load. The guard now uses the file-presence flag the rest of
+  the overlay already tracks: a real `terms:` list plus `plugin_terms.container`
+  still errors, and a file without `terms:` loads the override.
+
+- **robne: the zombie advisory fires medium when the association map has no
+  namespace for the HC
+  ([#1014](https://github.com/pgarciaq/ros-ocp-backend/issues/1014)):**
+  librobne returned before the still-on leg whenever the per-HC namespace list
+  was empty, so a fresh snapshot plus idle hosted digests produced nothing,
+  while the server writes a medium-confidence `review_unused_hosted_cluster`
+  advisory for the same evidence. Emptiness is now decided inside the still-on
+  leg (unknown → medium), and the offline assembly keeps the server's earlier
+  guard: when no complete topology entry resolves any namespace at all, it
+  stays silent.
+
+- **robne: weighted percentiles are scale-invariant
+  ([#1017](https://github.com/pgarciaq/ros-ocp-backend/issues/1017)):** a
+  digest whose samples all carried the same non-1.0 weight (every sample of a
+  fully off-hours day) took the weighted nearest-rank path and disagreed with
+  the all-hours digest of identical samples. The weighted target now lands on
+  the unweighted `pct*(n-1)` index position, so uniform weights of any scale
+  reproduce `ComputeDigest` exactly and scaling every weight by a constant
+  cannot move a percentile. Business-hours percentiles shift for skewed
+  weights: the fixture of 10..20 with 0.2 weights on its tail moves P95 from
+  19 to 16.
+
+- **robne: the GPU recommendation describes the current GPU model
+  ([#1015](https://github.com/pgarciaq/ros-ocp-backend/issues/1015)):**
+  `gpu_model_name` and `current_gpu_profile` came from the oldest digest row in
+  the term window, and the time-slicing group keyed on that stale model. Both
+  now come from the most recent row, and the CLI JSON and CSV report
+  `mixed_gpu_models` when the window held more than one model (a reschedule)
+  instead of silently labelling the recommendation with the old hardware.
+
 - **robne: a partial `idle:` block keeps the other compiled defaults
   ([#1011](https://github.com/pgarciaq/ros-ocp-backend/issues/1011)):** `idle:`
   was a whole-key replacement like `sizing:`, but without sizing's completeness

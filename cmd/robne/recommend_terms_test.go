@@ -163,7 +163,7 @@ func TestPluginTerms_UnknownPluginError(t *testing.T) {
 		cfg := fileConfig{PluginTerms: map[string][]termYAML{
 			key: {{Name: "short", WindowDays: 7, MinDataDays: 3}},
 		}}
-		err := validatePluginTerms(cfg)
+		err := validatePluginTerms(cfg, false)
 		require.Error(t, err, "plugin key %q must be rejected", key)
 		assert.Contains(t, err.Error(), "unknown plugin")
 		assert.Contains(t, err.Error(), "container, namespace, node, gpu, vm, pvc")
@@ -178,12 +178,12 @@ func TestPluginTerms_AmbiguityError(t *testing.T) {
 		Terms:       []termYAML{{Name: "short", WindowDays: 1, MinDataDays: 1}},
 		PluginTerms: map[string][]termYAML{"container": {{Name: "short", WindowDays: 2, MinDataDays: 1}}},
 	}
-	err := validatePluginTerms(cfg)
+	err := validatePluginTerms(cfg, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "both set")
 	// A terms: list plus a NON-container plugin_terms entry is fine.
 	cfg.PluginTerms = map[string][]termYAML{"vm": {{Name: "short_term", WindowDays: 10, MinDataDays: 5}}}
-	assert.NoError(t, validatePluginTerms(cfg))
+	assert.NoError(t, validatePluginTerms(cfg, true))
 }
 
 // TestPluginTerms_BoundsAndEmptiness pins the validation bounds mirrored
@@ -204,7 +204,7 @@ func TestPluginTerms_BoundsAndEmptiness(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validatePluginTerms(tc.cfg)
+			err := validatePluginTerms(tc.cfg, false)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 		})
@@ -253,10 +253,46 @@ func TestPluginTerms_YAMLLoadAndResolve(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "robne.yaml"), []byte(yaml), 0o600))
 	cfg, err := loadFileConfig(overlayEnv{NoUser: true, Cwd: cwd}, "")
 	require.NoError(t, err)
-	require.NoError(t, validateFileConfig(cfg))
 	assert.Equal(t, []int{10}, windowDays(effectiveEngineTerms("vm", cfg)))
 	assert.Equal(t, []int{7, 15, 30}, windowDays(effectiveEngineTerms("vm", fileConfig{})),
 		"defaults are untouched by an unrelated config file")
+}
+
+// TestPluginTerms_ContainerOverrideLoads pins #1115: compiledDefaultMap
+// always populates terms:, so the terms:/plugin_terms.container ambiguity
+// guard must key on the file's own terms: key (termsPresent) rather than
+// len(cfg.Terms). Before the fix the container override could never load:
+// every YAML, with or without terms:, reported both as set.
+func TestPluginTerms_ContainerOverrideLoads(t *testing.T) {
+	load := func(t *testing.T, yaml string) (fileConfig, error) {
+		t.Helper()
+		cwd := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, "robne.yaml"), []byte(yaml), 0o600))
+		return loadFileConfig(overlayEnv{NoUser: true, Cwd: cwd}, "")
+	}
+
+	t.Run("container override alone loads", func(t *testing.T) {
+		cfg, err := load(t, "plugin_terms:\n  container:\n    - name: short\n      window_days: 1\n      min_data_days: 1\n      replica_target_utilization_pct: 70\n")
+		require.NoError(t, err)
+		terms := effectiveEngineTerms("container", cfg)
+		require.Len(t, terms, 1)
+		assert.Equal(t, "short", terms[0].Name)
+		assert.Equal(t, 1, terms[0].WindowDays)
+		assert.Equal(t, 70, terms[0].ReplicaTargetUtilizationPct)
+	})
+
+	t.Run("real terms plus container stays ambiguous", func(t *testing.T) {
+		_, err := load(t, "terms:\n  - name: short\n    window_days: 1\n    min_data_days: 1\n    replica_target_utilization_pct: 70\n"+
+			"plugin_terms:\n  container:\n    - name: short\n      window_days: 2\n      min_data_days: 1\n      replica_target_utilization_pct: 70\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "both set")
+	})
+
+	t.Run("compiled defaults alone do not count as file terms", func(t *testing.T) {
+		cfg, err := load(t, "org_id: \"1234567\"\n")
+		require.NoError(t, err)
+		assert.NotEmpty(t, cfg.Terms, "compiled defaults populate terms:; the ambiguity guard must not read this length")
+	})
 }
 
 // TestTerms_ReplicaTargetUtilizationBounds pins #1016: every term entry

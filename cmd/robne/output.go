@@ -243,6 +243,7 @@ type gpuOut struct {
 	RecommendedGPUProfile    string  `json:"recommended_gpu_profile"`
 	Classification           string  `json:"classification"`
 	GPUCount                 int     `json:"gpu_count"`
+	MixedGPUModels           bool    `json:"mixed_gpu_models,omitempty"`
 	EstimatedGPUSavingsCents *int64  `json:"estimated_gpu_savings_cents"`
 	NotificationCodes        []int16 `json:"notification_codes,omitempty"`
 }
@@ -250,7 +251,7 @@ type gpuOut struct {
 var gpuOutCSVHeader = []string{
 	"namespace", "workload", "container_name", "term",
 	"gpu_model_name", "current_gpu_profile", "recommended_gpu_profile",
-	"classification", "gpu_count", "estimated_gpu_savings_cents",
+	"classification", "gpu_count", "mixed_gpu_models", "estimated_gpu_savings_cents",
 }
 
 type gpuTimeslicingOut struct {
@@ -748,6 +749,7 @@ func toGPUOut(r gpuRecRow) gpuOut {
 		RecommendedGPUProfile:    r.Rec.RecommendedGPUProfile,
 		Classification:           string(r.Rec.Classification),
 		GPUCount:                 r.Rec.GPUCount,
+		MixedGPUModels:           r.Rec.MixedGPUModels,
 		EstimatedGPUSavingsCents: r.Rec.EstimatedGPUSavingsCents,
 	}
 }
@@ -960,7 +962,7 @@ func writeGPUCSV(w io.Writer, recs []gpuRecRow) error {
 		if err := cw.Write([]string{
 			row.Namespace, row.Workload, row.ContainerName, row.Term,
 			row.GPUModelName, row.CurrentGPUProfile, row.RecommendedGPUProfile,
-			row.Classification, strconv.Itoa(row.GPUCount), savings,
+			row.Classification, strconv.Itoa(row.GPUCount), strconv.FormatBool(row.MixedGPUModels), savings,
 		}); err != nil {
 			return err
 		}

@@ -67,7 +67,8 @@ type GPURec struct {
 	GPUIdleSince                   *time.Time
 	GPUIdleDurationDays            int
 	GPUEstimatedWasteCents         int64
-	GPUCount                       int // number of distinct GPUs used by this container
+	GPUCount                       int  // number of distinct GPUs used by this container
+	MixedGPUModels                 bool // the window held more than one GPU model (#1015)
 }
 
 // GPUThresholds holds the configurable thresholds for GPU workload classification
@@ -265,6 +266,26 @@ func maxGPUCount(digests []GPUDigestRow) int {
 	return max
 }
 
+// hasMixedGPUModels reports whether the window holds more than one distinct
+// non-empty GPU model — a container rescheduled across hardware during the
+// term window (#1015). Empty model names are unknown, not a second model.
+func hasMixedGPUModels(digests []GPUDigestRow) bool {
+	first := ""
+	for _, d := range digests {
+		if d.GPUModelName == "" {
+			continue
+		}
+		if first == "" {
+			first = d.GPUModelName
+			continue
+		}
+		if d.GPUModelName != first {
+			return true
+		}
+	}
+	return false
+}
+
 // GPUConfidence computes a 0.0-1.0 confidence score for a GPU recommendation.
 func GPUConfidence(digests []GPUDigestRow) float32 {
 	return GPUConfidenceWithSettings(digests, defaultGPUThresholdSettings)
@@ -316,8 +337,16 @@ func RecommendGPUWithSettings(digests []GPUDigestRow, settings GPUThresholdSetti
 		return nil
 	}
 
-	modelName := digests[0].GPUModelName
-	profileName := digests[0].GPUProfileName
+	// The window can hold a reschedule across GPU models (#1015). The
+	// recommendation describes the hardware the container runs on now, so
+	// both the model and the MIG profile come from the most recent digest
+	// row — the feeding query orders interval_start ASC, so digests[0] is
+	// the OLDEST row. A mixed window is flagged instead of silently
+	// labelled with that oldest model.
+	latest := LatestGPUDigest(digests)
+	modelName := latest.GPUModelName
+	profileName := latest.GPUProfileName
+	mixedGPUModels := hasMixedGPUModels(digests)
 
 	gpuCount := maxGPUCount(digests)
 
@@ -335,6 +364,7 @@ func RecommendGPUWithSettings(digests []GPUDigestRow, settings GPUThresholdSetti
 		CurrentGPUProfile: currentProfile,
 		HasProfilingData:  hasProf,
 		GPUCount:          gpuCount,
+		MixedGPUModels:    mixedGPUModels,
 	}
 
 	var sumTensor, sumDRAM, sumSM int64

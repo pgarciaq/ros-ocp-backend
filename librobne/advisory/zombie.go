@@ -418,9 +418,12 @@ func evaluateZombieLanes(in ZombieInput, windowStart, windowEnd time.Time, lane 
 	if !known || !idle {
 		return nil
 	}
-	if len(in.AssocNamespaces) == 0 {
-		return nil
-	}
+	// No early return on an empty association list (#1014): the server's
+	// evaluateZombieForHC hands the possibly-empty namespace slice to
+	// evalZombieStillOn, which returns known=false, and the unknown leg
+	// below fires medium. Emptiness is decided there, not here, so an
+	// HC with a fresh snapshot but no associated namespaces gets the same
+	// advisory from both implementations.
 	cpReq, stillOn, stillKnown := evalZombieStillOn(in.MgmtDigests, in.AssocNamespaces, in.Now)
 	apiMax, apiKnown := zombieAPIMaxDaily(in.SLORows, in.HcID, windowStart.AddDate(0, 0, -1), windowEnd, time.Duration(in.Policy.MinDataMinutes)*time.Minute)
 	if !stillKnown {

@@ -91,11 +91,15 @@ var pluginMaxWindowDays = map[string]int{
 // plugin_terms.container is ambiguous; entries carry explicit windows
 // within the server's bounds. Whole-key replacement per plugin entry —
 // a present plugin key must carry its complete term list.
-func validatePluginTerms(cfg fileConfig) error {
+//
+// termsPresent is the file-presence flag from overlayYAMLFile, not a
+// length check on cfg.Terms: compiledDefaultMap always populates terms:,
+// so a length check would make plugin_terms.container unreachable (#1115).
+func validatePluginTerms(cfg fileConfig, termsPresent bool) error {
 	if len(cfg.PluginTerms) == 0 {
 		return nil
 	}
-	if len(cfg.Terms) > 0 {
+	if termsPresent {
 		if _, ok := cfg.PluginTerms["container"]; ok {
 			return fmt.Errorf("terms: and plugin_terms.container are both set — configure one (terms: is container-family-scoped)")
 		}
