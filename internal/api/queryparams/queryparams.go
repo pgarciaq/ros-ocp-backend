@@ -101,16 +101,48 @@ func IncludeValues(c echo.Context, name string) []string {
 	return mergeQueryValues(c, FilterParamNames(name), true)
 }
 
-// ExcludeValues returns exclude-filter values from exclude[name] bracket syntax.
-func ExcludeValues(c echo.Context, name string) []string {
-	key := ExcludePrefix + name + "]"
-	return SplitCommaValues(c.QueryParams()[key])
+// mergeAliasValues collects comma-split values for every alias of name, reading
+// each spelling keysFor returns (for example exclude[<alias>]).
+//
+// The three value readers must agree on the alias set: queryvocab accepts a
+// filter under every spelling FilterParamNames returns, so a reader that knows
+// only the canonical name turns "the gate understood this key" into "nothing
+// was filtered" (#1030).
+func mergeAliasValues(c echo.Context, name string, keysFor func(alias string) []string) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, alias := range FilterParamNames(name) {
+		for _, key := range keysFor(alias) {
+			for _, v := range SplitCommaValues(c.QueryParams()[key]) {
+				if _, ok := seen[v]; ok {
+					continue
+				}
+				seen[v] = struct{}{}
+				out = append(out, v)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
-// ExactValues returns exact-match values from filter[exact:name] syntax and flat exact:field.
+// ExcludeValues returns exclude-filter values from exclude[<name>] bracket syntax,
+// including every alias of name (#1030). Exclude has no flat spelling: the
+// documented form is bracket-only.
+func ExcludeValues(c echo.Context, name string) []string {
+	return mergeAliasValues(c, name, func(alias string) []string {
+		return []string{ExcludePrefix + alias + "]"}
+	})
+}
+
+// ExactValues returns exact-match values from filter[exact:<name>] syntax and its
+// flat legacy spelling exact:<name>, including every alias of name (#1030).
 func ExactValues(c echo.Context, name string) []string {
-	key := FilterExactPrefix + name + "]"
-	return SplitCommaValues(c.QueryParams()[key])
+	return mergeAliasValues(c, name, func(alias string) []string {
+		return []string{FilterExactPrefix + alias + "]", "exact:" + alias}
+	})
 }
 
 // AllFilterValues merges include, exact, and exclude values for whole-family

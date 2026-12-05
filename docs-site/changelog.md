@@ -39,6 +39,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   onto a recommendation row (the native table has no node column), so an empty
   answer is the honest one.
 
+- **`filter[exact:<alias>]` and `exclude[<alias>]` filter instead of answering
+  unfiltered ([#1030](https://github.com/pgarciaq/ros-ocp-backend/issues/1030)):**
+  the query gate validates every alias of a filter name (`cluster_uuid` for
+  `cluster`, `namespace` for `project`, `node_name` for `node`), but
+  `ExcludeValues` and `ExactValues` read only the canonical spelling, so
+  `filter[exact:cluster_uuid]=X` returned the unfiltered page and
+  `exclude[namespace]=ns-a` excluded nothing — both answered `200`. The three
+  value readers now iterate one alias set, and the flat legacy
+  `exact:<field>` spelling binds too instead of being silently dropped.
+
 - **robne: `plugin_terms.container` is reachable
   ([#1115](https://github.com/pgarciaq/ros-ocp-backend/issues/1115)):** the
   `terms:` / `plugin_terms.container` ambiguity guard keyed on

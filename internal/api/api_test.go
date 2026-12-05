@@ -272,6 +272,41 @@ func TestMapNativeNamespaceQueryParameters_TermExclude(t *testing.T) {
 		"an excluded term must never bind as a positive IN")
 }
 
+// TestMapNativeNamespaceQueryParametersAliasExactAndExclude is #1030 at the
+// mapper boundary. The query vocabulary accepts filter[exact:<name>] and
+// exclude[<name>] for every alias FilterParamNames returns, so the mapper must
+// turn those spellings into clauses. Before the fix the two readers keyed only
+// on the canonical name and the request answered 200 with nothing filtered.
+func TestMapNativeNamespaceQueryParametersAliasExactAndExclude(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet,
+		"/?exclude%5Bnamespace%5D=ns-a&filter%5Bexact%3Anamespace%5D=ns-b", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	result, err := MapNativeNamespaceQueryParameters(c)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ns-a"}, result["ns.namespace_name != ?"],
+		"exclude[namespace] is the alias spelling the gate accepts; it must subtract ns-a")
+	assert.Equal(t, []string{"ns-b"}, result["ns.namespace_name = ?"],
+		"filter[exact:namespace] must bind ns-b exactly")
+}
+
+// TestMapNativeNamespaceQueryParametersFlatExactAlias covers the flat legacy
+// spelling of the same filter: the gate leaves bare top-level parameters alone,
+// so before the fix `?exact:namespace=` was accepted and dropped.
+func TestMapNativeNamespaceQueryParametersFlatExactAlias(t *testing.T) {
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/?exact%3Anamespace=ns-c", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	result, err := MapNativeNamespaceQueryParameters(c)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ns-c"}, result["ns.namespace_name = ?"],
+		"flat exact:namespace must bind exactly, like filter[exact:namespace]")
+}
+
 func TestNormalizedTermFilterIgnoresExclude(t *testing.T) {
 	// #997: meta.min_data_days follows the term the rows are projected from.
 	// An exclude value selects nothing, so it must not set that term.

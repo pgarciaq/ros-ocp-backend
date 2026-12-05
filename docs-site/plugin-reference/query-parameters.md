@@ -86,14 +86,15 @@ GET /api/cost-management/v1/recommendations/openshift
 | Category | `category` | `filter[category]` | Unified node classification filter ([details](#node-utilization-filters)). Values: `idle`, `overcommitted`, `stranded_cpu`, `stranded_memory`, `underutilized`, `optimized` |
 | Recommendation type | `recommendation_type` | `filter[recommendation_type]` | Recommendation category (PVC/snapshot endpoints) |
 | Tag | `tag=key:value` (repeatable) | `filter[tag:<key>]` | Tag key filter (when tags feature enabled) |
-| Exact match | — | `filter[exact:<field>]` | Exact match instead of partial (for `cluster`, honoured on every surface — list, aggregate and single-object — see [cluster filter](#cluster-filter)) |
+| Exact match | `exact:<field>` | `filter[exact:<field>]` | Exact match instead of partial (for `cluster`, honoured on every surface — list, aggregate and single-object — see [cluster filter](#cluster-filter)) |
 | Exclude | — | `exclude[<field>]` | Exclude matching values (same cluster scope as exact) |
 | Sort | `order_by` + `order_how` | `order_by[<field>]` | Sort field; value is `asc` or `desc` |
 | Pagination | `limit` / `offset` | `limit` / `offset` | Offset pagination (most list endpoints) |
 | Keyset cursor | `after` | `after` | Keyset pagination — supported on all list endpoints (container, namespace, node, PVC, GPU MIG, GPU timeslicing, VM, quota, cluster-quota, machineset, snapshot); the value is an opaque base64url-encoded cursor from `meta.next_cursor`; see [API Pagination](../pagination.md) |
 | Date range | `start_date` / `end_date` | `start_date` / `end_date` | Monitoring window (`YYYY-MM-DD`) |
 
-Exact and exclude filters are **bracket-only** (no flat equivalent).
+`exclude[<field>]` is **bracket-only** (no flat equivalent). `exact` accepts both
+spellings: `filter[exact:<field>]` and the flat legacy `exact:<field>`.
 
 ### Cluster filter
 
@@ -426,7 +427,9 @@ The check covers the four bracket families that name a field: `filter[...]`, `ex
 where `filter[x]` is; a value the handler would reject (an unknown `order_by` field, a bad
 enum) is still the handler's own `400`, with its own message. Bare top-level parameters are
 left alone on purpose: `?_=` cache busters, flat legacy aliases and parameters this contract
-does not model keep the silent-ignore behaviour clients have today.
+does not model keep the silent-ignore behaviour clients have today. The flat legacy
+`exact:x` spelling is one of those bare parameters, so the gate does not validate it; the
+handlers read it as the same exact filter where the route supports `x`.
 
 Which keys each route accepts is checked in, one row per route, in
 [`internal/api/queryvocab/vocab.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/main/internal/api/queryvocab/vocab.go).
