@@ -11,6 +11,16 @@ listed below, not the full plugin suite. See
 [ros-ocp-backend #698](https://github.com/pgarciaq/ros-ocp-backend/issues/698)
 for feasibility notes.
 
+**Validation status (2026-12-05):** the Batch G regression pins —
+`test_node_only_rbac.py` (3), `test_namespace_native_only_filters.py` (2),
+`test_alias_filter_forms.py` (3) — ran green on the fixed lab image and failed
+on the pre-fix image exactly as the defects predicted, with the plugin checked
+out locally and the `RBAC_API_URL` forward up. That run produced the rule that
+denials need a service-account identity, the RBAC payload shape, and the
+`-p iqe_ros_ocp` workaround recorded in their sections. The pins never ran in
+plugin CI: the shared job cannot pull `quay.io/cloudservices/iqe-core` from this
+network (`unauthorized`), so a local run is the evidence path.
+
 ## Nexus access and VPN access are separate
 
 - **Nexus-free:** use the prebuilt IQE Core image and local checkouts of the
@@ -251,6 +261,19 @@ local:
 Without this plugin-specific file, its bundled local default points to
 `localhost:8000`, not the port-forward below.
 
+**The env name selects the YAML block, and both files must agree.** The
+top-level key above is `local`, so every command below runs with
+`ENV_FOR_DYNACONF=local`. A config whose key is `cost_onprem` (the shape the
+local-target section uses) under `ENV_FOR_DYNACONF=local` matches nothing and
+Dynaconf silently falls back to the packaged `default` profile — the run then
+fails in user-model validation with `attributes.last_name Field required`,
+`org_id` `default_principal`, and account `5410155`. If you see that error,
+compare the env var with the YAML key before touching the identity. The
+current IQE Core also warns that `settings.local.yaml` looks like plugin
+settings and that `cost_management.local.yaml` sits in the core conf folder;
+the warnings are noise here — the files load from `IQE_ADDITIONAL_CONF_PATH`
+in the profile the env var names.
+
 In a separate terminal, forward the ROS API service. Use the service/namespace
 for the target environment if they differ:
 
@@ -268,6 +291,7 @@ podman exec \
   iqe-hcp-runner \
   /iqe_venv/bin/iqe tests plugin ros_ocp \
   /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_hcp_recommendations.py \
+  -p iqe_ros_ocp \
   -k 'test_hcp_list_scope_management or test_hcp_list_scope_unknown_rejected or test_hcp_detail_scope_management_gate'
 ```
 
@@ -277,6 +301,15 @@ checkout, running `-k` against the whole plugin also collected unrelated
 `test_gpu_recommendations.py` (missing `RECOMMENDATIONS` import), preventing
 collection. The command above selected and ran the three HCP tests: **3 passed,
 5 deselected**. Do not infer success from a preflight GET or collection alone.
+
+**If collection dies with a circular import** — `ImportError: cannot import
+name 'OCPDetailsView' from partially initialized module
+'iqe_cost_management'` — the `-p iqe_ros_ocp` in the command above is what
+prevents it; keep it. The current `iqe_cost_management` re-exports ROS constants
+from `iqe_ros_ocp.fixtures.constants`, while `iqe_ros_ocp/__init__.py` imports
+`iqe_cost_management`; loading the ROS package first breaks the cycle. Verified
+2026-12-05 with the Batch G pins, where a bare `iqe tests plugin ros_ocp <file>`
+failed at collection.
 
 ## RBAC-scoped tests — real grants through the gateway (validated 2026-11-22, #913)
 
@@ -302,7 +335,35 @@ a role granting a scoped permission (e.g. `openshift.project:read` on specific
 cluster/project UUIDs), send an `x-rh-identity` carrying the group's principal,
 assert the API narrows to the granted scope, then delete the group.
 
-**The platform-default constraint — and the service-account exemption (#920):** the insights-rbac "Default access" group grants every **user** principal `openshift.cluster:*` and `aws.account:*`, so the cluster dimension cannot narrow for user identities. **Service-account principals get no default groups at all** (`service-account-<uuid>` username pattern; the identity carries `type: ServiceAccount` + `service_account_id`) — a scoped grant on a service-account identity fully narrows the cluster dimension, live-verified end-to-end (#920's close record; the fixture pattern with payloads is on #925). Cluster-dimension tests should use service-account identities; project/node-dimension tests work with regular user principals.
+**The platform-default constraint — and the service-account exemption (#920):** the insights-rbac "Default access" group grants every **user** principal `openshift.cluster:*` and `aws.account:*`, so the cluster dimension cannot narrow for user identities. **Service-account principals get no default groups at all** (`service-account-<uuid>` username pattern; the identity carries `type: ServiceAccount` + `service_account_id`) — a scoped grant on a service-account identity fully narrows the cluster dimension, live-verified end-to-end (#920's close record; the fixture pattern with payloads is on #925).
+
+**Any test that asserts a *denial* needs a service-account identity, whatever the
+dimension.** A user principal's default `openshift.cluster:*` keeps every cluster in
+the org visible, so a node-only or project-only grant on a user still serves the
+whole org's rows: on 2026-12-05 a `cost-management:openshift.node:read` grant on a
+user identity returned **64 namespace rows and 505 container rows**, and the
+"node-only" pin could only fail. Moving the same grant to a service-account
+principal made the deny legs green (`#1020`). Allow-side legs pass either way — which
+is exactly why the fixture must be an SA, or the deny leg silently tests nothing.
+
+Three mechanics the #1020/#1029/#1030 runs established:
+
+- **Provision through the RBAC API, not `application.rbac`.** On a local target the
+  plugin's `application.rbac` service object still resolves the *cloud* RBAC host.
+  Use `RBAC_API_URL` (e.g. `http://127.0.0.1:18485`) with an org-admin
+  `x-rh-identity` for role/group/principal create and delete.
+- **Order matters for SAs:** call `/api/rbac/v1/access/?application=cost-management`
+  as the SA *before* adding it to a group. The group-principal path creates an
+  unknown principal as a regular user, which would hand it the platform defaults.
+- **Group role-add payload is a list of UUID strings:** `{"roles": ["<uuid>"]}`. The
+  `{"roles": [{"uuid": "<uuid>"}]}` object form is rejected by this RBAC build with
+  `400 Must be a valid UUID` (`source: roles.0`).
+
+**Identity-bearing legs call ros-api directly.** The gateway derives identity from
+its own token and ignores a client-supplied `x-rh-identity`, so scoped assertions
+hit the ros-api forward (`18484`) with `requests` and the encoded identity header —
+the same path `test_hcp_recommendations.py` uses. Route through the gateway only for
+legs that test the gateway itself.
 
 The lab state (enforcement on, allow-list, fixture group) is recorded in the cluster's `ACCESS.md`. Reference close-outs: #913, #920; the arm64 insights-rbac build note lives there too (the published image is amd64-only; the arm64 build is a lab artifact).
 
@@ -586,7 +647,8 @@ Run:
 podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
   -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false iqe-913-runner \
   /iqe_venv/bin/iqe tests plugin ros_ocp \
-  /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_rbac_error_semantics.py
+  /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_rbac_error_semantics.py \
+  -p iqe_ros_ocp
 ```
 
 The tests self-skip with a pointer here when the twin or stub is unreachable.
@@ -609,7 +671,8 @@ Run:
 podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
   -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false iqe-913-runner \
   /iqe_venv/bin/iqe tests plugin ros_ocp \
-  /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_service_account_rbac_scoping.py
+  /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_service_account_rbac_scoping.py \
+  -p iqe_ros_ocp
 ```
 
 The advisory tests self-skip with a pointer here when the fixture is absent or
