@@ -1,6 +1,6 @@
 # Recommendation History & Quality
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-12-05
 
 !!! info "Quick Facts"
     **History API:** `GET /api/cost-management/v1/recommendations/openshift/history`  
@@ -106,7 +106,7 @@ These are intentional boundaries, not missing implementations:
 
 | Item | Status |
 |------|--------|
-| **GPU time-slicing / MIG recommendation history** | Not implemented — GPU recommendations have list/detail APIs but no `recommendation_history` writer |
+| **GPU recommendation history** | Split: time-slicing ships `GET .../gpu/timeslicing/history` backed by `node_gpu_timeslicing_recommendation_history`; MIG has list/detail/quality APIs but no history writer |
 | **PVC recommendation snapshot history** | By design, not implemented — PVC detail exposes usage time-series only; see [PVC plugin](../plugin-reference/pvc.md#history) |
 
 ## Quality

@@ -14,6 +14,20 @@ import (
 // Populated during initViper; read via BoundEnvNames.
 var envAliasNames []string
 
+// envDefaultNames records every key registered by setDefault. Viper's
+// AutomaticEnv (enabled in initViper, with no env prefix or key replacer) reads
+// an env variable named exactly like the key, so a key with a default is a
+// spelling the config layer honors even when no struct field or BindEnv alias
+// mentions it. Recording them is how the docs guards see KRUIZE_HOST/PORT and
+// the rest of the default-only keys (#1057).
+var envDefaultNames []string
+
+// envDefaultValues holds the registered default for each key. A docs guard
+// compares the published default against this map rather than viper.Get, which
+// would answer with the developer's environment when a ROS_* variable happens
+// to be exported (#1057).
+var envDefaultValues = map[string]any{}
+
 // bindEnvAlias binds a Viper key to one or more environment variable names and
 // records those names. Use it instead of calling viper.BindEnv with an env-name
 // alias directly: an alias nothing records is an alias the docs guards cannot
@@ -23,6 +37,14 @@ func bindEnvAlias(key string, aliases ...string) {
 	if err := viper.BindEnv(append([]string{key}, aliases...)...); err != nil {
 		log.Printf("config: viper.BindEnv(%s, %v): %v", key, aliases, err)
 	}
+}
+
+// setDefault registers a Viper default and records the key. Use it instead of
+// viper.SetDefault so every defaulted key is visible to BoundEnvNames (#1057).
+func setDefault(key string, value any) {
+	envDefaultNames = append(envDefaultNames, key)
+	envDefaultValues[key] = value
+	viper.SetDefault(key, value)
 }
 
 // TermEnvPrefix returns the env var prefix for admin term overrides on a recommendation type,
@@ -50,12 +72,17 @@ func StructEnvKeys() map[string]bool {
 }
 
 // BoundEnvNames returns every environment variable name the config layer
-// reads: the struct's mapstructure keys plus the BindEnv aliases. A name that
-// is absent here is a name viper will silently ignore — the failure mode behind
-// #1049 (ROS_DB_*) and #1050 (DISABLE_NAMESPACE_RECOMMENDATION).
+// reads: the struct's mapstructure keys, the BindEnv aliases, and every
+// defaulted key (AutomaticEnv reads those from the identically named env
+// variable). A name that is absent here is a name viper will silently ignore —
+// the failure mode behind #1049 (ROS_DB_*), #1050
+// (DISABLE_NAMESPACE_RECOMMENDATION) and #1057 (the dead knobs).
 func BoundEnvNames() map[string]bool {
 	out := StructEnvKeys()
 	for _, name := range envAliasNames {
+		out[name] = true
+	}
+	for _, name := range envDefaultNames {
 		out[name] = true
 	}
 	return out

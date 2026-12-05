@@ -2,9 +2,12 @@ package hcp
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/ingestion"
@@ -33,6 +36,28 @@ func TestHCPPlugin_traitAssertions(t *testing.T) {
 		"hcp claims exactly the W4 fleet-capacity snapshot type")
 	_, ok := any(p).(plugin.RetentionProvider)
 	assert.False(t, ok, "hcp owns no RetentionProvider: the core history sweep owns hcp_capacity_history (#701)")
+}
+
+// TestHCPPluginReferenceDoesNotClaimTerms is the doc half of #1058's hcp row.
+// The plugin reference published "Terms: short 1d / medium 7d / long 15d" and
+// "TermProvider: Yes" for a plugin that is term-less by design (ADR-0346,
+// #793), so a reader tuned term windows that nothing reads. The interface
+// assertion above pins the code; this pins the page, which drifted on its own.
+func TestHCPPluginReferenceDoesNotClaimTerms(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "docs-site", "plugin-reference", "hcp.md")
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: fixed docs site inside the repo
+	require.NoError(t, err, "read %s", path)
+	doc := string(raw)
+
+	for _, stale := range []string{
+		"| TermProvider | Yes",
+		"short 1d / medium 7d / long 15d",
+	} {
+		assert.NotContains(t, doc, stale,
+			"docs-site/plugin-reference/hcp.md claims %q, but hcp is term-less by design (ADR-0346, #793)", stale)
+	}
+	assert.Contains(t, doc, "term-less",
+		"the page must say hcp is term-less so a reader does not configure term windows that nothing reads")
 }
 
 func TestHCPPlugin_identity(t *testing.T) {

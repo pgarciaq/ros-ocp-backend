@@ -11,7 +11,7 @@
     **Scope:** OpenShift MachineSet node-count and instance-type recommendations (currently supported scope: IPI clusters)<br>
     **Plugin:** `machineset` (Phase 3 Optimize)  
     **Shipped today:** `GET /api/cost-management/v1/recommendations/openshift/machinesets` (Tier 1 aggregation)  
-    **Tier 2a (next):** Advisory node-count targets, persisted recommendations, detail/history, planned notification IDs 88–90<br>
+    **Tier 2a (next):** Advisory node-count targets, persisted recommendations, detail/history, planned notification IDs 89–90 (88 is already registered — see below)<br>
     **Tier 2b (later):** Instance family/size from cloud catalog (REQ-8c.6)  
     **Internal spec:** [machineset-recommendations.md](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/features/machineset-recommendations.md)
 
@@ -284,17 +284,22 @@ flagged as uncertain.
 
 When nodes in the same MachineSet have CPU or memory capacity differing by
 more than 10%, the recommendation is marked heterogeneous and may emit planned
-notification candidate **88** (`MACHINESET_HETEROGENEOUS_CAPACITY`).
+notification candidate `MACHINESET_HETEROGENEOUS_CAPACITY`. Its number is
+**unallocated**: 88 was reserved for it, but head registered 88 as
+`NODE_USAGE_OVER_CAPACITY` ([#890](https://github.com/pgarciaq/ros-ocp-backend/issues/890)),
+so the candidate takes a new unregistered id at implementation time.
 
 #### Notification candidates (Tier 2a)
 
-Codes 88–90 are not registered definitions. Verify uniqueness across consumers
-and allocate them in the coordinated implementation/migration work.
+Codes 89 and 90 are reserved but **not** registered definitions; 88 is not
+available (registered as `NODE_USAGE_OVER_CAPACITY`). Verify uniqueness across
+consumers and allocate the heterogeneous candidate in the coordinated
+implementation/migration work.
 
 | Code | Name | When |
 |------|------|------|
 | **76** | `NODE_FLEET_CONSOLIDATION` | Per-**node** rows only (Tier 1, shipped) |
-| **88** | `MACHINESET_HETEROGENEOUS_CAPACITY` | Mixed capacities within MachineSet |
+| TBD | `MACHINESET_HETEROGENEOUS_CAPACITY` | Mixed capacities within MachineSet (unallocated — 88 is taken) |
 | **89** | `MACHINESET_SCALE_DOWN_RECOMMENDED` | `recommended_node_count < current_node_count` |
 | **90** | `MACHINESET_NO_REDUCTION_RECOMMENDED` | No reduction under current model and complete eligible data; not a claim of “optimal” |
 
@@ -451,7 +456,7 @@ separate research (#709/#710); no automatic-apply capability is promised.
 - Never recommend zero nodes; default floor 1 does not guarantee HA
 - Detail endpoint returns member nodes and history
 - Confidence = min across members; heterogeneous detection at >10% variance
-- Planned notification candidates 88/89/90 are uniqueness-checked before registration
+- Planned notification candidates are uniqueness-checked before registration; 88 is already `NODE_USAGE_OVER_CAPACITY`, so only 89–90 remain reserved
 - List filters and `order_by` work with persisted table
 
 ### Tier 2b

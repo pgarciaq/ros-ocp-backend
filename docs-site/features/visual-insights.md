@@ -1,6 +1,6 @@
 # Visual Insights (Shipped)
 
-> **Last verified:** 2026-11-18
+> **Last verified:** 2026-12-05
 
 !!! success "Status: Complete — All Phases Shipped"
     Visual Insights adds charts, gauges, and heatmaps to recommendation detail
@@ -486,8 +486,6 @@ master toggle is enabled.
 | `ROS_HOURLY_VM_DIGESTS_RETENTION_DAYS` | `90` | Days to retain hourly VM data |
 | `ROS_HOURLY_NODE_DIGESTS_ENABLED` | `true` | Enable node utilization heatmap data collection |
 | `ROS_HOURLY_NODE_DIGESTS_RETENTION_DAYS` | `90` | Days to retain hourly node data |
-| `ROS_SPARKLINES_ENABLED` | `false` | Enable sparklines in list views (adds query load) |
-| `ROS_SPARKLINES_LOOKBACK_DAYS` | `7` | Number of days of sparkline history to return |
 
 ### Storage Impact
 
@@ -546,7 +544,7 @@ product requirements.
 
 ## Remaining / follow-up
 
-- **Sparklines in list views** — still gated off by default (`ROS_SPARKLINES_ENABLED=false`); not required for the shipped Visual Insights detail experience.
+- **Sparklines in list views** — not implemented. There is no sparkline code path or toggle at head; adding one would ship with its own settings, and this page would then describe them.
 
 ---
 

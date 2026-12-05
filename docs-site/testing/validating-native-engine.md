@@ -1,6 +1,6 @@
 # Validating the Native Engine
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-05
 
 This guide is for senior QE engineers (and developers) validating the **entire ROS-OCP native recommendation engine** (Go) on **x86-64 or aarch64** hardware (check your cluster's node architecture before building images — SNO does not imply either; the reference lab cluster is aarch64). The native engine is a **complete rewrite** of recommendation logic previously handled by **Kruize** (Java / Autotune). Validation must cover **all plugins**, **cross-cutting platform features**, **legacy-compatible API shapes** (99% — plot endpoints return percentile bands instead of boxplots per [ADR-0292](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/adr/0292-digest-based-plot-percentile-bands.md); all other shapes unchanged, so **koku-ui** needs no other changes), **performance**, and **regression vs legacy**—not only OpenShift Virtualization (VM) recommendations.
 
@@ -1711,7 +1711,7 @@ Record: CSV size (MB), wall-clock seconds, rows in `recommendation_sets`, RSS me
 | List API latency | `GET .../recommendations/openshift?limit=100` with `time curl` |
 | Explain plan | `EXPLAIN ANALYZE` on list query patterns (org_id + cluster + updated_at) |
 | Indexes | Migrations should index `org_id`, `cluster_uuid`, `updated_at` on recommendation tables |
-| Connection pool | Under load, no `ROS_DB_ACQUIRE_TIMEOUT` errors in API logs |
+| Connection pool | Under load, no pool-acquire timeout errors in API logs (`ROS_DB_ACQUIRE_TIMEOUT_SECS`, default 5 s) |
 
 ### API load testing
 
@@ -2188,7 +2188,7 @@ done
 | GET defaults | `GET .../settings/idle-detection` | `idle_detection.thresholds` populated; `locked_fields: []` when unlocked |
 | PUT persists | `PUT` with valid `idle_detection.thresholds` body | **200** + updated GET response |
 | Async recalc (all 5 types) | After PUT/DELETE, grep **processor** logs or `ros_threshold_recalculation_total` metric | Recalculation triggered for **`container`**, **`gpu`**, **`namespace`**, **`node`**, **`pvc`** (requires `ROS_THRESHOLD_RECALCULATION_ENABLED=true`) |
-| Per-field lock | Set e.g. `ROS_IDLE_CPU_UTILIZATION_PERCENT` on API+processor, restart | GET shows field in `locked_fields`; PUT changing that field → **403** + `locked_fields` in body |
+| Per-field lock | Set e.g. `ROS_IDLE_CPU_UTILIZATION_PCT` on API+processor, restart | GET shows field in `locked_fields`; PUT changing that field → **403** + `locked_fields` in body |
 | Global/plugin lock | `ROS_SETTINGS_LOCKED=true` or `ROS_SETTINGS_LOCKED_IDLE=true` | PUT/DELETE entire endpoint → **403** with `settings_locked` |
 
 ```bash

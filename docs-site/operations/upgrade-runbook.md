@@ -123,11 +123,29 @@ If migration 000041 fails with `invalid input syntax for type uuid`:
 
 ## Step 5: Verify Migration Success
 
+The expected schema version is the highest migration id in the release you are
+deploying — not a number written on this page, which goes stale every release.
+Derive it from the checkout or image you are upgrading to:
+
+```bash
+# Highest migration id in this release (golang-migrate stores it without zeros,
+# so 000232 is version 232).
+HEAD=$(ls migrations/*.up.sql | sed -E 's#.*/([0-9]+)_.*#\1#' | sort -n | tail -1)
+echo "expected schema version: $HEAD"
+
+# Compare with what the database reports (needs psql and DATABASE_URL):
+APPLIED=$(psql "$DATABASE_URL" -tAc "SELECT version FROM schema_migrations")
+if [ "$APPLIED" = "$HEAD" ]; then
+  echo "schema at head ($HEAD)"
+else
+  echo "MISMATCH: database is at $APPLIED, this release's head is $HEAD"
+fi
+```
+
 ```sql
 -- Check current schema version
 SELECT version, dirty FROM schema_migrations;
--- Expected: version=193, dirty=false
--- (golang-migrate stores the numeric migration id; latest as of this doc is 000193)
+-- Expected: version = $HEAD printed above, dirty=false
 
 -- Verify PK on node_recommendations
 SELECT conname, contype FROM pg_constraint

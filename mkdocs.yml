@@ -195,7 +195,6 @@ nav:
   - Historical:
       - historical/index.md
       - Feature Status Archive: historical/feature-status-archive.md
-      - Dual-Write Mode (Historical): operations/dual-write-mode.md
       - Adversarial Reviews: operations/adversarial-reviews.md
       - Performance Reviews: operations/performance-reviews.md
       - T-Digest Feasibility Analysis: architecture/koku-tdigest-idea.md

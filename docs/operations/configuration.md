@@ -54,7 +54,7 @@ Related database pool settings (pre-existing, often tuned together):
 | `ROS_DB_MAX_CONNS` | `10` | Maximum pgxpool connections per process (API, processor, poller each have their own pool). GORM and pgxpool share this single pool via `stdlib.OpenDBFromPool`. Coordinate `ROS_DB_MAX_CONNS` × replica count against PostgreSQL `max_connections`. Legacy alias: `DB_POOL_SIZE` (deprecated). |
 | `ROS_DB_ACQUIRE_TIMEOUT_SECS` | `5` | Max wait when acquiring a connection from the pool. `0` = unlimited wait. |
 | `ROS_DB_STATEMENT_TIMEOUT` | `25` (seconds) | Session-level statement timeout applied on pool connect (`AfterConnect`) for API and GORM paths. |
-| `ROS_API_STATEMENT_TIMEOUT_MS` | `30000` (ms) | Session default statement timeout for API/GORM paths (overrides `ROS_DB_STATEMENT_TIMEOUT` when set). Per-query overrides via `SetLocalStatementTimeout()`. |
+| `ROS_API_STATEMENT_TIMEOUT_MS` | `25000` (ms) | Session default statement timeout for API/GORM paths. **When unset, the effective value is `ROS_DB_STATEMENT_TIMEOUT` × 1000** — 25 s at the delivered default, deliberately under the ~30 s gateway budget. Setting this overrides the seconds-based variable. Per-query overrides via `SetLocalStatementTimeout()`. |
 | `ROS_HEAVY_API_STATEMENT_TIMEOUT_MS` | `28000` (SaaS) / `45000` (on-prem) | Extended `SET LOCAL` timeout for heavy endpoints (`savings-summary`, fleet-wide container list). Auto-detected from `ACG_CONFIG` presence (see [Gateway Timeout Alignment](#gateway-timeout-alignment)). |
 | `ROS_DB_INGEST_STATEMENT_TIMEOUT` | `120` (seconds) | Per-transaction `SET LOCAL` timeout for ingestion batch writes (samples, digests, GPU/node) and for the digest read query in the recommendation pipeline (`loadDigestRows`). |
 | `ROS_MAX_DIGEST_ROWS_PER_CLUSTER` | `500000` | Hard cap on digest rows buffered per cluster during recommendation. Exceeding the cap aborts that cluster's recommendations (hard error, not truncation). `0` = unlimited. A warning is logged at 80% of cap. See [Digest Row Cap Sizing](#digest-row-cap-sizing). |
@@ -76,7 +76,7 @@ rows ≈ containers × lookback_days × schedule_types
 
 Where:
 - `containers` = unique containers in the cluster
-- `lookback_days` = `ROS_MAX_LOOKBACK_DAYS` (default 14, max 90)
+- `lookback_days` = `ROS_MAX_LOOKBACK_DAYS` (default 90; an invalid or non-positive value falls back to 14)
 - `schedule_types` = 1 (`all_hours` only) or 2 (`all_hours` + `business_hours` if `ROS_BUSINESS_HOURS_ENABLED=true`)
 
 **Memory per row:** ~450 bytes (`digestRowWithKey` struct with string fields and float64 arrays)
@@ -360,7 +360,7 @@ Presigned CSV URLs in Kafka messages are validated before fetch.
 |----------|---------|---------|
 | `ROS_CSV_ALLOWED_HOSTS` | (empty) | Comma-separated hostname allowlist for CSV URLs. **Required in non-development mode** (startup fails if empty). |
 | `ROS_CSV_DENY_PRIVATE_NETWORKS` | `true` | Deny private, link-local, loopback, and `localhost` targets (IPv4 and IPv6) even when allowlisted. Set `false` only for local httptest. |
-| `ROS_CSV_MAX_BODY_BYTES` | `104857600` (100 MiB) | Max CSV download size (bytes). Lower if processor memory is constrained. |
+| `ROS_CSV_MAX_BODY_BYTES` | `524288000` (500 MiB) | Max CSV download size (bytes). Lower if processor memory is constrained. **Values ≤ 0 fall back to 100 MiB** (`104857600`), so `0` does not mean "unlimited" and does not keep the default. |
 | `ROS_CORS_ALLOWED_ORIGINS` | (empty) | Comma-separated browser origins allowed for CORS. Empty + `DEVELOPMENT=true` allows `*`. Empty in production denies cross-origin requests. |
 | `ROS_CSV_DOWNLOAD_TIMEOUT_SECS` | `120` | CSV fetch timeout. |
 
@@ -376,7 +376,7 @@ Optional per-org token bucket rate limiter. **Disabled by default.**
 |----------|---------|---------|
 | `ROS_API_RATE_LIMIT_ENABLED` | `false` | Enable the per-org rate limiter middleware. |
 | `ROS_API_RATE_LIMIT_RPM` | `60` | Requests per minute allowed per `org_id`. |
-| `ROS_API_RATE_LIMIT_BURST` | `10` | Burst capacity above the steady-state RPM for short traffic spikes. |
+| `ROS_API_RATE_LIMIT_BURST` | `30` | Burst capacity above the steady-state RPM for short traffic spikes. When unset or `≤ 0`, it falls back to `RPM / 2` (minimum 1). |
 | `ROS_API_RATE_LIMIT_EXPIRES_MINUTES` | `5` | TTL for idle rate-limiter buckets. After this period of inactivity, the per-org bucket is reclaimed. |
 
 **Health endpoints excluded:** `/healthz`, `/readyz`, and `/status` are registered

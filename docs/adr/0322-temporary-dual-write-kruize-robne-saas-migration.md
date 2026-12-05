@@ -4,6 +4,17 @@
 
 Accepted — supersedes [ADR-0104](0104-kruize-mutually-exclusive-native.md) and [ADR-0262](0262-shadow-mode-native-engine-explicitly-rejected.md) for the duration of the migration window.
 
+**Superseded (2026-08-11) — validation-first hard cutover replaced the dual-write
+window.** The rollout direction changed in
+[`docs/plans/dual-write-plan.md`](../plans/dual-write-plan.md) (see its status
+banner) and [`docs/plans/robne-upstreaming-plan.md`](../plans/robne-upstreaming-plan.md).
+No dual-write code shipped: at head there is no Go reference to
+`DUAL_WRITE_ENABLED` or `KRUIZE_WORKER_CONCURRENCY`, no `kruize_shadow` schema,
+and no shadow metrics. The operator page and the dual-write runbook section were
+removed in [#1057](https://github.com/pgarciaq/ros-ocp-backend/issues/1057) so
+that nobody follows a playbook for a mode that does nothing. This ADR is kept as
+the design record.
+
 ## Context
 
 The native Go engine (robne) has replaced Kruize as the primary recommendation
@@ -227,5 +238,6 @@ No clear UX for mixed results. Rejected in ADR-0262 and still not viable.
 - [internal/services/report_processor.go](../../internal/services/report_processor.go) — ingest fork point
 - [internal/services/parallel_ingest.go](../../internal/services/parallel_ingest.go) — Kruize legacy path (`processLegacyFile`)
 - [internal/featureflags/flags.go](../../internal/featureflags/flags.go) — Unleash flag evaluation
-- [internal/config/config.go](../../internal/config/config.go) — `DUAL_WRITE_ENABLED`, `KRUIZE_WORKER_CONCURRENCY`
-- [Operations: Dual-Write Mode](../operations/dual-write-runbook.md) — SRE playbook
+- `internal/config` — **no** `DUAL_WRITE_ENABLED` / `KRUIZE_WORKER_CONCURRENCY`
+  binding exists at head; the operator page and runbook section were removed in
+  [#1057](https://github.com/pgarciaq/ros-ocp-backend/issues/1057).

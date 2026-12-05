@@ -1,6 +1,6 @@
 # hcp
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-05
 
 Package: [`internal/plugins/hcp`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/hcp)
 
@@ -18,7 +18,7 @@ it as capacity history rows via `internal/ingestion`.
 | Name | `hcp` |
 | Requires | `container` (observer reads container rows) |
 | CSV types | `hcp-capacity` — `ros-openshift-hcp-capacity-*` (the operator writes 25 columns; read name-based — order-insensitive, extra columns tolerated with a warning, missing names a named file-level error, #704) |
-| Terms | short 1d / medium 7d / long 15d (configurable, same defaults as sibling fast-moving plugins) |
+| Terms | None — `hcp` is term-less by design (ADR-0346, [#793](https://github.com/pgarciaq/ros-ocp-backend/issues/793)); term windows belong to the operator's own capacity horizon |
 | Honors | `ROS_DISABLED_PLUGINS=hcp`, Kruize mutual exclusivity |
 
 ## Traits
@@ -29,7 +29,7 @@ it as capacity history rows via `internal/ingestion`.
 | IngestHook | Yes — observes `container` rows after ingestion (`AfterIngest`) |
 | HistoryRetentionProvider | Yes — declares `hcp_capacity_history`; swept by the core history sweep at the days cutoff by construction ([#701](https://github.com/pgarciaq/ros-ocp-backend/issues/701)) |
 | APIProvider | Yes — registers the dedicated HCP surface: `GET /recommendations/openshift/hcp`, `GET .../hcp/:recommendation-id`, plus the fleet-capacity endpoints `GET .../hcp/fleet-capacity` (latest per authorized management cluster; the cluster filter returns the union of every match) and `GET .../hcp/fleet-capacity/history` (per-cluster trend; the cluster must resolve to exactly one). Both read the three-mode cluster filter contract ([#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965)). Routes are absent under Kruize or when disabled |
-| TermProvider | Yes — short/medium/long windows via `DefaultTerms`, `MaxWindowDays` 90 |
+| TermProvider | No — term-less by design (ADR-0346, [#793](https://github.com/pgarciaq/ros-ocp-backend/issues/793)); a `TermProvider` scaffold was removed |
 
 ## Observability
 

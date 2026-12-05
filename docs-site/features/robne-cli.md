@@ -572,7 +572,7 @@ keep `--transform='s|^\./||'` until koku ships. Spec §8.
 
 Row keys match the CSV header. Missing savings are JSON `null` (not omitted). Pin `--now` in CI. Phase 3 `robne diff` diffs this envelope. Spec §5.
 
-That `"version"` integer is **this run** (max plugin sibling; 10 when business hours is on; 12 when hcp is on), not which `robne` you installed. `robne version` ([#489](https://github.com/pgarciaq/ros-ocp-backend/issues/489)) prints binary identity (`make robne` injects `git describe`; `go build` stays `devel`) and the plugin → envelope bump table. `business_hours` in that table is the YAML bump, not a `--plugins` name. There is no `--version` flag.
+That `"version"` integer is **this run** (max plugin sibling; 10 when business hours is on; 12 when hcp is on; 13 when `hcp_advisories` are emitted), not which `robne` you installed. `robne version` ([#489](https://github.com/pgarciaq/ros-ocp-backend/issues/489)) prints binary identity (`make robne` injects `git describe`; `go build` stays `devel`) and the plugin → envelope bump table. `business_hours` in that table is the YAML bump, not a `--plugins` name. There is no `--version` flag.
 
 When `--plugins` includes `namespace`, `version` is at least **2** and the envelope adds sibling
 `namespace_recommendations` (always an array, never `null`). `--plugins node` is version **3**

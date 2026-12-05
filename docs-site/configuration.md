@@ -1,6 +1,6 @@
 # Configuration Reference
 
-> **Last verified:** 2026-11-18
+> **Last verified:** 2026-12-05
 
 Environment variables for ROS-OCP Backend deployments. Set these on the
 **API**, **processor**, and **recommendation-poller** (Kruize-legacy only —
@@ -680,7 +680,7 @@ Check freshness (ROS side):
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "$ROS_URL/api/cost-management/v1/internal/tags/status?org_id=1234567"
+  "${API_URL}/api/cost-management/v1/internal/tags/status?org_id=1234567"
 ```
 
 Alert if `synced_at` is **>6 hours** old. Koku worker logs: grep for

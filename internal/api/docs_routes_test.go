@@ -84,6 +84,54 @@ func TestDocsOperationsURLsResolveToRegisteredRoutes(t *testing.T) {
 	t.Logf("checked %d documented API URL(s) against %d registered GET shape(s)", checked, len(shapes))
 }
 
+// TestDocsHistoryPageGPURouteExists is the #1058 guard for the history page's
+// GPU row. The row put GPU recommendation history under "Future work" while the
+// route and its table had shipped; correcting the prose is only durable if the
+// route it now names stays registered. The row writes the path with an ellipsis
+// (`GET .../gpu/timeslicing/history`), so the v1 recommendations prefix is
+// restored here.
+func TestDocsHistoryPageGPURouteExists(t *testing.T) {
+	census := routeCensus(t)
+	shapes := map[string]bool{}
+	for _, r := range census.Routes() {
+		if r.Method == "GET" {
+			shapes[routeShape(r.Path)] = true
+		}
+	}
+
+	path := filepath.Join("..", "..", "docs-site", "features", "history-and-quality.md")
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: fixed docs site inside the repo
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+
+	rowURL := docsShorthandRoute.FindStringSubmatch(gpuHistoryRow(t, string(raw)))
+	if rowURL == nil {
+		t.Fatalf("the GPU history row no longer shows a `GET .../path` route; this guard must follow the row")
+	}
+	want := "/api/cost-management/v1/recommendations/openshift" + rowURL[1]
+	if !shapes[routeShape(want)] {
+		t.Fatalf("docs-site/features/history-and-quality.md says %s ships, but no registered GET route serves it", want)
+	}
+}
+
+// gpuHistoryRow returns the one line of the history table that makes the GPU
+// claim. Selecting the row (not the page's first documented route) is what makes
+// the guard follow this claim.
+func gpuHistoryRow(t *testing.T, body string) string {
+	t.Helper()
+	for _, line := range strings.Split(body, "\n") {
+		if strings.Contains(line, "**GPU recommendation history**") {
+			return line
+		}
+	}
+	t.Fatalf("docs-site/features/history-and-quality.md has no `**GPU recommendation history**` row; this guard must follow it")
+	return ""
+}
+
+// docsShorthandRoute matches a documented route written with a leading ellipsis.
+var docsShorthandRoute = regexp.MustCompile("`GET \\.\\.\\.(/[^`]*)`")
+
 // documentedAPIShape reduces a documented URL to the routable path shape and
 // reports whether this guard owns it: API paths, the app-level probes, and not
 // the separate metrics listener.

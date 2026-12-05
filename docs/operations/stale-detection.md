@@ -147,7 +147,7 @@ above. It is computed at ingestion from `restore_size_bytes` and a resolved
 
 | State (v1) | What Ops/QE should expect |
 |------------|---------------------------|
-| **Today** | Placeholder economics: per-org `cost_per_gib_month_usd` in `/settings/snapshot`, optional `ROS_SNAPSHOT_COST_PER_GIB_MONTH_USD`, else Masu `effective_rates` `storage_gb_usage_per_month` (PVC usage proxy), else **$0.05**/GiB/month default |
+| **Today** | Placeholder economics: per-org `cost_per_gib_month_usd` in `/settings/snapshot`, optional `ROS_SNAPSHOT_COST_PER_GIB_MONTH`, else Masu `effective_rates` `storage_gb_usage_per_month` (PVC usage proxy), else **$0.05**/GiB/month default |
 | **Future** | Provider-accurate costs via Koku billing data and/or cost-model storage rates, delivered through the **effective cost internal endpoint** from **[COST-7523](https://redhat.atlassian.net/browse/COST-7523)** |
 
 Do not treat v1 dollar fields as CUR-backed invoice amounts. Tune the flat rate for

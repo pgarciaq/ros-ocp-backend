@@ -1,6 +1,6 @@
 # Koku Integration Contract
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-05
 
 This document describes integration between ROS-OCP-Backend and Koku: **data ingestion**,
 **tag filtering**, **cost/savings estimation** (`effective_rates`), **savings recalculation**,
@@ -595,7 +595,7 @@ only** — recommendation sizing and classification are unchanged.
 ### Endpoint
 
 ```
-POST {ROS_API}/api/cost-management/v1/internal/recalculate-savings
+POST <ros-api>/api/cost-management/v1/internal/recalculate-savings
 ```
 
 Implementation: [`internal/api/handlers_savings_recalculate.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/api/handlers_savings_recalculate.go),

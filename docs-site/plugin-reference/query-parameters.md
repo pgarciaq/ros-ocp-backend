@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-05
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -45,7 +45,7 @@ IQE plugins, and other legacy clients.
 ## Filter syntax (bracket)
 
 ```
-GET /api/cost-management/v1/recommendations/openshift/workloads
+GET /api/cost-management/v1/recommendations/openshift
   ?filter[project]=payments,frontend
   &filter[cluster]=550e8400-e29b-41d4-a716-446655440000
   &filter[workload_type]=deployment
@@ -58,7 +58,7 @@ GET /api/cost-management/v1/recommendations/openshift/workloads
 ## Filter syntax (flat)
 
 ```
-GET /api/cost-management/v1/recommendations/openshift/workloads
+GET /api/cost-management/v1/recommendations/openshift
   ?project=payments,frontend
   &cluster=550e8400-e29b-41d4-a716-446655440000
   &workload_type=deployment

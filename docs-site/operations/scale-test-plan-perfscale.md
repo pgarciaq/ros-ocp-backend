@@ -453,8 +453,9 @@ spec:
         command: ["rosocp", "start", "processor"]
         env:
         # The processor reads the unprefixed DB_* names. ROS_DB_MAX_CONNS below is
-        # the only ROS_-prefixed database setting; ROS_DB_HOST and friends are not
-        # bound (#1049) and would leave the container dialling localhost:15432.
+        # the only ROS_-prefixed database setting; prefixing DB_HOST and friends
+        # with ROS_ binds nothing (#1049) and would leave the container dialling
+        # localhost:15432.
         - name: DB_HOST
           value: "postgresql.cost-onprem.svc"
         - name: DB_PORT

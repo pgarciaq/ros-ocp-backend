@@ -482,7 +482,7 @@ RecommendWorkloadsStreaming
 
 - **Area:** Data Lifecycle
 - **Issue:** Samples and digests shared the same retention window despite samples no longer being needed for the detail API (plots now read digests only).
-- **Resolution:** `ROS_SAMPLE_RETENTION_DAYS` (default 45) sweeps samples independently of `ROS_RETENTION_MONTHS` (default 6). Plot response changed from boxplot to percentile-band shape.
+- **Resolution:** A dedicated sample-retention setting (since removed with the sample tables in migration 000172 — see retention) swept samples independently of `ROS_RETENTION_MONTHS` (default 6). Plot response changed from boxplot to percentile-band shape.
 - **Impact:** Up to 60% storage reduction for long-running deployments.
 
 #### G-1: Kafka Partitions Fixed at 3

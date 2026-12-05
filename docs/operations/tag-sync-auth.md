@@ -234,7 +234,7 @@ docker compose logs koku-worker --tail=200 | grep -E "ROS tag sync"
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" \
-  "$ROS_URL/api/cost-management/v1/internal/tags/status?org_id=1234567"
+  "${API_URL}/api/cost-management/v1/internal/tags/status?org_id=1234567"
 ```
 
 Use bare `org_id` (not `org1234567`). Response fields:
@@ -333,7 +333,7 @@ mTLS establishes **bidirectional authentication** at the transport layer.
 
 **Migration path:**
 
-1. Ship mTLS alongside TokenReview (feature flag, e.g. `ROS_TAGS_MTLS_ENABLED`).
+1. Ship mTLS alongside TokenReview behind a feature flag.
 2. Helm chart mounts cert-manager `Certificate` resources for Koku worker and ROS API.
 3. Configure Koku HTTP client with client cert; ROS with client cert verification.
 4. Deprecate TokenReview for tag sync once mTLS is validated in CI.

@@ -5474,7 +5474,11 @@ Initial release of the native Go recommendation engine replacing Kruize for prod
 
 ## Migration Reference
 
-Operators upgrading from Kruize or earlier native-engine builds should run all migrations through **000140**. Key migration groups:
+Operators upgrading from Kruize or earlier native-engine builds should run **all**
+migrations in the release they are deploying — `migrate … up` applies through the
+head of `migrations/`, and the [upgrade runbook](operations/upgrade-runbook.md)
+derives the expected version from that directory. Do not verify against a number
+copied from a changelog: it goes stale. Key migration groups:
 
 | Range | Purpose |
 |-------|---------|
@@ -5488,4 +5492,4 @@ Operators upgrading from Kruize or earlier native-engine builds should run all m
 | 000089–000107 | VM recommendations, enhancements, savings, power schedule |
 | 000110–000140 | Namespace schedule type, node idle state, PVC VM name, keyset indexes, savings cents renames, snapshot costs, report file status |
 
-See `docs/operations/upgrade-runbook.md` for Kruize-to-native migration steps and pre-migration `CONCURRENTLY` index guidance for large production databases.
+See the [upgrade runbook](operations/upgrade-runbook.md) for Kruize-to-native migration steps and pre-migration `CONCURRENTLY` index guidance for large production databases.

@@ -90,3 +90,43 @@ func TestMigrationSequence_NoGapsAndPairedFiles(t *testing.T) {
 		assert.NoError(t, statErr, "expected migration file %s", want)
 	}
 }
+
+// TestDocsMigrationCeilingIsDerived is the #1055 guard. Two operator surfaces
+// stated a ceiling 87–93 migrations behind head (a changelog "run through
+// 000140" and a runbook "version=193"), so an operator who followed the docs
+// and landed on the head read a correct upgrade as a failure. `migrations/`
+// owns the number; the docs must derive it or not state it.
+func TestDocsMigrationCeilingIsDerived(t *testing.T) {
+	root := filepath.Join("..", "..")
+
+	runbookPath := filepath.Join(root, "docs-site", "operations", "upgrade-runbook.md")
+	runbook, err := os.ReadFile(runbookPath) //nolint:gosec // G304: fixed docs tree
+	require.NoError(t, err)
+	runbookText := string(runbook)
+
+	// A copy-paste expectation pins a release and rots the moment head moves.
+	literalVersion := regexp.MustCompile(`Expected:\s*version\s*=\s*\d+`)
+	assert.Empty(t, literalVersion.FindAllString(runbookText, -1),
+		"the upgrade runbook must not publish a literal expected schema version; it goes stale every release")
+
+	// The derivation is what replaces the literal.
+	assert.Contains(t, runbookText, "ls migrations/*.up.sql",
+		"the upgrade runbook must derive the expected version from migrations/*.up.sql")
+	assert.Contains(t, runbookText, "tail -1",
+		"the derivation must take the highest migration id (sort -n | tail -1)")
+
+	// The changelog's standing Migration Reference must not name a ceiling.
+	changelog, err := os.ReadFile(filepath.Join(root, "CHANGELOG.md")) //nolint:gosec // G304
+	require.NoError(t, err)
+	changelogCeiling := regexp.MustCompile(`run all migrations through \*\*\d{6}\*\*`)
+	assert.Empty(t, changelogCeiling.FindAllString(string(changelog), -1),
+		"the changelog must not state a migration ceiling; migrations/ owns it")
+
+	// Both closing pointers must resolve. The changelog says docs-site/... (the
+	// generator rewrites it site-relative); the old docs/operations/ path never
+	// existed.
+	assert.Contains(t, string(changelog), "docs-site/operations/upgrade-runbook.md",
+		"the changelog must point at the page that exists")
+	assert.NotContains(t, string(changelog), "docs/operations/upgrade-runbook.md",
+		"docs/operations/upgrade-runbook.md does not exist")
+}

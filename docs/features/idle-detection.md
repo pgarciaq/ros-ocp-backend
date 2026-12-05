@@ -566,7 +566,6 @@ in DB.
 | `ROS_IDLE_GPU_DRAM_ACTIVE_BP` | `500` | int | GPU dram_active below this = idle |
 | `ROS_IDLE_EXCLUDE_NAMESPACES` | `kube-system,openshift-*` | csv | Namespaces never flagged (glob patterns) |
 | `ROS_IDLE_EXCLUDE_WORKLOAD_TYPES` | `DaemonSet` | csv | Workload types never flagged |
-| `ROS_IDLE_NOTIFICATIONS_ENABLED` | `true` | bool | Send notifications on state transitions |
 
 Admin-locked fields cannot be overridden by tenants (same pattern as existing threshold
 settings).

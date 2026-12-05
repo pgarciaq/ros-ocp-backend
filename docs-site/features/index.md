@@ -1,6 +1,6 @@
 # Features Overview
 
-> **Last verified:** 2026-10-27
+> **Last verified:** 2026-12-05
 
 ROS-OCP Backend provides intelligent resource optimization recommendations for
 OpenShift clusters. It analyzes historical usage from the koku-metrics-operator,
@@ -134,7 +134,7 @@ HTML API browse: https://pgarciaq.github.io/ros-ocp-backend/pkg/ .
 
 **[Visual Insights](visual-insights.md)** — Charts, gauges, and heatmaps on recommendation
 detail pages (Tier 1–3). Master toggle `ROS_VISUAL_INSIGHTS_ENABLED` (default on). List-view
-sparklines remain an optional follow-up (`ROS_SPARKLINES_ENABLED=false` by default).
+sparklines are not implemented.
 
 ## Planned capabilities
 
