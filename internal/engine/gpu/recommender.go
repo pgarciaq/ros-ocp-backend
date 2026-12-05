@@ -40,7 +40,9 @@ func RecommendGPU(digests []GPUDigestRow) *GPURec {
 // RecommendGPUWithSettings produces a GPU recommendation using explicit threshold settings.
 func RecommendGPUWithSettings(digests []GPUDigestRow, settings GPUThresholdSettings, idleCfg ...GPUIdleConfig) *GPURec {
 	if len(digests) > 0 {
-		_ = MatchGPUModel(digests[0].GPUModelName)
+		// Same #1015 rule as RecommendGPU: the rec, its persisted model,
+		// and the unrecognized-model metric all describe the newest row.
+		_ = MatchGPUModel(libgpu.LatestGPUDigest(digests).GPUModelName)
 	}
 	return libgpu.RecommendGPUWithSettings(digests, settings, idleCfg...)
 }
