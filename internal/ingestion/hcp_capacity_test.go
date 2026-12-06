@@ -54,14 +54,6 @@ func TestProcessHCPCapacityCSV_DBStoreRoundTrip(t *testing.T) {
 
 	require.NoError(t, EnsureHCPCapacityPartitions(ctx, pool, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)))
 	require.NoError(t, ProcessHCPCapacityCSV(ctx, pool, strings.NewReader(hcpCapacityCSV(validHCPCapacityRow)), orgID, clusterUUID))
-	// Replay idempotency: the monthly file accumulates hourly rows, so the
-	// same window re-uploads on every packaging cycle.
-	require.NoError(t, ProcessHCPCapacityCSV(ctx, pool, strings.NewReader(hcpCapacityCSV(validHCPCapacityRow)), orgID, clusterUUID))
-
-	var count int
-	require.NoError(t, pool.QueryRow(ctx,
-		`SELECT count(*) FROM hcp_capacity_history WHERE org_id = $1`, orgID).Scan(&count))
-	assert.Equal(t, 1, count, "same-window re-ingest must upsert, not duplicate")
 
 	// Scenarios computed at ingest via librobne/hcp (hand-verified Task 2
 	// fixture): request/low/average = 7 memory_request, medium = 5
@@ -92,6 +84,28 @@ func TestProcessHCPCapacityCSV_DBStoreRoundTrip(t *testing.T) {
 	assert.Nil(t, mceLow, "absent MCE reference stores NULL, never zero")
 	require.NotNil(t, mceMed)
 	assert.Equal(t, int64(4), *mceMed)
+
+	// The monthly file accumulates hourly rows, so the same observed_at
+	// re-uploads on every packaging cycle — with grown counters. Replaying
+	// the unchanged row could not distinguish a refresh from DO NOTHING
+	// (#1007); the second ingest changes current_hc_count 4 -> 6 and the
+	// observed QPS 300 -> 420.
+	const updatedHCPCapacityRow = "2026-10-25T14:59:59Z,2026-10-25T14:59:00Z,deadbeef,4.22.17,," +
+		"hcp-published-sizing-v1,60,360,true,6,2,420,true,highly_available," +
+		"64000,137438953472,1500,true,unknown,8,,8,4,2,false"
+	require.NoError(t, ProcessHCPCapacityCSV(ctx, pool, strings.NewReader(hcpCapacityCSV(updatedHCPCapacityRow)), orgID, clusterUUID))
+
+	var count int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT count(*) FROM hcp_capacity_history WHERE org_id = $1`, orgID).Scan(&count))
+	assert.Equal(t, 1, count, "same-window re-ingest must upsert, not duplicate")
+
+	var currentHC, observedQPS int64
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT current_hc_count, average_ready_hcp_qps FROM hcp_capacity_history WHERE org_id = $1`,
+		orgID).Scan(&currentHC, &observedQPS))
+	assert.Equal(t, int64(6), currentHC, "re-ingest must refresh current_hc_count (DO NOTHING keeps 4)")
+	assert.Equal(t, int64(420), observedQPS, "re-ingest must refresh average_ready_hcp_qps (DO NOTHING keeps 300)")
 
 	// Tenant isolation: the same cluster UUID in another org is a
 	// different row set — org_id is part of the key.

@@ -31,8 +31,13 @@ func TestParseAPITaxRows_Golden(t *testing.T) {
 // TestParseAPITaxRows_SkipMalformed and MissingColumns live in librobne
 // (parser unit); ingest trusts the parser's skip counters here.
 
-// TestProcessAPITaxCSV_DBStoreRoundTrip proves golden rows land once and
-// re-ingest is idempotent, with totals joined onto bucket rows.
+// TestProcessAPITaxCSV_DBStoreRoundTrip proves golden rows land once and a
+// re-emitted window refreshes them, with totals joined onto bucket rows.
+//
+// The second ingest carries *different* counters (#1007). Feeding identical
+// bytes only exercised first-insert values, so a DO NOTHING regression stayed
+// green while a re-uploaded window silently kept stale totals — exactly what
+// the upsert exists to prevent.
 func TestProcessAPITaxCSV_DBStoreRoundTrip(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -49,18 +54,34 @@ func TestProcessAPITaxCSV_DBStoreRoundTrip(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "apitax_golden.csv"))
 	require.NoError(t, err)
 	require.NoError(t, ProcessAPITaxCSV(ctx, pool, strings.NewReader(string(data)), orgID, clusterUUID))
-	require.NoError(t, ProcessAPITaxCSV(ctx, pool, strings.NewReader(string(data)), orgID, clusterUUID))
+
+	refreshed := string(data)
+	for _, swap := range [][2]string{
+		{"+Inf,102,102,2,", "+Inf,205,205,7,"},
+		{",0.5,87,102,2,", ",0.5,150,205,7,"},
+	} {
+		require.Contains(t, refreshed, swap[0], "golden fixture drifted; refresh fixture not applicable")
+		refreshed = strings.Replace(refreshed, swap[0], swap[1], 1)
+	}
+	require.NoError(t, ProcessAPITaxCSV(ctx, pool, strings.NewReader(refreshed), orgID, clusterUUID))
 
 	var count int
 	require.NoError(t, pool.QueryRow(ctx,
 		`SELECT count(*) FROM hosted_api_tax_rollups WHERE org_id = $1`, orgID).Scan(&count))
-	assert.Equal(t, 3, count, "golden rows land once; re-ingest is idempotent")
+	assert.Equal(t, 3, count, "same-window re-ingest must upsert, not duplicate")
 
 	var total, rejected int64
 	require.NoError(t, pool.QueryRow(ctx,
 		`SELECT total_count, rejected_count FROM hosted_api_tax_rollups
 		 WHERE org_id = $1 AND webhook_name LIKE 'pod.network%' AND le = '+Infinity'::float8`,
 		orgID).Scan(&total, &rejected))
-	assert.Equal(t, int64(102), total)
-	assert.Equal(t, int64(2), rejected)
+	assert.Equal(t, int64(205), total, "re-ingest must refresh total_count (DO NOTHING keeps 102)")
+	assert.Equal(t, int64(7), rejected, "re-ingest must refresh rejected_count (DO NOTHING keeps 2)")
+
+	var bucket int64
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT bucket_count FROM hosted_api_tax_rollups
+		 WHERE org_id = $1 AND webhook_name LIKE 'pod.network%' AND le = 0.5`,
+		orgID).Scan(&bucket))
+	assert.Equal(t, int64(150), bucket, "re-ingest must refresh bucket_count (DO NOTHING keeps 87)")
 }

@@ -107,18 +107,25 @@ func TestProcessSLOCSV_DBStoreRoundTrip(t *testing.T) {
 	// Pre-create partitions for the golden CSV's month (September 2026).
 	require.NoError(t, EnsureSLOPartitionsForMonth(ctx, pool, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)))
 	require.NoError(t, ProcessSLOCSV(ctx, pool, strings.NewReader(string(data)), orgID, clusterUUID))
-	require.NoError(t, ProcessSLOCSV(ctx, pool, strings.NewReader(string(data)), orgID, clusterUUID))
+
+	// Re-emit the window with a grown cumulative counter (#1007). Identical
+	// bytes only proved first-insert values, so DO NOTHING stayed green even
+	// though the table exists to carry the counter forward.
+	refreshed := string(data)
+	require.Contains(t, refreshed, ",read,+Inf,310,", "golden fixture drifted; refresh fixture not applicable")
+	refreshed = strings.Replace(refreshed, ",read,+Inf,310,", ",read,+Inf,401,", 1)
+	require.NoError(t, ProcessSLOCSV(ctx, pool, strings.NewReader(refreshed), orgID, clusterUUID))
 
 	var count int
 	require.NoError(t, pool.QueryRow(ctx,
 		`SELECT count(*) FROM hosted_api_bucket_rollups WHERE org_id = $1`, orgID).Scan(&count))
-	assert.Equal(t, 6, count, "golden rows land once; re-ingest is idempotent")
+	assert.Equal(t, 6, count, "same-window re-ingest must upsert, not duplicate")
 
 	var total int64
 	require.NoError(t, pool.QueryRow(ctx,
 		`SELECT bucket_count FROM hosted_api_bucket_rollups WHERE org_id = $1 AND source = 'kubernetes' AND verb_group = 'read' AND le = '+Infinity'::float8`,
 		orgID).Scan(&total))
-	assert.Equal(t, int64(310), total)
+	assert.Equal(t, int64(401), total, "re-ingest must refresh bucket_count (DO NOTHING keeps 310)")
 
 	now := time.Now().UTC()
 	ws := now.Truncate(time.Hour)
