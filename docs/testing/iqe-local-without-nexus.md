@@ -770,3 +770,79 @@ Validated live 2026-12-05 on the arm64 SNO lab:
 
 The pin is processor-side: the API only reads `vm_recommendations`, so a
 backend change to the engine needs no API redeploy to reproduce the difference.
+
+## Settings-write legs need the field unlocked — the idle zombie threshold pin (#1010)
+
+`test_idle_detection.py` pins the #1010 contract live: a stored
+`zombie_cpu_millicores` / `zombie_peak_millicores` of 0 is accepted, reported by
+GET, and **used** — it disables the p95/peak threshold branch, while the all-zero
+rule keeps classifying a zero-usage container as zombie. The write legs skip when
+the deployment locks those fields: a set `ROS_IDLE_*` variable makes every
+settings write a `403` with `locked_fields` (ADR-0210), so a locked field cannot
+be exercised at all. The SNO lab pins all eleven idle fields, so as shipped the
+file reports **12 passed, 5 skipped** there.
+
+Two legs:
+
+- `test_idle_zombie_threshold_zero_roundtrip` — PUT 0/0 → 200 echoing 0, GET
+  reporting 0, a negative value a 400 that persists nothing, and DELETE back to
+  the deployment baseline.
+- `test_idle_zombie_threshold_zero_disables_threshold_branch` — seeds a private
+  cluster (`idle_cluster_support.py`) with a container at CPU P95 0 mC, peak
+  5 mC, memory > 0, plus an all-zero container; asserts the served
+  `category` / `idle_state` flips for the first and not the second, then that
+  DELETE flips it back.
+
+The fixture is required: the lab's only threshold-branch row (P95 0, peak 1–9,
+memory > 0) is a **stale long-term** row that recalculation never rewrites, and
+no **non-stale** row matches it, so a discovery-based leg would prove nothing.
+The seeded cluster is enumerated by the same org recalculation the settings write
+triggers; teardown deletes its rows from `recommendation_sets`,
+`recommendation_history`, `namespace_recommendation_sets`, `org_container_keys`,
+`daily_container_digests`, `workloads` (by cluster cascade) and `clusters`.
+
+Unlock the two fields for the run and put them back afterwards. On this lab the
+variables hold the compiled defaults (1 and 10), so removing and restoring them
+changes nothing but the lock:
+
+```bash
+oc get deploy cost-onprem-ros-api -n cost-onprem \
+  -o jsonpath='{range .spec.template.spec.containers[*]}{range .env[*]}{.name}{"="}{.value}{"\n"}{end}{end}' \
+  | grep '^ROS_IDLE' | sort > /tmp/ros-api-idle-env-before.txt
+oc set env deploy/cost-onprem-ros-api -n cost-onprem \
+  ROS_IDLE_ZOMBIE_CPU_MILLICORES- ROS_IDLE_ZOMBIE_PEAK_MILLICORES-
+oc rollout status deploy/cost-onprem-ros-api -n cost-onprem --timeout=600s
+# ... run the file (setup is the #949 path: DB forward, IQE_ROS_DB_DSN, psycopg2) ...
+oc set env deploy/cost-onprem-ros-api -n cost-onprem \
+  ROS_IDLE_ZOMBIE_CPU_MILLICORES=1 ROS_IDLE_ZOMBIE_PEAK_MILLICORES=10
+oc rollout status deploy/cost-onprem-ros-api -n cost-onprem --timeout=600s
+oc get deploy cost-onprem-ros-api -n cost-onprem -o jsonpath='...' \
+  | grep '^ROS_IDLE' | sort | diff /tmp/ros-api-idle-env-before.txt - && echo restored
+```
+
+Check `GET .../settings/idle-detection` before the run: with the two variables
+removed, `locked_fields` loses exactly those names while the thresholds still
+read 1 and 10.
+
+**Skip vs fail.** Locked fields, an unreachable DB, or a missing driver ⇒ SKIP.
+A recalculation that never flips the seeded row inside its timeout is the product
+failure and fails, naming the rows it last saw.
+
+Validated live 2026-12-06 on the arm64 SNO lab:
+
+- only the two zombie fields unlocked: **15 passed, 2 skipped** (the
+  cpu/memory lock guards), 38 s;
+- all eleven fields unlocked: **17 passed**, 59 s;
+- lab restored: **12 passed, 5 skipped**, `locked_fields` back to the same eleven
+  names, thresholds back to 1/10, deployment env byte-identical to the capture;
+- zero residue afterwards across `clusters`, `daily_container_digests`,
+  `recommendation_sets`, `recommendation_history`, `workloads`,
+  `org_container_keys`, and no stored idle settings row left behind.
+
+Not yet run against a pre-#1010 image (the fix is `87871368`, its parent
+`d0aea6bf`), so the second leg's pre-fix failure is inferred from the observed
+1/10 → 0/0 flip plus the in-repo mutation test rather than seen on a pre-fix
+binary. Build the parent for `linux/arm64`, swap the API image, expect the
+threshold-branch wait to time out while the roundtrip leg still passes, then
+restore the image.
+
