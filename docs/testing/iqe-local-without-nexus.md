@@ -76,7 +76,11 @@ otherwise write persistent test data.
 ## Prerequisites
 
 - Linux/amd64 host with Podman; the pinned IQE Core image is `linux/amd64`.
-- Access to `quay.io/cloudservices/iqe-core` and public PyPI.
+- A pullable IQE Core image and public PyPI. The runs below use the fork's
+  mirror, `quay.io/pgarciaq/iqe-core@sha256:a12d3efd…` (private: `podman login
+  quay.io` with a robot account that has pull access, or ask the maintainer).
+  `quay.io/cloudservices/iqe-core` is not anonymously pullable, and the digest
+  this page used to pin is gone from it — see the pin section below.
 - Local source checkouts for `iqe-cost-management-plugin`,
   `iqe-ros-ocp-plugin`, `iqe-sources-plugin`, `iqe-platform-ui-plugin`,
   `iqe-rbac-plugin`, `iqe-report-portal-plugin`, `iqe-settings-plugin`,
@@ -99,16 +103,22 @@ otherwise write persistent test data.
   sshuttle, and verify `oc whoami` before continuing. The SNO API must have
   management-scope recommendation data for the list/detail checks not to skip.
 
-The inspected Quay image is `iqe-core==26.10.07.0` and was pinned by this
-manifest digest on 2026-10-22:
+The image is `iqe-core==26.10.07.0`, pinned by manifest digest:
 
 ```bash
-CORE_IMAGE='quay.io/cloudservices/iqe-core@sha256:2380a23a57321d4b8400a4ed686c6c9ecd7804255c4a05bf6f928719b724b3a0'
+# The cloudservices digest this page pinned on 2026-10-22
+# (sha256:2380a23a…) and its tag 26.10.07.0 now return `manifest unknown`, and
+# anonymous pulls of that repo are `unauthorized`; its :latest has since moved
+# to v26.11.19.0, which nothing below was validated against. This mirror serves
+# the exact image the runs below used (image ID 8282441c4c82…).
+CORE_IMAGE='quay.io/pgarciaq/iqe-core@sha256:a12d3efd80d532b0c5797107c96d4352cc85500b2c12d97b0e42f410d35cf6c3'
+podman login quay.io   # robot account with pull access to the mirror
 podman pull "$CORE_IMAGE"
 ```
 
 Quay availability without VPN depends on the host's registry access; do not
-assume it from the fact that Nexus is not used.
+assume it from the fact that Nexus is not used. The mirror is private — do not
+assume anonymous access to it either.
 
 ## Vault SSO for this targeted run
 
