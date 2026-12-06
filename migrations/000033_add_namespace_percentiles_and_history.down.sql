@@ -1,3 +1,16 @@
+-- Downgrade policy (migrations/README.md, "Narrowing down-migrations"):
+-- fail loud, never delete silently. Native history rows (term IS NOT NULL)
+-- cannot satisfy the legacy NOT NULL contract, and the old down file deleted
+-- them (#1056).
+DO $$
+DECLARE native_rows BIGINT;
+BEGIN
+    SELECT COUNT(*) INTO native_rows FROM historical_namespace_recommendation_sets WHERE term IS NOT NULL;
+    IF native_rows > 0 THEN
+        RAISE EXCEPTION 'downgrade 000033 blocked: % native namespace history row(s) (term IS NOT NULL) would be deleted; the legacy NOT NULL contract cannot represent them. Deduplicate deliberately (export or delete the native rows yourself); then force the source version (migrate force 33 — a failed downgrade leaves the database dirty at 32, having executed nothing) and re-run', native_rows;
+    END IF;
+END $$;
+
 -- Rollback migration 000033: remove namespace percentiles and native history columns.
 
 -- Drop namespace percentile columns.
@@ -10,10 +23,6 @@ ALTER TABLE daily_namespace_digests
 
 -- Drop native history index.
 DROP INDEX IF EXISTS idx_hist_ns_recs_native_key;
-
--- Delete native rows (term IS NOT NULL) before re-applying NOT NULL
--- constraints, because native rows may have NULL workload_id/recommendations.
-DELETE FROM historical_namespace_recommendation_sets WHERE term IS NOT NULL;
 
 -- Re-apply NOT NULL constraints (safe now that native rows are gone).
 ALTER TABLE historical_namespace_recommendation_sets

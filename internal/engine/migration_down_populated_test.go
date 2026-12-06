@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -655,6 +657,15 @@ func TestNarrowingDownMigrations1046_GuardsPresent(t *testing.T) {
 		{"000129_recommendation_quality_engine.down.sql", "downgrade 000129 blocked", "dirty at 128", "ALTER TABLE"},
 		{"000200_history_hosted_cluster.down.sql", "downgrade 000200 blocked", "dirty at 199", "ALTER TABLE"},
 		{"000202_slo_rollup_source.down.sql", "downgrade 000202 blocked", "dirty at 201", "ALTER TABLE"},
+		// #1056: two files the report named (000058, 000218) and four more of
+		// the same shape that the no-silent-delete scan below surfaced
+		// (000033, 000036, 000071, 000110).
+		{"000033_add_namespace_percentiles_and_history.down.sql", "downgrade 000033 blocked", "dirty at 32", "DROP COLUMN"},
+		{"000036_relax_namespace_recommendation_sets_workload_id.down.sql", "downgrade 000036 blocked", "dirty at 35", "ALTER TABLE"},
+		{"000058_node_recommendations_add_term.down.sql", "downgrade 000058 blocked", "dirty at 57", "ALTER TABLE"},
+		{"000071_node_recommendations_add_engine.down.sql", "downgrade 000071 blocked", "dirty at 70", "ALTER TABLE"},
+		{"000110_namespace_recommendation_schedule_type.down.sql", "downgrade 000110 blocked", "dirty at 109", "DROP INDEX"},
+		{"000218_hcp_advisories_mgmt_pk.down.sql", "downgrade 000218 blocked", "dirty at 217", "ALTER TABLE"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -676,4 +687,133 @@ func TestNarrowingDownMigrations1046_GuardsPresent(t *testing.T) {
 				"the message must state the remediation")
 		})
 	}
+}
+
+// #1056: 058-down's first statement used to be
+// DELETE FROM node_recommendations WHERE term != 'medium' — a rollback
+// destroyed every short- and long-term recommendation. The guard refuses
+// with the count; the recovery sequence then restores the 3-column key.
+func TestMigrationDown_NodeRecs58_GuardBlocksMultiTerm(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	pool := scenarioPool(t, connStr)
+
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO node_recommendations (org_id, cluster_uuid, node, term)
+		VALUES ('org-1056-58', '11111111-1111-1111-1111-111111111111', 'node-a', 'medium'),
+		       ('org-1056-58', '11111111-1111-1111-1111-111111111111', 'node-a', 'long')`)
+	require.NoError(t, err, "a long-term row beside the medium row is legal under 58-up")
+
+	forceVersion(t, connStr, 58)
+	guardErr := migrateDownGuardError(t, connStr, 57)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000058 blocked: 1 "),
+		"the guard must lead the error and carry the row count (got: %.200s)", guardErr)
+	assert.True(t, columnExists(t, pool, "node_recommendations", "term"),
+		"the guard ran first: term must still be in place")
+
+	var survivors int
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM node_recommendations WHERE org_id = 'org-1056-58'`).Scan(&survivors))
+	assert.Equal(t, 2, survivors, "a refused downgrade must not delete rows")
+
+	_, err = pool.Exec(context.Background(),
+		`DELETE FROM node_recommendations WHERE org_id = 'org-1056-58' AND term <> 'medium'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 58)
+	migrateDownTo(t, connStr, 57, "")
+	assert.False(t, columnExists(t, pool, "node_recommendations", "term"),
+		"after recovery the 58-down must drop term")
+	assert.ElementsMatch(t, []string{"org_id", "cluster_uuid", "node"},
+		queryPrimaryKeyColumns(t, pool, "node_recommendations"))
+}
+
+// #1056: 218-down used to DELETE every multi-farm advisory but one, chosen by
+// an ordering with no product meaning. The guard refuses with the group
+// count; deliberate dedup then restores the 3-column key.
+func TestMigrationDown_HCPAdvisories218_GuardBlocksMultiFarm(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test (requires testcontainers/Docker)")
+	}
+	connStr := newDownScenarioDB(t)
+	migrateUpTo(t, connStr)
+	pool := scenarioPool(t, connStr)
+
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO hcp_correlation_advisories
+			(org_id, hc_cluster_id, management_cluster_uuid, window_start, window_end, expires_at)
+		VALUES ('org-1056-218', 'hc-a', '11111111-1111-1111-1111-111111111111',
+		        '2026-01-05 00:00:00', '2026-01-05 01:00:00', NOW()),
+		       ('org-1056-218', 'hc-a', '22222222-2222-2222-2222-222222222222',
+		        '2026-01-05 00:00:00', '2026-01-05 01:00:00', NOW())`)
+	require.NoError(t, err, "two farms' advisories for one (org, hc, window) are legal under 218-up")
+
+	forceVersion(t, connStr, 218)
+	guardErr := migrateDownGuardError(t, connStr, 217)
+	assert.True(t, strings.HasPrefix(guardErr, "migration failed: downgrade 000218 blocked: 1 "),
+		"the guard must lead the error and carry the collision count (got: %.200s)", guardErr)
+	assert.True(t, columnExists(t, pool, "hcp_correlation_advisories", "management_cluster_uuid"),
+		"the guard ran first: management_cluster_uuid must still be in place")
+
+	var survivors int
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM hcp_correlation_advisories WHERE org_id = 'org-1056-218'`).Scan(&survivors))
+	assert.Equal(t, 2, survivors, "a refused downgrade must not delete an advisory")
+
+	_, err = pool.Exec(context.Background(), `
+		DELETE FROM hcp_correlation_advisories
+		WHERE org_id = 'org-1056-218' AND management_cluster_uuid = '22222222-2222-2222-2222-222222222222'`)
+	require.NoError(t, err)
+	forceVersion(t, connStr, 218)
+	migrateDownTo(t, connStr, 217, "")
+	assert.True(t, columnExists(t, pool, "hcp_correlation_advisories", "management_cluster_uuid"),
+		"218-down narrows the KEY only; the column stays (the up added it, the down never drops it)")
+	assert.ElementsMatch(t, []string{"org_id", "hc_cluster_id", "window_start"},
+		queryPrimaryKeyColumns(t, pool, "hcp_correlation_advisories"),
+		"after recovery the predecessor 3-column key must be restored")
+}
+
+// #1056: the policy is about SHAPE, not two known offenders. This scan walks
+// every down migration and fails on a row-removing DELETE that is not behind
+// the #846 guard. The notification catalog is the one carve-out: those rows
+// are the codes the up-migration added, so removing them restores the
+// predecessor contract exactly.
+var downFileDeleteStmt = regexp.MustCompile(`(?m)^[ \t]*DELETE[ \t]+FROM[ \t]+([A-Za-z_][A-Za-z0-9_]*)`)
+
+func TestNarrowingDownMigrations_NoSilentDeletes(t *testing.T) {
+	files, err := filepath.Glob("../../migrations/*.down.sql")
+	require.NoError(t, err)
+	require.NotEmpty(t, files, "fixture: the migrations directory must hold down files")
+
+	var checked, guardedFiles int
+	for _, file := range files {
+		raw, err := os.ReadFile(file) //nolint:gosec // G304: repository-relative glob, not user input
+		require.NoError(t, err)
+		sql := string(raw)
+		if strings.Contains(sql, "DO $$") && strings.Contains(sql, "RAISE EXCEPTION 'downgrade ") {
+			guardedFiles++
+		}
+
+		for _, loc := range downFileDeleteStmt.FindAllStringSubmatchIndex(sql, -1) {
+			table := sql[loc[2]:loc[3]]
+			if table == "notification_code_definitions" {
+				continue
+			}
+			checked++
+			base := filepath.Base(file)
+			guardAt := strings.Index(sql, "DO $$")
+			require.NotEqual(t, -1, guardAt,
+				"%s deletes from %s with no #846 guard; a narrowing downgrade must fail loud, never delete silently (#1056)", base, table)
+			assert.Less(t, guardAt, loc[0],
+				"%s runs DELETE FROM %s before its guard; the guard must be the first statement, so a failure has executed nothing (#1056)", base, table)
+			assert.Contains(t, sql, "RAISE EXCEPTION 'downgrade ",
+				"%s must name the migration in its refusal message (#1056)", base)
+		}
+	}
+	require.NotZero(t, guardedFiles,
+		"fixture: expected at least one #846 guard in migrations/; without one this scan is vacuous")
+	_ = checked // every data-table DELETE that remains must be behind a guard
+
 }
