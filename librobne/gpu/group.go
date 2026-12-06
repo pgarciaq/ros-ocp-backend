@@ -49,6 +49,13 @@ func GroupGPURecsByNodeAndModel(
 				}
 				grouped[gk] = g
 			}
+			// #1076: the group's data coverage is the containers' observed-day
+			// count, not their number. Take the minimum so the group verdict is
+			// backed by the weakest container; ignore unset (0) values so a
+			// recommendation built without the field cannot zero the group.
+			if rec.DataDays > 0 && (g.DataDays == 0 || rec.DataDays < g.DataDays) {
+				g.DataDays = rec.DataDays
+			}
 			g.Containers = append(g.Containers, NodeGPUContainer{
 				Namespace: key.Namespace,
 				Workload:  key.Workload,

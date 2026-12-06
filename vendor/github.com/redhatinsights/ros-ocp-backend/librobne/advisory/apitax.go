@@ -42,6 +42,49 @@ const (
 	APITaxRejectedRateGate = 0.05
 )
 
+// APITaxTotals accumulates a webhook's first/last totals-carrying observations
+// and derives the window's rejected-request share. ONE implementation serves the
+// server and the robne CLI (#1076): the two had drifted, so a webhook whose
+// first totals row read total=0, rejected=0 (fresh webhook or counter reset)
+// fired in the CLI and stayed silent on the server.
+//
+// A (0,0) pair does NOT establish the baseline — that is the server's
+// long-standing behavior and therefore the shared contract: the first non-zero
+// pair seeds the window, and the last observed pair closes it. A single (0,0)
+// observation yields rate 0 (nothing measured) rather than a division by zero.
+type APITaxTotals struct {
+	first [2]float64
+	last  [2]float64
+	seen  bool
+}
+
+// Observe records one totals-carrying observation.
+func (t *APITaxTotals) Observe(total, rejected int64) {
+	pair := [2]float64{float64(total), float64(rejected)}
+	if t.first == [2]float64{} {
+		t.first = pair
+	}
+	t.last = pair
+	t.seen = true
+}
+
+// Rate returns the rejected share of requests between the first and last
+// observation. A counter reset (a negative delta) resolves to the post-reset
+// totals instead of a negative rate.
+func (t *APITaxTotals) Rate() float64 {
+	if !t.seen {
+		return 0
+	}
+	dTot, dRej := t.last[0]-t.first[0], t.last[1]-t.first[1]
+	if dTot < 0 || dRej < 0 {
+		dTot, dRej = t.last[0], t.last[1]
+	}
+	if dTot > 0 {
+		return dRej / dTot
+	}
+	return 0
+}
+
 // EvaluateAPITax fires at most one advisory per cluster: the hottest
 // webhook by p99-or-rejected gate. Unknown anywhere is silence. The
 // window and minSpan come from the caller (the server shares HWindowHours
@@ -84,17 +127,11 @@ func EvaluateAPITax(rows []csv.APITaxRow, windowStart, windowEnd time.Time, minS
 		for _, webhook := range webhooks {
 			sub := byWebhook[webhook]
 			samples := make([]Sample, 0, len(sub))
-			var first, last [2]float64
-			haveTotals := false
+			var totals APITaxTotals
 			for _, r := range sub {
 				samples = append(samples, Sample{Group: r.WebhookName, LE: r.Le, Count: float64(r.BucketCount), Collected: r.CollectedAt})
 				if r.HasTotal && r.HasRejected {
-					pair := [2]float64{float64(r.TotalCount), float64(r.RejectedCount)}
-					if !haveTotals {
-						first = pair
-						haveTotals = true
-					}
-					last = pair
+					totals.Observe(r.TotalCount, r.RejectedCount)
 				}
 			}
 			groups, ok := WindowP99(samples, windowStart, windowEnd, minSpan)
@@ -105,18 +142,7 @@ func EvaluateAPITax(rows []csv.APITaxRow, windowStart, windowEnd time.Time, minS
 			if !ok {
 				continue
 			}
-			rejectedRate := 0.0
-			if haveTotals {
-				dTot, dRej := last[0]-first[0], last[1]-first[1]
-				if dTot < 0 || dRej < 0 {
-					// Counter reset mid-window: fall back to post-reset
-					// totals rather than a negative delta.
-					dTot, dRej = last[0], last[1]
-				}
-				if dTot > 0 {
-					rejectedRate = dRej / dTot
-				}
-			}
+			rejectedRate := totals.Rate()
 			if p99 >= APITaxP99ThresholdS || rejectedRate >= APITaxRejectedRateGate {
 				if hottest == nil || p99 > hottest.p99 {
 					hottest = &hot{webhook, p99, rejectedRate}

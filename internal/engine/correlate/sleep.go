@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,6 +11,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
 )
 
@@ -65,11 +65,6 @@ func (s sleepSchedule) weeklyOutsideHours() float64 {
 		distinct[d] = struct{}{}
 	}
 	return float64(7*24*60-len(distinct)*window) / 60.0
-}
-
-func (s sleepSchedule) describe() string {
-	return fmt.Sprintf("%s %02d:%02d-%02d:%02d %s",
-		strings.Join(s.Days, ","), s.StartMin/60, s.StartMin%60, s.EndMin/60, s.EndMin%60, s.Timezone)
 }
 
 // loadLatestHCTier reads the tier label value on the most-recent complete
@@ -439,17 +434,16 @@ func loadHCWorkerNodes(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 // cycle order never decides which verdict the tenant sees.
 func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, bhPeak, outsidePeak, outsideHourPeak int64, sched *sleepSchedule, workerNodes int, windowStart, windowEnd time.Time, p Policy) (bool, error) {
 	reclaim := float64(workerNodes) * sched.weeklyOutsideHours()
-	signals := []string{
-		"hc:" + hcID,
-		"declared_tier:" + hcTierNonProd,
-		fmt.Sprintf("bh_active_peak_mc:%d", bhPeak),
-		fmt.Sprintf("outside_bh_peak_mc:%d", outsidePeak),
-		fmt.Sprintf("outside_bh_hour_p75_max_mc:%d", outsideHourPeak),
-		"bh_schedule:" + sched.describe(),
-		fmt.Sprintf("worker_nodes:%d", workerNodes),
-		fmt.Sprintf("reclaim_node_hours_per_week:%.0f", reclaim),
-		"action:nodepool-scale-to-zero + pausedUntil (runbook); CP keeps running; wake ~= 20 min reprovision",
-	}
+	// #1076: one evidence builder for the server and the robne CLI. The CLI
+	// omitted hc:<id> and declared_tier, so the same verdict could not be
+	// diffed across the two surfaces.
+	signals := advisory.SleepEvidenceStrings(hcID, hcTierNonProd, advisory.SleepEvidence{
+		BHActivePeakMC:          bhPeak,
+		OutsidePeakMC:           outsidePeak,
+		OutsideHourPeakMC:       outsideHourPeak,
+		WorkerNodes:             workerNodes,
+		ReclaimNodeHoursPerWeek: reclaim,
+	}, advisory.SleepScheduleLabel(sched.Days, sched.StartMin, sched.EndMin, sched.Timezone))
 	tag, err := pool.Exec(ctx, `
 		INSERT INTO hcp_correlation_advisories (
 			org_id, hc_cluster_id, management_cluster_uuid,

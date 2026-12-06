@@ -64,7 +64,10 @@ func windowDigests(digests []PVCDigestRow, windowDays int) []PVCDigestRow {
 		return nil
 	}
 	latest := digests[len(digests)-1].BucketDate
-	cutoff := latest.AddDate(0, 0, -windowDays)
+	// #1076: the bound is inclusive, so subtract windowDays-1 to span exactly
+	// windowDays calendar days (7d = 7 days, not 8). Every other window helper
+	// in librobne uses the same -(windowDays-1) form.
+	cutoff := latest.AddDate(0, 0, -(windowDays - 1))
 	var result []PVCDigestRow
 	for _, d := range digests {
 		if !d.BucketDate.Before(cutoff) {

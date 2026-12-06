@@ -61,6 +61,12 @@ type NodeGPUGroup struct {
 	// assume one card, matching the per-container GPUCount fallback.
 	GPUCards   int
 	Containers []NodeGPUContainer
+	// DataDays is the group's observed-day coverage — the weakest observation
+	// among the containers that make up the recommendation, so the explanation
+	// never overstates the evidence behind a group verdict (#1076). Zero means
+	// the input did not carry it (hand-built test groups); production paths set
+	// it from GPURec.DataDays.
+	DataDays int
 }
 
 // NodeGPUContainer pairs a container identity with its per-container GPU recommendation.
@@ -241,7 +247,7 @@ func ComputeNodeTimeslicingRecWithSettings(group NodeGPUGroup, gpuRate *float32,
 		Confidence:          confidence,
 		NotificationCodes:   []int16{types.NotifGPUTimeSharingCandidate},
 		Expl: types.NodeGPUTimeslicingExplanationFactors{
-			DataDays:           len(group.Containers),
+			DataDays:           group.DataDays,
 			CandidateCount:     len(candidates),
 			ImpactedCount:      len(impacted),
 			ClassificationRule: "majority underutilized GPU containers eligible for time-slicing",

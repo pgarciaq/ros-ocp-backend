@@ -148,7 +148,11 @@ func analyzeVMGPU(digests []Digest, cfg VMRecConfig) GPUAnalysis {
 		out.NotificationCodes = append(out.NotificationCodes, NotifVMGPUTimeSliceUnsafeFB)
 	}
 
-	out.RequireGPUInstance = activeCount > 0 || out.GPUCount > 0
+	// #1076: an idle GPU the analysis tells the user to remove must not also
+	// demand a GPU instance. Before this, GPUCount > 0 kept RequireGPUInstance
+	// true for an all-idle VM, so the resize recommendation named a GPU
+	// instance in the same object that recommended removing the GPU.
+	out.RequireGPUInstance = worst.action != vmGPUActionRemoveGPU && out.GPUCount > 0
 	out.MinGPUMemoryGiB = int32(math.Ceil(maxFBUsed / 1024.0))
 	if out.MinGPUMemoryGiB < 1 && maxFBUsed > 0 {
 		out.MinGPUMemoryGiB = 1

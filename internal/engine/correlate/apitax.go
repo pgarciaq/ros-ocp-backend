@@ -9,6 +9,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
 )
 
@@ -71,7 +72,7 @@ func evaluateAPITaxClusters(ctx context.Context, pool *pgxpool.Pool, windowStart
 // callers split per source for per-job coherence). It also returns
 // per-webhook first/last (total, rejected) pairs for reset-aware delta
 // rates: resets (last < first) resolve to the post-reset value.
-func loadAPITaxSamples(ctx context.Context, pool *pgxpool.Pool, orgID, cluster, source string, from, to time.Time) ([]bucketSample, map[string][2][2]float64, error) {
+func loadAPITaxSamples(ctx context.Context, pool *pgxpool.Pool, orgID, cluster, source string, from, to time.Time) ([]bucketSample, map[string]*advisory.APITaxTotals, error) {
 	rows, err := pool.Query(ctx, `
 		SELECT webhook_name, le, bucket_count, total_count, rejected_count, collected_at
 		FROM hosted_api_tax_rollups
@@ -84,7 +85,7 @@ func loadAPITaxSamples(ctx context.Context, pool *pgxpool.Pool, orgID, cluster, 
 	}
 	defer rows.Close()
 	var samples []bucketSample
-	totals := map[string][2][2]float64{}
+	totals := map[string]*advisory.APITaxTotals{}
 	for rows.Next() {
 		var webhook string
 		var le float64
@@ -96,15 +97,15 @@ func loadAPITaxSamples(ctx context.Context, pool *pgxpool.Pool, orgID, cluster, 
 		}
 		samples = append(samples, bucketSample{verbGroup: webhook, le: le, count: float64(bucket), collected: collected})
 		if total != nil && rejected != nil {
-			// First and last observations bound the window delta; a
-			// counter reset (last < first) resolves to the post-reset
-			// value rather than a negative delta.
-			pair := totals[webhook]
-			if pair[0] == [2]float64{} {
-				pair[0] = [2]float64{float64(*total), float64(*rejected)}
+			// #1076: the window delta comes from the ONE shared accumulator
+			// (librobne/advisory), so the CLI cannot compute a different rate
+			// from the same rows — a (0,0) first baseline does not seed.
+			t := totals[webhook]
+			if t == nil {
+				t = &advisory.APITaxTotals{}
+				totals[webhook] = t
 			}
-			pair[1] = [2]float64{float64(*total), float64(*rejected)}
-			totals[webhook] = pair
+			t.Observe(*total, *rejected)
 		}
 	}
 	return samples, totals, rows.Err()
@@ -199,16 +200,7 @@ func evaluateAPITaxForCluster(ctx context.Context, pool *pgxpool.Pool, orgID, cl
 			}
 			rejectedRate := 0.0
 			if t, ok := totals[webhook]; ok {
-				first, last := t[0], t[1]
-				dTot, dRej := last[0]-first[0], last[1]-first[1]
-				if dTot < 0 || dRej < 0 {
-					// Counter reset mid-window: fall back to post-reset
-					// totals rather than a negative delta.
-					dTot, dRej = last[0], last[1]
-				}
-				if dTot > 0 {
-					rejectedRate = dRej / dTot
-				}
+				rejectedRate = t.Rate()
 			}
 			if p99 >= apiTaxP99ThresholdS || rejectedRate >= apiTaxRejectedRateGate {
 				if hottest == nil || p99 > hottest.p99 {

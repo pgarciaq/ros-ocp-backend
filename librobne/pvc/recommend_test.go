@@ -304,16 +304,20 @@ func TestWindowDigests(t *testing.T) {
 			BucketDate: time.Date(2026, 5, 1+i, 0, 0, 0, 0, time.UTC),
 		}
 	}
+	// #1076: the bound is inclusive, so a 7-day window spans exactly 7 days
+	// (2026-05-24 .. 2026-05-30), not 8.
 	w7 := windowDigests(digests, 7)
-	assert.Equal(t, 8, len(w7))
-	assert.Equal(t, time.Date(2026, 5, 23, 0, 0, 0, 0, time.UTC), w7[0].BucketDate)
+	assert.Equal(t, 7, len(w7), "a 7-day window spans exactly 7 days, not 8")
+	assert.Equal(t, time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC), w7[0].BucketDate)
+	assert.Equal(t, time.Date(2026, 5, 30, 0, 0, 0, 0, time.UTC), w7[len(w7)-1].BucketDate)
 
 	w1 := windowDigests(digests, 1)
-	assert.Equal(t, 2, len(w1))
-	assert.Equal(t, time.Date(2026, 5, 29, 0, 0, 0, 0, time.UTC), w1[0].BucketDate)
+	assert.Equal(t, 1, len(w1))
+	assert.Equal(t, time.Date(2026, 5, 30, 0, 0, 0, 0, time.UTC), w1[0].BucketDate)
 
 	w15 := windowDigests(digests, 15)
-	assert.Equal(t, 16, len(w15))
+	assert.Equal(t, 15, len(w15))
+	assert.Equal(t, time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC), w15[0].BucketDate)
 }
 
 func TestComputePVCGrowthSlope(t *testing.T) {

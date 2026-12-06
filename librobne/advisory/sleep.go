@@ -364,6 +364,9 @@ func SleepCandidateWithCoverage(hcID, tier string, sums map[string]map[DayKey]Da
 
 	ev.WorkerNodes = workerNodes
 	ev.ReclaimNodeHoursPerWeek = float64(workerNodes) * weeklyOutsideHours(sched)
+	// #1076: evidence is built from the resolved minutes, exactly like the
+	// server's, so the two lists are byte-identical for the same input.
+	startMin, endMin := SleepScheduleMinutes(sched)
 
 	return &Advisory{
 		HostedClusterID: hcID,
@@ -378,7 +381,8 @@ func SleepCandidateWithCoverage(hcID, tier string, sums map[string]map[DayKey]Da
 			"worker_node_count":           ev.WorkerNodes,
 			"reclaim_node_hours_per_week": ev.ReclaimNodeHoursPerWeek,
 		},
-		Evidence: sleepEvidenceStrings(ev, sched),
+		Evidence: SleepEvidenceStrings(hcID, tier, ev,
+			SleepScheduleLabel(sched.Days, startMin, endMin, sched.Timezone)),
 	}
 }
 
@@ -411,16 +415,44 @@ func weeklyOutsideHours(s bhschedule.Schedule) float64 {
 	return float64(7*24*60-len(distinct)*window) / 60.0
 }
 
-func sleepEvidenceStrings(ev SleepEvidence, sched bhschedule.Schedule) []string {
+// SleepScheduleLabel renders a resolved business-hours window the way both the
+// server's n_signals and the CLI's evidence print it (#1076). Minutes are
+// zero-padded so "9:00" and "09:00" produce one string.
+func SleepScheduleLabel(days []string, startMin, endMin int, timezone string) string {
+	return fmt.Sprintf("%s %02d:%02d-%02d:%02d %s",
+		strings.Join(days, ","), startMin/60, startMin%60, endMin/60, endMin%60, timezone)
+}
+
+// SleepEvidenceStrings builds the raw evidence/n_signals list for a sleep
+// advisory. ONE builder serves the server writer and the robne CLI (#1076):
+// the CLI had drifted, omitting the hc:<id> and declared_tier:<value> entries
+// the server carries, so the same verdict could not be diffed across the two.
+func SleepEvidenceStrings(hcID, tier string, ev SleepEvidence, scheduleLabel string) []string {
 	return []string{
+		"hc:" + hcID,
+		"declared_tier:" + tier,
 		fmt.Sprintf("bh_active_peak_mc:%d", ev.BHActivePeakMC),
 		fmt.Sprintf("outside_bh_peak_mc:%d", ev.OutsidePeakMC),
 		fmt.Sprintf("outside_bh_hour_p75_max_mc:%d", ev.OutsideHourPeakMC),
-		fmt.Sprintf("bh_schedule:%s %s-%s %s", strings.Join(sched.Days, ","), sched.StartTime, sched.EndTime, sched.Timezone),
+		"bh_schedule:" + scheduleLabel,
 		fmt.Sprintf("worker_nodes:%d", ev.WorkerNodes),
 		fmt.Sprintf("reclaim_node_hours_per_week:%.0f", ev.ReclaimNodeHoursPerWeek),
 		"action:nodepool-scale-to-zero + pausedUntil (runbook); CP keeps running; wake ~= 20 min reprovision",
 	}
+}
+
+// SleepScheduleMinutes parses a bhschedule.Schedule's HH:MM wall-clock bounds
+// into minutes since midnight, matching the server's resolved minutes. An
+// unparseable bound is 0, as in the reclaim estimate.
+func SleepScheduleMinutes(sched bhschedule.Schedule) (startMin, endMin int) {
+	parse := func(hhmm string) int {
+		var h, m int
+		if _, err := fmt.Sscanf(hhmm, "%d:%d", &h, &m); err != nil {
+			return 0 // unparseable window — treated as 0 minutes
+		}
+		return h*60 + m
+	}
+	return parse(sched.StartTime), parse(sched.EndTime)
 }
 
 // Advisory is one offline-computed advisory row, matching #717's serving

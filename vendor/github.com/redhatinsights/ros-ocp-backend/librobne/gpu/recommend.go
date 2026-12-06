@@ -69,6 +69,11 @@ type GPURec struct {
 	GPUEstimatedWasteCents         int64
 	GPUCount                       int  // number of distinct GPUs used by this container
 	MixedGPUModels                 bool // the window held more than one GPU model (#1015)
+	// DataDays is the number of observed days in the term window that produced
+	// this recommendation — the same len(windowRows) convention the container
+	// and namespace recommenders use. #1076: the node time-slicing explanation
+	// reported the container count here instead.
+	DataDays int
 }
 
 // GPUThresholds holds the configurable thresholds for GPU workload classification
@@ -365,6 +370,7 @@ func RecommendGPUWithSettings(digests []GPUDigestRow, settings GPUThresholdSetti
 		HasProfilingData:  hasProf,
 		GPUCount:          gpuCount,
 		MixedGPUModels:    mixedGPUModels,
+		DataDays:          len(digests),
 	}
 
 	var sumTensor, sumDRAM, sumSM int64
