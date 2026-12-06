@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -181,5 +182,31 @@ func TestValidateHCPCorrelationSettingsUpdate_RejectsZombieFloorAboveSleepBHFloo
 // `>=` in the validator must not reject a legal pair.
 func TestValidateHCPCorrelationSettingsUpdate_AcceptsEqualFloors(t *testing.T) {
 	body := `{"h_p99_threshold_s": 0.5, "h_baseline_multiple": 4, "c_cpu_pct": 85, "c_etcd_p99_s": 0.02, "window_h": 2, "skew_m": 10, "freshness_h": 4, "expiry_h": 48, "z_idle_req_per_day": 50, "z_idle_cpu_floor_mc": 25, "z_short_window_days": 5, "z_short_required_days": 3, "z_idle_window_days": 14, "sleep_window_days": 14, "sleep_bh_activity_floor_mc": 25, "sleep_outside_bh_idle_floor_mc": 10}`
+	require.NoError(t, validateHCPCorrelationSettingsUpdate(json.RawMessage(body)))
+}
+
+// #1069: the short lane's evidence floor cannot exceed its window. Both
+// fields are independently range-checked (1-90), so without the relation the
+// pair was accepted and the lane clamped required down to the window.
+func TestValidateHCPCorrelationSettingsUpdate_RejectsRequiredAboveShortWindow(t *testing.T) {
+	body := strings.Replace(hcpValidBody,
+		`"z_short_window_days": 5, "z_short_required_days": 3`,
+		`"z_short_window_days": 3, "z_short_required_days": 10`, 1)
+	require.NotEqual(t, hcpValidBody, body, "fixture: the pair must actually be replaced")
+
+	err := validateHCPCorrelationSettingsUpdate(json.RawMessage(body))
+	require.Error(t, err, "z_short_required_days > z_short_window_days must be rejected")
+	var valErr *ThresholdValidationError
+	require.ErrorAs(t, err, &valErr)
+	assert.Contains(t, err.Error(), "z_short_required_days", "the message names the offending field")
+	assert.Contains(t, err.Error(), "z_short_window_days", "the message names the constraint")
+}
+
+// The equality case is legal: every covered day is required, so the lane can
+// still fire.
+func TestValidateHCPCorrelationSettingsUpdate_AcceptsRequiredEqualToShortWindow(t *testing.T) {
+	body := strings.Replace(hcpValidBody,
+		`"z_short_window_days": 5, "z_short_required_days": 3`,
+		`"z_short_window_days": 3, "z_short_required_days": 3`, 1)
 	require.NoError(t, validateHCPCorrelationSettingsUpdate(json.RawMessage(body)))
 }

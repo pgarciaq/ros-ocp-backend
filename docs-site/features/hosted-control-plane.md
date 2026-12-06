@@ -1,6 +1,6 @@
 # Hosted Control Plane Recommendations
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-06
 
 !!! success "Status: Shipped"
     Per-hosted-cluster rightsizing for OpenShift HyperShift control planes:
@@ -155,6 +155,18 @@ response is unpaginated with a 500-row cap; rows expire per the correlator's
 | `tune_noisy_webhook` | API-tax (W5): a webhook storms the shared API plane. Management-cluster-scoped — `hosted_cluster_id` is null on these rows. Details: `webhook`, `webhook_p99_seconds`, `webhook_p99_threshold_seconds`, `webhook_rejected_rate`. |
 | `review_unused_hosted_cluster` | Zombie (W3): the hosted cluster looks unused while its control plane keeps costing. Details: `peak_user_cpu_mc`, `idle_floor_cpu_mc`, `control_plane_cpu_request_mc`, `api_max_daily_requests` (omitted when unknown). |
 | `schedule_nonprod_sleep` | Non-prod sleep candidate (W8) — the section below. |
+
+The zombie verdict's evidence is reproducible by construction (#1069). The
+corroborating `api_max_daily_requests` comes from **one** collector source,
+named in the raw evidence as `api_source:<name>` — kubernetes first, then
+metrics-server, then the lexicographically first other non-empty source,
+with legacy rows that carry no source last. Sources compile unrelated
+histogram bucket schemas with unrelated counter bases, so summing across
+them would report a number no collector measured. The idle leg is also
+bounded to the current HostedCluster incarnation: a cluster recreated under
+the same `spec.clusterID` (new HostedCluster UID) starts with no idle
+history — its predecessor's digests are not evidence about it — and fresh
+snapshots proving two incarnations at once stay silent rather than guess.
 
 The field vocabulary evolves additively only — fields may appear, never
 rename or disappear. Design record:

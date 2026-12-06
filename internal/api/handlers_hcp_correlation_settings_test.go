@@ -133,3 +133,21 @@ func TestDeleteHCPCorrelationSettings_RestoresDefaults(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, 0.3, resp["h_p99_threshold_s"], "delete restores compiled defaults")
 }
+
+// #1069: the short lane's evidence floor cannot exceed its window. Both
+// fields pass their independent 1-90 range checks, so only the relation
+// stands between a tenant and a lane that fires on less evidence than the
+// setting asks for.
+func TestPutHCPCorrelationSettings_RejectsRequiredAboveShortWindow(t *testing.T) {
+	orgID := "org-hcp-settings-api-required-window"
+	e := setupHCPCorrelationSettingsTestEcho(t, orgID)
+
+	body := `{"h_p99_threshold_s": 0.5, "h_baseline_multiple": 4, "c_cpu_pct": 85, "c_etcd_p99_s": 0.02, "window_h": 2, "skew_m": 10, "freshness_h": 4, "expiry_h": 48, "z_idle_req_per_day": 50, "z_idle_cpu_floor_mc": 15, "z_short_window_days": 3, "z_short_required_days": 10, "z_idle_window_days": 14, "sleep_window_days": 10, "sleep_bh_activity_floor_mc": 20, "sleep_outside_bh_idle_floor_mc": 5}`
+	req := httptest.NewRequest(http.MethodPut, "/api/cost-management/v1/recommendations/openshift/settings/hcp-correlation", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "z_short_required_days", "the error names the offending field")
+	assert.Contains(t, rec.Body.String(), "z_short_window_days", "the error names the constraint")
+}

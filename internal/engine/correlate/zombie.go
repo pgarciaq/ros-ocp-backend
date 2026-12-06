@@ -11,6 +11,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/hcp"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
@@ -117,18 +118,50 @@ type zombieCandidate struct {
 	orgID       string
 	clusterUUID string
 	hcID        string
+	// hcUID is the HostedCluster object UID observed by the fresh snapshots —
+	// the incarnation signal. Empty when the reporter never sent one (legacy
+	// rows); the incarnation bound then stays unset and evaluation keeps the
+	// pre-#1069 behavior.
+	hcUID string
+	// incarnationStart is the earliest complete snapshot for hcUID, across the
+	// whole retained snapshot history. Zero when no incarnation is known.
+	incarnationStart time.Time
 }
 
 // enumerateZombieCandidates lists (org, mgmt, hc) triples with a fresh
 // complete association snapshot. Digest coverage is checked inside the
 // idle leg (per-day unknown, never assumed). No snapshot means no
 // evaluation.
+//
+// #1069: the candidate also carries the incarnation (hc_uid) the fresh
+// snapshots prove and the incarnation's earliest observation. A cluster
+// deleted and recreated under the same spec.clusterID keeps its id but gets a
+// new HcUID; the idle leg reads digests keyed by that id, so without the
+// incarnation bound the successor inherits the predecessor's idle days.
+// Fresh snapshots claiming two incarnations (mid-transition) are ambiguous:
+// precision-first skips them, mirroring ResolveHCAssociationForHC.
 func enumerateZombieCandidates(ctx context.Context, pool *pgxpool.Pool, snapshotCutoff time.Time) ([]zombieCandidate, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT DISTINCT org_id, cluster_uuid::text, hosted_cluster_id
-		FROM manifest_hcp_snapshots
-		WHERE hosted_cluster_id IS NOT NULL AND hosted_cluster_id != ''
-		  AND observed_at >= $1 AND complete = TRUE`,
+		WITH fresh AS (
+			SELECT DISTINCT org_id, cluster_uuid, hosted_cluster_id, hc_uid
+			FROM manifest_hcp_snapshots
+			WHERE hosted_cluster_id IS NOT NULL AND hosted_cluster_id != ''
+			  AND observed_at >= $1 AND complete = TRUE
+		), ident AS (
+			SELECT org_id, cluster_uuid, hosted_cluster_id,
+			       COUNT(*) FILTER (WHERE hc_uid <> '') AS uids,
+			       MIN(hc_uid) FILTER (WHERE hc_uid <> '') AS hc_uid
+			FROM fresh
+			GROUP BY 1, 2, 3
+		)
+		SELECT i.org_id, i.cluster_uuid::text, i.hosted_cluster_id,
+		       (i.uids > 1) AS ambiguous,
+		       COALESCE(i.hc_uid, '') AS hc_uid,
+		       (SELECT MIN(s.observed_at) FROM manifest_hcp_snapshots s
+		        WHERE s.org_id = i.org_id AND s.cluster_uuid = i.cluster_uuid
+		          AND s.hosted_cluster_id = i.hosted_cluster_id
+		          AND s.hc_uid = i.hc_uid AND s.complete = TRUE) AS incarnation_start
+		FROM ident i`,
 		snapshotCutoff)
 	if err != nil {
 		return nil, fmt.Errorf("enumerate zombie candidates: %w", err)
@@ -137,8 +170,18 @@ func enumerateZombieCandidates(ctx context.Context, pool *pgxpool.Pool, snapshot
 	var out []zombieCandidate
 	for rows.Next() {
 		var c zombieCandidate
-		if err := rows.Scan(&c.orgID, &c.clusterUUID, &c.hcID); err != nil {
+		var ambiguous bool
+		var start *time.Time
+		if err := rows.Scan(&c.orgID, &c.clusterUUID, &c.hcID, &ambiguous, &c.hcUID, &start); err != nil {
 			return nil, fmt.Errorf("scan zombie candidate: %w", err)
+		}
+		if ambiguous {
+			logging.ForOrg(c.orgID, c.hcID).Infof(
+				"correlator: fresh snapshots prove more than one incarnation, skipping (precision-first)")
+			continue
+		}
+		if start != nil && c.hcUID != "" {
+			c.incarnationStart = *start
 		}
 		out = append(out, c)
 	}
@@ -178,7 +221,20 @@ type zombieDayCPU struct {
 // double-count is conservative by design (the rule's precision-first
 // stance). robne's ZombieDaySums mirrors this measure and sum
 // (librobne/advisory/zombie.go).
-func loadZombieDayCPU(ctx context.Context, pool *pgxpool.Pool, orgID, hostedCluster string, startDate, endDate time.Time) ([]zombieDayCPU, error) {
+//
+// notBefore bounds the read to days the current incarnation owns (#1069).
+// The digest key is (org, cluster_uuid, namespace, workload, container,
+// day) — no incarnation column — so a recreated cluster's rows and its
+// predecessor's are indistinguishable by id alone. Days before the
+// incarnation's first complete day are not evidence of this cluster's
+// behavior; dropping them makes those window days read unknown (silence)
+// exactly like a brand-new cluster. Zero means no bound (no incarnation
+// signal in the snapshots).
+func loadZombieDayCPU(ctx context.Context, pool *pgxpool.Pool, orgID, hostedCluster string, startDate, endDate, notBefore time.Time) ([]zombieDayCPU, error) {
+	var bound any
+	if !notBefore.IsZero() {
+		bound = notBefore.UTC().Format("2006-01-02")
+	}
 	rows, err := pool.Query(ctx, `
 		SELECT bucket_date, namespace, workload,
 			SUM(cpu_usage_p95_mc) AS wcpu,
@@ -186,8 +242,9 @@ func loadZombieDayCPU(ctx context.Context, pool *pgxpool.Pool, orgID, hostedClus
 		FROM daily_container_digests
 		WHERE org_id = $1 AND cluster_uuid = $2
 		  AND bucket_date >= $3 AND bucket_date < $4
+		  AND ($5::date IS NULL OR bucket_date >= $5::date)
 		GROUP BY 1, 2, 3`,
-		orgID, hostedCluster, startDate.Format("2006-01-02"), endDate.Format("2006-01-02"))
+		orgID, hostedCluster, startDate.Format("2006-01-02"), endDate.Format("2006-01-02"), bound)
 	if err != nil {
 		return nil, fmt.Errorf("load zombie day cpu: %w", err)
 	}
@@ -256,17 +313,17 @@ func evalZombieIdle(days []zombieDayCPU, windowStart, windowEnd time.Time, floor
 	return peakUserMC, true, true
 }
 
-// zombieDailyTotals returns per-day hosted request totals (summed over
-// verb groups from +Inf-bucket deltas). Corroborating context only:
-// API counts never gate the zombie rule (#662). Counter resets resolve
-// to the post-reset value (apitax precedent).
-func zombieDailyTotals(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) (map[string]float64, error) {
+// zombieDailyTotals returns per-day hosted request totals per source (summed
+// over verb groups from +Inf-bucket deltas). Corroborating context only: API
+// counts never gate the zombie rule (#662). Counter resets resolve to the
+// post-reset value (apitax precedent).
+func zombieDailyTotals(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) (map[string]map[string]float64, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT verb_group, bucket_count, collected_at
+		SELECT source, verb_group, bucket_count, collected_at
 		FROM hosted_api_bucket_rollups
 		WHERE org_id = $1 AND hc_cluster_id = $2 AND le = '+Infinity'
 		  AND collected_at >= $3 AND collected_at < $4
-		ORDER BY verb_group, collected_at ASC`,
+		ORDER BY source, verb_group, collected_at ASC`,
 		orgID, hcID, windowStart, windowEnd)
 	if err != nil {
 		return nil, fmt.Errorf("load zombie buckets: %w", err)
@@ -276,35 +333,44 @@ func zombieDailyTotals(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 		count float64
 		at    time.Time
 	}
-	byVerbDay := map[string]map[string][]point{}
+	bySource := map[string]map[string]map[string][]point{}
 	for rows.Next() {
-		var verb string
+		var source, verb string
 		var count float64
 		var at time.Time
-		if err := rows.Scan(&verb, &count, &at); err != nil {
+		if err := rows.Scan(&source, &verb, &count, &at); err != nil {
 			return nil, fmt.Errorf("scan zombie bucket: %w", err)
 		}
 		day := at.UTC().Format("2006-01-02")
-		if byVerbDay[verb] == nil {
-			byVerbDay[verb] = map[string][]point{}
+		if bySource[source] == nil {
+			bySource[source] = map[string]map[string][]point{}
 		}
-		byVerbDay[verb][day] = append(byVerbDay[verb][day], point{count, at})
+		if bySource[source][verb] == nil {
+			bySource[source][verb] = map[string][]point{}
+		}
+		bySource[source][verb][day] = append(bySource[source][verb][day], point{count, at})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	totals := map[string]float64{}
-	for _, byDay := range byVerbDay {
-		for day, pts := range byDay {
-			if len(pts) < 2 || pts[len(pts)-1].at.Sub(pts[0].at) < minSpan {
-				continue
+	totals := map[string]map[string]float64{}
+	for source, byVerb := range bySource {
+		perDay := map[string]float64{}
+		for _, byDay := range byVerb {
+			for day, pts := range byDay {
+				if len(pts) < 2 || pts[len(pts)-1].at.Sub(pts[0].at) < minSpan {
+					continue
+				}
+				first, last := pts[0].count, pts[len(pts)-1].count
+				delta := last - first
+				if delta < 0 {
+					delta = last
+				}
+				perDay[day] += delta
 			}
-			first, last := pts[0].count, pts[len(pts)-1].count
-			delta := last - first
-			if delta < 0 {
-				delta = last
-			}
-			totals[day] += delta
+		}
+		if len(perDay) > 0 {
+			totals[source] = perDay
 		}
 	}
 	return totals, nil
@@ -343,13 +409,28 @@ func evalZombieStillOn(ctx context.Context, pool *pgxpool.Pool, orgID, mgmtClust
 	return *requests, true, true
 }
 
+// zombieAPIEvidence is the corroborating request count chosen for one
+// advisory: the per-day maximum over ONE source's deltas, plus the source it
+// came from (#1069).
+type zombieAPIEvidence struct {
+	maxDaily float64
+	source   string
+	known    bool
+}
+
 // zombieAPIMaxDaily is a best-effort corroborating read of trailing
 // bucket deltas for signals context. Errors and absence yield unknown;
 // it never gates evaluation (API counts are non-discriminating, #662).
-func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) (float64, bool) {
-	totals, err := zombieDailyTotals(ctx, pool, orgID, hcID, windowStart.AddDate(0, 0, -1), windowEnd, minSpan)
-	if err != nil || len(totals) == 0 {
-		return 0, false
+func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) zombieAPIEvidence {
+	bySource, err := zombieDailyTotals(ctx, pool, orgID, hcID, windowStart.AddDate(0, 0, -1), windowEnd, minSpan)
+	if err != nil {
+		return zombieAPIEvidence{}
+	}
+	// One implementation serves the server and the robne CLI (librobne/advisory),
+	// so the two can never disagree about which source a number came from.
+	source, totals, ok := advisory.PickZombieAPISource(bySource)
+	if !ok {
+		return zombieAPIEvidence{}
 	}
 	maxV := 0.0
 	for _, v := range totals {
@@ -357,7 +438,7 @@ func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 			maxV = v
 		}
 	}
-	return maxV, true
+	return zombieAPIEvidence{maxDaily: maxV, source: source, known: true}
 }
 
 // writeZombieAdvisory upserts one fired zombie advisory. Daily window
@@ -370,7 +451,7 @@ func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 // peak is below the tenant's idle floor), so its write always replaces a
 // different verdict that holds the same key, and the replacement is counted.
 // Sleep writes never displace it — see writeSleepAdvisory.
-func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, peakUserMC, floorMC, cpReqMC int64, apiMax float64, apiKnown bool, confidence string, windowStart, windowEnd time.Time, p Policy, lane ...string) error {
+func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, peakUserMC, floorMC, cpReqMC int64, api zombieAPIEvidence, confidence string, windowStart, windowEnd time.Time, p Policy, lane ...string) error {
 	if prior, err := advisoryVerdictForWindow(ctx, pool, orgID, hcID, mgmtCluster, windowStart); err != nil {
 		// Observability is best-effort; the write is the contract.
 		logging.ForOrg(orgID, hcID).Warnf("correlator: could not read the advisory's prior verdict: %v", err)
@@ -381,8 +462,10 @@ func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, m
 			zombieVerdict, prior, peakUserMC, floorMC)
 	}
 	apiCtx := "api_max_daily:unknown (context, no gate)"
-	if apiKnown {
-		apiCtx = fmt.Sprintf("api_max_daily:%.0f (context, no gate)", apiMax)
+	if api.known {
+		// #1069: the count comes from ONE source — name it so the evidence is
+		// reproducible instead of an arbitrary pick across counter bases.
+		apiCtx = fmt.Sprintf("api_max_daily:%.0f (context, no gate)", api.maxDaily)
 	}
 	signals := []string{
 		"hc:" + hcID,
@@ -390,6 +473,9 @@ func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, m
 		fmt.Sprintf("idle_floor_mc:%d", floorMC),
 		fmt.Sprintf("cp_req_mc:%d", cpReqMC),
 		apiCtx,
+	}
+	if api.known {
+		signals = append(signals, "api_source:"+api.source)
 	}
 	signals = append(signals, lane...)
 	_, err := pool.Exec(ctx, `
@@ -420,7 +506,7 @@ func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, m
 // HC's own cluster ID (N-leg convention); still-on reads MANAGEMENT
 // digests over association namespaces. Never the reverse.
 func evaluateZombieForHC(ctx context.Context, pool *pgxpool.Pool, c zombieCandidate, windowStart, windowEnd time.Time, p Policy) (fired bool, err error) {
-	days, err := loadZombieDayCPU(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd)
+	days, err := loadZombieDayCPU(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, zombieIncarnationBound(c.incarnationStart))
 	if err != nil {
 		return false, err
 	}
@@ -440,10 +526,10 @@ func evaluateZombieForHC(ctx context.Context, pool *pgxpool.Pool, c zombieCandid
 		}
 	}
 	cpReq, stillOn, stillKnown := evalZombieStillOn(ctx, pool, c.orgID, c.clusterUUID, namespaces)
+	api := zombieAPIMaxDaily(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
 	if !stillKnown {
 		// Digests absent: snapshot + idle without CP proof — medium.
-		apiMax, apiKnown := zombieAPIMaxDaily(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
-		if err := writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peak, int64(p.ZombieIdleCPUFloorMC), 0, apiMax, apiKnown, "medium", windowStart, windowEnd, p); err != nil {
+		if err := writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peak, int64(p.ZombieIdleCPUFloorMC), 0, api, "medium", windowStart, windowEnd, p); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -451,11 +537,22 @@ func evaluateZombieForHC(ctx context.Context, pool *pgxpool.Pool, c zombieCandid
 	if !stillOn {
 		return false, nil
 	}
-	apiMax, apiKnown := zombieAPIMaxDaily(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
-	if err := writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peak, int64(p.ZombieIdleCPUFloorMC), cpReq, apiMax, apiKnown, "high", windowStart, windowEnd, p); err != nil {
+	if err := writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peak, int64(p.ZombieIdleCPUFloorMC), cpReq, api, "high", windowStart, windowEnd, p); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// zombieIncarnationBound converts an incarnation's first observation into the
+// first day whose idle evidence can belong to it (#1069). The observation day
+// itself is excluded: a recreate can land mid-day, and the digest key carries
+// no incarnation, so that day's row may hold the predecessor's samples.
+func zombieIncarnationBound(start time.Time) time.Time {
+	if start.IsZero() {
+		return time.Time{}
+	}
+	u := start.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
 }
 
 // RunZombieCycle evaluates idle evidence for every HC with daily

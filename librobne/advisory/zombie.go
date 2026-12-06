@@ -29,6 +29,7 @@ package advisory
 
 import (
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/redhatinsights/ros-ocp-backend/librobne/csv"
@@ -78,6 +79,12 @@ type ZombieInput struct {
 	// SnapshotFresh: a complete association snapshot observed within
 	// ZombieSnapshotFreshHours (the enumeration gate, resolved by the
 	// caller from the context topology).
+	//
+	// #1069's incarnation bound for the idle leg has no offline analogue:
+	// offline digests come from ONE payload, which is the current
+	// incarnation's own upload. There is no org-wide table where a
+	// predecessor's rows could be mistaken for a successor's, so only the
+	// server needs to bound the read.
 	SnapshotFresh bool
 	// NodepoolRows: the HC's pool snapshots (context payload) — the
 	// short lane's parked gate.
@@ -215,16 +222,57 @@ func evalZombieStillOn(mgmtDigests []types.KeyedDigest, namespaces []string, now
 	return sum, true, true
 }
 
+// ZombieAPISourcePrecedence is the documented order for the corroborating
+// request count (#1069): one source per advisory. Different jobs compile
+// different histogram bucket schemas with unrelated counter bases (#762), so
+// summing across sources mixes bases — the pick is deterministic and recorded
+// in the evidence as `api_source:`. Kubernetes is the #644 gating source and
+// leads the order; any other non-empty source follows lexicographically.
+//
+// Shared with the server's internal/engine/correlate (one implementation, so
+// the CLI and the batch correlator cannot drift).
+var ZombieAPISourcePrecedence = []string{"kubernetes", "metrics-server"}
+
+// PickZombieAPISource applies the documented precedence to per-source daily
+// totals: the first name in ZombieAPISourcePrecedence with evidence, then any
+// remaining non-empty source in lexicographic order, and the legacy
+// empty-source rows last. Deterministic for a given input, so repeated runs
+// over the same rows report the same number and the same source.
+func PickZombieAPISource(bySource map[string]map[string]float64) (string, map[string]float64, bool) {
+	for _, name := range ZombieAPISourcePrecedence {
+		if totals, ok := bySource[name]; ok && len(totals) > 0 {
+			return name, totals, true
+		}
+	}
+	rest := make([]string, 0, len(bySource))
+	for name, totals := range bySource {
+		if name == "" || len(totals) == 0 {
+			continue
+		}
+		rest = append(rest, name)
+	}
+	if len(rest) > 0 {
+		sort.Strings(rest)
+		return rest[0], bySource[rest[0]], true
+	}
+	if totals, ok := bySource[""]; ok && len(totals) > 0 {
+		return "", totals, true
+	}
+	return "", nil, false
+}
+
 // zombieAPIMaxDaily is a best-effort corroborating read of trailing
 // +Inf bucket deltas for signals context. Errors and absence yield
 // unknown; it never gates evaluation (API counts are non-discriminating,
-// #662). Counter resets resolve to the post-reset value.
-func zombieAPIMaxDaily(sloRows []csv.SLORow, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) (float64, bool) {
+// #662). Counter resets resolve to the post-reset value. The returned source
+// names the one the number came from (PickZombieAPISource) — never a sum
+// across sources.
+func zombieAPIMaxDaily(sloRows []csv.SLORow, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) (float64, string, bool) {
 	type point struct {
 		count float64
 		at    time.Time
 	}
-	byVerbDay := map[string]map[string][]point{}
+	bySourceVerbDay := map[string]map[string]map[string][]point{}
 	for _, r := range sloRows {
 		if r.HCClusterID != hcID || !isInf(r.Le) {
 			continue
@@ -233,26 +281,37 @@ func zombieAPIMaxDaily(sloRows []csv.SLORow, hcID string, windowStart, windowEnd
 			continue
 		}
 		day := r.CollectedAt.UTC().Format("2006-01-02")
-		if byVerbDay[r.VerbGroup] == nil {
-			byVerbDay[r.VerbGroup] = map[string][]point{}
+		if bySourceVerbDay[r.Source] == nil {
+			bySourceVerbDay[r.Source] = map[string]map[string][]point{}
 		}
-		byVerbDay[r.VerbGroup][day] = append(byVerbDay[r.VerbGroup][day], point{count: float64(r.BucketCount), at: r.CollectedAt})
+		if bySourceVerbDay[r.Source][r.VerbGroup] == nil {
+			bySourceVerbDay[r.Source][r.VerbGroup] = map[string][]point{}
+		}
+		bySourceVerbDay[r.Source][r.VerbGroup][day] = append(
+			bySourceVerbDay[r.Source][r.VerbGroup][day], point{count: float64(r.BucketCount), at: r.CollectedAt})
 	}
-	totals := map[string]float64{}
-	for _, byDay := range byVerbDay {
-		for day, pts := range byDay {
-			if len(pts) < 2 || pts[len(pts)-1].at.Sub(pts[0].at) < minSpan {
-				continue
+	bySource := map[string]map[string]float64{}
+	for source, byVerbDay := range bySourceVerbDay {
+		totals := map[string]float64{}
+		for _, byDay := range byVerbDay {
+			for day, pts := range byDay {
+				if len(pts) < 2 || pts[len(pts)-1].at.Sub(pts[0].at) < minSpan {
+					continue
+				}
+				delta := pts[len(pts)-1].count - pts[0].count
+				if delta < 0 {
+					delta = pts[len(pts)-1].count
+				}
+				totals[day] += delta
 			}
-			delta := pts[len(pts)-1].count - pts[0].count
-			if delta < 0 {
-				delta = pts[len(pts)-1].count
-			}
-			totals[day] += delta
+		}
+		if len(totals) > 0 {
+			bySource[source] = totals
 		}
 	}
-	if len(totals) == 0 {
-		return 0, false
+	source, totals, ok := PickZombieAPISource(bySource)
+	if !ok {
+		return 0, "", false
 	}
 	maxV := 0.0
 	for _, v := range totals {
@@ -260,7 +319,7 @@ func zombieAPIMaxDaily(sloRows []csv.SLORow, hcID string, windowStart, windowEnd
 			maxV = v
 		}
 	}
-	return maxV, true
+	return maxV, source, true
 }
 
 func isInf(v float64) bool { return v > 1e308 }
@@ -332,7 +391,7 @@ func zombieClampedWindow(p ZombiePolicy) int {
 // (apitax precedent): the peak/floor ride the details; HC identity and
 // CP/API evidence ride the signals — byte-parity with the server's
 // writeZombieAdvisory.
-func zombieAdvisory(hcID string, peakUserMC, floorMC, cpReqMC int64, apiMax float64, apiKnown bool, confidence string, windowStart, windowEnd time.Time, lane ...string) *Advisory {
+func zombieAdvisory(hcID string, peakUserMC, floorMC, cpReqMC int64, apiMax float64, apiSource string, apiKnown bool, confidence string, windowStart, windowEnd time.Time, lane ...string) *Advisory {
 	apiCtx := "api_max_daily:unknown (context, no gate)"
 	if apiKnown {
 		apiCtx = fmt.Sprintf("api_max_daily:%.0f (context, no gate)", apiMax)
@@ -343,6 +402,11 @@ func zombieAdvisory(hcID string, peakUserMC, floorMC, cpReqMC int64, apiMax floa
 		fmt.Sprintf("idle_floor_mc:%d", floorMC),
 		fmt.Sprintf("cp_req_mc:%d", cpReqMC),
 		apiCtx,
+	}
+	if apiKnown {
+		// #1069: the count comes from ONE source — name it so the evidence
+		// is reproducible instead of an arbitrary pick across counter bases.
+		signals = append(signals, "api_source:"+apiSource)
 	}
 	signals = append(signals, lane...)
 	details := map[string]any{
@@ -388,7 +452,12 @@ func EvaluateZombieShort(in ZombieInput) *Advisory {
 	windowDays := in.Policy.ShortWindowDays
 	requiredDays := in.Policy.ShortRequiredDays
 	if requiredDays > windowDays {
-		requiredDays = windowDays
+		// #1069: the tenant API rejects this pair (the settings validator
+		// cross-checks it), so offline this is a hand-written CLI config.
+		// Clamping down to the window would fire on less evidence than
+		// configured — the lenient direction. A requirement the window cannot
+		// satisfy is unsatisfiable: evaluate nothing (server parity).
+		return nil
 	}
 	windowEnd := in.Now.UTC().Truncate(24 * time.Hour)
 	windowStart := windowEnd.AddDate(0, 0, -windowDays)
@@ -425,13 +494,13 @@ func evaluateZombieLanes(in ZombieInput, windowStart, windowEnd time.Time, lane 
 	// HC with a fresh snapshot but no associated namespaces gets the same
 	// advisory from both implementations.
 	cpReq, stillOn, stillKnown := evalZombieStillOn(in.MgmtDigests, in.AssocNamespaces, in.Now)
-	apiMax, apiKnown := zombieAPIMaxDaily(in.SLORows, in.HcID, windowStart.AddDate(0, 0, -1), windowEnd, time.Duration(in.Policy.MinDataMinutes)*time.Minute)
+	apiMax, apiSource, apiKnown := zombieAPIMaxDaily(in.SLORows, in.HcID, windowStart.AddDate(0, 0, -1), windowEnd, time.Duration(in.Policy.MinDataMinutes)*time.Minute)
 	if !stillKnown {
 		// Digests absent: snapshot + idle without CP proof — medium.
-		return zombieAdvisory(in.HcID, peak, in.Policy.IdleCPUFloorMC, 0, apiMax, apiKnown, "medium", windowStart, windowEnd, lane...)
+		return zombieAdvisory(in.HcID, peak, in.Policy.IdleCPUFloorMC, 0, apiMax, apiSource, apiKnown, "medium", windowStart, windowEnd, lane...)
 	}
 	if !stillOn {
 		return nil
 	}
-	return zombieAdvisory(in.HcID, peak, in.Policy.IdleCPUFloorMC, cpReq, apiMax, apiKnown, "high", windowStart, windowEnd, lane...)
+	return zombieAdvisory(in.HcID, peak, in.Policy.IdleCPUFloorMC, cpReq, apiMax, apiSource, apiKnown, "high", windowStart, windowEnd, lane...)
 }

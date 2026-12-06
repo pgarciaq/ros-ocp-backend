@@ -100,7 +100,15 @@ func evaluateZombieShortForHC(ctx context.Context, pool *pgxpool.Pool, c zombieC
 	windowDays := p.ZombieShortWindowDays
 	requiredDays := p.ZombieShortRequiredDays
 	if requiredDays > windowDays {
-		requiredDays = windowDays
+		// #1069: the tenant API rejects this pair (validateHCPCorrelationSettingsUpdate
+		// cross-checks it), so this is reachable only through a ROS_HCP_* env
+		// override. Clamping down to the window would fire on less evidence
+		// than the operator demanded — the lenient direction. A requirement the
+		// window cannot satisfy is unsatisfiable: evaluate nothing.
+		logging.ForOrg(c.orgID, c.hcID).Warnf(
+			"correlator: short-lane required_days %d exceeds window_days %d, unsatisfiable — lane silent",
+			requiredDays, windowDays)
+		return false, nil
 	}
 	states, err := loadPoolDayStates(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd)
 	if err != nil {
@@ -113,7 +121,7 @@ func evaluateZombieShortForHC(ctx context.Context, pool *pgxpool.Pool, c zombieC
 	if !parked {
 		return false, nil
 	}
-	days, err := loadZombieDayCPU(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd)
+	days, err := loadZombieDayCPU(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, zombieIncarnationBound(c.incarnationStart))
 	if err != nil {
 		return false, err
 	}
@@ -134,9 +142,9 @@ func evaluateZombieShortForHC(ctx context.Context, pool *pgxpool.Pool, c zombieC
 	}
 	cpReq, stillOn, stillKnown := evalZombieStillOn(ctx, pool, c.orgID, c.clusterUUID, namespaces)
 	_ = cpReq
-	apiMax, apiKnown := zombieAPIMaxDaily(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
+	api := zombieAPIMaxDaily(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
 	if !stillKnown {
-		if err := writeZombieShortAdvisory(ctx, pool, c, peak, covered, apiMax, apiKnown, "medium", windowStart, windowEnd, p); err != nil {
+		if err := writeZombieShortAdvisory(ctx, pool, c, peak, covered, api, "medium", windowStart, windowEnd, p); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -144,7 +152,7 @@ func evaluateZombieShortForHC(ctx context.Context, pool *pgxpool.Pool, c zombieC
 	if !stillOn {
 		return false, nil
 	}
-	if err := writeZombieShortAdvisory(ctx, pool, c, peak, covered, apiMax, apiKnown, "high", windowStart, windowEnd, p); err != nil {
+	if err := writeZombieShortAdvisory(ctx, pool, c, peak, covered, api, "high", windowStart, windowEnd, p); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -153,8 +161,8 @@ func evaluateZombieShortForHC(ctx context.Context, pool *pgxpool.Pool, c zombieC
 // writeZombieShortAdvisory upserts one short-lane advisory. Same table,
 // verdict, and PK shape as the standard lane; the lane marker in signals
 // (short-window days + covered count) distinguishes how it fired.
-func writeZombieShortAdvisory(ctx context.Context, pool *pgxpool.Pool, c zombieCandidate, peakUserMC int64, covered int, apiMax float64, apiKnown bool, confidence string, windowStart, windowEnd time.Time, p Policy) error {
-	return writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peakUserMC, int64(p.ZombieIdleCPUFloorMC), 0, apiMax, apiKnown, confidence, windowStart, windowEnd, p,
+func writeZombieShortAdvisory(ctx context.Context, pool *pgxpool.Pool, c zombieCandidate, peakUserMC int64, covered int, api zombieAPIEvidence, confidence string, windowStart, windowEnd time.Time, p Policy) error {
+	return writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peakUserMC, int64(p.ZombieIdleCPUFloorMC), 0, api, confidence, windowStart, windowEnd, p,
 		fmt.Sprintf("lane:short-%dd", int(windowEnd.Sub(windowStart).Hours()/24)),
 		fmt.Sprintf("pool_zero_days:%d", covered))
 }

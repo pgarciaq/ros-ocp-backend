@@ -199,6 +199,100 @@ func TestZombie_APIMaxDailyContext(t *testing.T) {
 	assert.Equal(t, float64(900), v, "per-day delta between the two snapshots")
 }
 
+// #1069 parity with the server's zombie API context: sources compile
+// unrelated histogram bucket schemas with unrelated counter bases, so the
+// number comes from ONE source (documented precedence) and the source is
+// named in the evidence. Summing would report a base no collector measured.
+func TestZombie_APIMaxDailyUsesOneSource(t *testing.T) {
+	now := time.Now()
+	day := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1).Add(10 * time.Hour)
+	addSpan := func(in *ZombieInput, source string, first, last int64) {
+		for i, count := range []int64{first, last} {
+			at := day.Add(time.Duration(i) * 50 * time.Minute)
+			in.SLORows = append(in.SLORows, csv.SLORow{
+				HCClusterID: zMgmtHC, WindowStart: at, WindowEnd: at.Add(time.Hour),
+				VerbGroup: "read", Le: infLE(), BucketCount: count,
+				CollectedAt: at, Source: source,
+			})
+		}
+	}
+
+	in := zInput(now, zHostedIdle(now, 14, 0, nil), zMgmtOn(now, 14, 500))
+	addSpan(&in, "metrics-server", 1000, 6000)
+	addSpan(&in, "kubernetes", 1000, 1100)
+
+	got := EvaluateZombieStandard(in)
+	require.NotNil(t, got)
+	assert.Equal(t, float64(100), got.Details["api_max_daily_requests"],
+		"the count is kubernetes' delta, not the sum of both counter bases")
+	assert.Contains(t, got.Evidence, "api_source:kubernetes",
+		"the evidence names the source so the number is reproducible")
+
+	// Without kubernetes the documented second choice carries the number.
+	in.SLORows = in.SLORows[:2]
+	got = EvaluateZombieStandard(in)
+	require.NotNil(t, got)
+	assert.Equal(t, float64(5000), got.Details["api_max_daily_requests"])
+	assert.Contains(t, got.Evidence, "api_source:metrics-server")
+
+	// Legacy rows (empty source) still corroborate when nothing else exists,
+	// and they are ranked last.
+	in.SLORows = nil
+	addSpan(&in, "", 200, 320)
+	got = EvaluateZombieStandard(in)
+	require.NotNil(t, got)
+	assert.Equal(t, float64(120), got.Details["api_max_daily_requests"])
+	assert.Contains(t, got.Evidence, "api_source:")
+}
+
+// PickZombieAPISource is the shared decision table (the server calls the same
+// function): a deterministic order for every source mix.
+func TestPickZombieAPISource_Deterministic(t *testing.T) {
+	totals := func(v float64) map[string]float64 { return map[string]float64{"2026-12-01": v} }
+	cases := []struct {
+		name   string
+		in     map[string]map[string]float64
+		want   string
+		wantOK bool
+		wantV  float64
+	}{
+		{"kubernetes wins", map[string]map[string]float64{"metrics-server": totals(9), "kubernetes": totals(2)}, "kubernetes", true, 2},
+		{"metrics-server second", map[string]map[string]float64{"z-job": totals(9), "metrics-server": totals(4)}, "metrics-server", true, 4},
+		{"other jobs sort lexicographically", map[string]map[string]float64{"z-job": totals(9), "a-job": totals(5), "m-job": totals(7)}, "a-job", true, 5},
+		{"legacy empty source last", map[string]map[string]float64{"": totals(9), "a-job": totals(5)}, "a-job", true, 5},
+		{"empty source alone is evidence", map[string]map[string]float64{"": totals(9)}, "", true, 9},
+		{"no evidence", map[string]map[string]float64{"kubernetes": {}, "": nil}, "", false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, picked, ok := PickZombieAPISource(tc.in)
+			require.Equal(t, tc.wantOK, ok)
+			if !ok {
+				return
+			}
+			assert.Equal(t, tc.want, source)
+			assert.InDelta(t, tc.wantV, picked["2026-12-01"], 0.001)
+		})
+	}
+}
+
+// #1069: a required-day count above the short window is unsatisfiable, so the
+// lane evaluates nothing. Clamping it down to the window would fire on less
+// evidence than the config demands (the lenient direction) — the server made
+// the same change; this pins CLI parity.
+func TestZombieShort_UnsatisfiableRequiredDaysIsSilent(t *testing.T) {
+	now := time.Now()
+	in := zInput(now, zHostedIdle(now, 3, 0, nil), zMgmtOn(now, 3, 500))
+	in.NodepoolRows = zPools(now, 3, 3, 0, 0)
+	in.Policy.ShortWindowDays = 3
+	in.Policy.ShortRequiredDays = 3
+	require.NotNil(t, EvaluateZombieShort(in), "fixture: 3 covered all-zero pool days fire at required=3")
+
+	in.Policy.ShortRequiredDays = 10
+	assert.Nil(t, EvaluateZombieShort(in),
+		"required=10 in a 3-day window can never be satisfied — evaluate nothing, never clamp")
+}
+
 func TestEvalZombieIdle_Boundary(t *testing.T) {
 	now := time.Now()
 	end := now.UTC().Truncate(24 * time.Hour)
