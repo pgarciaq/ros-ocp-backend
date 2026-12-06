@@ -70,6 +70,12 @@ func DeleteSnapshotSettings(c echo.Context) error {
 			"message": "unable to delete snapshot settings",
 		})
 	}
+
+	// Same trigger as the PUT and as DeleteSnapshotCostRate: the deleted age
+	// thresholds and managed-namespace list are inputs to every snapshot
+	// classification, so the rows recompute (#1066).
+	engine.TriggerThresholdRecalculationAsync(pool, orgID, "snapshot")
+
 	return c.NoContent(http.StatusNoContent)
 }
 

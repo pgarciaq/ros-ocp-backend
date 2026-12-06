@@ -310,6 +310,8 @@ func (h *BusinessHoursSettingsHandler) putSettings(c echo.Context, clusterUUID, 
 		return badRequest(c, "invalid JSON body")
 	}
 
+	// Validation is pure and comes first: a malformed body must be a 400 even
+	// when the database is unreachable, and it must never cost a query.
 	sched, err := validateBusinessHoursPut(req)
 	if err != nil {
 		return badRequest(c, err.Error())
@@ -325,6 +327,23 @@ func (h *BusinessHoursSettingsHandler) putSettings(c echo.Context, clusterUUID, 
 	if clusterUUID != engine.OrgClusterSentinelUUID {
 		if err := h.ensureClusterExists(ctx, pool, orgID, clusterUUID); err != nil {
 			return err
+		}
+	}
+
+	// An omitted `enabled` means "leave it as stored" (#1066). Treating the
+	// field's absence as true turned a body that never mentioned it into an
+	// enable: a scope stored as disabled came back on, roughly doubling digest
+	// storage for the scope and arming an org-wide masu reship the caller never
+	// asked for. Only a scope with no stored row takes the documented default,
+	// which validateBusinessHoursPut already applied.
+	if req.Enabled == nil {
+		stored, lookupErr := engine.LoadBusinessHoursScheduleAtScope(ctx, pool, orgID, clusterUUID, namespace)
+		if lookupErr != nil {
+			hlog.Errorf("load stored business hours schedule: %v", lookupErr)
+			return serviceUnavailable(c, "unable to read the stored business hours schedule")
+		}
+		if stored != nil {
+			sched.Enabled = stored.Enabled
 		}
 	}
 

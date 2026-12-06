@@ -142,15 +142,20 @@ func respondPutThresholdSettings(c echo.Context, rt string, deprecated bool) err
 		})
 	}
 
+	// Recalculate before the read-back (#1066): the write has already
+	// committed, so a read-back failure used to answer 503 having never
+	// triggered the recalculation — the settings changed and nothing
+	// recomputed. The trigger cannot un-happen a failed response, so it goes
+	// first; the 503 below now means only "the response could not be built".
+	engine.TriggerThresholdRecalculationAsync(pool, orgID, rt)
+
 	resp, err := engine.GetThresholdSettingsForAPI(c.Request().Context(), pool, orgID, rt)
 	if err != nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
 			"status":  "error",
-			"message": "settings saved but unable to read back",
+			"message": "settings saved and recalculation triggered, but unable to read back",
 		})
 	}
-
-	engine.TriggerThresholdRecalculationAsync(pool, orgID, rt)
 
 	return c.JSON(http.StatusOK, resp)
 }
@@ -198,6 +203,11 @@ func respondDeleteThresholdSettings(c echo.Context, rt string, deprecated bool) 
 			"message": "unable to reset threshold settings",
 		})
 	}
+
+	// Resetting an override changes every recommendation computed under it, so
+	// DELETE owes the same recalculation its PUT sibling fires (#1066). Without
+	// it the deleted values kept serving until the next operator upload.
+	engine.TriggerThresholdRecalculationAsync(pool, orgID, rt)
 
 	return c.NoContent(http.StatusNoContent)
 }

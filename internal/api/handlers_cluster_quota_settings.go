@@ -137,6 +137,10 @@ func DeleteClusterQuotaSettings(c echo.Context) error {
 		})
 	}
 
+	// Deleting the overrides changes every recommendation computed under them,
+	// so DELETE owes the same recalculation its PUT sibling fires (#1066).
+	engine.TriggerThresholdRecalculationAsync(pool, orgID, "cluster-quota")
+
 	resp, err := engine.GetClusterQuotaSettingsForAPI(c.Request().Context(), pool, orgID)
 	if err != nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{

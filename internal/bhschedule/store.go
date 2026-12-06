@@ -34,6 +34,51 @@ func UpsertSchedule(ctx context.Context, pool *pgxpool.Pool, sched Schedule) err
 	return nil
 }
 
+// LoadScheduleAtScope returns the row stored at exactly this scope, or nil when
+// the scope has no row. Callers that need the effective (inherited) schedule use
+// LoadSchedules; this one answers "what is stored here", which is what a write
+// needs to leave an omitted field alone.
+func LoadScheduleAtScope(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace string) (*Schedule, error) {
+	var (
+		timezone       string
+		days           []string
+		startTime      string
+		endTime        string
+		offHoursWeight float32
+		enabled        bool
+	)
+	err := pool.QueryRow(ctx, `
+		SELECT timezone, days,
+			to_char(start_time, 'HH24:MI'),
+			to_char(end_time, 'HH24:MI'),
+			off_hours_weight, enabled
+		FROM business_hours_schedules
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = $3`,
+		orgID, clusterUUID, namespace,
+	).Scan(&timezone, &days, &startTime, &endTime, &offHoursWeight, &enabled)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("loading business hours schedule at scope: %w", err)
+	}
+	sched := Schedule{
+		OrgID:          orgID,
+		ClusterUUID:    clusterUUID,
+		Namespace:      namespace,
+		Timezone:       timezone,
+		Days:           normalizeDays(days),
+		StartTime:      startTime,
+		EndTime:        endTime,
+		OffHoursWeight: float64(offHoursWeight),
+		Enabled:        enabled,
+	}
+	if err := sched.InitLocation(); err != nil {
+		return nil, fmt.Errorf("invalid timezone %q: %w", timezone, err)
+	}
+	return &sched, nil
+}
+
 // DeleteSchedule removes a schedule row at the given scope.
 func DeleteSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace string) error {
 	tag, err := pool.Exec(ctx, `

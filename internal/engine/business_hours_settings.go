@@ -41,6 +41,12 @@ func UpsertBusinessHoursSchedule(ctx context.Context, pool *pgxpool.Pool, sched 
 	return bhschedule.UpsertSchedule(ctx, pool, sched)
 }
 
+// LoadBusinessHoursScheduleAtScope returns the row stored at exactly this
+// scope, or nil when the scope inherits (or has no row yet).
+func LoadBusinessHoursScheduleAtScope(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace string) (*BusinessHoursSchedule, error) {
+	return bhschedule.LoadScheduleAtScope(ctx, pool, orgID, clusterUUID, namespace)
+}
+
 // DeleteBusinessHoursSchedule removes a schedule row at the given scope.
 func DeleteBusinessHoursSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace string) error {
 	return bhschedule.DeleteSchedule(ctx, pool, orgID, clusterUUID, namespace)

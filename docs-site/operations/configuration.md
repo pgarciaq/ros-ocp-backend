@@ -263,6 +263,7 @@ exposed for list filtering when tag sync is enabled.
 | `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated Kubernetes ServiceAccount names allowed to call the push API (api source only). |
 | `ROS_TAGS_DEV_TOKEN` | (empty) | Dev-only bearer token fallback for push auth (api source). |
 | `ROS_TAGS_SYNC_MAX_BODY_MIB` | `10` | Max request body size (MiB) for `POST /internal/tags/sync` (api source). |
+| `ROS_SETTINGS_MAX_BODY_MIB` | `1` | Max request body size (MiB) for settings writes (`PUT`/`POST`/`PATCH`/`DELETE` under `/recommendations/openshift/settings/`); larger bodies answer HTTP 413. |
 
 When `ROS_TAGS_SOURCE=api` (chart default and SaaS), Koku pushes resolved namespace tags via
 `POST /api/cost-management/v1/internal/tags/sync` using

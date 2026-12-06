@@ -471,6 +471,11 @@ type Config struct {
 	TrustedProxies string `mapstructure:"ROS_TRUSTED_PROXIES"`
 	// TagsSyncMaxBodyMiB caps POST /internal/tags/sync request bodies in MiB (default 10).
 	TagsSyncMaxBodyMiB int64 `mapstructure:"ROS_TAGS_SYNC_MAX_BODY_MIB"`
+	// SettingsMaxBodyMiB caps every PUT/POST/PATCH/DELETE body under
+	// /recommendations/openshift/settings/ in MiB (default 1). A settings
+	// document is a handful of fields; the cap exists so one entitled request
+	// cannot buffer an unbounded body in the API pod (#1066).
+	SettingsMaxBodyMiB int64 `mapstructure:"ROS_SETTINGS_MAX_BODY_MIB"`
 	// InternalTagsAuthRequired gates bearer auth on /internal/tags/* regardless of ROS_TAGS_SOURCE (default true).
 	InternalTagsAuthRequired bool `mapstructure:"ROS_INTERNAL_TAGS_AUTH_REQUIRED"`
 	// InternalAllowedOrgs restricts which org IDs internal endpoints may target (comma-separated).
@@ -996,6 +1001,7 @@ func initConfig() {
 	setDefault("ROS_CLUSTER_CACHE_CAPACITY", 256)
 	setDefault("ROS_TAGS_SOURCE", "db")
 	setDefault("ROS_TAGS_SYNC_MAX_BODY_MIB", 10)
+	setDefault("ROS_SETTINGS_MAX_BODY_MIB", 1)
 	setDefault("ROS_ENABLED_PLUGINS", "")
 	setDefault("ROS_DISABLED_PLUGINS", "")
 	setDefault("KUBERNETES_SA_TOKEN_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/token")
@@ -1142,6 +1148,9 @@ func validateLoadedConfig(c *Config) {
 	if c.TagsSyncMaxBodyMiB <= 0 {
 		c.TagsSyncMaxBodyMiB = 10
 	}
+	if c.SettingsMaxBodyMiB <= 0 {
+		c.SettingsMaxBodyMiB = 1
+	}
 	if c.TagsTokenAudience == "" {
 		c.TagsTokenAudience = "ros-api"
 	}
@@ -1203,6 +1212,15 @@ func (c *Config) EffectiveTermConfigCacheMaxEntries() int {
 		return 5
 	}
 	return 1000
+}
+
+// SettingsBodyLimit returns an Echo BodyLimit middleware size string for the
+// settings write routes (#1066).
+func (c *Config) SettingsBodyLimit() string {
+	if c == nil || c.SettingsMaxBodyMiB <= 0 {
+		return "1M"
+	}
+	return fmt.Sprintf("%dM", c.SettingsMaxBodyMiB)
 }
 
 // TagsSyncBodyLimit returns an Echo BodyLimit middleware size string for tag sync routes.

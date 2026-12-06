@@ -255,6 +255,11 @@ func StartAPIServer(ctx context.Context) {
 	internal.POST("/backfill-gpu-timeslicing", PostBackfillGPUTimeslicing)
 
 	v1 := app.Group("/api/cost-management/v1")
+	// Settings writes are bounded before any auth work: the body is read only
+	// after this runs, so an oversized document never reaches a handler or the
+	// RBAC round-trip (#1066). Every settings route, including the plugin-owned
+	// ones, lives under this prefix.
+	v1.Use(settingsWriteBodyLimit(cfg.SettingsBodyLimit()))
 	v1.Use(ros_middleware.Identity)
 	v1.Use(ros_middleware.CostManagementEntitlement)
 	// Rate limiter runs before Rbac so throttled identities never pay a full

@@ -360,6 +360,7 @@ Process, database, Kafka, HTTP, plugins, and operational toggles. **No Settings 
 | Trusted reverse proxies <br><em>CSV of IPs/CIDRs whose `X-Forwarded-For` is honoured for the logged client address. Empty trusts no proxy: `remote_ip` is the direct peer.</em> | (empty) | `ROS_TRUSTED_PROXIES` | — | — | No |
 | Tag sync dev bearer token <br><em>Dev-only static token; blocked outside DEVELOPMENT=true.</em> | (empty) | `ROS_TAGS_DEV_TOKEN` | — | — | No |
 | Tag sync max body (MiB) <br><em>Max tag sync POST body; prevents OOM from huge payloads.</em> | 10 | `ROS_TAGS_SYNC_MAX_BODY_MIB` | — | — | No |
+| Settings write max body (MiB) <br><em>Max body for settings writes under `/recommendations/openshift/settings/`; an oversized document answers 413 instead of buffering in the API pod.</em> | 1 | `ROS_SETTINGS_MAX_BODY_MIB` | — | — | No |
 | CSV download max body (bytes) <br><em>Max external CSV download size (500 MiB default).</em> | 524288000 | `ROS_CSV_MAX_BODY_BYTES` | — | — | No |
 | CSV download timeout (s) <br><em>Timeout for external CSV fetch.</em> | 120 | `ROS_CSV_DOWNLOAD_TIMEOUT_SECS` | — | — | No |
 | CSV allowed hosts (CSV) <br><em>SSRF allowlist hostnames for CSV URLs.</em> | (empty) | `ROS_CSV_ALLOWED_HOSTS` | — | — | No |

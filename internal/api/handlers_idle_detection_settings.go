@@ -94,15 +94,17 @@ func PutIdleDetectionSettings(c echo.Context) error {
 		})
 	}
 
+	// Trigger before the read-back (#1066): a failed read must not cancel the
+	// recalculation the write already made necessary.
+	engine.TriggerIdleRecalculationAsync(pool, orgID)
+
 	resp, err := engine.GetIdleDetectionSettingsForAPI(c.Request().Context(), pool, orgID)
 	if err != nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
 			"status":  "error",
-			"message": "settings saved but unable to read back",
+			"message": "settings saved and recalculation triggered, but unable to read back",
 		})
 	}
-
-	engine.TriggerIdleRecalculationAsync(pool, orgID)
 
 	return c.JSON(http.StatusOK, resp)
 }
@@ -138,13 +140,16 @@ func DeleteIdleDetectionSettings(c echo.Context) error {
 		})
 	}
 
+	// Trigger before the read-back (#1066): the classification input changed,
+	// so a failed read must not cancel the recalculation.
+	engine.TriggerIdleRecalculationAsync(pool, orgID)
+
 	resp, err := engine.GetIdleDetectionSettingsForAPI(c.Request().Context(), pool, orgID)
 	if err != nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
 			"status":  "error",
-			"message": "settings deleted but unable to read back",
+			"message": "settings deleted and recalculation triggered, but unable to read back",
 		})
 	}
-	engine.TriggerIdleRecalculationAsync(pool, orgID)
 	return c.JSON(http.StatusOK, resp)
 }
