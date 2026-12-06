@@ -27,9 +27,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The GPU summary reports what its lists serve
   ([#1126](https://github.com/pgarciaq/ros-ocp-backend/issues/1126)):**
   `/recommendations/openshift/gpu` derived `mig.count` from GPU digests, which
-  are retention-swept while `gpu_mig_recommendation_sets` is not, so an org with
-  56 persisted MIG rows reported `mig.count: 0` next to `/gpu/mig`'s
-  `meta.count: 56` and every GPU IQE test skipped as "no data". MIG now follows
+  age out by usage-month partition while `gpu_mig_recommendation_sets` ages out
+  by write timestamp, so the digest set empties first for recomputed windows and
+  an org with 56 persisted MIG rows reported `mig.count: 0` next to
+  `/gpu/mig`'s `meta.count: 56`; every GPU IQE test then skipped as "no data".
+  MIG now follows
   the time-slicing strategy that already counted its persisted table, falling
   back to the digest-derived count only for orgs with no persisted rows.
   `total_gpus_analyzed` and `clusters_with_gpu_data` now describe the analysed

@@ -186,11 +186,12 @@ func GPUOrderColumnSupportsTriplePagination(orderByColumn string) bool {
 // CountOrgGPUInventory returns how many distinct clusters hold GPU inventory
 // for the visible clusters, and how many distinct (cluster, node, GPU model)
 // devices that inventory describes. It unions the digests with the persisted
-// recommendation tables (#1126): digests are
-// retention-swept, so once the window ages out they are empty while the
-// persisted rows keep describing the devices that were analysed and still have
-// recommendations. On a live org the persisted rows are a subset of the
-// digests, so the counts do not move.
+// recommendation tables (#1126): the two sources age out on different keys —
+// digests by usage-month partition, persisted recommendations by write
+// timestamp — so the digest partitions can go while the persisted rows still
+// describe devices that were analysed and still have recommendations. On a
+// live org the persisted rows are a subset of the digests, so the counts do not
+// move.
 func CountOrgGPUInventory(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string) (distinctClusters int, distinctTriples int, err error) {
 	if len(clusterUUIDs) == 0 {
 		return 0, 0, nil

@@ -14,7 +14,8 @@ import (
 
 // TestCountOrgGPUInventory_UnionsDigestsWithPersistedRows pins the union that
 // keeps the summary's inventory fields meaningful after digests are
-// retention-swept while recommendations remain available (#1126).
+// swept by usage-month partition while recommendations age out by write
+// timestamp, so digests can be gone while recommendations remain (#1126).
 func TestCountOrgGPUInventory_UnionsDigestsWithPersistedRows(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()

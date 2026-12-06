@@ -1443,8 +1443,9 @@ and link to an empty list. When the org has persisted recommendations, the
 summary counts the persisted rows (`gpu_mig_recommendation_sets`,
 `node_gpu_timeslicing_recommendations`) for the clusters the caller may read;
 only an org with no persisted rows yet falls back to deriving the count from the
-GPU digests. This matters because digests are retention-swept and the persisted
-recommendation tables are not: before
+GPU digests. The two sources age out on different keys — digests by usage-month
+partition, persisted recommendations by write timestamp — so the digest set
+empties first for windows the engine recomputed: before
 [#1126](https://github.com/pgarciaq/ros-ocp-backend/issues/1126) a MIG card could read `0` while
 `/gpu/mig` served dozens of rows.
 

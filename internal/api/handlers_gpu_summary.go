@@ -116,9 +116,11 @@ func GetGPUSummary(c echo.Context) error {
 
 // gpuMIGCountForSummary mirrors the time-slicing switch above: when persisted
 // MIG rows exist, count what /gpu/mig serves instead of re-deriving the count
-// from the digest tables (#1126). Digests are retention-swept while
-// gpu_mig_recommendation_sets is not, so a digest-derived count falls to zero
-// as soon as the window ages out, even though the list keeps serving rows.
+// from the digest tables (#1126). The two tables age out on different keys —
+// digests by usage-month partition, persisted recommendations by write
+// timestamp (last_reported) — so the digest set empties first for windows the
+// engine recomputed, and a digest-derived count falls to zero while the list
+// still serves rows.
 func gpuMIGCountForSummary(
 	ctx context.Context,
 	pool *pgxpool.Pool,
