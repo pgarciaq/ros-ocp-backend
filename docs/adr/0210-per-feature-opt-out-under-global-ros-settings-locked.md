@@ -31,7 +31,8 @@ Too complex for current needs; deferred.
 
 ## Consequences
 
-- Settings PUT returns 409 Locked when locked.
+- Settings PUT returns `403 Forbidden` with a `locked_fields` array when locked
+  (not the `409 Locked` this ADR originally stated).
 - API GET responses include `locked_fields` array.
 - Per-type unlocking allows incremental rollout of self-service settings.
 
@@ -42,5 +43,5 @@ Too complex for current needs; deferred.
 
 ## References
 
-- [internal/config/settings_lock.go](../../internal/config/settings_lock.go)
+- [internal/engine/settings_locked.go](../../internal/engine/settings_locked.go)
 - [internal/api/handlers_capabilities.go](../../internal/api/handlers_capabilities.go)
