@@ -839,10 +839,18 @@ Validated live 2026-12-06 on the arm64 SNO lab:
   `recommendation_sets`, `recommendation_history`, `workloads`,
   `org_container_keys`, and no stored idle settings row left behind.
 
-Not yet run against a pre-#1010 image (the fix is `87871368`, its parent
-`d0aea6bf`), so the second leg's pre-fix failure is inferred from the observed
-1/10 → 0/0 flip plus the in-repo mutation test rather than seen on a pre-fix
-binary. Build the parent for `linux/arm64`, swap the API image, expect the
-threshold-branch wait to time out while the roundtrip leg still passes, then
-restore the image.
+Run against the pre-#1010 classifier 2026-12-06: `a7e3d918` (the deployed image's
+source) with the idle-settings hunk of `87871368` reverse-applied, cross-built
+for `linux/arm64` as
+`quay.io/pgarciaq/ros-ocp-backend:prefix1010-202612060917` and swapped into
+`cost-onprem-ros-api` — the recalculation runs inside the API process, so the
+processor is untouched. Result: **1 failed, 14 passed, 2 skipped** in 327 s, and
+the only failure is `test_idle_zombie_threshold_zero_disables_threshold_branch`:
+`recalculation did not reach {'threshold-branch': 'not-zombie', …} within 300s`,
+with every `threshold-branch` row still `('zombie', 'zombie')` while `all-zero`
+stayed zombie as designed. The roundtrip leg passed, which is the expected
+split — the defect was never in the GET path. The same file on the restored
+image: **12 passed, 5 skipped**. Image, `ROS_IDLE_*` env and lock state were
+restored byte-identically afterwards, and the failing run left no residue
+either.
 
