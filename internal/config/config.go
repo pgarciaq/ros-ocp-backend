@@ -581,13 +581,6 @@ type Config struct {
 	// Per-plugin term overrides use dynamic env keys (not struct fields):
 	// ROS_TERMS_<PLUGIN>_<TERM>_{WINDOW_DAYS,MIN_DATA_DAYS,DECAY_HALFLIFE_HOURS}
 	// e.g. ROS_TERMS_CONTAINER_LONG_WINDOW_DAYS. Read via [TermEnvPrefix] and [EnvString].
-
-	//Unleash config
-	UnleashClientAccessToken string
-	UnleashHostname          string
-	UnleashPort              int
-	UnleashScheme            string
-	UnleashFullURL           string
 }
 
 var (
@@ -668,19 +661,6 @@ func initConfig() {
 		// prometheus config
 		setDefault("PROMETHEUS_PORT", c.MetricsPort)
 
-		// Unleash config
-		if c.FeatureFlags != nil {
-			setDefault("UnleashClientAccessToken", *c.FeatureFlags.ClientAccessToken)
-			setDefault("UnleashHostname", c.FeatureFlags.Hostname)
-			setDefault("UnleashScheme", string(c.FeatureFlags.Scheme))
-			setDefault("UnleashPort", c.FeatureFlags.Port)
-			setDefault("UnleashFullURL",
-				fmt.Sprintf(
-					"%s://%s:%d/api/",
-					viper.GetString("UnleashScheme"),
-					viper.GetString("UnleashHostname"),
-					viper.GetInt("UnleashPort")))
-		}
 	} else {
 		setDefault("LogFormater", "text")
 
@@ -731,19 +711,6 @@ func initConfig() {
 		// Sources-api-go
 		setDefault("SOURCES_API_BASE_URL", "http://127.0.0.1:8002")
 
-		// Unleash config
-		setDefault("UnleashClientAccessToken", "rosocp:dev.token")
-		setDefault("UnleashHostname", "localhost")
-		setDefault("UnleashScheme", "http")
-		setDefault("UnleashPort", 3063)
-		setDefault(
-			"UnleashFullURL",
-			fmt.Sprintf(
-				"%s://%s:%d/api/",
-				viper.GetString("UnleashScheme"),
-				viper.GetString("UnleashHostname"),
-				viper.GetInt("UnleashPort")),
-		)
 	}
 
 	setDefault("SOURCES_API_PREFIX", "/api/sources/v3.1")
@@ -1026,20 +993,6 @@ func initConfig() {
 	setDefault("ROS_SETTINGS_LOCKED_SNAPSHOT", true)
 	setDefault("ROS_SETTINGS_LOCKED_BUSINESS_HOURS", true)
 	setDefault("ROS_SETTINGS_LOCKED_TERMS", true)
-
-	// Unleash config
-	setDefault("UnleashClientAccessToken", "rosocp:dev.token")
-	setDefault("UnleashHostname", "0.0.0.0")
-	setDefault("UnleashScheme", "http")
-	setDefault("UnleashPort", 3063)
-	setDefault(
-		"UnleashFullURL",
-		fmt.Sprintf(
-			"%s://%s:%d/api/",
-			viper.GetString("UnleashScheme"),
-			viper.GetString("UnleashHostname"),
-			viper.GetInt("UnleashPort")),
-	)
 
 	// Hack till viper issue get fix - https://github.com/spf13/viper/issues/761
 	for k := range StructEnvKeys() {

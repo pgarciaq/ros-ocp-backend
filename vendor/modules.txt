@@ -9,9 +9,6 @@ filippo.io/edwards25519/field
 ## explicit; go 1.16
 github.com/Azure/go-ansiterm
 github.com/Azure/go-ansiterm/winterm
-# github.com/Masterminds/semver/v3 v3.5.0
-## explicit; go 1.21
-github.com/Masterminds/semver/v3
 # github.com/Microsoft/go-winio v0.6.2
 ## explicit; go 1.21
 github.com/Microsoft/go-winio
@@ -19,16 +16,6 @@ github.com/Microsoft/go-winio/internal/fs
 github.com/Microsoft/go-winio/internal/socket
 github.com/Microsoft/go-winio/internal/stringbuffer
 github.com/Microsoft/go-winio/pkg/guid
-# github.com/Unleash/unleash-go-sdk/v5 v5.1.0
-## explicit; go 1.23
-github.com/Unleash/unleash-go-sdk/v5
-github.com/Unleash/unleash-go-sdk/v5/api
-github.com/Unleash/unleash-go-sdk/v5/context
-github.com/Unleash/unleash-go-sdk/v5/internal/api
-github.com/Unleash/unleash-go-sdk/v5/internal/constraints
-github.com/Unleash/unleash-go-sdk/v5/internal/impactmetrics
-github.com/Unleash/unleash-go-sdk/v5/internal/strategies
-github.com/Unleash/unleash-go-sdk/v5/strategy
 # github.com/aws/aws-sdk-go v1.55.8
 ## explicit; go 1.19
 github.com/aws/aws-sdk-go/aws
@@ -396,9 +383,6 @@ github.com/labstack/echo/v4/middleware
 github.com/labstack/gommon/bytes
 github.com/labstack/gommon/color
 github.com/labstack/gommon/log
-# github.com/launchdarkly/eventsource v1.11.0
-## explicit; go 1.23
-github.com/launchdarkly/eventsource
 # github.com/leodido/go-urn v1.4.0
 ## explicit; go 1.18
 github.com/leodido/go-urn
@@ -605,14 +589,10 @@ github.com/spf13/viper/internal/encoding/json
 github.com/spf13/viper/internal/encoding/toml
 github.com/spf13/viper/internal/encoding/yaml
 github.com/spf13/viper/internal/features
-# github.com/stretchr/objx v0.5.3
-## explicit; go 1.20
-github.com/stretchr/objx
 # github.com/stretchr/testify v1.11.1
 ## explicit; go 1.17
 github.com/stretchr/testify/assert
 github.com/stretchr/testify/assert/yaml
-github.com/stretchr/testify/mock
 github.com/stretchr/testify/require
 # github.com/subosito/gotenv v1.6.0
 ## explicit; go 1.18
@@ -636,9 +616,6 @@ github.com/tklauser/go-sysconf
 # github.com/tklauser/numcpus v0.11.0
 ## explicit; go 1.24.0
 github.com/tklauser/numcpus
-# github.com/twmb/murmur3 v1.1.8
-## explicit; go 1.11
-github.com/twmb/murmur3
 # github.com/valyala/bytebufferpool v1.0.0
 ## explicit
 github.com/valyala/bytebufferpool

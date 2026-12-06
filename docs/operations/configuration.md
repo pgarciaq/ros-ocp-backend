@@ -10,7 +10,7 @@ snapshot staleness, etc.), see [Configurability Reference](../../docs-site/archi
 This document focuses on **platform wiring**, **performance tuning**, and
 **operational controls**.
 
-**Last updated:** 2026-06-15
+**Last updated:** 2026-12-06
 
 ---
 
@@ -271,14 +271,12 @@ ROS_ENABLED_PLUGINS=container,gpu,node,pvc,snapshot
 | `ROS_BUSINESS_HOURS_ENABLED` | `true` | Business-hours routes, ingestion dual-stream, reship poller. |
 | `ROS_THRESHOLD_RECALCULATION_ENABLED` | `true` | Async recalc when tenant threshold settings change. |
 
-Unleash (feature flags) — configured by Clowder in SaaS; local defaults:
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `UnleashClientAccessToken` | `rosocp:dev.token` | Unleash API token. |
-| `UnleashHostname` | `0.0.0.0` | Unleash host. |
-| `UnleashPort` | `3063` | Unleash port. |
-| `UnleashScheme` | `http` | Unleash URL scheme. |
+Unleash (feature flags) is **not** configured or read. The feature-flag client
+package was removed in #1072: nothing imported it, and its local defaults
+(`rosocp:dev.token`, a `0.0.0.0:3063` hostname) would have let a future re-import
+silently start a client against a placeholder token. Feature gating is done with
+`ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` (above). A Clowder
+`featureFlags` section in the environment is ignored.
 
 ---
 

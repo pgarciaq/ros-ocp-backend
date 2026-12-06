@@ -8,16 +8,17 @@
 // symbols from the root engine package. These aliases preserve that import path
 // so callers can migrate to direct sub-package imports incrementally.
 //
-// Maintenance: every new exported symbol in a sub-package that was previously
-// exported from the root engine needs a corresponding alias here. Aliases are
-// purely mechanical — they carry no logic and are tested through the original
-// call sites. As callers migrate to direct sub-package imports, stale aliases
-// can be removed. The long-term goal is to shrink this file to zero.
+// Maintenance: add an alias only when a caller actually needs the root path —
+// aliases are purely mechanical, carry no logic, and are tested through the
+// original call sites. A symbol that was never exported from the root engine
+// has no backward compatibility to preserve, and an unreferenced alias is dead
+// surface (never "waiting for a caller") — TestCompat_NoDeadExportedAliases
+// fails on one. As callers migrate to direct sub-package imports, stale aliases
+// are deleted. The long-term goal is to shrink this file to zero (#1072).
 package engine
 
 import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
-	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/core"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/gpu"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/node"
@@ -38,18 +39,6 @@ type MemoryConfig = core.MemoryConfig
 type SizingThresholdSettings = core.SizingThresholdSettings
 type IdleState = core.IdleState
 type IdleConfig = core.IdleConfig
-type IdleResult = core.IdleResult
-type ContainerExplanationFactors = core.ContainerExplanationFactors
-type GPUExplanationFactors = core.GPUExplanationFactors
-type NodeExplanationFactors = core.NodeExplanationFactors
-type PVCExplanationFactors = core.PVCExplanationFactors
-type QuotaExplanationFactors = core.QuotaExplanationFactors
-type ClusterQuotaExplanationFactors = core.ClusterQuotaExplanationFactors
-type VMExplanationFactors = core.VMExplanationFactors
-type SnapshotExplanationFactors = core.SnapshotExplanationFactors
-type NodeGPUTimeslicingExplanationFactors = core.NodeGPUTimeslicingExplanationFactors
-type WindowExtraOpts = core.WindowExtraOpts
-type WindowExtras = core.WindowExtras
 type RateCard = core.RateCard
 type NamespaceSpend = core.NamespaceSpend
 type KeyedDigest = core.KeyedDigest
@@ -60,18 +49,14 @@ type ContainerKey = core.ContainerKey
 // --- Exported constants ---
 
 const (
-	CategoryUndersized   = core.CategoryUndersized
-	CategoryOversized    = core.CategoryOversized
-	CategoryOptimized    = core.CategoryOptimized
-	CategoryThresholdPct = core.CategoryThresholdPct
+	CategoryUndersized = core.CategoryUndersized
+	CategoryOversized  = core.CategoryOversized
+	CategoryOptimized  = core.CategoryOptimized
 
 	DefaultIdleThresholdMC     = core.DefaultIdleThresholdMC
 	DefaultIdleThresholdMemKiB = core.DefaultIdleThresholdMemKiB
 
-	MarginScale = core.MarginScale
-
 	MicroCentsPerDollar = core.MicroCentsPerDollar
-	MillicoresPerCore   = core.MillicoresPerCore
 	KiBPerGiB           = core.KiBPerGiB
 	HoursPerMonthInt    = core.HoursPerMonthInt
 )
@@ -88,8 +73,6 @@ var (
 	DecayWeight                       = core.DecayWeight
 	DeriveDecayHalfLifeHours          = core.DeriveDecayHalfLifeHours
 	WeightedPercentile                = core.WeightedPercentile
-	MultiWeightedPercentile           = core.MultiWeightedPercentile
-	MultiWeightedPercentileWithExtras = core.MultiWeightedPercentileWithExtras
 	SelectCPUUsagePercentile          = core.SelectCPUUsagePercentile
 	SelectMemUsagePercentile          = core.SelectMemUsagePercentile
 	ComputeTrendSlope                 = core.ComputeTrendSlope
@@ -97,17 +80,12 @@ var (
 	ComputeAdaptiveMarginScaledDirect = core.ComputeAdaptiveMarginScaledDirect
 	ComputeAdaptiveMarginScaled       = core.ComputeAdaptiveMarginScaled
 	ScaleMargin                       = core.ScaleMargin
-	ApplyScaledMargin                 = core.ApplyScaledMargin
-	ScaleLimitMultiplier              = core.ScaleLimitMultiplier
-	ApplyOOMBumpScaled                = core.ApplyOOMBumpScaled
 	ClassifyResource                  = core.ClassifyResource
 	ClassifyOverall                   = core.ClassifyOverall
 	ClassifyIdleState                 = core.ClassifyIdleState
-	CategoryFromIdleState             = core.CategoryFromIdleState
 	DefaultIdleConfig                 = core.DefaultIdleConfig
 	CPUConfigFromSizing               = core.CPUConfigFromSizing
 	ErrFieldsLocked                   = core.ErrFieldsLocked
-	ErrPartitionMissing               = core.ErrPartitionMissing
 	LockedFieldsFromError             = core.LockedFieldsFromError
 
 	// Calendar-accurate month helper.
@@ -134,32 +112,19 @@ var (
 	ScaleMicroCentsByBasisPoints        = core.ScaleMicroCentsByBasisPoints
 	MicroCentsToCents                   = core.MicroCentsToCents
 	MicroCentsToDollars                 = core.MicroCentsToDollars
-	QuotaTightenSavingsMicroCents       = core.QuotaTightenSavingsMicroCents
 
 	// Cost rate functions.
-	CPUCoreHourlyRate           = costdata.CPUCoreHourlyRate
-	MemoryGBHourlyRate          = costdata.MemoryGBHourlyRate
-	NodeCostPerMonth            = costdata.NodeCostPerMonth
 	VMCostPerMonth              = costdata.VMCostPerMonth
 	EffectiveCPUCoreHourlyRate  = costdata.EffectiveCPUCoreHourlyRate
 	EffectiveMemoryGBHourlyRate = costdata.EffectiveMemoryGBHourlyRate
-	StorageRequestPerMonth      = costdata.StorageRequestPerMonth
 
 	// Explanation persistence.
-	NullIntExpl            = core.NullIntExpl
-	NullInt64Expl          = core.NullInt64Expl
-	NullInt32Expl          = core.NullInt32Expl
-	NullFloatExpl          = core.NullFloatExpl
-	NullStringExpl         = core.NullStringExpl
 	AppendSnapshotExplArgs = core.AppendSnapshotExplArgs
-	AppendVMExplArgs       = core.AppendVMExplArgs
 )
 
 // Exported SQL constants from explanation_persist.
 const SnapshotExplSQLColumns = core.SnapshotExplSQLColumns
 const SnapshotExplUpdateSet = core.SnapshotExplUpdateSet
-const VMExplSQLColumns = core.VMExplSQLColumns
-const VMExplUpdateSet = core.VMExplUpdateSet
 
 // --- Unexported aliases (for root engine internal callers) ---
 
@@ -186,64 +151,30 @@ var (
 const containerExplSQLColumns = core.ContainerExplSQLColumns
 const containerExplUpdateSet = core.ContainerExplUpdateSet
 
-// Unexported savings consts
-
-// --- Quality utility aliases (canonical in core) ---
-
-var (
-	MaxWindowDaysFromCore                 = core.MaxWindowDays
-	WithinToleranceFromCore               = core.WithinTolerance
-	ComputeRecommendationAgeHoursFromCore = core.ComputeRecommendationAgeHours
-	IsPartitionMissingFromCore            = core.IsPartitionMissing
-)
-
-// PgxBatchSenderAlias provides backward compat for external consumers.
-type PgxBatchSenderAlias = db.PgxBatchSender
-
 // --- PVC domain aliases ---
 
-type PVCDigestRow = pvc.PVCDigestRow
 type PVCRec = pvc.PVCRec
-type OldPVCRecommendation = pvc.OldPVCRecommendation
-type PVCQualityRow = pvc.PVCQualityRow
-type PVCQualityKey = pvc.QualityKey
 
 var (
 	PVCConfidenceLevel               = pvc.PVCConfidenceLevel
-	EvaluatePVCNotifications         = pvc.EvaluatePVCNotifications
 	WritePVCRecommendations          = pvc.WritePVCRecommendations
 	ApplyPVCSavings                  = pvc.ApplyPVCSavings
-	ComputePVCStability              = pvc.ComputePVCStability
-	DetectPVCAdoption                = pvc.DetectPVCAdoption
-	CountPVCDaysAboveThreshold       = pvc.CountPVCDaysAboveThreshold
 	WritePVCQuality                  = pvc.WritePVCQuality
 	BuildPVCQualityRows              = pvc.BuildPVCQualityRows
 	ReadClusterOldPVCRecommendations = pvc.ReadClusterOldPVCRecommendations
-)
-
-// PVC recommendation type constants.
-const (
-	PVCRecTypeOversized = "oversized"
-	PVCRecTypeNearFull  = "near_full"
-	PVCRecTypeOrphaned  = "orphaned"
-	PVCRecTypeHealthy   = "healthy"
 )
 
 // --- Node domain aliases ---
 
 type NodeDigestRow = node.DigestRow
 type NodeRec = node.Rec
-type NodeEngineConfig = node.EngineConfig
 type NodeRecConfig = node.RecConfig
 
 var (
-	RecommendNodes                    = node.RecommendNodes
-	QueryNodeDigests                  = node.QueryNodeDigests
-	QueryNodeDigestsBySchedule        = node.QueryNodeDigestsBySchedule
-	QueryNodeDigestsForNodeBySchedule = node.QueryNodeDigestsForNodeBySchedule
-	PersistNodeRecommendations        = node.PersistRecommendations
-	ApplyNodeSavings                  = node.ApplyNodeSavings
-	LinearRegressionSlope             = node.LinearRegressionSlope
+	RecommendNodes             = node.RecommendNodes
+	QueryNodeDigests           = node.QueryNodeDigests
+	PersistNodeRecommendations = node.PersistRecommendations
+	ApplyNodeSavings           = node.ApplyNodeSavings
 )
 
 // --- Quota domain aliases ---
@@ -263,37 +194,24 @@ type ClusterQuotaRecommendationHistoryRow = quota.ClusterQuotaRecommendationHist
 
 const (
 	QuotaRecTypeTighten  = quota.QuotaRecTypeTighten
-	QuotaRecTypeRaise    = quota.QuotaRecTypeRaise
-	QuotaRecTypeOptimal  = quota.QuotaRecTypeOptimal
-	QuotaRecTypeNone     = quota.QuotaRecTypeNone
-	QuotaRiskHigh        = quota.QuotaRiskHigh
-	QuotaRiskMedium      = quota.QuotaRiskMedium
-	QuotaRiskLow         = quota.QuotaRiskLow
-	QuotaRiskNone        = quota.QuotaRiskNone
 	QuotaContainerTerm   = quota.QuotaContainerTerm
 	QuotaContainerEngine = quota.QuotaContainerEngine
 )
 
 var (
-	RecommendQuotas                           = quota.RecommendQuotas
-	RecommendClusterQuotas                    = quota.RecommendClusterQuotas
-	ApplyQuotaSavings                         = quota.ApplyQuotaSavings
-	ApplyClusterQuotaSavings                  = quota.ApplyClusterQuotaSavings
-	WriteQuotaRecommendations                 = quota.WriteQuotaRecommendations
-	WriteClusterQuotaRecommendations          = quota.WriteClusterQuotaRecommendations
-	AppendQuotaRecommendationHistory          = quota.AppendQuotaRecommendationHistory
-	AppendClusterQuotaRecommendationHistory   = quota.AppendClusterQuotaRecommendationHistory
-	PruneQuotaRecommendationHistory           = quota.PruneQuotaRecommendationHistory
-	PruneClusterQuotaRecommendationHistory    = quota.PruneClusterQuotaRecommendationHistory
-	ListQuotaRecommendationHistory            = quota.ListQuotaRecommendationHistory
-	ListClusterQuotaRecommendationHistory     = quota.ListClusterQuotaRecommendationHistory
-	QueryContainerQuotaAggregates             = quota.QueryContainerQuotaAggregates
-	QueryLatestNamespaceQuotaSnapshots        = quota.QueryLatestNamespaceQuotaSnapshots
-	QueryLatestClusterQuotaSnapshots          = quota.QueryLatestClusterQuotaSnapshots
-	QueryNamespaceQuotaAggregateForNamespaces = quota.QueryNamespaceQuotaAggregateForNamespaces
-	QuotaNotificationCodes                    = quota.QuotaNotificationCodes
-	ClusterQuotaNotificationCodes             = quota.ClusterQuotaNotificationCodes
-	QuotaRecConfigFromApp                     = quota.QuotaRecConfigFromApp
+	RecommendQuotas                         = quota.RecommendQuotas
+	RecommendClusterQuotas                  = quota.RecommendClusterQuotas
+	ApplyQuotaSavings                       = quota.ApplyQuotaSavings
+	ApplyClusterQuotaSavings                = quota.ApplyClusterQuotaSavings
+	WriteQuotaRecommendations               = quota.WriteQuotaRecommendations
+	WriteClusterQuotaRecommendations        = quota.WriteClusterQuotaRecommendations
+	AppendQuotaRecommendationHistory        = quota.AppendQuotaRecommendationHistory
+	AppendClusterQuotaRecommendationHistory = quota.AppendClusterQuotaRecommendationHistory
+	PruneQuotaRecommendationHistory         = quota.PruneQuotaRecommendationHistory
+	PruneClusterQuotaRecommendationHistory  = quota.PruneClusterQuotaRecommendationHistory
+	ListQuotaRecommendationHistory          = quota.ListQuotaRecommendationHistory
+	ListClusterQuotaRecommendationHistory   = quota.ListClusterQuotaRecommendationHistory
+	QueryContainerQuotaAggregates           = quota.QueryContainerQuotaAggregates
 )
 
 // --- GPU domain aliases ---
@@ -301,29 +219,20 @@ var (
 type GPUClassification = gpu.GPUClassification
 type GPUDigestRow = gpu.GPUDigestRow
 type GPURec = gpu.GPURec
-type GPUThresholds = gpu.GPUThresholds
 type GPUIdleConfig = gpu.GPUIdleConfig
 type GPUQueryFilters = gpu.GPUQueryFilters
 type GPUContainerKey = gpu.GPUContainerKey
 type PageGPUKey = gpu.PageGPUKey
-type GPUTimeslicingCrossRef = gpu.GPUTimeslicingCrossRef
 type GPUMIGListFilters = gpu.GPUMIGListFilters
 type GPUMIGListSeek = gpu.GPUMIGListSeek
-type OldGPUMIGRecommendation = gpu.OldGPUMIGRecommendation
-type GPUMIGQualityRow = gpu.GPUMIGQualityRow
-type GPUModelSpec = gpu.GPUModelSpec
-type MIGProfile = gpu.MIGProfile
 type TimeslicingRec = gpu.TimeslicingRec
 type GPUContainerRef = gpu.GPUContainerRef
 type NodeGPUGroup = gpu.NodeGPUGroup
 type NodeGPUContainer = gpu.NodeGPUContainer
 type NodeGPUTriple = gpu.NodeGPUTriple
 type NodeGPUTripleSeek = gpu.NodeGPUTripleSeek
-type VGPUProfile = gpu.VGPUProfile
-type VGPUModelSpec = gpu.VGPUModelSpec
 
 const gpuZombieThresholdBP = gpu.GPUZombieThresholdBP
-const BasisPointsScale = fixedpoint.BasisPointsScale
 const NotifGPUTimeSharingCandidate = gpu.NotifGPUTimeSharingCandidate
 const GPUClassIdle = gpu.GPUClassIdle
 const GPUClassUnderutilized = gpu.GPUClassUnderutilized
@@ -339,17 +248,11 @@ var (
 	ComputeAndPersistNodeGPUTimeSlicingRecs      = gpu.ComputeAndPersistNodeGPUTimeSlicingRecs
 	QueryGPURecommendations                      = gpu.QueryGPURecommendations
 	ApplyGPUSavings                              = gpu.ApplyGPUSavings
-	ComputeGPUSavingsCents                       = gpu.ComputeGPUSavingsCents
 	GPUMonthlyRate                               = gpu.GPUMonthlyRate
 	ClusterGPUCountMonths                        = gpu.ClusterGPUCountMonths
 	EnsureTierBGPURate                           = gpu.EnsureTierBGPURate
-	ClassifyGPUWorkload                          = gpu.ClassifyGPUWorkload
-	DefaultGPUThresholds                         = gpu.DefaultGPUThresholds
 	MatchGPUModel                                = gpu.MatchGPUModel
 	VMBasisPointsToFraction                      = gpu.VMBasisPointsToFraction
-	RecommendVGPUProfile                         = gpu.RecommendVGPUProfile
-	VMFBUsedFraction                             = gpu.VMFBUsedFraction
-	VMUtilCoefficientOfVariation                 = gpu.VMUtilCoefficientOfVariation
 	MigTotalSlices                               = gpu.MigTotalSlices
 	MigProfileSlices                             = gpu.MigProfileSlices
 	ThresholdToBasisPoints                       = gpu.ThresholdToBasisPoints
