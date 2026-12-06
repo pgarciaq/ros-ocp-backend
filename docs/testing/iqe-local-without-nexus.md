@@ -36,10 +36,10 @@ quota, VM list, snapshot quality, workload types, and the `/pvcs`–`/quality/pv
 and `/vm`–`/quality/vms` pair disagreements. The 5 skips are snapshot legs: the
 lab org's seeded data has no `snapshot_recommendation_sets` rows, so the "the
 org has data to leak" precondition is unmet — the in-repo Go tests cover those
-shapes. Run it with `ENV_FOR_DYNACONF=cost_onprem`; `local` fails at fixture
-setup (`ValidationError` on `attributes.first_name`) against the current
-`/iqe-local-config` key shape, which is the trap named near the top of this
-page.
+shapes. Run it with `ENV_FOR_DYNACONF=cost_onprem`; `local` matches no block in
+the current `/iqe-local-config` and fails at fixture setup on the packaged
+profile — see the env-key trap in
+[Configure the API target](#configure-the-api-target).
 
 ## Nexus access and VPN access are separate
 
@@ -233,7 +233,7 @@ on-prem development tenant. The password is required by the IQE user model but
 is unused for `default_auth_type: identity`:
 
 ```yaml
-local:
+cost_onprem:
   default_user: default
   cost_management:
     local_sources: false
@@ -266,30 +266,44 @@ local:
           is_entitled: true
 ```
 
-The Cost Management plugin's own `local` config overrides the global API host,
-so also create `$CONFIG_DIR/cost_management.local.yaml`:
+The Cost Management plugin's own config overrides the global API host, so also
+create `$CONFIG_DIR/cost_management.local.yaml`:
 
 ```yaml
-local:
+cost_onprem:
   main:
     hostname: "127.0.0.1:18484"
     scheme: http
+  service_objects:
+    koku:
+      config:
+        hostname: "127.0.0.1:18484"
+        port: ""
+        scheme: http
   http:
     default_auth_type: identity
 ```
 
-Without this plugin-specific file, its bundled local default points to
+Without this plugin-specific file, its bundled default points to
 `localhost:8000`, not the port-forward below.
 
-**The env name selects the YAML block, and both files must agree.** The
-top-level key above is `local`, so every command below runs with
-`ENV_FOR_DYNACONF=local`. A config whose key is `cost_onprem` (the shape the
-local-target section uses) under `ENV_FOR_DYNACONF=local` matches nothing and
-Dynaconf silently falls back to the packaged `default` profile — the run then
-fails in user-model validation with `attributes.last_name Field required`,
-`org_id` `default_principal`, and account `5410155`. If you see that error,
-compare the env var with the YAML key before touching the identity. The
-current IQE Core also warns that `settings.local.yaml` looks like plugin
+**The env name must match a top-level key in `$IQE_ADDITIONAL_CONF_PATH`.** The
+blocks above are `cost_onprem`, so every command on this page runs with
+`ENV_FOR_DYNACONF=cost_onprem` — the prebuilt `/iqe-local-config` on the lab
+runner uses the same key. A value that names no block (`local`, for instance)
+loads nothing: Dynaconf falls back to its packaged `default` profile,
+`application.config.current_env` is not in `ROS_NATIVE_ENVS`, and every guarded
+test **skips** with `Requires ROS-OCP native engine`, exit code 0, in well under
+a second. An all-skipped, sub-second run is this mismatch, not a target without
+the native engine: compare `ENV_FOR_DYNACONF` with the YAML key before reading
+the skip as a limitation. Tests that are not native-guarded instead reach
+fixture setup and fail there on the packaged profile — observed on the lab
+runner as 14 failures in 1.3s, `5 validation errors for ExplicitUser` on
+`attributes.email`, `attributes.first_name`, `attributes.last_name`,
+`attributes.locale` and `auth.user_id`, against hostname
+`console.redhat.com`, org `default_principal` and account `5410155`.
+
+The current IQE Core also warns that `settings.local.yaml` looks like plugin
 settings and that `cost_management.local.yaml` sits in the core conf folder;
 the warnings are noise here — the files load from `IQE_ADDITIONAL_CONF_PATH`
 in the profile the env var names.
@@ -305,7 +319,7 @@ oc port-forward -n cost-onprem svc/cost-onprem-ros-api 18484:8000
 
 ```bash
 podman exec \
-  -e ENV_FOR_DYNACONF=local \
+  -e ENV_FOR_DYNACONF=cost_onprem \
   -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
   -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false \
   iqe-hcp-runner \
@@ -416,7 +430,7 @@ into the lab DB; the run needs one more port-forward and one more package:
    ```
 3. **Run the test** (with the API, RBAC, and DB port-forwards all up):
    ```bash
-   podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
+   podman exec -e ENV_FOR_DYNACONF=cost_onprem -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
      -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false \
      -e RBAC_API_URL=http://127.0.0.1:18485 \
      -e IQE_ROS_DB_DSN=postgresql://ros_user@127.0.0.1:15433/costonprem_ros \
@@ -435,6 +449,16 @@ still fail on product breakage. When a migration touches
 `node_recommendations`, `node_gpu_timeslicing_recommendations`,
 `gpu_mig_recommendation_sets`, or `clusters`, resync the seed SQL in the
 test's `_seed_multi_match_pair`.
+
+**Stale fixtures and the seed org (pagination harness, #1124).** A killed run
+(Ctrl-C, timeout, pod restart) leaves its `iqe-` cluster and rows behind. On the
+first DB connection of a run, the pagination harness deletes any `iqe-` cluster
+whose `last_reported_at` is older than two hours, together with every row that
+cluster owns, and logs `swept N stale iqe- fixture cluster(s)`; a concurrent
+run's younger fixture is untouched, and a clean DB costs one query and an INFO
+line. The seeded org comes from `IQE_ROS_ORG_ID` (default `1234567`) and must
+match the identity the run authenticates as; the target org also needs an
+`rh_accounts` row and at least one row per cloned table, or the seed skips.
 
 The test combines this seeding with the #925 service-account pattern (the
 RBAC-scoped section above) for the intersection leg; its RBAC grant and DB
@@ -483,7 +507,7 @@ Two more pieces are needed for this file:
    the in-repo mocks cannot.
 
 ```bash
-podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
+podman exec -e ENV_FOR_DYNACONF=cost_onprem -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
   -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false \
   -e RBAC_API_URL=http://127.0.0.1:18485 \
   -e IQE_ROS_DB_DSN=postgresql://ros_user@127.0.0.1:15433/costonprem_ros \
@@ -533,7 +557,7 @@ cp -r /iqe-local-config /iqe-koku-config
 sed -i 's/127.0.0.1:18484/127.0.0.1:18000/' /iqe-koku-config/*.yaml
 chmod -R a+rX /iqe-koku-config
 # then per-run:
-podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-koku-config \
+podman exec -e ENV_FOR_DYNACONF=cost_onprem -e IQE_ADDITIONAL_CONF_PATH=/iqe-koku-config \
   -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false iqe-<runner> \
   /iqe_venv/bin/iqe tests plugin ros_ocp \
   /iqe_venv/lib64/python3.12/site-packages/iqe_cost_management/tests/rest_api/v1/<file>.py
@@ -594,10 +618,15 @@ precomputed `*_variation_*` alias columns used for sorting).
 
 ### Configuration differences from the SNO run
 
-- **Env name must be `cost_onprem`** (`ENV_FOR_DYNACONF=cost_onprem`):
-  the tests' `_requires_ros_native` guard skips unless the env name is
-  in `("cost_onprem", "stage", "stage_proxy", "clowder_smoke")`. Rename
-  the YAML sections accordingly (`cost_onprem:` not `local:`).
+- **Env name must match a top-level key in `$IQE_ADDITIONAL_CONF_PATH`**
+  (`ENV_FOR_DYNACONF=cost_onprem` here): the tests' `_requires_ros_native`
+  guard skips unless the env name is in `("cost_onprem", "stage",
+  "stage_proxy", "clowder_smoke")`. This target and the prebuilt
+  `/iqe-local-config` use `cost_onprem:`; a block authored as `local:` would
+  need `ENV_FOR_DYNACONF=local`. An all-skipped run that finishes in well under
+  a second with `Requires ROS-OCP native engine` is this mismatch, not a target
+  without the native engine — compare the env value with the YAML key (see
+  [Configure the API target](#configure-the-api-target)).
 - **The plugin host override must target `service_objects.koku.config`**
   in `cost_management.local.yaml` — the plugin default's
   `hostname: "@jinja {{ main.get('ONPREM_KOKU_HOSTNAME') }}"` renders
@@ -664,7 +693,7 @@ oc -n cost-onprem port-forward svc/cost-onprem-rbacstub 18487:8080 &
 Run:
 
 ```bash
-podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
+podman exec -e ENV_FOR_DYNACONF=cost_onprem -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
   -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false iqe-913-runner \
   /iqe_venv/bin/iqe tests plugin ros_ocp \
   /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_rbac_error_semantics.py \
@@ -688,7 +717,7 @@ ACCESS.md ("HCP advisory fixture for #925").
 Run:
 
 ```bash
-podman exec -e ENV_FOR_DYNACONF=local -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
+podman exec -e ENV_FOR_DYNACONF=cost_onprem -e IQE_ADDITIONAL_CONF_PATH=/iqe-local-config \
   -e DYNACONF_IQE_VAULT_LOADER_ENABLED=false iqe-913-runner \
   /iqe_venv/bin/iqe tests plugin ros_ocp \
   /iqe_venv/lib64/python3.12/site-packages/iqe_ros_ocp/tests/rest/test_service_account_rbac_scoping.py \
