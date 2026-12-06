@@ -456,7 +456,7 @@ func buildNativeContainerKeysPageQuery(
 // currency is the ISO code for MoneyAmount.Units in the response (e.g. "EUR").
 func GetNativeRecommendations(orgID string, opts listoptions.ListOptions, queryParams map[string]interface{}, userPerms map[string][]string, currency string) (NativeListPage, error) {
 	run := func(fn func(*gorm.DB) (NativeListPage, error)) (NativeListPage, error) {
-		if isFleetWideNativeList(queryParams) {
+		if NativeListUsesHeavyTimeout(queryParams) {
 			var page NativeListPage
 			err := database.WithHeavyGORMStatementTimeout(func(tx *gorm.DB) error {
 				var innerErr error
@@ -480,12 +480,40 @@ func GetNativeRecommendations(orgID string, opts listoptions.ListOptions, queryP
 	})
 }
 
-func isFleetWideNativeList(queryParams map[string]interface{}) bool {
+// fleetWideNativeQueryKeys are the predicates EVERY container list carries.
+// They narrow by time and staleness, not by identity: the default request
+// (this month, non-stale) still scans every container in the fleet, which is
+// the expensive shape the heavy statement timeout exists for.
+var fleetWideNativeQueryKeys = map[string]struct{}{
+	"rs.updated_at >= ?": {},
+	"rs.updated_at < ?":  {},
+	"rs.stale = ?":       {},
+}
+
+// NativeListUsesHeavyTimeout reports whether a container list runs under the
+// extended statement timeout instead of the regular API one.
+//
+// #1071: the previous predicate only whitelisted TagFiltersQueryKey and
+// rs.stale, but MapNativeQueryParameters ALWAYS stamps the request window
+// (rs.updated_at >= / <). Every API call therefore looked filtered, so the
+// heavy path existed and never engaged — the default unfiltered month list,
+// the most expensive shape, ran under the regular timeout. The window keys
+// are part of every request, so they belong in the whitelist; any other
+// predicate (cluster, project, workload, container, idle_state, has_gpu,
+// category, term, engine, …) really does narrow the scan.
+//
+// Exported so the handler-side contract test can assert the coupling against
+// the params a real bare request produces; GetNativeRecommendations is the
+// only production caller.
+func NativeListUsesHeavyTimeout(queryParams map[string]interface{}) bool {
 	if len(TagFiltersFromParams(queryParams)) > 0 {
 		return false
 	}
 	for key := range queryParams {
-		if key == TagFiltersQueryKey || key == "rs.stale = ?" {
+		if key == TagFiltersQueryKey {
+			continue
+		}
+		if _, ok := fleetWideNativeQueryKeys[key]; ok {
 			continue
 		}
 		return false

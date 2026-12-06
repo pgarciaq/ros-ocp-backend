@@ -254,12 +254,8 @@ func applyNativeContainerDetailEligibility(query *gorm.DB, detailParams map[stri
 		sb.WriteString(" AND (" + key + ")")
 		args = append(args, bindQueryParamValues(key, values)...)
 	}
-	if len(args) == 0 {
-		return query
-	}
-	if len(args) == 0 {
-		return query
-	}
+	// Only rs.stale was in detailParams (or nothing was): the keys leg already
+	// filters ock.is_stale, so there is no eligibility predicate to add.
 	if len(args) == 0 {
 		return query
 	}

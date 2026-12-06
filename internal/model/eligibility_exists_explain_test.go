@@ -2,9 +2,9 @@ package model
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,24 +42,46 @@ import (
 
 type capturedQuery struct {
 	sqlText string
-	args    []interface{}
 }
 
-// recordingDB wraps *sql.DB, recording every statement gorm sends. The
-// embedded *sql.DB satisfies gorm's ConnPool; Query/Exec are intercepted.
-type recordingDB struct {
-	*sql.DB
+// recordingLogger captures every statement gorm emits, including statements
+// inside a transaction. #1071 routes the default fleet-wide container list
+// through WithHeavyGORMStatementTimeout, whose statements run on a *sql.Tx;
+// the previous ConnPool wrapper (recordingDB) only saw non-transactional
+// queries, so the guard observed zero statements and failed even though the
+// SQL was unchanged. gorm's logger sees both paths, and Trace's fc() yields the
+// statement with its binds expanded, which EXPLAIN accepts directly.
+type recordingLogger struct {
+	gormlogger.Interface
+	mu       sync.Mutex
 	captured []capturedQuery
 }
 
-func (r *recordingDB) QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error) {
-	r.captured = append(r.captured, capturedQuery{sqlText: query, args: args})
-	return r.DB.QueryContext(ctx, query, args...)
+func (l *recordingLogger) Trace(_ context.Context, _ time.Time, fc func() (string, int64), err error) {
+	if err != nil {
+		return
+	}
+	sqlText, _ := fc()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.captured = append(l.captured, capturedQuery{sqlText: sqlText})
 }
 
-func (r *recordingDB) ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
-	r.captured = append(r.captured, capturedQuery{sqlText: query, args: args})
-	return r.DB.ExecContext(ctx, query, args...)
+func (l *recordingLogger) len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.captured)
+}
+
+func (l *recordingLogger) since(from int) []capturedQuery {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if from > len(l.captured) {
+		return nil
+	}
+	out := make([]capturedQuery, len(l.captured)-from)
+	copy(out, l.captured[from:])
+	return out
 }
 
 func TestEligibilityExistsExplain_OrgScale(t *testing.T) {
@@ -77,12 +99,12 @@ func TestEligibilityExistsExplain_OrgScale(t *testing.T) {
 
 	seedOrgScale(t, pool)
 
-	// A gorm instance over a recording pool: every serving-layer
-	// statement is captured verbatim with its bind args.
+	// A gorm instance over a recording logger: every serving-layer statement
+	// is captured, transactional or not.
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	rec := &recordingDB{DB: sqlDB}
-	gormDB, gormErr := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: rec}), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+	rec := &recordingLogger{Interface: gormlogger.Default.LogMode(gormlogger.Silent)}
+	gormDB, gormErr := gorm.Open(gormpostgres.New(gormpostgres.Config{Conn: sqlDB}), &gorm.Config{
+		Logger: rec,
 	})
 	require.NoError(t, gormErr)
 	prevDB := database.DB
@@ -136,7 +158,7 @@ func TestEligibilityExistsExplain_OrgScale(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			before := len(rec.captured)
+			before := rec.len()
 			opts := listoptions.ListOptions{Limit: 50, OrderBy: "recommendation_sets.namespace", OrderHow: listoptions.OrderAsc}
 			if tc.ns {
 				opts = listoptions.ListOptions{Limit: 50, OrderBy: "namespace_recommendation_sets.namespace_name", OrderHow: listoptions.OrderAsc}
@@ -148,14 +170,14 @@ func TestEligibilityExistsExplain_OrgScale(t *testing.T) {
 			}
 
 			explained := 0
-			for _, q := range rec.captured[before:] {
+			for _, q := range rec.since(before) {
 				if !strings.Contains(q.sqlText, "EXISTS") {
 					continue
 				}
 				explained++
 				plan := explainAnalyze(t, pool, q)
-				t.Logf("=== #853 %s — captured SQL:\n%s\nargs: %v\n=== plan:\n%s",
-					tc.name, q.sqlText, q.args, plan)
+				t.Logf("=== #853 %s — captured SQL:\n%s\n=== plan:\n%s",
+					tc.name, q.sqlText, plan)
 				// The structural guard: the EXISTS inner side (aliased
 				// rs / ns) must never degrade to a sequential scan —
 				// that is the regression this test watches for (an
@@ -245,9 +267,7 @@ func copyRows(t *testing.T, pool *pgxpool.Pool, table string, columns []string, 
 
 func explainAnalyze(t *testing.T, pool *pgxpool.Pool, q capturedQuery) string {
 	t.Helper()
-	args := make([]interface{}, len(q.args))
-	copy(args, q.args)
-	rows, err := pool.Query(context.Background(), "EXPLAIN (ANALYZE, BUFFERS) "+q.sqlText, args...)
+	rows, err := pool.Query(context.Background(), "EXPLAIN (ANALYZE, BUFFERS) "+q.sqlText)
 	require.NoError(t, err)
 	defer rows.Close()
 	var sb strings.Builder
