@@ -45,6 +45,7 @@ func newExplainCmd() *cobra.Command {
 	var f explainFlags
 	cmd := &cobra.Command{
 		Use:   "explain",
+		Args:  cobra.NoArgs,
 		Short: "Show explanation factors for one recommendation",
 		Long: `Re-run the engine from the same --input as recommend and print why one
 recommendation is that number.

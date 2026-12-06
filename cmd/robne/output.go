@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -1284,21 +1285,36 @@ func writeSnapshotTable(w io.Writer, recs []snapshot.SnapshotRec) error {
 	return tw.Flush()
 }
 
+// noteEmptyHCPCapacity reports an empty capacity document on stderr. An empty
+// result is not a failure: every other format already exits 0 with an empty
+// document, and rows that were all dropped (unparseable or skew-filtered) are
+// reported by Load/compute (#1073).
+func noteEmptyHCPCapacity() {
+	fmt.Fprintln(os.Stderr, "warning: no HCP capacity observations survived filtering; writing an empty document")
+}
+
+// hcpCapacityCSVHeader is shared by the empty and populated paths so an empty
+// document is still a valid, self-describing CSV.
+var hcpCapacityCSVHeader = []string{
+	"cluster_uuid", "observed_at", "scenario", "max_hcs",
+	"limiting_resource", "headroom", "status", "current_hc_count",
+}
+
 // writeHCPCapacityCSV renders the LATEST observation's five scenarios as
 // rows (the JSON sibling carries the full series; table/CSV is the
-// at-a-glance view — design round-2 N4).
+// at-a-glance view — design round-2 N4). With no observations it writes the
+// header only and succeeds, matching --format json (#1073).
 func writeHCPCapacityCSV(w io.Writer, recs []HCPCapacityOut) error {
-	if len(recs) == 0 {
-		return fmt.Errorf("no HCP capacity observations to write")
-	}
-	latest := recs[0]
 	cw := csv.NewWriter(w)
-	if err := cw.Write([]string{
-		"cluster_uuid", "observed_at", "scenario", "max_hcs",
-		"limiting_resource", "headroom", "status", "current_hc_count",
-	}); err != nil {
+	if err := cw.Write(hcpCapacityCSVHeader); err != nil {
 		return err
 	}
+	if len(recs) == 0 {
+		noteEmptyHCPCapacity()
+		cw.Flush()
+		return cw.Error()
+	}
+	latest := recs[0]
 	for _, sc := range latest.Scenarios {
 		headroom := ""
 		if sc.Headroom != nil {
@@ -1322,16 +1338,18 @@ func writeHCPCapacityCSV(w io.Writer, recs []HCPCapacityOut) error {
 }
 
 // writeHCPCapacityTable renders the latest observation's scenarios in a
-// tabwriter grid, matching the snapshot-table style.
+// tabwriter grid, matching the snapshot-table style. With no observations it
+// writes the header only and succeeds, matching --format json (#1073).
 func writeHCPCapacityTable(w io.Writer, recs []HCPCapacityOut) error {
-	if len(recs) == 0 {
-		return fmt.Errorf("no HCP capacity observations to write")
-	}
-	latest := recs[0]
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	if _, err := fmt.Fprintf(tw, "CLUSTER\tOBSERVED_AT\tSCENARIO\tMAX_HCS\tLIMITING_RESOURCE\tHEADROOM\tSTATUS\n"); err != nil {
 		return err
 	}
+	if len(recs) == 0 {
+		noteEmptyHCPCapacity()
+		return tw.Flush()
+	}
+	latest := recs[0]
 	for _, sc := range latest.Scenarios {
 		headroom := ""
 		if sc.Headroom != nil {

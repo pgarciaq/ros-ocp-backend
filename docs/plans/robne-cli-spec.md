@@ -120,7 +120,7 @@ Omitted keys use compiled defaults from `librobne/engine.DefaultEngineConfig` / 
 
 | # | Path | When it is considered |
 |---|------|------------------------|
-| 1 | `$XDG_CONFIG_HOME/robne/robne.yaml` | Only if `XDG_CONFIG_HOME` is set |
+| 1 | `$XDG_CONFIG_HOME/robne/robne.yaml` | Only if `XDG_CONFIG_HOME` is an absolute path (a relative value is ignored with a warning) |
 | 2 | `~/.config/robne/robne.yaml` | If #1 is missing or `XDG_CONFIG_HOME` is unset |
 | 3 | `~/.robne.yaml` | If #1 and #2 are missing |
 
@@ -689,7 +689,7 @@ Empty / omitted after search: **sizing only**, no dollar savings (`RateCard.IsEm
 
 | # | Path | When it is considered |
 |---|------|------------------------|
-| 1 | `$XDG_CONFIG_HOME/robne/rate-card.json` | Only if `XDG_CONFIG_HOME` is set |
+| 1 | `$XDG_CONFIG_HOME/robne/rate-card.json` | Only if `XDG_CONFIG_HOME` is an absolute path (a relative value is ignored with a warning) |
 | 2 | `~/.config/robne/rate-card.json` | If #1 is missing or `XDG_CONFIG_HOME` is unset |
 | 3 | `~/.rate-card.json` | If #1 and #2 are missing |
 

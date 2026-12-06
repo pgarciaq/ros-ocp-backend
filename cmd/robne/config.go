@@ -113,12 +113,14 @@ type sleepAdvisoryYAML struct {
 // (#722, ADR-0333 parity): the standard idle window plus the pool-zero
 // short lane (#674). Same platform_namespaces contract as sleep.
 type zombieAdvisoryYAML struct {
-	WindowDays      int   `yaml:"window_days,omitempty"`
-	IdleFloorMC     int64 `yaml:"idle_floor_mc,omitempty"`
-	ShortWindowDays int   `yaml:"short_window_days,omitempty"`
-	// ShortRequiredDays floors covered pool-evidence days; 0 disables
-	// the short lane entirely (server semantics: policy <= 0 skips).
-	ShortRequiredDays  int      `yaml:"short_required_days,omitempty"`
+	WindowDays  int   `yaml:"window_days,omitempty"`
+	IdleFloorMC int64 `yaml:"idle_floor_mc,omitempty"`
+	// ShortWindowDays and ShortRequiredDays are pointers so an explicit 0 is
+	// distinguishable from "unset": 0 disables the short lane entirely, the
+	// same <=0 skip the server's policy applies (#1073). A plain int treated
+	// 0 as unset and silently kept the compiled default.
+	ShortWindowDays    *int     `yaml:"short_window_days,omitempty"`
+	ShortRequiredDays  *int     `yaml:"short_required_days,omitempty"`
 	PlatformNamespaces []string `yaml:"platform_namespaces,omitempty"`
 }
 
@@ -134,11 +136,14 @@ func zombiePolicyFromYAML(za *zombieAdvisoryYAML) advisory.ZombiePolicy {
 	if za.IdleFloorMC > 0 {
 		pol.IdleCPUFloorMC = za.IdleFloorMC
 	}
-	if za.ShortWindowDays > 0 {
-		pol.ShortWindowDays = za.ShortWindowDays
+	// Explicit 0 (or negative) is meaningful: the server's short lane returns
+	// nothing when either bound is <= 0, so overlay it verbatim instead of
+	// falling back to the default 3.
+	if za.ShortWindowDays != nil {
+		pol.ShortWindowDays = *za.ShortWindowDays
 	}
-	if za.ShortRequiredDays > 0 {
-		pol.ShortRequiredDays = za.ShortRequiredDays
+	if za.ShortRequiredDays != nil {
+		pol.ShortRequiredDays = *za.ShortRequiredDays
 	}
 	return pol
 }

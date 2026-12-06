@@ -32,6 +32,7 @@ func newRecommendCmd() *cobra.Command {
 	var f commonFlags
 	cmd := &cobra.Command{
 		Use:   "recommend",
+		Args:  cobra.NoArgs,
 		Short: "Compute recommendations from ROS CSV or stored digests",
 		Long: `Compute recommendations from ROS CSV or stored digests.
 
@@ -1701,6 +1702,7 @@ func newValidateCmd() *cobra.Command {
 	var f commonFlags
 	cmd := &cobra.Command{
 		Use:   "validate",
+		Args:  cobra.NoArgs,
 		Short: "Validate ROS CSV input without computing recommendations",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runValidate(f)

@@ -30,10 +30,29 @@ func overlayEnvFromOS(noUserFlag bool) (overlayEnv, error) {
 	}
 	return overlayEnv{
 		Home:          home,
-		XDGConfigHome: os.Getenv("XDG_CONFIG_HOME"),
+		XDGConfigHome: xdgConfigHome(),
 		Cwd:           cwd,
 		NoUser:        noUser,
 	}, nil
+}
+
+// xdgConfigHome returns XDG_CONFIG_HOME only when it is an absolute path. The
+// XDG base-directory spec says a relative value must be ignored, and
+// os.UserConfigDir() returns an error for one. Joining a relative value would
+// resolve the config from the caller's working directory, so the same command
+// would read a different YAML depending on where it ran (#1073). Relative
+// values are reported once per invocation and the $HOME/.config fallback
+// applies.
+func xdgConfigHome() string {
+	v := os.Getenv("XDG_CONFIG_HOME")
+	if v == "" {
+		return ""
+	}
+	if !filepath.IsAbs(v) {
+		fmt.Fprintf(os.Stderr, "warning: ignoring relative XDG_CONFIG_HOME %q (the XDG spec requires an absolute path); using the default config directory\n", v)
+		return ""
+	}
+	return v
 }
 
 func firstExistingUserFile(env overlayEnv, xdgName, homeDotName string) string {

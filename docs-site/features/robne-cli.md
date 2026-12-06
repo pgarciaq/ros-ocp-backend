@@ -666,10 +666,12 @@ It does **not** stack `$XDG…`, `~/.config/…`, and `~/.*` as three overlays.
 
 **User file** — first existing wins:
 
-| Kind | 1 (if `XDG_CONFIG_HOME` set) | 2 | 3 |
+| Kind | 1 (if `XDG_CONFIG_HOME` is an absolute path) | 2 | 3 |
 |------|------------------------------|---|---|
 | Engine YAML | `$XDG_CONFIG_HOME/robne/robne.yaml` | `~/.config/robne/robne.yaml` | `~/.robne.yaml` |
 | Rate card | `$XDG_CONFIG_HOME/robne/rate-card.json` | `~/.config/robne/rate-card.json` | `~/.rate-card.json` |
+
+A relative `XDG_CONFIG_HOME` is ignored with a warning (the XDG spec requires an absolute path), so the resolved config never depends on the working directory.
 
 **Then overlay** (skipped when the matching flag is passed, so CI does not pick up a laptop cwd file):
 
