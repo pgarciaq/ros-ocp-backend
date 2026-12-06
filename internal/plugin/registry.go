@@ -1,9 +1,8 @@
 package plugin
 
 import (
-	"testing"
-
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -39,31 +38,41 @@ var (
 // Convention: always register pointer receivers so traits are detected correctly,
 // e.g. plugin.Register(&MyPlugin{}).
 //
-// Register panics if p is nil.
+// Register panics if p is nil or if another registered plugin already uses the
+// same Name(). Names are the only handle the enable/disable sets have
+// (ROS_ENABLED_PLUGINS / ROS_DISABLED_PLUGINS), so a duplicate would make both
+// plugins inseparable: both would run every trait dispatch (hooks, retention
+// sweeps, routes) and no operator setting could turn one of them off. Loud
+// failure at init() is the only safe response (#1078).
 func Register(p Plugin) {
 	if p == nil {
 		panic("plugin.Register: cannot register nil plugin")
 	}
 	regMu.Lock()
 	defer regMu.Unlock()
+	for _, existing := range registry {
+		if existing.Name() == p.Name() {
+			panic(fmt.Sprintf(
+				"plugin.Register: duplicate plugin name %q (%T already registered as %T); plugin names must be unique because ROS_ENABLED_PLUGINS/ROS_DISABLED_PLUGINS select by name",
+				p.Name(), existing, p,
+			))
+		}
+	}
 	registry = append(registry, p)
 }
 
-// RegisterForTest registers p and removes it when the test finishes.
-// Test-only: production code registers from init().
-func RegisterForTest(tb testing.TB, p Plugin) {
-	tb.Helper()
-	Register(p)
-	tb.Cleanup(func() {
-		regMu.Lock()
-		defer regMu.Unlock()
-		for i, existing := range registry {
-			if existing == p {
-				registry = append(registry[:i], registry[i+1:]...)
-				return
-			}
+// Unregister removes p (by identity) from the process-wide registry. It is the
+// seam test helpers use to undo a registration; production plugins live for the
+// process lifetime, so nothing in cmd/ calls it. Unknown values are a no-op.
+func Unregister(p Plugin) {
+	regMu.Lock()
+	defer regMu.Unlock()
+	for i, existing := range registry {
+		if existing == p {
+			registry = append(registry[:i], registry[i+1:]...)
+			return
 		}
-	})
+	}
 }
 
 // All returns every registered plugin (enabled or not).
@@ -191,6 +200,25 @@ func Boot() {
 
 		logging.GetLogger().WithField("registered_plugin_count", len(All())).Info("plugin registry bootstrapped")
 
+		allowUnknown, denyUnknown := unknownPluginNames(parsedAllowSet, parsedDenySet, All())
+		for _, name := range allowUnknown {
+			logging.GetLogger().Warnf(
+				"plugin registry: %s lists %q but no registered plugin has that name (registered: %s); "+
+					"a typo here silently disables plugins (#1078)",
+				envEnabledPlugins, name, strings.Join(registeredNames(All()), ", "),
+			)
+		}
+		for _, name := range denyUnknown {
+			logging.GetLogger().Warnf(
+				"plugin registry: %s lists %q but no registered plugin has that name; "+
+					"the entry has no effect (#1078)",
+				envDisabledPlugins, name,
+			)
+		}
+		if err := validateAllowlistNotEmpty(parsedAllowSet, All()); err != nil {
+			logging.GetLogger().Fatalf("%v (ROS_ENABLED_PLUGINS=%q)", err, cfg.EnabledPlugins)
+		}
+
 		if err := validateKruizePluginExclusivity(); err != nil {
 			logging.GetLogger().Fatal(err.Error())
 		}
@@ -200,6 +228,67 @@ func Boot() {
 		validateCSVTypeClaims()
 		warnKruizeEnabled()
 	})
+}
+
+// unknownPluginNames returns the allowlist/denylist entries that match no
+// registered plugin name, sorted for deterministic warnings. Matching is exact
+// (the same comparison [EnabledFor] uses); whitespace is already trimmed by
+// [parsePluginSet].
+func unknownPluginNames(allow, deny map[string]bool, registered []Plugin) (allowUnknown, denyUnknown []string) {
+	known := make(map[string]struct{}, len(registered))
+	for _, p := range registered {
+		known[p.Name()] = struct{}{}
+	}
+	for name := range allow {
+		if _, ok := known[name]; !ok {
+			allowUnknown = append(allowUnknown, name)
+		}
+	}
+	for name := range deny {
+		if _, ok := known[name]; !ok {
+			denyUnknown = append(denyUnknown, name)
+		}
+	}
+	sort.Strings(allowUnknown)
+	sort.Strings(denyUnknown)
+	return allowUnknown, denyUnknown
+}
+
+// registeredNames returns the distinct registered plugin names, sorted.
+func registeredNames(plugins []Plugin) []string {
+	seen := make(map[string]struct{}, len(plugins))
+	names := make([]string, 0, len(plugins))
+	for _, p := range plugins {
+		name := p.Name()
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// validateAllowlistNotEmpty returns an error when a non-empty allowlist
+// matches no registered plugin. Without this, a fully mistyped
+// ROS_ENABLED_PLUGINS disables every plugin and the server boots with no
+// plugin routes, serving only fallback container digestion (#1078). An empty
+// allowlist means "all plugins" and is always valid.
+func validateAllowlistNotEmpty(allow map[string]bool, registered []Plugin) error {
+	if len(allow) == 0 {
+		return nil
+	}
+	for _, p := range registered {
+		if allow[p.Name()] {
+			return nil
+		}
+	}
+	return fmt.Errorf(
+		"plugin registry: no plugin is enabled — the allowlist matches none of the registered plugins (%s); "+
+			"refusing to start a server whose every plugin (routes, ingestion, sweeps) would be absent",
+		strings.Join(registeredNames(registered), ", "),
+	)
 }
 
 // validatePluginDAG returns an error when an enabled plugin's declared

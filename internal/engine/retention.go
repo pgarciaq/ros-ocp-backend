@@ -132,19 +132,21 @@ func RunRetentionSweep(ctx context.Context, pool *pgxpool.Pool, retentionMonths 
 	// Sweeping empty tables is a no-op.
 	retProviders := plugin.ByTrait[plugin.RetentionProvider]()
 	if len(retProviders) > 0 {
-		if err := plugin.ExecuteInPhases(ctx, func(ctx context.Context, p plugin.Plugin) error {
+		// Per-plugin collection, loop continues (§6.3): one provider's failed
+		// sweep must not skip every provider ordered after it. ExecuteInPhases
+		// would stop at the first callback error, so the callback records the
+		// failure and returns nil; the joined error still reaches the caller.
+		_ = plugin.ExecuteInPhases(ctx, func(ctx context.Context, p plugin.Plugin) error {
 			rp, ok := p.(plugin.RetentionProvider)
 			if !ok {
 				return nil
 			}
 			if err := rp.SweepRetention(ctx, pool, cutoff); err != nil {
 				logging.GetLogger().Warnf("retention: RetentionProvider %s sweep failed: %v", rp.Name(), err)
-				return fmt.Errorf("retention plugin %s: %w", rp.Name(), err)
+				errs = append(errs, fmt.Errorf("retention plugin %s: %w", rp.Name(), err))
 			}
 			return nil
-		}); err != nil {
-			errs = append(errs, err)
-		}
+		})
 	} else {
 		if err := SweepPartitionedTables(ctx, pool, retainedTables, cutoffYM); err != nil {
 			logging.GetLogger().Warnf("retention: partitioned sweep (main): %v", err)

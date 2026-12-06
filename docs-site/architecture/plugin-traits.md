@@ -1,6 +1,6 @@
 # Plugin traits
 
-> **Last verified:** 2026-08-06
+> **Last verified:** 2026-12-06
 
 Author-facing catalog of **trait interfaces** — optional capabilities a recommendation
 plugin can implement beyond the base [`Plugin`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/plugin.go)
@@ -22,8 +22,8 @@ Canonical definitions: [`internal/plugin/plugin.go`](https://github.com/pgarciaq
 | Trait | Role | When you need it | Who uses it today |
 |-------|------|------------------|-------------------|
 | **`Plugin` (base)** | Identity, enablement, phase, priority | Always (required) | All production plugins + `_example` |
-| **`CSVIngestor`** | Owns parsing one or more CSV / payload types; writes digests; may return `MetricRow`s for hooks | New report type or columns this domain owns | `container`, `namespace`, `pvc`, `vm`, `snapshot`, `cluster-quota` |
-| **`IngestHook`** | Runs after another plugin’s CSV ingest; piggybacks without owning the file | Derive secondary digests from someone else’s CSV | `gpu`, `node` (after `container`) |
+| **`CSVIngestor`** | Owns parsing one or more CSV / payload types; writes digests; may return `MetricRow`s or per-file `IngestCoverage` for hooks | New report type or columns this domain owns | `container`, `namespace`, `pvc`, `vm`, `snapshot`, `cluster-quota` |
+| **`IngestHook`** | Runs once per successfully ingested CSV; piggybacks without owning the file | Observe or derive data from someone else’s CSV | `gpu`, `node` (row-driven; return early when no rows), `hcp` (coverage-driven tripwire) |
 | **`APIProvider`** | Registers authenticated HTTP routes | List / detail / settings for this domain | Almost all; **not** `container` (legacy core handlers) or `kruize` (marker only) |
 | **`APIEnricher`** | Decorates another handler’s response (type-assert; no-op if wrong type) | Cross-domain fields on an existing API | Mainly **`gpu`** → container payloads |
 | **`RetentionProvider`** | Declares tables + `SweepRetention` for the housekeeper | You own digest / recommendation tables that must age out | Most plugins with tables; **not** `kruize` (no tables here) or `snapshot` (inventory purge stays in core retention) |
@@ -59,13 +59,13 @@ Registration is a blank import in [`internal/plugins/plugins.go`](https://github
 
 Owns CSV parsing for one or more logical types (`SupportedCSVTypes` + `IngestCSV`).
 
-Use when the operator / payload introduces a file this domain is responsible for. Return `[]ingestion.MetricRow` when downstream **`IngestHook`** plugins need the in-memory rows; otherwise `nil` is fine.
+Use when the operator / payload introduces a file this domain is responsible for. Return full `MetricRow`s when downstream **`IngestHook`** plugins need the in-memory rows; streaming ingestors return per-file `IngestCoverage` instead (one entry per digest group, so the memory bound survives).
 
 **Do not use** when you only need to react to another plugin’s CSV — use **`IngestHook`** instead.
 
 ## IngestHook
 
-Runs after a matching `CSVIngestor` finishes (`HookAfterCSVTypes` + `AfterIngest`).
+Runs once per matching file after `CSVIngestor.IngestCSV` succeeds (`HookAfterCSVTypes` + `AfterIngest`), even when the ingestor returned no rows (#1083). `AfterIngest` receives `IngestResult{Rows, Coverage}`; use `Rows` when you need samples and `Coverage` to observe what landed. Row-only hooks must return early when `Rows` is empty so they never double-write the pipeline’s data.
 
 Classic pattern: `gpu` and `node` hook after `container` CSV to upsert domain digests without claiming the container file.
 

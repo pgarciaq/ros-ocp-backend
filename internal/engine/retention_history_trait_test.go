@@ -11,6 +11,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
+	"github.com/redhatinsights/ros-ocp-backend/internal/plugintest"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
 
@@ -41,7 +42,7 @@ func TestHistoryRetention_PluginDeclarationUsesDaysCutoff(t *testing.T) {
 
 	table := "history_decl_test_tbl"
 	declPlugin := &historyDeclPlugin{table: table}
-	plugin.RegisterForTest(t, declPlugin) // added by Task 1
+	plugintest.Register(t, declPlugin)
 
 	// The scratch parent, partitioned like the real history tables.
 	_, err := pool.Exec(ctx, fmt.Sprintf(

@@ -230,7 +230,7 @@ After the container `CSVIngestor` parses the CSV, hooks receive `[]MetricRow` �
 
 Implementation: **[`internal/plugin/registry.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go)**.
 
-- **`Register(p Plugin)`** — appends to a package-level slice; called from each plugin’s **`init()`**. **`Register(nil)` panics** with a clear message — accidental nil registration is a programmer error.
+- **`Register(p Plugin)`** — appends to a package-level slice; called from each plugin’s **`init()`**. **`Register(nil)` panics** with a clear message — accidental nil registration is a programmer error. **A duplicate `Name()` also panics at registration**, naming both implementations: names are the only handle the enable/disable sets have, so duplicates would make two plugins inseparable and run every dispatch twice (#1078).
 - **Convention:** Always register **pointer receivers** so embedding/`interface` satisfaction works as intended, e.g. **`plugin.Register(&MyPlugin{})`**.
 - **`Enabled()`** — returns plugins that pass **`p.Enabled()`** (implementations usually delegate to **`EnabledFor(Name())`** per plugin rules), then applies **kruize exclusivity**: if any plugin named **`kruize`** is enabled, only kruize plugins are returned and others are skipped. Note this skip is a backstop — in production `Boot()` runs first and **`validateKruizePluginExclusivity` fatals at startup** when `ROS_ENABLED_PLUGINS`/`ROS_DISABLED_PLUGINS` enable `kruize` alongside native plugins; a boot warning (`warnKruizeEnabled`) is logged when kruize is on.
 
@@ -238,6 +238,7 @@ Env semantics (**[`EnabledFor`](https://github.com/pgarciaq/ros-ocp-backend/blob
 
 - If **`ROS_ENABLED_PLUGINS`** is non-empty: **allowlist** only (comma-separated names matching **`Plugin.Name()`**).
 - If empty: every plugin is eligible except **`kruize`** (off unless allowlisted), then **`ROS_DISABLED_PLUGINS`** applies as a blocklist.
+- **Unknown names are reported at `Boot()`**: each allowlist/denylist entry with no registered plugin is logged as a warning, and a non-empty allowlist that matches **no** plugin refuses to start — a typo must not boot a server with no plugin routes (#1078).
 
 - **Ordering** — [`Enabled()`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) returns plugins sorted by **execution phase** (1→2→3), then **priority** ascending within a phase, then **name** ascending for ties. Registration order and `ROS_ENABLED_PLUGINS` list order do not affect execution. See **[`plugin-phases.md`](plugin-phases.md)** (priority table and examples). [`ExecuteInPhases`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/phases.go) runs callbacks with barriers between phases; retention sweeps and [`ByTrait`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) use this ordering.
 
@@ -273,8 +274,10 @@ import (
 
 **Container CSV seam:**
 
-- `ParseAndDigestCSV` returns `[]MetricRow` after upserting container digests. On the streaming path it returns nil rows, so `DispatchCSV` fires no `IngestHook` for `container`: the GPU/node digest upserts run **inside** the parse, gated by `ParseDigestOptions{EnableGPU, EnableNode}` from the claiming ingestor (`ContainerPlugin.IngestCSV`) or the fallback.
-- Those auxiliary flushes run **after** the container digests commit and report failures as `*ingestion.AuxiliaryError`, never as a failed ingest (§6.1.1).
+- `ParseAndDigestCSV` parses, upserts container digests, and returns the per-file **coverage** — one `IngestCoverage` entry per digest group (namespace, workload, workload type). The streaming path retains no rows, and coverage is bounded by the digest group count (#758), never by the CSV row count.
+- `DispatchCSV` fires `IngestHook`s once per successfully processed **file**, regardless of row count (#1083): a hook receives `IngestResult{Rows, Coverage}`. Row-consuming hooks (`gpu`, `node`) return early when `Rows` is empty, because the pipeline owns those writes on the streaming path; file observers (the `hcp` tripwire) use `Coverage`.
+- The GPU/node digest upserts themselves run **inside** the parse, gated by `ParseDigestOptions{EnableGPU, EnableNode}` from the claiming ingestor (`ContainerPlugin.IngestCSV`) or the fallback.
+- Those auxiliary flushes run **after** the container digests commit and report failures as `*ingestion.AuxiliaryError`, never as a failed ingest (§6.1.2).
 - When no ingestor handles `container`, `processContainerDigestFallback` runs the same parse with the same enable flags and the same non-fatal handling.
 - `ProcessCSVToDigests` remains a tool/test helper that **always** chains GPU + node upserts (no registry awareness); its callers receive the same `*AuxiliaryError` shape.
 
@@ -285,7 +288,7 @@ import (
 
 ### 6.1.1 Hook failure semantics (confirmed)
 
-`IngestHook` invocations are **non-fatal by default**. When a hook returns an error:
+`IngestHook` invocations are **per file** and **non-fatal by default**: they fire after any successfully processed CSV of a matching type, even when the ingestor returned no rows (#1083). When a hook returns an error:
 
 1. Core **logs** the error.
 2. Core **increments** `ros_ocp_plugin_hook_errors_total`.
