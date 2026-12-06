@@ -63,6 +63,37 @@ func TestFormatUSDToAmount(t *testing.T) {
 	assert.Equal(t, int64(1234), obj.Cents, "Cents field should be populated from float")
 }
 
+// #1079: the string form and the cents must come from one conversion. An exact
+// half-cent tie is the row that used to split them: fmt's %.2f rounds to even
+// ("12.12") while math.Round rounds away from zero (1213).
+func TestFormatUSDToAmount_valueAgreesWithCents(t *testing.T) {
+	tests := []struct {
+		name  string
+		usd   float64
+		want  string
+		cents int64
+	}{
+		{"half-cent tie", 12.125, "12.13", 1213},
+		{"half-cent tie negative", -12.125, "-12.13", -1213},
+		{"sub-cent tie rounds up", 0.005, "0.01", 1},
+		{"below the tie", 12.344999, "12.34", 1234},
+		{"one decimal", 12.5, "12.50", 1250},
+		{"zero", 0, "0.00", 0},
+		{"large value", 1234567.89, "1234567.89", 123456789},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FormatUSDToAmount(tc.usd, "USD")
+			assert.Equal(t, tc.want, got.Value)
+			assert.Equal(t, tc.cents, got.Cents)
+			assert.Equal(t, got.Cents, ParseCentsFromAmount(&got),
+				"the rendered Value must parse back to the Cents it carries")
+			assert.Equal(t, FormatCentsToAmount(tc.cents, "USD").Value, got.Value,
+				"Value must be the canonical formatting of Cents")
+		})
+	}
+}
+
 func TestPatchUnits(t *testing.T) {
 	ma := &MoneyAmount{Value: "12.34", Units: "USD"}
 	PatchUnits(ma, "EUR")
@@ -169,16 +200,41 @@ func BenchmarkParseCentsFromAmount_fallback(b *testing.B) {
 	}
 }
 
+// #1079: a one-digit fraction is 10x too small when parsed raw ("12.5" used to
+// be remainder 5, i.e. $12.05), and malformed input used to read as zero
+// because the ParseInt error was dropped.
 func TestSplitDollarsAndCents(t *testing.T) {
-	d, c := SplitDollarsAndCents("12.34")
-	assert.Equal(t, int64(12), d)
-	assert.Equal(t, int64(34), c)
-
-	d, c = SplitDollarsAndCents("100")
-	assert.Equal(t, int64(100), d)
-	assert.Equal(t, int64(0), c)
-
-	d, c = SplitDollarsAndCents("")
-	assert.Equal(t, int64(0), d)
-	assert.Equal(t, int64(0), c)
+	tests := []struct {
+		name    string
+		input   string
+		dollars int64
+		cents   int64
+		wantErr bool
+	}{
+		{"two digits", "12.34", 12, 34, false},
+		{"one digit is fifty cents", "12.5", 12, 50, false},
+		{"zero-padded fraction", "12.05", 12, 5, false},
+		{"no fraction", "100", 100, 0, false},
+		{"zero", "0.00", 0, 0, false},
+		{"surrounding space", " 12.5 ", 12, 50, false},
+		{"negative keeps the sign on dollars", "-12.50", -12, 50, false},
+		{"empty is zero", "", 0, 0, false},
+		{"three fraction digits", "12.345", 0, 0, true},
+		{"bare decimal point", "12.", 0, 0, true},
+		{"non-numeric fraction", "12.x", 0, 0, true},
+		{"non-numeric dollars", "abc", 0, 0, true},
+		{"two decimal points", "12.3.4", 0, 0, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dollars, cents, err := SplitDollarsAndCents(tc.input)
+			if tc.wantErr {
+				assert.Error(t, err, "malformed input must be rejected, not read as zero")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.dollars, dollars)
+			assert.Equal(t, tc.cents, cents)
+		})
+	}
 }

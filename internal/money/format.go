@@ -51,15 +51,14 @@ func FormatCentsToAmountPtr(cents *int64, currency string) *MoneyAmount {
 }
 
 // FormatUSDToAmount converts a USD float (already in dollars) to a MoneyAmount.
+//
+// Value is derived from the rounded cents instead of formatting the float
+// directly (#1079): fmt's %.2f rounds an exact half-cent tie to even while
+// math.Round rounds it away from zero, so a tie produced a Value one cent away
+// from the Cents the same MoneyAmount carried. One conversion now feeds both
+// output forms, so they cannot disagree.
 func FormatUSDToAmount(usd float64, currency string) MoneyAmount {
-	if currency == "" {
-		currency = DefaultCurrency
-	}
-	return MoneyAmount{
-		Value: fmt.Sprintf("%.2f", usd),
-		Units: currency,
-		Cents: int64(math.Round(usd * 100)),
-	}
+	return FormatCentsToAmount(int64(math.Round(usd*100)), currency)
 }
 
 // FormatUSDPtrToAmountPtr converts nullable float32 USD to a MoneyAmount pointer.
@@ -114,16 +113,44 @@ func SetAmountFromCents(m *MoneyAmount, cents int64) {
 	m.Cents = cents
 }
 
-// SplitDollarsAndCents is a helper for parsing "$12.34" → 12, 34.
-func SplitDollarsAndCents(value string) (dollars int64, remainder int64) {
+// SplitDollarsAndCents splits a decimal dollars string ("12.34") into whole
+// dollars and cents.
+//
+// The fraction is normalized to two digits, so "12.5" is (12, 50) — reading
+// the fraction raw returns 5 and renders $12.05, a tenfold error on the
+// fraction (#1079). More than two fraction digits is an error rather than a
+// silent truncation or an undocumented rounding; non-numeric input is an error
+// instead of a zero produced by an ignored ParseInt result.
+//
+// A negative value carries its sign on dollars (dollars = -12, remainder = 50
+// for "-12.50"); the remainder is always non-negative.
+func SplitDollarsAndCents(value string) (dollars int64, remainder int64, err error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return 0, 0
+		return 0, 0, nil
 	}
 	parts := strings.SplitN(value, ".", 2)
-	dollars, _ = strconv.ParseInt(parts[0], 10, 64)
-	if len(parts) > 1 {
-		remainder, _ = strconv.ParseInt(parts[1], 10, 64)
+	dollars, err = strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid dollars in %q: %w", value, err)
 	}
-	return dollars, remainder
+	if len(parts) == 1 {
+		return dollars, 0, nil
+	}
+	fraction := parts[1]
+	if fraction == "" {
+		return 0, 0, fmt.Errorf("invalid amount %q: empty fraction", value)
+	}
+	if len(fraction) > 2 {
+		return 0, 0, fmt.Errorf(
+			"invalid amount %q: more than two fraction digits has no rounding policy", value)
+	}
+	if len(fraction) == 1 {
+		fraction += "0"
+	}
+	remainder, err = strconv.ParseInt(fraction, 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid fraction in %q: %w", value, err)
+	}
+	return dollars, remainder, nil
 }
