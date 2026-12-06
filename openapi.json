@@ -10795,11 +10795,11 @@
           },
           "total_gpus_analyzed": {
             "type": "integer",
-            "description": "Distinct (cluster, node, GPU model) triples in gpu_container_digests for visible clusters"
+            "description": "Distinct (cluster, node, GPU model) devices analysed for visible clusters, counted across gpu_container_digests and the persisted recommendation tables (gpu_mig_recommendation_sets, node_gpu_timeslicing_recommendations), so devices whose digests have been retention-swept still count while their recommendations remain available"
           },
           "clusters_with_gpu_data": {
             "type": "integer",
-            "description": "Distinct clusters with at least one gpu_container_digests row"
+            "description": "Distinct clusters holding GPU inventory for visible clusters, in gpu_container_digests or either persisted recommendation table (a row with no node or GPU model still counts its cluster)"
           }
         }
       },
@@ -10807,7 +10807,8 @@
         "type": "object",
         "properties": {
           "count": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Rows the strategy's list endpoint serves for the same identity and readable clusters: the persisted recommendation table when the org has any, otherwise a count derived from GPU digests"
           },
           "link": {
             "type": "string",

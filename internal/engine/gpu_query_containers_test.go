@@ -114,7 +114,7 @@ func TestQueryGPURecommendations_ScopesByOrgID(t *testing.T) {
 	require.Len(t, recsB, 1)
 	assert.Contains(t, recsB, gpu.GPUContainerKey{Namespace: "ml", Workload: "train", ContainerName: "gpu-b"})
 
-	clusters, triples, err := gpu.CountOrgGPUClusterStats(ctx, pool, "org-gpu-a", []string{clusterUUID})
+	clusters, triples, err := gpu.CountOrgGPUInventory(ctx, pool, "org-gpu-a", []string{clusterUUID})
 	require.NoError(t, err)
 	assert.Equal(t, 1, clusters)
 	assert.Equal(t, 1, triples)

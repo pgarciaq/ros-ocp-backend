@@ -24,6 +24,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The GPU summary reports what its lists serve
+  ([#1126](https://github.com/pgarciaq/ros-ocp-backend/issues/1126)):**
+  `/recommendations/openshift/gpu` derived `mig.count` from GPU digests, which
+  are retention-swept while `gpu_mig_recommendation_sets` is not, so an org with
+  56 persisted MIG rows reported `mig.count: 0` next to `/gpu/mig`'s
+  `meta.count: 56` and every GPU IQE test skipped as "no data". MIG now follows
+  the time-slicing strategy that already counted its persisted table, falling
+  back to the digest-derived count only for orgs with no persisted rows.
+  `total_gpus_analyzed` and `clusters_with_gpu_data` now describe the analysed
+  inventory across the digests **and** both persisted recommendation tables, so
+  devices whose digests aged out still count while their recommendations remain
+  available; previously both read `0` alongside non-zero lists.
+
 - **A failed auxiliary digest flush no longer aborts the container ingest
   ([#1009](https://github.com/pgarciaq/ros-ocp-backend/issues/1009)):** a GPU
   or node auxiliary writer's error propagated out of the container ingest and

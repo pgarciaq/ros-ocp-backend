@@ -1437,6 +1437,25 @@ Lightweight entry point for GPU optimization views. Returns counts and links to 
 
 Use this endpoint for dashboard cards that link to MIG and time-slicing drill-downs.
 
+**Where the counts come from.** Each strategy's `count` is what that strategy's
+list endpoint serves for the same identity, so a card can never show a number
+and link to an empty list. When the org has persisted recommendations, the
+summary counts the persisted rows (`gpu_mig_recommendation_sets`,
+`node_gpu_timeslicing_recommendations`) for the clusters the caller may read;
+only an org with no persisted rows yet falls back to deriving the count from the
+GPU digests. This matters because digests are retention-swept and the persisted
+recommendation tables are not: before
+[#1126](https://github.com/pgarciaq/ros-ocp-backend/issues/1126) a MIG card could read `0` while
+`/gpu/mig` served dozens of rows.
+
+`total_gpus_analyzed` and `clusters_with_gpu_data` describe the analysed
+inventory, not the recommendation count: they count distinct
+`(cluster, node, GPU model)` devices and distinct clusters across the GPU
+digests **and** the persisted recommendation tables, so devices whose digests
+have aged out still count while their recommendations remain available. Rows
+without a device identity (no node or no GPU model) count toward
+`clusters_with_gpu_data` but not toward `total_gpus_analyzed`.
+
 ### GPU MIG profile recommendations
 
 ```http

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
+	"github.com/sirupsen/logrus"
 
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
@@ -79,7 +80,7 @@ func GetGPUSummary(c echo.Context) error {
 		}
 	}
 
-	clustersWithGPU, totalTriples, err := engine.CountOrgGPUClusterStats(ctx, pool, orgIDStr, clusterUUIDs)
+	clustersWithGPU, totalTriples, err := engine.CountOrgGPUInventory(ctx, pool, orgIDStr, clusterUUIDs)
 	if err != nil {
 		hlog.Errorf("GetGPUSummary: cluster GPU stats failed: %v", err)
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -88,7 +89,14 @@ func GetGPUSummary(c echo.Context) error {
 		})
 	}
 
-	migCount := countMIGRecommendationsForSummary(ctx, pool, orgIDStr, clusterUUIDs, userPerms, terms, start, now)
+	migCount, migErr := gpuMIGCountForSummary(ctx, pool, orgIDStr, clusterUUIDs, userPerms, terms, start, now, hlog)
+	if migErr != nil {
+		hlog.Errorf("GetGPUSummary: persisted MIG count failed: %v", migErr)
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
+			"status":  "error",
+			"message": "unable to load GPU summary",
+		})
+	}
 
 	resp := model.GPUSummaryResponse{
 		MIG: model.GPUStrategySummary{
@@ -104,6 +112,31 @@ func GetGPUSummary(c echo.Context) error {
 	}
 	setRecommendationNoStore(c)
 	return c.JSON(http.StatusOK, resp)
+}
+
+// gpuMIGCountForSummary mirrors the time-slicing switch above: when persisted
+// MIG rows exist, count what /gpu/mig serves instead of re-deriving the count
+// from the digest tables (#1126). Digests are retention-swept while
+// gpu_mig_recommendation_sets is not, so a digest-derived count falls to zero
+// as soon as the window ages out, even though the list keeps serving rows.
+func gpuMIGCountForSummary(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	clusterUUIDs []string,
+	userPerms map[string][]string,
+	terms []engine.TermConfig,
+	start, now time.Time,
+	hlog *logrus.Entry,
+) (int, error) {
+	hasPersisted, err := orgHasPersistedGPUMIGRecs(ctx, pool, orgID)
+	if err != nil {
+		hlog.Warnf("GetGPUSummary: persisted MIG table check failed: %v", err)
+	}
+	if hasPersisted {
+		return countPersistedGPUMIGRecs(ctx, pool, orgID, clusterUUIDs, userPerms)
+	}
+	return countMIGRecommendationsForSummary(ctx, pool, orgID, clusterUUIDs, userPerms, terms, start, now), nil
 }
 
 func countMIGRecommendationsForSummary(

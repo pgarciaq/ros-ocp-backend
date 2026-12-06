@@ -81,6 +81,43 @@ func countPersistedNodeGPUTimeslicingRecs(ctx context.Context, pool *pgxpool.Poo
 	return n, nil
 }
 
+func orgHasPersistedGPUMIGRecs(ctx context.Context, pool *pgxpool.Pool, orgID string) (bool, error) {
+	var exists bool
+	err := pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM gpu_mig_recommendation_sets WHERE org_id = $1 LIMIT 1
+		)`, orgID).Scan(&exists)
+	return exists, err
+}
+
+// countPersistedGPUMIGRecs returns the number of persisted MIG recommendation
+// rows the org may see, scoped to the RBAC-allowed clusters and — when the
+// identity holds node-scoped grants — to its permitted nodes, matching the
+// node visibility the digest-derived path applies (#1126).
+func countPersistedGPUMIGRecs(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string, userPerms map[string][]string) (int, error) {
+	if len(clusterUUIDs) == 0 {
+		return 0, nil
+	}
+	q := `SELECT COUNT(*) FROM gpu_mig_recommendation_sets m
+		WHERE m.org_id = $1 AND m.cluster_uuid::text = ANY($2::text[])`
+	args := []interface{}{orgID, clusterUUIDs}
+	argIdx := 3
+
+	if restrictNodes, allowedNodes := openshiftNodeRBACScope(userPerms); restrictNodes {
+		if len(allowedNodes) == 0 {
+			return 0, nil
+		}
+		q += fmt.Sprintf(" AND m.node_name = ANY($%d)", argIdx)
+		args = append(args, allowedNodes)
+	}
+
+	var n int
+	if err := pool.QueryRow(ctx, q, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count persisted GPU MIG recs: %w", err)
+	}
+	return n, nil
+}
+
 func respondNodeGPURecommendationsFromTable(
 	c echo.Context,
 	ctx context.Context,

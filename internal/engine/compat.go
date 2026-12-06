@@ -268,7 +268,7 @@ var (
 	ListGPUMIGGrouped                            = gpu.ListGPUMIGGrouped
 	CountNodeGPUTriples                          = gpu.CountNodeGPUTriples
 	ListNodeGPUTriplesPage                       = gpu.ListNodeGPUTriplesPage
-	CountOrgGPUClusterStats                      = gpu.CountOrgGPUClusterStats
+	CountOrgGPUInventory                         = gpu.CountOrgGPUInventory
 	GPUOrderColumnSupportsTriplePagination       = gpu.GPUOrderColumnSupportsTriplePagination
 	GroupGPURecsByNodeAndModel                   = gpu.GroupGPURecsByNodeAndModel
 	QueryNodeGPUCards                            = gpu.QueryNodeGPUCards

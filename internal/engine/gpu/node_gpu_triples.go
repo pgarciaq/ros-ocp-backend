@@ -183,34 +183,57 @@ func GPUOrderColumnSupportsTriplePagination(orderByColumn string) bool {
 	}
 }
 
-// CountOrgGPUClusterStats returns how many distinct clusters have rows in gpu_container_digests
-// and how many distinct (cluster_uuid, node_name, gpu_model_name) triples exist (no freshness filter).
-func CountOrgGPUClusterStats(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string) (distinctClusters int, distinctTriples int, err error) {
+// CountOrgGPUInventory returns how many distinct clusters hold GPU inventory
+// for the visible clusters, and how many distinct (cluster, node, GPU model)
+// devices that inventory describes. It unions the digests with the persisted
+// recommendation tables (#1126): digests are
+// retention-swept, so once the window ages out they are empty while the
+// persisted rows keep describing the devices that were analysed and still have
+// recommendations. On a live org the persisted rows are a subset of the
+// digests, so the counts do not move.
+func CountOrgGPUInventory(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string) (distinctClusters int, distinctTriples int, err error) {
 	if len(clusterUUIDs) == 0 {
 		return 0, 0, nil
 	}
-	qClusters := `
-SELECT COUNT(DISTINCT g.cluster_uuid)::int
-FROM gpu_container_digests g
-WHERE g.org_id = $2
-  AND g.cluster_uuid::text = ANY($1::text[])
-  AND g.schedule_type = 'all_hours'`
-	var dc int
-	if err := pool.QueryRow(ctx, qClusters, clusterUUIDs, orgID).Scan(&dc); err != nil {
-		return 0, 0, fmt.Errorf("count org GPU clusters: %w", err)
+
+	// Clusters: any source that holds a row for the org, including rows without
+	// a device identity.
+	const qClusters = `
+SELECT COUNT(*)::int FROM (
+  SELECT g.cluster_uuid FROM gpu_container_digests g
+   WHERE g.org_id = $2 AND g.cluster_uuid::text = ANY($1::text[])
+     AND g.schedule_type = 'all_hours'
+  UNION
+  SELECT m.cluster_uuid FROM gpu_mig_recommendation_sets m
+   WHERE m.org_id = $2 AND m.cluster_uuid::text = ANY($1::text[])
+  UNION
+  SELECT t.cluster_uuid FROM node_gpu_timeslicing_recommendations t
+   WHERE t.org_id = $2 AND t.cluster_uuid::text = ANY($1::text[])
+) clusters`
+	if err := pool.QueryRow(ctx, qClusters, clusterUUIDs, orgID).Scan(&distinctClusters); err != nil {
+		return 0, 0, fmt.Errorf("count org GPU inventory clusters: %w", err)
 	}
 
-	qTriples := `
+	// Devices: only rows that name both a node and a model describe a triple.
+	const qTriples = `
 SELECT COUNT(*)::int FROM (
-  SELECT DISTINCT g.cluster_uuid, g.node_name, g.gpu_model_name
-  FROM gpu_container_digests g
-  WHERE g.org_id = $2
-    AND g.cluster_uuid::text = ANY($1::text[])
-    AND g.schedule_type = 'all_hours'
-) sub`
-	var dt int
-	if err := pool.QueryRow(ctx, qTriples, clusterUUIDs, orgID).Scan(&dt); err != nil {
-		return 0, 0, fmt.Errorf("count org GPU triples: %w", err)
+  SELECT g.cluster_uuid, g.node_name, g.gpu_model_name
+    FROM gpu_container_digests g
+   WHERE g.org_id = $2 AND g.cluster_uuid::text = ANY($1::text[])
+     AND g.schedule_type = 'all_hours'
+  UNION
+  SELECT m.cluster_uuid, m.node_name, m.gpu_model_name
+    FROM gpu_mig_recommendation_sets m
+   WHERE m.org_id = $2 AND m.cluster_uuid::text = ANY($1::text[])
+     AND m.node_name <> '' AND m.gpu_model_name <> ''
+  UNION
+  SELECT t.cluster_uuid, t.node_name, t.gpu_model
+    FROM node_gpu_timeslicing_recommendations t
+   WHERE t.org_id = $2 AND t.cluster_uuid::text = ANY($1::text[])
+     AND t.node_name <> '' AND t.gpu_model <> ''
+) devices`
+	if err := pool.QueryRow(ctx, qTriples, clusterUUIDs, orgID).Scan(&distinctTriples); err != nil {
+		return 0, 0, fmt.Errorf("count org GPU inventory devices: %w", err)
 	}
-	return dc, dt, nil
+	return distinctClusters, distinctTriples, nil
 }
