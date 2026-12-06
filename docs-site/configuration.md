@@ -866,7 +866,8 @@ valid token for the same ServiceAccount.
 
 | Caller sees | Cause | ROS log (warning) |
 |-------------|-------|-------------------|
-| `401 {"message":"invalid or missing service account token"}` | any rejection; the response is deliberately generic | `token review did not confirm audience` — token audience ≠ `ROS_TAGS_TOKEN_AUDIENCE` |
+| `401 {"message":"invalid or missing service account token"}` | any rejection; the response is deliberately generic | `token not authenticated: [… token audiences ["https://kubernetes.default.svc"] is invalid for the target audiences ["ros-api"]]` — the API server refused the audience (the usual wrong-audience shape) |
+| same `401` | | `token review did not confirm audience` — authenticated, but the reviewed audiences did not include `ROS_TAGS_TOKEN_AUDIENCE` (defensive check) |
 | same `401` | | `token not authenticated` — expired, revoked, or not a cluster token |
 | same `401` | | `token user is not a service account` |
 | same `401` | | `service account "…" is not allowed` — the qualified identity is not in the allowlist |

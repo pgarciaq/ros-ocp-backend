@@ -200,8 +200,11 @@ binding for the ROS ServiceAccount; wrong `KUBERNETES_TOKEN_REVIEW_URL`; API ser
 
 ### Caller token rejected
 
-**Symptoms:** `token not authenticated`, `service account "…" is not allowed`, or
-`token review did not confirm audience`.
+**Symptoms:** `token not authenticated` (often with the API server's audience text
+`token audiences ["https://kubernetes.default.svc"] is invalid for the target audiences
+["ros-api"]`) or `service account "…" is not allowed`. `token review did not confirm
+audience` is the defensive variant, raised when the token authenticates but the reviewed
+audiences still omit `ROS_TAGS_TOKEN_AUDIENCE`.
 
 **Causes:** Expired projected token; SA's qualified identity not in
 `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`; token minted without `audience: ros-api` (an audience
