@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -206,51 +207,99 @@ func EnsurePVCDigestPartitions(ctx context.Context, pool *pgxpool.Pool, digests 
 	}
 }
 
+// sortedPVCDigests returns the digests in a deterministic order matching the
+// daily_pvc_digests unique index (cluster_uuid, namespace,
+// persistentvolumeclaim, bucket_date), so concurrent files for one cluster
+// lock rows in the same sequence (#1074).
+func sortedPVCDigests(digests []PVCDigestResult) []PVCDigestResult {
+	out := slices.Clone(digests)
+	slices.SortFunc(out, func(a, b PVCDigestResult) int {
+		if c := cmpStr(a.Namespace, b.Namespace); c != 0 {
+			return c
+		}
+		if c := cmpStr(a.PVC, b.PVC); c != 0 {
+			return c
+		}
+		if a.BucketDate.Before(b.BucketDate) {
+			return -1
+		}
+		if a.BucketDate.After(b.BucketDate) {
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+const upsertPVCDigestSQL = `
+	INSERT INTO daily_pvc_digests (
+		bucket_date, org_id, cluster_uuid, namespace,
+		persistentvolumeclaim, persistentvolume, storageclass,
+		capacity_bytes, request_bytes,
+		usage_bytes_min, usage_bytes_max, usage_bytes_avg,
+		sample_count, last_seen_pod, vm_name
+	) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+	ON CONFLICT (cluster_uuid, namespace, persistentvolumeclaim, bucket_date)
+	DO UPDATE SET
+		persistentvolume = EXCLUDED.persistentvolume,
+		storageclass = EXCLUDED.storageclass,
+		last_seen_pod = CASE
+			WHEN EXCLUDED.last_seen_pod != '' THEN EXCLUDED.last_seen_pod
+			ELSE daily_pvc_digests.last_seen_pod
+		END,
+		vm_name = CASE
+			WHEN EXCLUDED.vm_name != '' THEN EXCLUDED.vm_name
+			ELSE daily_pvc_digests.vm_name
+		END,
+		capacity_bytes = GREATEST(daily_pvc_digests.capacity_bytes, EXCLUDED.capacity_bytes),
+		request_bytes = GREATEST(daily_pvc_digests.request_bytes, EXCLUDED.request_bytes),
+		usage_bytes_min = LEAST(daily_pvc_digests.usage_bytes_min, EXCLUDED.usage_bytes_min),
+		usage_bytes_max = GREATEST(daily_pvc_digests.usage_bytes_max, EXCLUDED.usage_bytes_max),
+		usage_bytes_avg = (daily_pvc_digests.usage_bytes_avg * daily_pvc_digests.sample_count + EXCLUDED.usage_bytes_avg * EXCLUDED.sample_count)
+			/ NULLIF(daily_pvc_digests.sample_count + EXCLUDED.sample_count, 0),
+		sample_count = daily_pvc_digests.sample_count + EXCLUDED.sample_count`
+
 // UpsertPVCDigests writes daily PVC digests to the database.
+//
+// The whole file commits in ONE transaction (#1074). The accumulation column
+// (sample_count / usage_bytes_avg) is additive by design — the file's rows are
+// genuine observations — but a per-row commit meant a transient error part-way
+// through left earlier rows written, and the manifest retry ladder then applied
+// them a second time: a partial commit is indistinguishable from two real
+// observations. Atomicity removes that state entirely; a re-driven file either
+// never landed or landed completely. The remaining window (a full commit
+// followed by a crash before the file is marked done) is recorded on #1074 as a
+// per-file idempotency decision, not silently claimed fixed here.
 func UpsertPVCDigests(ctx context.Context, pool *pgxpool.Pool, digests []PVCDigestResult, orgID, clusterUUID string) error {
 	if len(digests) == 0 {
 		return nil
 	}
 
-	for _, d := range digests {
-		_, err := pool.Exec(ctx, `
-			INSERT INTO daily_pvc_digests (
-				bucket_date, org_id, cluster_uuid, namespace,
-				persistentvolumeclaim, persistentvolume, storageclass,
-				capacity_bytes, request_bytes,
-				usage_bytes_min, usage_bytes_max, usage_bytes_avg,
-				sample_count, last_seen_pod, vm_name
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-			ON CONFLICT (cluster_uuid, namespace, persistentvolumeclaim, bucket_date)
-			DO UPDATE SET
-				persistentvolume = EXCLUDED.persistentvolume,
-				storageclass = EXCLUDED.storageclass,
-				last_seen_pod = CASE
-					WHEN EXCLUDED.last_seen_pod != '' THEN EXCLUDED.last_seen_pod
-					ELSE daily_pvc_digests.last_seen_pod
-				END,
-				vm_name = CASE
-					WHEN EXCLUDED.vm_name != '' THEN EXCLUDED.vm_name
-					ELSE daily_pvc_digests.vm_name
-				END,
-				capacity_bytes = GREATEST(daily_pvc_digests.capacity_bytes, EXCLUDED.capacity_bytes),
-				request_bytes = GREATEST(daily_pvc_digests.request_bytes, EXCLUDED.request_bytes),
-				usage_bytes_min = LEAST(daily_pvc_digests.usage_bytes_min, EXCLUDED.usage_bytes_min),
-				usage_bytes_max = GREATEST(daily_pvc_digests.usage_bytes_max, EXCLUDED.usage_bytes_max),
-				usage_bytes_avg = (daily_pvc_digests.usage_bytes_avg * daily_pvc_digests.sample_count + EXCLUDED.usage_bytes_avg * EXCLUDED.sample_count)
-					/ NULLIF(daily_pvc_digests.sample_count + EXCLUDED.sample_count, 0),
-				sample_count = daily_pvc_digests.sample_count + EXCLUDED.sample_count`,
-			d.BucketDate, orgID, clusterUUID, d.Namespace,
-			d.PVC, d.PV, d.StorageClass,
-			d.CapacityBytes, d.RequestBytes,
-			d.UsageBytesMin, d.UsageBytesMax, d.UsageBytesAvg,
-			d.SampleCount, d.LastSeenPod, d.VMName,
-		)
+	ordered := sortedPVCDigests(digests)
+
+	return WithDeadlockRetry("upsert PVC digests", func() error {
+		tx, err := pool.Begin(ctx)
 		if err != nil {
-			return fmt.Errorf("upserting PVC digest %s/%s: %w", d.Namespace, d.PVC, err)
+			return fmt.Errorf("begin PVC digest upsert: %w", err)
 		}
-	}
-	return nil
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		for _, d := range ordered {
+			if _, err := tx.Exec(ctx, upsertPVCDigestSQL,
+				d.BucketDate, orgID, clusterUUID, d.Namespace,
+				d.PVC, d.PV, d.StorageClass,
+				d.CapacityBytes, d.RequestBytes,
+				d.UsageBytesMin, d.UsageBytesMax, d.UsageBytesAvg,
+				d.SampleCount, d.LastSeenPod, d.VMName,
+			); err != nil {
+				return fmt.Errorf("upserting PVC digest %s/%s: %w", d.Namespace, d.PVC, err)
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit PVC digests: %w", err)
+		}
+		return nil
+	})
 }
 
 // ProcessStorageCSV is the top-level entry point for storage CSV ingestion.

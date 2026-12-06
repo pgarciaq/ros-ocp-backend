@@ -3,6 +3,7 @@ package ingestion
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -154,6 +155,41 @@ func EnsureHourlyVMDigestPartitions(ctx context.Context, pool *pgxpool.Pool, dig
 	}
 }
 
+// sortedVMHourlyDigestKeys returns the digests' keys in a deterministic order
+// matching the hourly_vm_digests unique index
+// (org_id, cluster_uuid, namespace, vm_name, report_date, hour).
+//
+// #1074: same hazard and same fix as sortedNodeHourlyDigestKeys — map order is
+// random per run, so concurrent overlapping batches could deadlock.
+func sortedVMHourlyDigestKeys(digests map[VMHourlyDigestKey]VMHourlyDigestResult) []VMHourlyDigestKey {
+	keys := make([]VMHourlyDigestKey, 0, len(digests))
+	for k := range digests {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b VMHourlyDigestKey) int {
+		if c := cmpStr(a.Namespace, b.Namespace); c != 0 {
+			return c
+		}
+		if c := cmpStr(a.VMName, b.VMName); c != 0 {
+			return c
+		}
+		if a.BucketDate.Before(b.BucketDate) {
+			return -1
+		}
+		if a.BucketDate.After(b.BucketDate) {
+			return 1
+		}
+		if a.Hour < b.Hour {
+			return -1
+		}
+		if a.Hour > b.Hour {
+			return 1
+		}
+		return 0
+	})
+	return keys
+}
+
 // UpsertHourlyVMDigests writes hourly VM digests using pgx.Batch.
 func UpsertHourlyVMDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, digests map[VMHourlyDigestKey]VMHourlyDigestResult) error {
 	if len(digests) == 0 {
@@ -161,36 +197,40 @@ func UpsertHourlyVMDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clust
 	}
 
 	EnsureHourlyVMDigestPartitions(ctx, pool, digests)
+	keys := sortedVMHourlyDigestKeys(digests)
 
-	batch := &pgx.Batch{}
-	for _, d := range digests {
-		batch.Queue(`
-			INSERT INTO hourly_vm_digests (
-				org_id, cluster_uuid, namespace, vm_name, report_date, hour,
-				cpu_usage_p95_mc, mem_usage_p95_kib, sample_count,
-				disk_read_iops_p95, disk_write_iops_p95, updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
-			ON CONFLICT (org_id, cluster_uuid, namespace, vm_name, report_date, hour)
-			DO UPDATE SET
-				cpu_usage_p95_mc = EXCLUDED.cpu_usage_p95_mc,
-				mem_usage_p95_kib = EXCLUDED.mem_usage_p95_kib,
-				sample_count = EXCLUDED.sample_count,
-				disk_read_iops_p95 = EXCLUDED.disk_read_iops_p95,
-				disk_write_iops_p95 = EXCLUDED.disk_write_iops_p95,
-				updated_at = NOW()`,
-			orgID, clusterUUID, d.Namespace, d.VMName,
-			d.BucketDate.Format("2006-01-02"), d.Hour,
-			d.CPUUsageP95MC, d.MemUsageP95KiB, d.SampleCount,
-			d.DiskReadIOPSP95, d.DiskWriteIOPSP95,
-		)
-	}
-
-	br := pool.SendBatch(ctx, batch)
-	defer func() { _ = br.Close() }()
-	for range digests {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("upsert hourly VM digest: %w", err)
+	return WithDeadlockRetry("upsert hourly VM digests", func() error {
+		batch := &pgx.Batch{}
+		for _, key := range keys {
+			d := digests[key]
+			batch.Queue(`
+				INSERT INTO hourly_vm_digests (
+					org_id, cluster_uuid, namespace, vm_name, report_date, hour,
+					cpu_usage_p95_mc, mem_usage_p95_kib, sample_count,
+					disk_read_iops_p95, disk_write_iops_p95, updated_at
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
+				ON CONFLICT (org_id, cluster_uuid, namespace, vm_name, report_date, hour)
+				DO UPDATE SET
+					cpu_usage_p95_mc = EXCLUDED.cpu_usage_p95_mc,
+					mem_usage_p95_kib = EXCLUDED.mem_usage_p95_kib,
+					sample_count = EXCLUDED.sample_count,
+					disk_read_iops_p95 = EXCLUDED.disk_read_iops_p95,
+					disk_write_iops_p95 = EXCLUDED.disk_write_iops_p95,
+					updated_at = NOW()`,
+				orgID, clusterUUID, d.Namespace, d.VMName,
+				d.BucketDate.Format("2006-01-02"), d.Hour,
+				d.CPUUsageP95MC, d.MemUsageP95KiB, d.SampleCount,
+				d.DiskReadIOPSP95, d.DiskWriteIOPSP95,
+			)
 		}
-	}
-	return nil
+
+		br := pool.SendBatch(ctx, batch)
+		defer func() { _ = br.Close() }()
+		for range keys {
+			if _, err := br.Exec(); err != nil {
+				return fmt.Errorf("upsert hourly VM digest: %w", err)
+			}
+		}
+		return nil
+	})
 }

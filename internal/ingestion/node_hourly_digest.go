@@ -3,6 +3,7 @@ package ingestion
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -108,6 +109,40 @@ func EnsureHourlyNodeDigestPartitions(ctx context.Context, pool *pgxpool.Pool, d
 	}
 }
 
+// sortedNodeHourlyDigestKeys returns the digests' keys in a deterministic
+// order matching the hourly_node_digests unique index
+// (org_id, cluster_uuid, node_name, report_date, hour).
+//
+// #1074: the batch used to range over the map, so two transactions upserting
+// overlapping rows acquired locks in Go's random iteration order and could
+// deadlock (40P01). Deterministic order is the primary prevention; the retry
+// below is defense-in-depth.
+func sortedNodeHourlyDigestKeys(digests map[NodeHourlyDigestKey]NodeHourlyDigestResult) []NodeHourlyDigestKey {
+	keys := make([]NodeHourlyDigestKey, 0, len(digests))
+	for k := range digests {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b NodeHourlyDigestKey) int {
+		if c := cmpStr(a.NodeName, b.NodeName); c != 0 {
+			return c
+		}
+		if a.BucketDate.Before(b.BucketDate) {
+			return -1
+		}
+		if a.BucketDate.After(b.BucketDate) {
+			return 1
+		}
+		if a.Hour < b.Hour {
+			return -1
+		}
+		if a.Hour > b.Hour {
+			return 1
+		}
+		return 0
+	})
+	return keys
+}
+
 // UpsertHourlyNodeDigests writes hourly node digests using pgx.Batch.
 func UpsertHourlyNodeDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, digests map[NodeHourlyDigestKey]NodeHourlyDigestResult) error {
 	if len(digests) == 0 {
@@ -115,35 +150,39 @@ func UpsertHourlyNodeDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 	}
 
 	EnsureHourlyNodeDigestPartitions(ctx, pool, digests)
+	keys := sortedNodeHourlyDigestKeys(digests)
 
-	batch := &pgx.Batch{}
-	for _, d := range digests {
-		batch.Queue(`
-			INSERT INTO hourly_node_digests (
-				org_id, cluster_uuid, node_name, report_date, hour,
-				cpu_usage_p95_mc, mem_usage_p95_kib, sample_count,
-				max_pod_count, updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
-			ON CONFLICT (org_id, cluster_uuid, node_name, report_date, hour)
-			DO UPDATE SET
-				cpu_usage_p95_mc = EXCLUDED.cpu_usage_p95_mc,
-				mem_usage_p95_kib = EXCLUDED.mem_usage_p95_kib,
-				sample_count = EXCLUDED.sample_count,
-				max_pod_count = EXCLUDED.max_pod_count,
-				updated_at = NOW()`,
-			orgID, clusterUUID, d.NodeName,
-			d.BucketDate.Format("2006-01-02"), d.Hour,
-			d.CPUUsageP95MC, d.MemUsageP95KiB, d.SampleCount,
-			d.MaxPodCount,
-		)
-	}
-
-	br := pool.SendBatch(ctx, batch)
-	defer func() { _ = br.Close() }()
-	for range digests {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("upsert hourly node digest: %w", err)
+	return WithDeadlockRetry("upsert hourly node digests", func() error {
+		batch := &pgx.Batch{}
+		for _, key := range keys {
+			d := digests[key]
+			batch.Queue(`
+				INSERT INTO hourly_node_digests (
+					org_id, cluster_uuid, node_name, report_date, hour,
+					cpu_usage_p95_mc, mem_usage_p95_kib, sample_count,
+					max_pod_count, updated_at
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
+				ON CONFLICT (org_id, cluster_uuid, node_name, report_date, hour)
+				DO UPDATE SET
+					cpu_usage_p95_mc = EXCLUDED.cpu_usage_p95_mc,
+					mem_usage_p95_kib = EXCLUDED.mem_usage_p95_kib,
+					sample_count = EXCLUDED.sample_count,
+					max_pod_count = EXCLUDED.max_pod_count,
+					updated_at = NOW()`,
+				orgID, clusterUUID, d.NodeName,
+				d.BucketDate.Format("2006-01-02"), d.Hour,
+				d.CPUUsageP95MC, d.MemUsageP95KiB, d.SampleCount,
+				d.MaxPodCount,
+			)
 		}
-	}
-	return nil
+
+		br := pool.SendBatch(ctx, batch)
+		defer func() { _ = br.Close() }()
+		for range keys {
+			if _, err := br.Exec(); err != nil {
+				return fmt.Errorf("upsert hourly node digest: %w", err)
+			}
+		}
+		return nil
+	})
 }
