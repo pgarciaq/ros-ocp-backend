@@ -34,7 +34,7 @@ All metrics use the `rosocp_` prefix.
 | `rosocp_invalid_csv_total` | Counter | — | Invalid container CSVs received |
 | `rosocp_invalid_namespace_csv_total` | Counter | — | Invalid namespace CSVs received |
 | `rosocp_csv_fetch_error_total` | Counter | — | S3/HTTP CSV download failures |
-| `ros_ocp_plugin_hook_errors_total` | Counter | `plugin`, `hook_type` | Plugin ingest hook failures (non-fatal) |
+| `ros_ocp_plugin_hook_errors_total` | Counter | `plugin`, `hook_type` | Plugin ingest degradations (non-fatal): hook failures and post-commit auxiliary digest flushes |
 | `rosocp_gpu_model_unrecognized_total` | Counter | — | GPU model strings not found in catalog (aggregate count; check logs for specific models) |
 
 ### Operational Health
@@ -179,7 +179,7 @@ All metrics use the `rosocp_` prefix.
 
 ### Symptoms
 
-- Container CSV ingestion succeeded but GPU/node digest hooks failed (logged as `IngestHook <name> failed (non-fatal)`).
+- Container CSV ingestion succeeded but an auxiliary GPU/node digest flush failed (logged as `auxiliary digest domain <name> failed (non-fatal)`) or a hook failed (logged as `IngestHook <name> failed (non-fatal)`). Container digests are committed either way.
 - `clusters.ingest_hooks_failed` is `true` for the cluster.
 - Recommendations may proceed with stale or partial GPU/node digest data.
 

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -70,11 +71,45 @@ func ingestCSVFromURL(
 func nativeCSVIngestViaPlugins(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID, csvType string) (handled bool, err error) {
 	handled, _, hookErrs, err := plugin.DispatchCSV(ctx, pool, r, orgID, clusterUUID, csvType)
 	if err != nil {
-		return handled, err
+		auxErrs, ok := auxiliaryIngestHookErrors(err)
+		if !ok {
+			return handled, err
+		}
+		applyIngestHookFailures(ctx, pool, orgID, clusterUUID, "auxiliary digest domain", auxErrs, handled)
+		return handled, nil
 	}
+	applyIngestHookFailures(ctx, pool, orgID, clusterUUID, "IngestHook", hookErrs, handled)
+	return handled, nil
+}
+
+// auxiliaryIngestHookErrors re-shapes a post-commit auxiliary digest failure
+// (#1009) into the ADR-0102 non-fatal form. The container digests are already
+// committed, so a GPU/node flush failure is a degraded auxiliary domain — not
+// a failed ingest — and takes the same path as an IngestHook failure: logged,
+// counted under ros_ocp_plugin_hook_errors_total{plugin=<domain>}, and
+// surfaced as the cluster's ingest_hooks_failed flag.
+//
+// Returns ok=false for every other error, which stays fatal.
+func auxiliaryIngestHookErrors(err error) ([]plugin.HookError, bool) {
+	var aux *ingestion.AuxiliaryError
+	if !errors.As(err, &aux) {
+		return nil, false
+	}
+	out := make([]plugin.HookError, 0, len(aux.Failures))
+	for _, failure := range aux.Failures {
+		out = append(out, plugin.HookError{HookName: failure.Domain, Err: failure.Err})
+	}
+	return out, true
+}
+
+// applyIngestHookFailures records non-fatal auxiliary failures and keeps the
+// per-cluster degradation flag in step with them. `kind` labels the log line:
+// "IngestHook" for real hooks, "auxiliary digest domain" for post-commit
+// digest flushes that took the same non-fatal path (#1009).
+func applyIngestHookFailures(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, kind string, hookErrs []plugin.HookError, handled bool) {
 	log := logging.GetLogger()
 	for _, he := range hookErrs {
-		log.Warnf("IngestHook %s failed (non-fatal): org=%s cluster=%s %v", he.HookName, orgID, clusterUUID, he.Err)
+		log.Warnf("%s %s failed (non-fatal): org=%s cluster=%s %v", kind, he.HookName, orgID, clusterUUID, he.Err)
 		PluginHookErrors.WithLabelValues(he.HookName, "after_ingest").Inc()
 	}
 	if len(hookErrs) > 0 {
@@ -86,17 +121,26 @@ func nativeCSVIngestViaPlugins(ctx context.Context, pool *pgxpool.Pool, r io.Rea
 			log.Warnf("unable to clear ingest_hooks_failed: %v", setErr)
 		}
 	}
-	return handled, nil
 }
 
 // processContainerDigestFallback mirrors container CSV ingestion when no CSVIngestor handles "container":
 // parse digests, then upsert GPU/node digest tables only for plugins enabled in ROS_ENABLED_PLUGINS / defaults.
+// Auxiliary failures after the container digests commit follow the same
+// non-fatal path as the plugin dispatch (#1009).
 func processContainerDigestFallback(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) error {
 	_, err := ingestion.ParseAndDigestCSV(ctx, pool, r, orgID, clusterUUID, ingestion.ParseDigestOptions{
 		EnableGPU:  plugin.EnabledFor("gpu"),
 		EnableNode: plugin.EnabledFor("node"),
 	})
-	return err
+	if err == nil {
+		return nil
+	}
+	auxErrs, ok := auxiliaryIngestHookErrors(err)
+	if !ok {
+		return err
+	}
+	applyIngestHookFailures(ctx, pool, orgID, clusterUUID, "auxiliary digest domain", auxErrs, true)
+	return nil
 }
 
 // reportTopologyFacts extracts manifest topology facts from an enriched

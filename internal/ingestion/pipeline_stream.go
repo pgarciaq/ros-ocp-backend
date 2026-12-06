@@ -222,10 +222,10 @@ func parseAndDigestCSVStream(
 	upsertStart := time.Now()
 	// #822: the ingest-flush metrics now ride the single EOF batch write
 	// (the successor of the removed mid-stream flush measurement). The
-	// section includes the GPU/node writes on the multi-write path (the
-	// single-tx path commits them together by design) — a deliberate
-	// sub-phase overlapping the enclosing parse timer. Success-gated: a
-	// failed write does not count as a flush.
+	// section measures the container digest write only: the auxiliary
+	// GPU/node flushes are a separate, non-fatal phase (#1009), so their
+	// failure must not mark the container flush as failed. Success-gated:
+	// a failed container write does not count as a flush.
 	eofWriteOK := false
 	defer func() {
 		if eofWriteOK {
@@ -239,28 +239,12 @@ func parseAndDigestCSVStream(
 		return fmt.Errorf("digest partitions: %w", err)
 	}
 
+	// Container digests first, in either write shape. They are the primary
+	// product, so the auxiliary domains below never share a transaction with
+	// them: a GPU/node failure must leave the container data committed
+	// (#1009, ADR-0102) instead of rolling it back and replaying the file.
 	if useSingleIngestTx {
-		if gpuAccum != nil {
-			months := map[time.Time]struct{}{}
-			for k := range gpuAccum.groups {
-				monthStart := time.Date(k.date.Year(), k.date.Month(), 1, 0, 0, 0, 0, time.UTC)
-				months[monthStart] = struct{}{}
-			}
-			if gpuBHAccum != nil {
-				for k := range gpuBHAccum.groups {
-					monthStart := time.Date(k.date.Year(), k.date.Month(), 1, 0, 0, 0, 0, time.UTC)
-					months[monthStart] = struct{}{}
-				}
-			}
-			ensureGPUDigestPartitionsForMonths(ctx, pool, months)
-		}
-		if len(nodeAccum) > 0 {
-			EnsureNodeDigestPartitions(ctx, pool, nodeAccum)
-		}
-		if len(nodeBHAccum) > 0 {
-			EnsureNodeDigestPartitions(ctx, pool, nodeBHAccum)
-		}
-		if err := commitIngestInSingleTx(ctx, pool, grouped, gpuAccum, gpuBHAccum, nodeAccum, nodeBHAccum, scheduleCache, orgID, clusterUUID); err != nil {
+		if err := commitContainerDigestsInSingleTx(ctx, pool, grouped, scheduleCache, orgID, clusterUUID); err != nil {
 			return err
 		}
 		logging.ForOrg(orgID, clusterUUID).WithFields(map[string]interface{}{
@@ -275,40 +259,50 @@ func parseAndDigestCSVStream(
 			"upsert_elapsed": time.Since(upsertStart).Round(time.Millisecond),
 			"total_elapsed":  time.Since(startTime).Round(time.Millisecond),
 		}).Infof("ProcessCSVToDigests: upserted %d digests", len(grouped))
-
-		if gpuAccum != nil {
-			if err := gpuAccum.flush(ctx, pool, orgID, clusterUUID); err != nil {
-				return fmt.Errorf("GPU digest upsert: %w", err)
-			}
-		}
-		if gpuBHAccum != nil {
-			if err := gpuBHAccum.flushWithSchedule(ctx, pool, orgID, clusterUUID, ScheduleTypeBusinessHours); err != nil {
-				return fmt.Errorf("GPU business_hours digest upsert: %w", err)
-			}
-		}
-		if len(nodeAccum) > 0 {
-			cfg := config.GetConfig()
-			if err := FlushNodeDigests(ctx, pool, nodeAccum, orgID, clusterUUID, cfg.NodeAllocatableFactor); err != nil {
-				return fmt.Errorf("node digest upsert: %w", err)
-			}
-		}
-		if len(nodeBHAccum) > 0 {
-			cfg := config.GetConfig()
-			if err := FlushNodeDigestsWithSchedule(ctx, pool, nodeBHAccum, orgID, clusterUUID, cfg.NodeAllocatableFactor, ScheduleTypeBusinessHours); err != nil {
-				return fmt.Errorf("node business_hours digest upsert: %w", err)
-			}
-		}
 	}
 
+	// The container flush is committed from here on.
+	eofWriteOK = true
+
+	// Auxiliary domains. Every one is attempted even after a failure (a GPU
+	// error must not also cost the node digests), and the collected failures
+	// go back to the dispatcher as *AuxiliaryError, which applies the
+	// ADR-0102 non-fatal treatment (log, metric, cluster flag).
+	var auxFailures []AuxFailure
+	if gpuAccum != nil {
+		if err := gpuAccum.flush(ctx, pool, orgID, clusterUUID); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "gpu", Err: err})
+		}
+	}
+	if gpuBHAccum != nil {
+		if err := gpuBHAccum.flushWithSchedule(ctx, pool, orgID, clusterUUID, ScheduleTypeBusinessHours); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "gpu_business_hours", Err: err})
+		}
+	}
+	if len(nodeAccum) > 0 {
+		cfg := config.GetConfig()
+		if err := FlushNodeDigests(ctx, pool, nodeAccum, orgID, clusterUUID, cfg.NodeAllocatableFactor); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "node", Err: err})
+		}
+	}
+	if len(nodeBHAccum) > 0 {
+		cfg := config.GetConfig()
+		if err := FlushNodeDigestsWithSchedule(ctx, pool, nodeBHAccum, orgID, clusterUUID, cfg.NodeAllocatableFactor, ScheduleTypeBusinessHours); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "node_business_hours", Err: err})
+		}
+	}
 	if len(nodeAccum) > 0 && config.HourlyNodeDigestsEnabled() {
 		hourlyMap := BuildHourlyNodeDigests(nodeAccum)
 		if err := UpsertHourlyNodeDigests(ctx, pool, orgID, clusterUUID, hourlyMap); err != nil {
-			return fmt.Errorf("hourly node digest upsert: %w", err)
+			auxFailures = append(auxFailures, AuxFailure{Domain: "node_hourly", Err: err})
+		} else {
+			logging.ForOrg(orgID, clusterUUID).Infof(
+				"ProcessCSVToDigests: upserted %d hourly node digests", len(hourlyMap))
 		}
-		logging.ForOrg(orgID, clusterUUID).Infof(
-			"ProcessCSVToDigests: upserted %d hourly node digests", len(hourlyMap))
 	}
 
-	eofWriteOK = true
+	if len(auxFailures) > 0 {
+		return &AuxiliaryError{Failures: auxFailures}
+	}
 	return nil
 }

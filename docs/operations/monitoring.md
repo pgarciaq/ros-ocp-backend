@@ -101,7 +101,7 @@ All application metrics use the `rosocp_` prefix except business-hours reship me
 | `rosocp_db_error_total` | Counter | — | Generic database errors |
 | `rosocp_partition_missing_error_total` | Counter | `resource_name` | Writes failed because a monthly partition does not exist (e.g. `workload_metrics`, `historical_recommendation_set`) |
 | `rosocp_quality_partition_missing_total` | Counter | — | Quality-metrics write failed due to missing partition |
-| `ros_ocp_plugin_hook_errors_total` | Counter | `plugin`, `hook_type` | Non-fatal plugin ingest hook failures (processing continues) |
+| `ros_ocp_plugin_hook_errors_total` | Counter | `plugin`, `hook_type` | Non-fatal plugin ingest degradations (processing continues): `IngestHook` failures and post-commit auxiliary digest flushes (`gpu`, `gpu_business_hours`, `node`, `node_business_hours`, `node_hourly`) |
 
 **Source files:** `internal/services/metrics.go`, `internal/model/metrics.go`, `internal/utils/metrics.go`, `internal/engine/quality.go`
 

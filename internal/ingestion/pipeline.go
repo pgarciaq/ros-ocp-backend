@@ -67,6 +67,10 @@ func EnsureDigestPartitions(ctx context.Context, pool *pgxpool.Pool, keys []Dige
 
 // ParseAndDigestCSV parses container CSV in a single streaming pass, groups by
 // container-day, upserts usage samples (flushed every 1000 rows) and digests.
+//
+// When opts enables the auxiliary GPU/node domains, their flush failures after
+// the container digests commit are returned as *AuxiliaryError: the container
+// ingest succeeded, and the caller decides the non-fatal handling (#1009).
 func ParseAndDigestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string, opts ...ParseDigestOptions) ([]MetricRow, error) {
 	var o ParseDigestOptions
 	if len(opts) > 0 {

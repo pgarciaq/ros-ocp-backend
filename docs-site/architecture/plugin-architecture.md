@@ -1,6 +1,6 @@
 # Recommendation Plugin Architecture — Current Design
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-06
 
 > **Date:** 2026-05-18  
 > **Status:** Implemented (iterative; outer Kafka dispatch remains partly explicit)  
@@ -273,10 +273,10 @@ import (
 
 **Container CSV seam:**
 
-- `ParseAndDigestCSV` returns `[]MetricRow` after upserting container digests.
-- Enabled `IngestHook` plugins (`gpu`, `node`) run `UpsertGPUDigests` / `UpsertNodeDigests` from `report_processor.go` after `CSVIngestor.IngestCSV`.
-- When no ingestor handles `container`, `processContainerDigestFallback` performs the same conditional upserts keyed off `plugin.EnabledFor("gpu"|"node")`.
-- `ProcessCSVToDigests` remains a tool/test helper that **always** chains GPU + node upserts (no registry awareness).
+- `ParseAndDigestCSV` returns `[]MetricRow` after upserting container digests. On the streaming path it returns nil rows, so `DispatchCSV` fires no `IngestHook` for `container`: the GPU/node digest upserts run **inside** the parse, gated by `ParseDigestOptions{EnableGPU, EnableNode}` from the claiming ingestor (`ContainerPlugin.IngestCSV`) or the fallback.
+- Those auxiliary flushes run **after** the container digests commit and report failures as `*ingestion.AuxiliaryError`, never as a failed ingest (§6.1.1).
+- When no ingestor handles `container`, `processContainerDigestFallback` runs the same parse with the same enable flags and the same non-fatal handling.
+- `ProcessCSVToDigests` remains a tool/test helper that **always** chains GPU + node upserts (no registry awareness); its callers receive the same `*AuxiliaryError` shape.
 
 **Outer Kafka routing:**
 
@@ -296,6 +296,17 @@ import (
 **Why this matters:** Isolation between domains limits blast radius. Before plugins, a GPU digest failure could fail the entire container ingest path. Now `processContainerDigestFallback` + hooks isolate failures per domain.
 
 **Future extension:** A `Critical() bool` trait on hooks could mark must-succeed contributors that abort the batch — not part of the initial design.
+
+### 6.1.2 Auxiliary digest flushes (#1009)
+
+GPU and node digest upserts are **not** `IngestHook` calls on the streaming container path: they run inside `ParseAndDigestCSV` (per-file stream) or `ContainerDigestBatch.Flush` (staged batches) after the container digests commit. They follow the same non-fatal rule as hooks:
+
+1. The container digests are committed **before** any auxiliary flush, in every write shape — including the single-transaction fast path, which carries container digests only.
+2. Each failed domain is returned as `*ingestion.AuxiliaryError` and the dispatcher records it like a failed hook: warn log, `ros_ocp_plugin_hook_errors_total{plugin=<domain>,hook_type="after_ingest"}`, and the cluster `ingest_hooks_failed` flag.
+3. Every remaining domain still runs — a GPU failure does not also cost the node digests.
+4. The file is **not** marked failed and staged rows are still cleared, so a successfully ingested payload is never replayed because an auxiliary write was rejected.
+
+Domains: `gpu`, `gpu_business_hours`, `node`, `node_business_hours`, `node_hourly`.
 
 ### 6.2 API (`server.go` / handlers)
 

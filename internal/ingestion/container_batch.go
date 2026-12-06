@@ -283,7 +283,6 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 		return nil
 	}
 
-	singleTx := false
 	if b.digestBatchesStaged > 0 {
 		if err := b.finalizeStagedGroups(ctx); err != nil {
 			// Scratching this run's staged rows keeps a failed attempt from
@@ -299,58 +298,40 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 			return fmt.Errorf("digest partitions: %w", err)
 		}
 		if singleIngestTxEligible(b.totalRows, len(grouped), 0) {
-			// Partition prep for the GPU/node writers inside the single tx
-			// (#758 review finding — mirrors pipeline_stream's EOF path).
-			if b.gpuAccum != nil {
-				months := map[time.Time]struct{}{}
-				for k := range b.gpuAccum.groups {
-					months[time.Date(k.date.Year(), k.date.Month(), 1, 0, 0, 0, 0, time.UTC)] = struct{}{}
-				}
-				if b.gpuBHAccum != nil {
-					for k := range b.gpuBHAccum.groups {
-						months[time.Date(k.date.Year(), k.date.Month(), 1, 0, 0, 0, 0, time.UTC)] = struct{}{}
-					}
-				}
-				ensureGPUDigestPartitionsForMonths(ctx, b.pool, months)
-			}
-			if len(b.nodeAccum) > 0 {
-				EnsureNodeDigestPartitions(ctx, b.pool, b.nodeAccum)
-			}
-			if len(b.nodeBHAccum) > 0 {
-				EnsureNodeDigestPartitions(ctx, b.pool, b.nodeBHAccum)
-			}
-			if err := commitIngestInSingleTx(ctx, b.pool, grouped, b.gpuAccum, b.gpuBHAccum,
-				b.nodeAccum, b.nodeBHAccum, b.scheduleCache, b.orgID, b.clusterUUID); err != nil {
+			if err := commitContainerDigestsInSingleTx(ctx, b.pool, grouped, b.scheduleCache, b.orgID, b.clusterUUID); err != nil {
 				return err
 			}
-			singleTx = true
 		} else if err := upsertContainerDigests(ctx, b.pool, grouped, b.scheduleCache); err != nil {
 			return err
 		}
 	}
 
-	if !singleTx {
-		if b.gpuAccum != nil {
-			if err := b.gpuAccum.flush(ctx, b.pool, b.orgID, b.clusterUUID); err != nil {
-				return fmt.Errorf("GPU digest upsert: %w", err)
-			}
+	// Auxiliary domains (#1009): the container digests are committed (single
+	// tx, chunked upsert, or the staged finalize), so GPU/node failures are
+	// collected and returned as *AuxiliaryError for the ADR-0102 non-fatal
+	// treatment. Every domain is attempted even after a failure, and a failed
+	// GPU flush no longer keeps a successfully ingested file un-done.
+	var auxFailures []AuxFailure
+	if b.gpuAccum != nil {
+		if err := b.gpuAccum.flush(ctx, b.pool, b.orgID, b.clusterUUID); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "gpu", Err: err})
 		}
-		if b.gpuBHAccum != nil {
-			if err := b.gpuBHAccum.flushWithSchedule(ctx, b.pool, b.orgID, b.clusterUUID, ScheduleTypeBusinessHours); err != nil {
-				return fmt.Errorf("GPU business_hours digest upsert: %w", err)
-			}
+	}
+	if b.gpuBHAccum != nil {
+		if err := b.gpuBHAccum.flushWithSchedule(ctx, b.pool, b.orgID, b.clusterUUID, ScheduleTypeBusinessHours); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "gpu_business_hours", Err: err})
 		}
-		if len(b.nodeAccum) > 0 {
-			cfg := config.GetConfig()
-			if err := FlushNodeDigests(ctx, b.pool, b.nodeAccum, b.orgID, b.clusterUUID, cfg.NodeAllocatableFactor); err != nil {
-				return fmt.Errorf("node digest upsert: %w", err)
-			}
+	}
+	if len(b.nodeAccum) > 0 {
+		cfg := config.GetConfig()
+		if err := FlushNodeDigests(ctx, b.pool, b.nodeAccum, b.orgID, b.clusterUUID, cfg.NodeAllocatableFactor); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "node", Err: err})
 		}
-		if len(b.nodeBHAccum) > 0 {
-			cfg := config.GetConfig()
-			if err := FlushNodeDigestsWithSchedule(ctx, b.pool, b.nodeBHAccum, b.orgID, b.clusterUUID, cfg.NodeAllocatableFactor, ScheduleTypeBusinessHours); err != nil {
-				return fmt.Errorf("node business_hours digest upsert: %w", err)
-			}
+	}
+	if len(b.nodeBHAccum) > 0 {
+		cfg := config.GetConfig()
+		if err := FlushNodeDigestsWithSchedule(ctx, b.pool, b.nodeBHAccum, b.orgID, b.clusterUUID, cfg.NodeAllocatableFactor, ScheduleTypeBusinessHours); err != nil {
+			auxFailures = append(auxFailures, AuxFailure{Domain: "node_business_hours", Err: err})
 		}
 	}
 
@@ -360,7 +341,7 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 	if len(b.nodeAccum) > 0 && config.HourlyNodeDigestsEnabled() {
 		hourlyMap := BuildHourlyNodeDigests(b.nodeAccum)
 		if err := UpsertHourlyNodeDigests(ctx, b.pool, b.orgID, b.clusterUUID, hourlyMap); err != nil {
-			return fmt.Errorf("hourly node digest upsert: %w", err)
+			auxFailures = append(auxFailures, AuxFailure{Domain: "node_hourly", Err: err})
 		}
 	}
 
@@ -368,6 +349,9 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 		if err := deleteStagedContainerRun(ctx, b.pool, b.runID); err != nil {
 			return fmt.Errorf("delete staged samples for run %s: %w", b.runID, err)
 		}
+	}
+	if len(auxFailures) > 0 {
+		return &AuxiliaryError{Failures: auxFailures}
 	}
 	logging.ForOrg(b.orgID, b.clusterUUID).Infof(
 		"ContainerDigestBatch: finalized %d rows (staged batches: %d)", b.totalRows, b.digestBatchesStaged)

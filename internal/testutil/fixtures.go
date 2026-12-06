@@ -2,11 +2,15 @@ package testutil
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/fixedpoint"
 )
@@ -497,4 +501,24 @@ func SeedDigestSeriesFrom(t *testing.T, pool *pgxpool.Pool, start time.Time, day
 			SampleCount:      96,
 		})
 	}
+}
+
+// RejectTableWritesFor makes every write to table for one cluster fail with a
+// CHECK violation, dropped again at the end of the test. It injects an
+// auxiliary-domain write failure without touching the domain it must not
+// affect (#1009): the production write path runs unchanged, only the target
+// table rejects this cluster's rows, and the cluster scope keeps other rows in
+// the shared test database valid. table is a test-supplied literal identifier,
+// never tenant input.
+func RejectTableWritesFor(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table, clusterUUID string) {
+	t.Helper()
+	constraint := "ck_reject_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	_, err := pool.Exec(ctx, fmt.Sprintf(
+		`ALTER TABLE %s ADD CONSTRAINT %s CHECK (cluster_uuid <> '%s'::uuid)`,
+		table, constraint, clusterUUID))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s`, table, constraint))
+	})
 }
