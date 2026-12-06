@@ -216,6 +216,7 @@ func persistRecsOnPool(ctx context.Context, pool *pgxpool.Pool, result recommend
 		gpuWrites[i] = pgrec.GPURecWrite{
 			Namespace:     row.Namespace,
 			Workload:      row.Workload,
+			WorkloadType:  row.WorkloadType,
 			ContainerName: row.ContainerName,
 			NodeName:      row.NodeName,
 			Rec:           row.Rec,
@@ -407,7 +408,7 @@ func loadPathADigests(ctx context.Context, q pgdigest.Querier, fl *fileLoad, sta
 		}
 	}
 	if wantGPU {
-		grouped, err := pgdigest.ReadGPUContainerDigests(ctx, q, orgID, cluster, start, end)
+		grouped, kinds, err := pgdigest.ReadGPUContainerDigestsWithKinds(ctx, q, orgID, cluster, start, end, pgdigest.ScheduleAllHours)
 		if err != nil {
 			return err
 		}
@@ -415,13 +416,15 @@ func loadPathADigests(ctx context.Context, q pgdigest.Querier, fl *fileLoad, sta
 			return fmt.Errorf("no GPU digest rows for org_id=%s cluster_uuid=%s", orgID, cluster)
 		}
 		fl.gpuGrouped = grouped
+		fl.gpuKinds = kinds
 		attachGPUNodeMaps(fl)
 		if fl.bhEnabled {
-			bh, err := pgdigest.ReadGPUContainerDigestsWithSchedule(ctx, q, orgID, cluster, start, end, pgdigest.ScheduleBusinessHours)
+			bh, bhKinds, err := pgdigest.ReadGPUContainerDigestsWithKinds(ctx, q, orgID, cluster, start, end, pgdigest.ScheduleBusinessHours)
 			if err != nil {
 				return err
 			}
 			fl.gpuBHGrouped = bh
+			fl.gpuBHKinds = bhKinds
 			fl.gpuBHNodeMap, fl.gpuBHNodeLastSeen = gpuNodeMapsFromGrouped(bh)
 		}
 	}
@@ -792,6 +795,7 @@ func loadFiles(f commonFlags) (fileLoad, error) {
 	if wantGPU {
 		ds := csv.DailyGPUDigests(csvLoaded.Rows)
 		out.gpuGrouped = ds.Grouped
+		out.gpuKinds = ds.Kinds
 		out.gpuNodeMap = ds.NodeMap
 		out.gpuNodeLastSeen = ds.NodeLastSeen
 		out.gpuNodeCards = nodeGPUCards(out.nodeDigests)
@@ -927,6 +931,8 @@ type fileLoad struct {
 	nodeBHDigests         []node.DigestRow
 	gpuGrouped            map[gpu.GPUContainerKey][]gpu.GPUDigestRow
 	gpuBHGrouped          map[gpu.GPUContainerKey][]gpu.GPUDigestRow
+	gpuKinds              map[gpu.GPUContainerKey]string
+	gpuBHKinds            map[gpu.GPUContainerKey]string
 	gpuNodeMap            map[gpu.GPUContainerKey]string
 	gpuBHNodeMap          map[gpu.GPUContainerKey]string
 	gpuNodeLastSeen       map[string]time.Time
@@ -1269,7 +1275,7 @@ func attachBusinessHoursRecs(out *recommendResult, fl fileLoad, f commonFlags) e
 		out.BHNodeRecs = recommendNodesFrom(fl, fl.nodeBHDigests)
 	}
 	if pluginEnabled(fl.plugins, "gpu") {
-		recs, ts := recommendGPUsFrom(fl, fl.gpuBHGrouped, fl.gpuBHNodeMap, fl.gpuBHNodeLastSeen)
+		recs, ts := recommendGPUsFrom(fl, fl.gpuBHGrouped, fl.gpuBHNodeMap, fl.gpuBHNodeLastSeen, fl.gpuBHKinds)
 		out.BHGPURecs = recs
 		out.BHGPUTimeslicing = ts
 	}
@@ -1370,10 +1376,10 @@ func recommendNodesFrom(fl fileLoad, digests []node.DigestRow) []node.Rec {
 }
 
 func recommendGPUs(fl fileLoad) ([]gpuRecRow, []gpu.TimeslicingRec) {
-	return recommendGPUsFrom(fl, fl.gpuGrouped, fl.gpuNodeMap, fl.gpuNodeLastSeen)
+	return recommendGPUsFrom(fl, fl.gpuGrouped, fl.gpuNodeMap, fl.gpuNodeLastSeen, fl.gpuKinds)
 }
 
-func recommendGPUsFrom(fl fileLoad, grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow, nodeMap map[gpu.GPUContainerKey]string, nodeLastSeen map[string]time.Time) ([]gpuRecRow, []gpu.TimeslicingRec) {
+func recommendGPUsFrom(fl fileLoad, grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow, nodeMap map[gpu.GPUContainerKey]string, nodeLastSeen map[string]time.Time, kinds map[gpu.GPUContainerKey]string) ([]gpuRecRow, []gpu.TimeslicingRec) {
 	settings := gpu.DefaultGPUThresholdSettings()
 	byKey := make(map[gpu.GPUContainerKey][]*gpu.GPURec, len(grouped))
 	var rows []gpuRecRow
@@ -1401,6 +1407,7 @@ func recommendGPUsFrom(fl fileLoad, grouped map[gpu.GPUContainerKey][]gpu.GPUDig
 			rows = append(rows, gpuRecRow{
 				Namespace:     key.Namespace,
 				Workload:      key.Workload,
+				WorkloadType:  kinds[key],
 				ContainerName: key.ContainerName,
 				NodeName:      nodeMap[key],
 				Rec:           *rec,

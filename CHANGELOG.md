@@ -24,6 +24,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **MIG rows record the workload kind, so the item `id` resolves
+  ([#1129](https://github.com/pgarciaq/ros-ocp-backend/issues/1129)):** the GPU
+  digest carried `workload_type` all along, but the recommendation query never
+  selected it and the persist path never set it, so every server-written
+  `gpu_mig_recommendation_sets` row held `''` and `workload_type` could never
+  match `filter[workload_type]`. Because a MIG item's `id` is hashed from
+  (cluster, namespace, workload, **kind**, container), those items also pointed
+  at ids that `GET /recommendations/openshift/{id}` answered `404` for — the
+  documented MIG → container detail drill-down. The server now persists the
+  digest's kind, and `robne` does too — its GPU digest reader never selected
+  `workload_type` either, so the CLI leg carried the same defect — so an item
+  `id` is the container recommendation `id` of that kind for rows either writer
+  produces. Rows written before this change keep `''` until the next processing
+  pass rewrites them; there is no backfill, because a row's own kind is not
+  recoverable once it was dropped and a container can hold digest rows under
+  several kinds, so any join would guess.
+
 - **MIG list items always carry `workload_type`
   ([#1128](https://github.com/pgarciaq/ros-ocp-backend/issues/1128)):** the
   field was tagged `omitempty`, so a row persisted without a workload kind

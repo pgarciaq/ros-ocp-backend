@@ -10869,7 +10869,7 @@
           },
           "workload_type": {
             "type": "string",
-            "description": "Workload kind (for example deployment). Same field as container recommendation detail. Always present: an empty string means the row's kind was not recorded, not that the field is absent."
+            "description": "Workload kind (for example deployment). Same field as container recommendation detail. Always present: an empty string means the row was persisted before the workload kind was recorded, not that the field is absent; rows are rewritten with the kind on the next processing pass."
           },
           "container": {
             "type": "string"

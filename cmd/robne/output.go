@@ -399,6 +399,7 @@ var snapshotOutCSVHeader = []string{
 type gpuRecRow struct {
 	Namespace     string
 	Workload      string
+	WorkloadType  string
 	ContainerName string
 	NodeName      string
 	Rec           gpu.GPURec

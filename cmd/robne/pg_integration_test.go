@@ -1674,3 +1674,95 @@ func TestPersist_NodeGPUCardsRoundTrip(t *testing.T) {
 		"gpu-slots-only": 8, // fallback when the payload carries no UUIDs
 	}, nodeGPUCards(got), "the CLI time-slicing bound prefers physical cards")
 }
+
+// TestGPUKind_FromDigestToPersistedRow is #1129 acceptance 4 on the CLI leg:
+// the digest carries the workload kind, the reader surfaces it, the
+// recommendation row picks it up, and the persisted MIG row holds it — so a
+// robne-written row's id resolves exactly like a server-written one.
+func TestGPUKind_FromDigestToPersistedRow(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := testutil.TestOrgID
+	cluster := testutil.TestClusterUUID
+	start := testutil.RecentStart()
+
+	seed := func(ns, wl, ctr, kind string, day int) {
+		t.Helper()
+		testutil.SeedGPUDigest(t, pool, testutil.GPUDigestRow{
+			OrgID:               orgID,
+			IntervalStart:       start.AddDate(0, 0, day),
+			ClusterUUID:         cluster,
+			Namespace:           ns,
+			Workload:            wl,
+			WorkloadType:        kind,
+			ContainerName:       ctr,
+			GPUModelName:        "NVIDIA A100-SXM4-40GB",
+			NodeName:            "gpu-node-cli",
+			FBUsageMinMiB:       400,
+			FBUsageMaxMiB:       1200,
+			FBUsageAvgMiB:       800,
+			TensorPipeActiveMin: 0.02,
+			TensorPipeActiveMax: 0.12,
+			TensorPipeActiveAvg: 0.08,
+			DRAMActiveMin:       0.05,
+			DRAMActiveMax:       0.20,
+			DRAMActiveAvg:       0.12,
+			SMActiveMin:         0.08,
+			SMActiveMax:         0.18,
+			SMActiveAvg:         0.12,
+		})
+	}
+
+	for day := 0; day < 7; day++ {
+		seed("ml-kind", "train-kind", "gpu-worker", "statefulset", day)
+		// A later row with no recorded kind must not erase the known one.
+		seed("ml-kind", "train-empty", "gpu-worker-empty", "daemonset", day)
+	}
+	seed("ml-kind", "train-empty", "gpu-worker-empty", "", 7)
+
+	grouped, kinds, err := pgdigest.ReadGPUContainerDigestsWithKinds(
+		ctx, pool, orgID, cluster, start, start.AddDate(0, 0, 7), pgdigest.ScheduleAllHours)
+	require.NoError(t, err)
+	require.Equal(t, "statefulset", kinds[gpu.GPUContainerKey{
+		Namespace: "ml-kind", Workload: "train-kind", ContainerName: "gpu-worker",
+	}])
+	require.Equal(t, "daemonset", kinds[gpu.GPUContainerKey{
+		Namespace: "ml-kind", Workload: "train-empty", ContainerName: "gpu-worker-empty",
+	}], "a later empty kind must not erase the kind recorded before it")
+
+	rows, _ := recommendGPUsFrom(fileLoad{}, grouped, nil, nil, kinds)
+	require.NotEmpty(t, rows, "underutilized A100 digest should yield a MIG recommendation")
+	kindsByWorkload := map[string]string{}
+	for _, row := range rows {
+		kindsByWorkload[row.Workload] = row.WorkloadType
+	}
+	assert.Equal(t, "statefulset", kindsByWorkload["train-kind"],
+		"the recommendation row must carry the digest's workload kind")
+
+	require.NoError(t, persistRecommendations(ctx, commonFlags{
+		output:      poolDSN(t, pool, ""),
+		applySchema: false,
+	}, recommendResult{
+		OrgID:      orgID,
+		ClusterID:  cluster,
+		Now:        time.Date(2026, 8, 2, 2, 0, 0, 0, time.UTC),
+		plugins:    []string{"gpu"},
+		ValidTerms: []string{"short"},
+		GPURecs:    rows,
+	}))
+
+	persisted := map[string]string{}
+	rs, err := pool.Query(ctx, `
+		SELECT workload, workload_type FROM gpu_mig_recommendation_sets
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid`, orgID, cluster)
+	require.NoError(t, err)
+	defer rs.Close()
+	for rs.Next() {
+		var wl, kind string
+		require.NoError(t, rs.Scan(&wl, &kind))
+		persisted[wl] = kind
+	}
+	require.NoError(t, rs.Err())
+	assert.Equal(t, "statefulset", persisted["train-kind"],
+		"the CLI persist path must write the workload kind")
+}

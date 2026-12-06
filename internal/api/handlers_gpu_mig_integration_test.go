@@ -867,9 +867,10 @@ func TestGPUMIGRecommendations_PluginDisabled(t *testing.T) {
 // TestGetGPUMIGRecommendations_WorkloadTypeKeyAlwaysPresent pins the item
 // contract: every /gpu/mig item carries workload_type, even when the stored
 // value is empty (#1128). Before the fix the field was tagged omitempty, so a
-// row persisted without a kind silently changed the item's key set — and the
-// server persist path writes an empty kind today. An empty string is the
-// contract's "kind not recorded", not an absent field.
+// row persisted without a kind silently changed the item's key set. The server
+// persist path no longer writes an empty kind (#1129); the empty variant stays
+// reachable for rows written before that fix, so it is seeded directly here. An
+// empty string is the contract's "kind not recorded", not an absent field.
 func TestGetGPUMIGRecommendations_WorkloadTypeKeyAlwaysPresent(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	database.Pool = pool

@@ -28,7 +28,7 @@ func PersistGPUMIGRecommendationSets(
 	now := time.Now().UTC()
 	start := now.AddDate(0, 0, -core.MaxWindowDays(terms, 30))
 
-	gpuRecs, nodeMap, _, err := QueryGPURecommendations(ctx, pool, orgID, clusterUUID, start, now, terms, nil)
+	gpuRecs, nodeMap, kindMap, _, err := queryGPURecommendationsDetailed(ctx, pool, orgID, clusterUUID, start, now, terms, nil, nil)
 	if err != nil {
 		return fmt.Errorf("PersistGPUMIGRecommendationSets: query recs: %w", err)
 	}
@@ -95,6 +95,7 @@ func PersistGPUMIGRecommendationSets(
 				ClusterUUID:         clusterUUID,
 				Namespace:           ns,
 				Workload:            wl,
+				WorkloadType:        kindMap[key],
 				ContainerName:       cn,
 				NodeName:            nodeName,
 				GPUModelName:        rec.GPUModelName,

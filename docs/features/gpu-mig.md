@@ -41,6 +41,15 @@ recommendation id for `GET .../recommendations/openshift/{id}`) and
 container are expected. Group-by rows omit `id`. No nested `business_hours` on
 this list. No `GET .../gpu/mig/{id}` route.
 
+Both writers — the server's digest re-query and `robne`'s `librobne/pgdigest`
+reader — take `workload_type` from the GPU digest, so the item `id` is the
+container recommendation `id` of that kind. An empty `workload_type` means the
+row was persisted before the kind was recorded (#1129); the next processing
+pass rewrites it. The digest's natural key omits the kind, so when one container
+holds rows under several kinds both writers pick the latest non-empty kind, and
+a same-interval tie falls to the smaller kind — an empty kind never erases a
+known one.
+
 Peak hours Visual Insights is UI-only dual radar: all-hours SM/DRAM/tensor/FB
 from the list row, Peak hours metrics from container
 `gpu.{term}.business_hours`, VRAM axis from parent `total_fb_mib`. Hide Peak

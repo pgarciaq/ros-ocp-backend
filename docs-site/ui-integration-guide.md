@@ -1481,9 +1481,11 @@ Lists containers with MIG profile recommendations (`recommended_gpu_profile` set
   `GET .../gpu/timeslicing/{node}` with `cluster_uuid`, `filter[gpu_model]`, and
   `filter[term]`. MIG list rows include `id` (container recommendation id) and
   `workload_type` ([#495](https://github.com/pgarciaq/ros-ocp-backend/issues/495)).
-  `workload_type` is always present and the empty string means the row's kind was
-  not recorded ([#1128](https://github.com/pgarciaq/ros-ocp-backend/issues/1128)),
-  so read it without a key-presence check.
+  `workload_type` is always present and the empty string means the row was
+  persisted before the workload kind was recorded (the next processing pass
+  rewrites it) ([#1128](https://github.com/pgarciaq/ros-ocp-backend/issues/1128),
+  [#1129](https://github.com/pgarciaq/ros-ocp-backend/issues/1129)), so read it
+  without a key-presence check.
   Peak hours on MIG **detail** uses that `id` for
   `GET .../recommendations/openshift/{id}` → `gpu.{term}.business_hours`
   ([#493](https://github.com/pgarciaq/ros-ocp-backend/issues/493)); extra-fetch

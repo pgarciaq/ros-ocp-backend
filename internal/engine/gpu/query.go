@@ -100,6 +100,8 @@ type gpuContainerFilter struct {
 	containers []string
 }
 
+// queryGPURecommendations is queryGPURecommendationsDetailed without the
+// workload kinds, which only the callers that persist rows need.
 func queryGPURecommendations(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -109,13 +111,31 @@ func queryGPURecommendations(
 	digestFilters *GPUQueryFilters,
 	containerFilter *gpuContainerFilter,
 ) (map[GPUContainerKey][]*GPURec, map[GPUContainerKey]string, map[string]time.Time, error) {
+	recs, nodeMap, _, nodeLastSeen, err := queryGPURecommendationsDetailed(
+		ctx, pool, orgID, clusterUUID, start, end, terms, digestFilters, containerFilter)
+	return recs, nodeMap, nodeLastSeen, err
+}
+
+// queryGPURecommendationsDetailed is queryGPURecommendations plus each
+// container's workload kind. The kind lives only in the digest rows, so it is
+// read here rather than derived from the container key (#1129).
+func queryGPURecommendationsDetailed(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID, clusterUUID string,
+	start, end time.Time,
+	terms []core.TermConfig,
+	digestFilters *GPUQueryFilters,
+	containerFilter *gpuContainerFilter,
+) (map[GPUContainerKey][]*GPURec, map[GPUContainerKey]string, map[GPUContainerKey]string, map[string]time.Time, error) {
 	gpuSettings, err := ResolveGPUThresholdSettings(ctx, pool, orgID)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("load gpu thresholds: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("load gpu thresholds: %w", err)
 	}
 	gpuIdleCfg := LoadGPUIdleConfig(ctx, pool, orgID)
 	query := `
 		SELECT interval_start, namespace, workload, container_name,
+			COALESCE(workload_type, ''),
 			COALESCE(gpu_model_name, ''), COALESCE(gpu_profile_name, ''),
 			COALESCE(node_name, ''),
 			COALESCE(fb_usage_min_mib, 0), COALESCE(fb_usage_max_mib, 0), COALESCE(fb_usage_avg_mib, 0),
@@ -153,18 +173,26 @@ func queryGPURecommendations(
 		ORDER BY namespace, workload, container_name, interval_start`
 	rows, err := pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("query gpu_container_digests: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("query gpu_container_digests: %w", err)
 	}
 	defer rows.Close()
 
 	grouped := make(map[containerID][]GPUDigestRow, 32)
 	lastNode := make(map[containerID]string, 32)
+	// kindByKey holds the workload kind that a persisted row will carry. The
+	// digest's natural key omits workload_type, so a container can hold rows
+	// written under different kinds; the latest non-empty value wins, an empty
+	// value never erases a known kind, and a tie at the same interval falls to
+	// the lexicographically smaller kind so the choice does not depend on row
+	// order. /gpu/mig hashes its item id from this string, so it has to stay
+	// stable across runs (#1129).
+	kindByKey := make(map[containerID]gpuKindMark, 32)
 	nodeLastSeen := make(map[string]time.Time, 8)
 	for rows.Next() {
 		var d GPUDigestRow
-		var ns, wl, cn string
+		var ns, wl, cn, wlType string
 		err := rows.Scan(
-			&d.IntervalStart, &ns, &wl, &cn,
+			&d.IntervalStart, &ns, &wl, &cn, &wlType,
 			&d.GPUModelName, &d.GPUProfileName,
 			&d.NodeName,
 			&d.FBUsageMinMiB, &d.FBUsageMaxMiB, &d.FBUsageAvgMiB,
@@ -174,10 +202,21 @@ func queryGPURecommendations(
 			&d.GPUCount,
 		)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("scan GPU digest row: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("scan GPU digest row: %w", err)
 		}
 		key := containerID{Namespace: ns, Workload: wl, ContainerName: cn}
 		grouped[key] = append(grouped[key], d)
+		if wlType != "" {
+			prev, seen := kindByKey[key]
+			switch {
+			case !seen:
+				kindByKey[key] = gpuKindMark{kind: wlType, at: d.IntervalStart}
+			case d.IntervalStart.After(prev.at):
+				kindByKey[key] = gpuKindMark{kind: wlType, at: d.IntervalStart}
+			case d.IntervalStart.Equal(prev.at) && wlType < prev.kind:
+				kindByKey[key] = gpuKindMark{kind: wlType, at: d.IntervalStart}
+			}
+		}
 		if d.NodeName != "" {
 			lastNode[key] = d.NodeName
 			if prev, ok := nodeLastSeen[d.NodeName]; !ok || d.IntervalStart.After(prev) {
@@ -186,18 +225,20 @@ func queryGPURecommendations(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, fmt.Errorf("iterate GPU digest rows: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("iterate GPU digest rows: %w", err)
 	}
 
 	if len(grouped) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 
 	result := make(map[GPUContainerKey][]*GPURec, len(grouped))
 	nodeMapOut := make(map[GPUContainerKey]string, len(lastNode))
+	kindMapOut := make(map[GPUContainerKey]string, len(kindByKey))
 	for key, allDigests := range grouped {
 		gk := GPUContainerKey{Namespace: key.Namespace, Workload: key.Workload, ContainerName: key.ContainerName}
 		nodeMapOut[gk] = lastNode[key]
+		kindMapOut[gk] = kindByKey[key].kind
 		latest := latestGPUDigest(allDigests)
 		for _, tc := range terms {
 			windowDigests := filterGPUByWindow(allDigests, latest.IntervalStart, tc.WindowDays)
@@ -215,7 +256,13 @@ func queryGPURecommendations(
 	logging.GetLogger().WithField("cluster_uuid", clusterUUID).Infof(
 		"QueryGPURecommendations: %d containers with GPU data, %d container-term recommendations",
 		len(grouped), countGPURecs(result))
-	return result, nodeMapOut, nodeLastSeen, nil
+	return result, nodeMapOut, kindMapOut, nodeLastSeen, nil
+}
+
+// gpuKindMark is the workload kind seen at a given digest interval.
+type gpuKindMark struct {
+	kind string
+	at   time.Time
 }
 
 func countGPURecs(m map[GPUContainerKey][]*GPURec) int {

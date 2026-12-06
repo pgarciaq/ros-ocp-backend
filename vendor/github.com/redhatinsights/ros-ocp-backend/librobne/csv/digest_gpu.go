@@ -41,6 +41,10 @@ type GPUDataset struct {
 	Grouped      map[gpu.GPUContainerKey][]gpu.GPUDigestRow
 	NodeMap      map[gpu.GPUContainerKey]string
 	NodeLastSeen map[string]time.Time
+	// Kinds is each container's workload kind from the rows that fed Grouped,
+	// chosen the way the digest reader chooses it: latest non-empty day wins, an
+	// empty kind never erases a known one, and a tie falls to the smaller kind.
+	Kinds map[gpu.GPUContainerKey]string
 }
 
 // DailyGPUDigests groups container ROS rows that carry a GPU model name.
@@ -58,8 +62,11 @@ func DailyGPUDigestsWeighted(rows []Row, weightFn func(Row) float64) GPUDataset 
 		Grouped:      map[gpu.GPUContainerKey][]gpu.GPUDigestRow{},
 		NodeMap:      map[gpu.GPUContainerKey]string{},
 		NodeLastSeen: map[string]time.Time{},
+		Kinds:        map[gpu.GPUContainerKey]string{},
 	}
 	groups := make(map[gpuDayKey]*gpuDayAgg)
+	kindByDay := make(map[gpuDayKey]string)
+	kindAt := make(map[gpu.GPUContainerKey]time.Time)
 	for _, r := range rows {
 		if !r.HasGPU() {
 			continue
@@ -71,6 +78,11 @@ func DailyGPUDigestsWeighted(rows []Row, weightFn func(Row) float64) GPUDataset 
 		}
 		day := time.Date(r.IntervalStart.Year(), r.IntervalStart.Month(), r.IntervalStart.Day(), 0, 0, 0, 0, time.UTC)
 		k := gpuDayKey{date: day, namespace: r.Namespace, workload: r.WorkloadName, container: r.ContainerName}
+		if r.WorkloadType != "" {
+			if prev, ok := kindByDay[k]; !ok || r.WorkloadType < prev {
+				kindByDay[k] = r.WorkloadType
+			}
+		}
 		fbMin := int32(math.Round(r.FBUsageMinMiB))
 		fbMax := int32(math.Round(r.FBUsageMaxMiB))
 		fbAvg := int32(math.Round(r.FBUsageAvgMiB))
@@ -163,6 +175,13 @@ func DailyGPUDigestsWeighted(rows []Row, weightFn func(Row) float64) GPUDataset 
 			GPUCount:            gpuCount,
 		}
 		ds.Grouped[ck] = append(ds.Grouped[ck], row)
+		if kind, ok := kindByDay[k]; ok {
+			prevAt, seen := kindAt[ck]
+			if !seen || k.date.After(prevAt) || (k.date.Equal(prevAt) && kind < ds.Kinds[ck]) {
+				ds.Kinds[ck] = kind
+				kindAt[ck] = k.date
+			}
+		}
 		if g.nodeName != "" {
 			ds.NodeMap[ck] = g.nodeName
 			if prev, ok := ds.NodeLastSeen[g.nodeName]; !ok || k.date.After(prev) {
