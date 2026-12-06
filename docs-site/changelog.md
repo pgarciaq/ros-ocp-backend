@@ -24,6 +24,176 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A failed auxiliary digest flush no longer aborts the container ingest
+  ([#1009](https://github.com/pgarciaq/ros-ocp-backend/issues/1009)):** a GPU
+  or node auxiliary writer's error propagated out of the container ingest and
+  discarded the batch already accepted, contradicting the documented plugin
+  isolation. Auxiliary flush failures are reported as `AuxiliaryError`,
+  recorded and logged, and the primary ingest result stands; the streaming and
+  batch paths behave alike.
+
+- **`recommendation_type` is documented as required on `/settings/thresholds`
+  ([#1032](https://github.com/pgarciaq/ros-ocp-backend/issues/1032)):** the
+  handler already rejected a body without it, but `openapi.json` did not mark
+  it required, so generated clients sent the unaccepted shape. The schema now
+  marks it required and names the accepted values, and an AST-derived contract
+  test reads the handler's own validation so the document cannot drift.
+
+- **Half-cent ties and one-digit fractions format consistently
+  ([#1079](https://github.com/pgarciaq/ros-ocp-backend/issues/1079)):**
+  `SplitDollarsAndCents` rounded dollars and floored cents separately, so a
+  half-cent tie produced a value and a cents count one apart, and a fraction
+  such as `1.5` parsed as ten times too few cents. Both paths now derive from
+  one rounded cent total. The helper had no callers — `SplitCents` is the live
+  one — and is fixed in place rather than deleted.
+
+- **The plugin registry refuses duplicates and keeps testing out of production
+  ([#1078](https://github.com/pgarciaq/ros-ocp-backend/issues/1078)):** a
+  duplicate plugin name silently replaced the earlier registration, production
+  linked the testing registrar, an unknown allowlist name warned about nothing,
+  and one retention provider's failure skipped every provider after it.
+  Registration now rejects a duplicate name, the testing package is excluded
+  from production binaries by a compile-time guard test, unknown allowlist
+  entries are named and refused where the allowlist is authoritative, and
+  retention continues past one provider's error while recording it.
+
+- **Per-file plugin hooks fire, so the HCP tripwire counters move
+  ([#1083](https://github.com/pgarciaq/ros-ocp-backend/issues/1083)):**
+  `DispatchCSV` gated every hook on a rows count every plugin returned as nil,
+  so the hooks never ran and the counters were permanently zero. Hooks now
+  receive an `IngestResult{Rows, Coverage}` on both the streaming and batch
+  paths, metrics record the rows, and the tripwire reads coverage instead of
+  issuing a second query.
+
+- **The general ROS dashboard renders its panels
+  ([#1019](https://github.com/pgarciaq/ros-ocp-backend/issues/1019),
+  [#1081](https://github.com/pgarciaq/ros-ocp-backend/issues/1081)):** two
+  CloudWatch-only panels were pinned to the app-metrics datasource and never
+  rendered, a panel could reference an undeclared datasource variable, two
+  success-ratio red thresholds sat at 80 on a 0–1 metric so they could never
+  fire, and 31 stat panels rendered a green zero for an absent series. The
+  panels now name a CloudWatch-only datasource, the steps are in the metric's
+  units, and `noValue` no longer claims a measured zero; a contract test walks
+  the dashboard JSON itself.
+
+- **Narrowing down-migrations refuse instead of deleting rows
+  ([#1056](https://github.com/pgarciaq/ros-ocp-backend/issues/1056)):** six
+  downgrades (000058, 000218, 000033, 000036, 000071, 000110) deleted the rows
+  that no longer fit. Each now counts what it would delete and aborts with
+  `downgrade <NNN> blocked: <count>`, names the deliberate deduplication step,
+  and states the `force <source version>` recovery; a static scan fails if a
+  narrowing down-migration deletes without a guard. This supersedes the pinned
+  survivor behaviour [#763](https://github.com/pgarciaq/ros-ocp-backend/issues/763)
+  recorded.
+
+- **Tag-sync trust matches its allowlist
+  ([#1067](https://github.com/pgarciaq/ros-ocp-backend/issues/1067)):**
+  short-form allowlist entries matched in any namespace, the TokenReview
+  audience was not pinned, duplicate `namespace_tags` collided silently, and
+  `X-Forwarded-For` was trusted implicitly so `remote_ip` could be spoofed.
+  The audience is pinned, only namespace-qualified entries match, duplicates
+  are rejected at config load, and the client IP comes from
+  `echo.ExtractIPDirect()` unless `ROS_TRUSTED_PROXIES` is set.
+
+- **The heavy statement timeout engages on window-only lists
+  ([#1071](https://github.com/pgarciaq/ros-ocp-backend/issues/1071)):** the
+  container list counted window keys as filters, so a request that set only a
+  time window never engaged the timeout, and the predicate was triplicated
+  between the handler and both query builders. One shared predicate now
+  answers (window keys are not filters) and a handler-boundary coupling test
+  fails if a second copy reappears; the #853 EXPLAIN guard records through
+  gorm's logger on the transactional heavy path.
+
+- **PVC and node/VM digest upserts survive retry and concurrency
+  ([#1074](https://github.com/pgarciaq/ros-ocp-backend/issues/1074)):** a
+  retried PVC file re-applied part of its samples and double-counted them, and
+  the node and VM hourly batches upserted in Go map order so two workers could
+  deadlock on the same rows. The PVC digest is now atomic per file, and the
+  batches iterate in unique-index order with a bounded deadlock retry.
+
+- **Kafka failures no longer lose the file set or the run
+  ([#1075](https://github.com/pgarciaq/ros-ocp-backend/issues/1075)):** the
+  DLQ marked a different file set from the manifest's tracked rows, a failed
+  debounced run was dropped after its ack, and the producer could initialize
+  twice. The DLQ derives its set from the same tracked-row expectation, a
+  failed deferred run re-arms with capped exponential backoff (5s to 2min) and
+  a counter, and producer construction is mutex-guarded and retryable.
+
+- **Migration 000152 bounds its rewrite and the nodepool readers get their
+  index ([#1077](https://github.com/pgarciaq/ros-ocp-backend/issues/1077)):**
+  000152 rewrote seven large tables in one transaction, and the only index on
+  the rollups could not serve `(org_id, hc_cluster_id, window)`. 000152 now
+  measures and warns, naming `scripts/pre-normalize-workload-type.sh`;
+  migration 000233 adds `idx_hosted_nodepool_rollups_org_hc_window` and 000209
+  creates it for fresh installs.
+
+- **List-contract residuals across the API
+  ([#1065](https://github.com/pgarciaq/ros-ocp-backend/issues/1065)):** quota,
+  PVC, snapshot and cluster-quota lists now share
+  `listoptions.ParsePagination`; the four strict-offset handlers enforce
+  `APIMaxOffset`; container `filter[stale]`/`filter[has_gpu]` validate their
+  value sets; namespace `filter[project]` is exact; CSV numeric cells keep a
+  leading sign; snapshot CSV ships `restored_pvc_count` instead of a
+  permanently empty `last_restored_at`; `/nodes?group_by[cluster]` reports the
+  medium/cost pair; and a disabled namespace plugin answers `404`. The locked
+  `offset=abc → page 1` behaviour is unchanged.
+
+- **Settings writes own their side effects
+  ([#1066](https://github.com/pgarciaq/ros-ocp-backend/issues/1066)):**
+  `DELETE` now fires the recalculation its `PUT` sibling fired, every `PUT`
+  triggers before the response read-back so a failed read cannot cancel it, one
+  path-scoped body limit caps settings writes at 1 MiB
+  (`ROS_SETTINGS_MAX_BODY_MIB`, `413`) instead of per-handler `io.ReadAll`, and
+  an omitted business-hours `enabled` means unchanged rather than enabled.
+  Validation stays pure and ahead of every database access, so a malformed body
+  is still a `400` with the database down.
+
+- **Resolvers reach every call site
+  ([#1068](https://github.com/pgarciaq/ros-ocp-backend/issues/1068)):** OOM
+  bump parameters are resolved once per page instead of re-derived, PVC
+  notification evaluation uses the org's container thresholds rather than the
+  platform defaults, an out-of-range quota env pin refuses startup instead of
+  being silently replaced, `MarkAdopted` keys on `workload_type`, and a disabled
+  cluster override can no longer inherit the org's reship-pending marker. The
+  nested idle-detection item was already fixed at HEAD by `33d27277`.
+
+- **HCP zombie evidence is anchored to the incarnation and one source
+  ([#1069](https://github.com/pgarciaq/ros-ocp-backend/issues/1069)):** the
+  idle leg mixed days from earlier HostedCluster incarnations, `api_max_daily`
+  summed unrelated counter bases, and a short-lane requirement larger than its
+  window was clamped down instead of evaluating nothing. The leg is bounded to
+  the current `hc_uid`, `api_max_daily` comes from one source by documented
+  precedence and is named `api_source:<name>` in the raw evidence, and an
+  unsatisfiable short lane evaluates nothing; `librobne/advisory` shares the
+  same rule so the CLI cannot drift.
+
+- **Quality and history rows describe what they name
+  ([#1070](https://github.com/pgarciaq/ros-ocp-backend/issues/1070)):** the GPU
+  MIG quality read targeted `recommendation_sets`, which has no
+  `recommended_gpu_profile` column, so the metric was never written; it now
+  reads `gpu_mig_recommendation_sets` anchored to the short term. Quota and
+  cluster-quota history write `current_used` verbatim, so an observed zero is
+  data and `NULL` means "written before this fix", and the managed-tool
+  classifier uses an ordered prefix list instead of map iteration.
+
+- **librobne edge math and shared evidence
+  ([#1076](https://github.com/pgarciaq/ros-ocp-backend/issues/1076)):** an
+  all-idle GPU no longer recommends a GPU instance, one
+  `advisory.APITaxTotals` accumulator and one `SleepEvidenceStrings` builder
+  serve both the server and the CLI, the time-slicing explanation reports
+  observed days instead of the container count, and the PVC window subtracts
+  `windowDays-1` so 7d spans exactly seven days. The sub-core cluster-quota
+  saving was already fixed by `f9cafc97`.
+
+- **robne CLI contracts align
+  ([#1073](https://github.com/pgarciaq/ros-ocp-backend/issues/1073)):** csv and
+  table emit a header-only document and exit 0 when every capacity row is
+  dropped (matching json, while the #1012 clock-skew diagnosis is kept);
+  `short_required_days: 0` disables the short lane instead of falling back to
+  3; the sample lists all ten plugins; a relative `XDG_CONFIG_HOME` is warned
+  about and ignored; and `explain`, `recommend` and `validate` reject
+  positional arguments.
+
 - **A destroyed source deletes its Kruize experiments instead of leaking them
   ([#1008](https://github.com/pgarciaq/ros-ocp-backend/issues/1008)):** the
   Sources `Application.destroy` handler ran the analytics cleanup first — whose
@@ -1376,6 +1546,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   loudly instead of passing vacuously.
 
 ### Changed
+
+- **The dead compat surface and the Unleash feature-flag package are gone
+  ([#1072](https://github.com/pgarciaq/ros-ocp-backend/issues/1072)):**
+  `internal/engine/compat.go` carried 84 exported aliases with no qualified
+  root-engine caller (the issue counted 9; the V20 greps counted member
+  references as root ones), four PVC recommendation-type constants duplicated
+  wire literals, and `internal/featureflags` held a dead Unleash client with a
+  placeholder dev token. The aliases and constants are deleted, two guard tests
+  fail on a new unreferenced alias or a reappearing wire literal, and the
+  `Unleash*` config fields, the Clowder `FeatureFlags` block, the placeholder
+  defaults and the SDK vendor tree are removed — `ROS_` environment
+  configuration is otherwise unchanged.
 
 - **A fleet reduction is withheld when the remaining nodes cannot absorb the
   removed nodes' pods ([#981](https://github.com/pgarciaq/ros-ocp-backend/issues/981)):**
