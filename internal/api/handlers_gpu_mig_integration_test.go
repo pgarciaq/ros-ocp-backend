@@ -863,3 +863,70 @@ func TestGPUMIGRecommendations_PluginDisabled(t *testing.T) {
 	require.True(t, ok)
 	require.Contains(t, msg, "plugin 'gpu' is not enabled")
 }
+
+// TestGetGPUMIGRecommendations_WorkloadTypeKeyAlwaysPresent pins the item
+// contract: every /gpu/mig item carries workload_type, even when the stored
+// value is empty (#1128). Before the fix the field was tagged omitempty, so a
+// row persisted without a kind silently changed the item's key set — and the
+// server persist path writes an empty kind today. An empty string is the
+// contract's "kind not recorded", not an absent field.
+func TestGetGPUMIGRecommendations_WorkloadTypeKeyAlwaysPresent(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	seedMIGRecommendationWorkloads(t, pool, testutil.TestClusterUUID, []struct {
+		ns, wl, cn, node string
+	}{
+		{"wt-ns", "wt-known", "ctr-known", "gpu-node-wt"},
+	})
+
+	// The legacy shape: a row whose workload kind was never recorded.
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO gpu_mig_recommendation_sets (
+			org_id, cluster_uuid, namespace, workload, workload_type,
+			container_name, node_name, gpu_model_name, term,
+			recommended_gpu_profile, current_gpu_profile,
+			gpu_classification, confidence, fb_usage_max_mib, total_fb_mib,
+			gpu_idle_state, last_reported
+		) VALUES ($1, $2::uuid, 'wt-ns', 'wt-legacy', '',
+			'ctr-legacy', 'gpu-node-wt', 'NVIDIA A100-SXM4-40GB', 'short',
+			'3g.20gb', '', 'underutilized', 0.85, 1200, 40960,
+			'active', $3)`,
+		testutil.TestOrgID, testutil.TestClusterUUID, testutil.RecentStart())
+	require.NoError(t, err, "seed a MIG row with an empty workload_type")
+
+	app := setupGPUMIGEcho()
+	req := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/gpu/mig?limit=100", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// Decode the raw items so key presence is observable, not just the value.
+	var body struct {
+		Data []map[string]json.RawMessage `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Data, 2, "both the recorded and the unrecorded variant must be served")
+
+	seen := map[string]bool{}
+	for _, item := range body.Data {
+		raw, ok := item["workload_type"]
+		require.True(t, ok,
+			"every /gpu/mig item must carry workload_type; item keys: %v", mapKeys(item))
+		var kind string
+		require.NoError(t, json.Unmarshal(raw, &kind))
+		seen[kind] = true
+	}
+	assert.True(t, seen[""], "the empty kind must serialize as an empty string, not a missing key")
+	assert.True(t, seen["deployment"], "the recorded kind must still carry its value")
+}
+
+func mapKeys(m map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
+}

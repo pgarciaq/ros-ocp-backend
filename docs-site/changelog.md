@@ -24,6 +24,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **MIG list items always carry `workload_type`
+  ([#1128](https://github.com/pgarciaq/ros-ocp-backend/issues/1128)):** the
+  field was tagged `omitempty`, so a row persisted without a workload kind
+  served an item with a *different key set* from one with a kind — and the
+  server persist path currently records no kind at all
+  ([#1129](https://github.com/pgarciaq/ros-ocp-backend/issues/1129)).
+  `workload_type` is now always present (an empty string means "not recorded"),
+  matching the container list and detail responses and the documented item
+  shape. Fields whose absence is meaningful keep their conditional presence:
+  `node_name` when the digest has no node, `total_fb_mib` when the GPU model is
+  unknown.
+
 - **The GPU summary reports what its lists serve
   ([#1126](https://github.com/pgarciaq/ros-ocp-backend/issues/1126)):**
   `/recommendations/openshift/gpu` derived `mig.count` from GPU digests, which

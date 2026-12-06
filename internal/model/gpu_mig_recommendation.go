@@ -1,6 +1,11 @@
 package model
 
 // GPUMIGRecommendationEntry is one container-term row with a non-full_gpu MIG profile recommendation.
+//
+// WorkloadType is always serialized, like the container list and detail
+// responses: an empty string means the persist path recorded no kind
+// (https://github.com/pgarciaq/ros-ocp-backend/issues/1129), not a different
+// item shape.
 type GPUMIGRecommendationEntry struct {
 	// ID is NativeContainerID — the same value as GET .../recommendations/openshift/{id}.
 	// Duplicate ids across term (and GPU-model) rows for the same container are expected.
@@ -8,7 +13,7 @@ type GPUMIGRecommendationEntry struct {
 	ClusterUUID           string  `json:"cluster_uuid"`
 	Namespace             string  `json:"namespace"`
 	Workload              string  `json:"workload"`
-	WorkloadType          string  `json:"workload_type,omitempty"`
+	WorkloadType          string  `json:"workload_type"`
 	Container             string  `json:"container"`
 	Term                  string  `json:"term"`
 	GPUModel              string  `json:"gpu_model"`

@@ -206,6 +206,13 @@ Summary counts and links: `GET .../recommendations/openshift/gpu`.
 
 For savings, query the container recommendation `id` (`GET .../recommendations/openshift/{id}`) and read `gpu.medium.estimated_monthly_gpu_savings`. Duplicate `id` values across term (and GPU-model) rows for the same container are expected. Group-by rows omit `id`.
 
+`workload_type` is always present on list items, matching the container list
+and detail responses: an empty string means the row's workload kind was not
+recorded, so a client never needs a key-presence check
+([#1128](https://github.com/pgarciaq/ros-ocp-backend/issues/1128)). Fields whose
+absence carries meaning keep it — `node_name` is omitted when the digest had no
+node, and `total_fb_mib` when the GPU model is unknown.
+
 ## Settings
 
 ### Thresholds
