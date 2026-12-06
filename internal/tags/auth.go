@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,40 +38,17 @@ type tokenReviewRequest struct {
 	Spec       tokenReviewSpec `json:"spec"`
 }
 
-// tokenAudiences extracts the aud claim from a JWT without verifying it
-// (verification happens server-side at TokenReview). Projected service-account
-// tokens are audience-bound (e.g. the token Koku mounts for ROS sync carries
-// aud ros-api); reviewing them without audiences makes the API server reject
-// with "token audiences ... is invalid for the target audiences". Returns nil
-// for non-JWT or audience-less tokens, preserving the legacy review path.
-func tokenAudiences(token string) []string {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil
-	}
-	var claims struct {
-		Aud []string `json:"aud"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return nil
-	}
-	if len(claims.Aud) == 0 {
-		return nil
-	}
-	return claims.Aud
-}
-
 type tokenReviewResponse struct {
 	Status struct {
 		Authenticated bool `json:"authenticated"`
 		User          struct {
 			Username string `json:"username"`
 		} `json:"user"`
-		Error string `json:"error"`
+		// Audiences echoes the audiences the API server validated the token
+		// for. Pinning means checking this response, not just the request
+		// (#1067).
+		Audiences []string `json:"audiences"`
+		Error     string   `json:"error"`
 	} `json:"status"`
 }
 
@@ -124,10 +100,18 @@ func validateSATokenViaTokenReview(ctx context.Context, token string, allowedAcc
 		reviewURL = defaultTokenReviewURL
 	}
 
+	// #1067: the audience is ROS's, never the token's own claim. Forwarding
+	// the token's aud (the old behaviour) asked the API server to validate
+	// the token against whatever audience it already carried, so a projected
+	// token minted for another service (aud koku-api) authenticated here.
+	audience := strings.TrimSpace(cfg.TagsTokenAudience)
+	if audience == "" {
+		audience = "ros-api"
+	}
 	body, err := json.Marshal(tokenReviewRequest{
 		APIVersion: "authentication.k8s.io/v1",
 		Kind:       "TokenReview",
-		Spec:       tokenReviewSpec{Token: token, Audiences: tokenAudiences(token)},
+		Spec:       tokenReviewSpec{Token: token, Audiences: []string{audience}},
 	})
 	if err != nil {
 		return "", fmt.Errorf("marshal token review request: %w", err)
@@ -166,6 +150,14 @@ func validateSATokenViaTokenReview(ctx context.Context, token string, allowedAcc
 		return "", fmt.Errorf("token not authenticated")
 	}
 
+	if !containsString(review.Status.Audiences, audience) {
+		return "", fmt.Errorf(
+			"token review did not confirm audience %q for the presented token (got %v); "+
+				"a token minted for another service must not call this API (#1067)",
+			audience, review.Status.Audiences,
+		)
+	}
+
 	username := review.Status.User.Username
 	if !strings.HasPrefix(username, "system:serviceaccount:") {
 		return "", fmt.Errorf("token user is not a service account: %q", username)
@@ -179,13 +171,26 @@ func validateSATokenViaTokenReview(ctx context.Context, token string, allowedAcc
 		return "", fmt.Errorf("service account allowlist is not configured (ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS)")
 	}
 
-	saName := serviceAccountName(username)
+	// #1067: match only qualified identities. The old short-name branch
+	// (candidate == saName) let "koku" in ANY namespace through, so the
+	// documented simple form was strictly weaker than its allowlist implied.
+	qualified := strings.TrimPrefix(username, "system:serviceaccount:")
 	for _, candidate := range allowed {
-		if candidate == saName || candidate == username {
+		if candidate == username || candidate == qualified {
 			return username, nil
 		}
 	}
-	return "", fmt.Errorf("service account %q is not allowed", saName)
+	return "", fmt.Errorf(
+		"service account %q is not allowed (allowlist entries must be namespace:name or system:serviceaccount:namespace:name)", username)
+}
+
+func containsString(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }
 
 func parseAllowedServiceAccounts(raw string) []string {

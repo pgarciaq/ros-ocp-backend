@@ -1,6 +1,6 @@
 # Koku Integration Contract
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-06
 
 This document describes integration between ROS-OCP-Backend and Koku: **data ingestion**,
 **tag filtering**, **cost/savings estimation** (`effective_rates`), **savings recalculation**,
@@ -675,8 +675,12 @@ Koku sends `Authorization: Bearer <token>` when:
    same path used by [`ros_tag_sync._read_bearer_token()`](https://github.com/project-koku/koku/blob/main/koku/masu/processor/ros_tag_sync.py).
 
 On ROS, `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` (comma-separated) restricts which SA
-usernames pass TokenReview when not using `ROS_TAGS_DEV_TOKEN`. The Koku worker
-ServiceAccount name must appear in that list when tag-sync-style auth is enforced.
+usernames pass TokenReview when not using `ROS_TAGS_DEV_TOKEN`. Entries are
+`namespace:name` (or the full `system:serviceaccount:namespace:name`); a bare
+name is refused at startup because it would match that SA in any namespace. The
+Koku worker ServiceAccount must appear in that list when tag-sync-style auth is
+enforced, and its token must be minted for `ROS_TAGS_TOKEN_AUDIENCE` (default
+`ros-api`, the audience the on-prem chart projects).
 
 ### On-prem Helm chart (`cost-onprem-chart`)
 

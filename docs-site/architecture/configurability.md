@@ -1,6 +1,6 @@
 # Configurability Reference
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-06
 
 Complete environment variable reference for ROS-OCP Backend recommendation engines,
 classification thresholds, retention, and platform settings.
@@ -355,7 +355,9 @@ Process, database, Kafka, HTTP, plugins, and operational toggles. **No Settings 
 | Plugin denylist (CSV) <br><em>CSV of plugins to skip; overrides allowlist.</em> | (empty) | `ROS_DISABLED_PLUGINS` | — | — | No |
 | Tag filtering enabled <br><em>Enable tag filters on list APIs; requires tag sync + Koku tags.</em> | true | `ROS_TAGS_ENABLED` | — | — | No |
 | Tag source (`db` or `api`) <br><em>Chart default `api` (Koku push sync into `resolved_tags`); binary default `db` (direct Koku PostgreSQL reads on shared instance — advanced).</em> | `api` (chart) / `db` (binary) | `ROS_TAGS_SOURCE` | — | — | No |
-| Tag sync allowed service accounts <br><em>CSV of SAs allowed to POST tag sync; required in api mode (non-dev).</em> | (empty) | `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | — | — | No |
+| Tag sync allowed service accounts <br><em>CSV of SAs allowed to POST tag sync, as `namespace:name` (or `system:serviceaccount:namespace:name`); a bare name is refused at startup because it cannot express a namespace. Required in api mode (non-dev).</em> | (empty) | `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | — | — | No |
+| Tag sync token audience <br><em>Audience the TokenReview validates. A token minted for another service is rejected; on-prem Koku's projected token carries `ros-api`.</em> | `ros-api` | `ROS_TAGS_TOKEN_AUDIENCE` | — | — | No |
+| Trusted reverse proxies <br><em>CSV of IPs/CIDRs whose `X-Forwarded-For` is honoured for the logged client address. Empty trusts no proxy: `remote_ip` is the direct peer.</em> | (empty) | `ROS_TRUSTED_PROXIES` | — | — | No |
 | Tag sync dev bearer token <br><em>Dev-only static token; blocked outside DEVELOPMENT=true.</em> | (empty) | `ROS_TAGS_DEV_TOKEN` | — | — | No |
 | Tag sync max body (MiB) <br><em>Max tag sync POST body; prevents OOM from huge payloads.</em> | 10 | `ROS_TAGS_SYNC_MAX_BODY_MIB` | — | — | No |
 | CSV download max body (bytes) <br><em>Max external CSV download size (500 MiB default).</em> | 524288000 | `ROS_CSV_MAX_BODY_BYTES` | — | — | No |

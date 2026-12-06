@@ -68,6 +68,26 @@ func ValidateSyncRequest(req SyncRequest) error {
 	if len(req.NamespaceTags) > maxNamespaceTagsPerSync {
 		return fmt.Errorf("namespace_tags exceeds maximum of %d entries", maxNamespaceTagsPerSync)
 	}
+	// #1067: two entries for the same (cluster_uuid, namespace) with different
+	// tag maps are ambiguous — the stored resolved_tags would be whichever
+	// row Postgres happened to apply last, so replaying an identical payload
+	// could persist different configuration. Reject instead of guessing.
+	seenNamespaces := make(map[string]int, len(req.NamespaceTags))
+	for i, nt := range req.NamespaceTags {
+		cluster := strings.TrimSpace(nt.ClusterUUID)
+		namespace := strings.TrimSpace(nt.Namespace)
+		if cluster == "" || namespace == "" {
+			continue
+		}
+		key := cluster + "\x00" + namespace
+		if prev, ok := seenNamespaces[key]; ok {
+			return fmt.Errorf(
+				"namespace_tags[%d] duplicates namespace_tags[%d] for cluster_uuid %q namespace %q; send one entry per namespace",
+				i, prev, cluster, namespace,
+			)
+		}
+		seenNamespaces[key] = i
+	}
 	for i, nt := range req.NamespaceTags {
 		if strings.TrimSpace(nt.Namespace) == "" && strings.TrimSpace(nt.ClusterUUID) == "" {
 			continue

@@ -179,7 +179,13 @@ func StartAPIServer(ctx context.Context) {
 	// ~10–50KB list payloads showed <10% gain from jsoniter/sonic vs added
 	// dependency and compatibility risk — see internal/api/json_bench_test.go.
 	app := echo.New()
-	app.IPExtractor = echo.ExtractIPFromXFFHeader()
+	// #1067: never trust X-Forwarded-For from an arbitrary cluster peer; the
+	// access log's remote_ip is part of the internal-endpoint audit trail.
+	ipExtractor, err := trustedProxyIPExtractor(cfg.TrustedProxies)
+	if err != nil {
+		log.Fatalf("invalid ROS_TRUSTED_PROXIES: %v", err)
+	}
+	app.IPExtractor = ipExtractor
 	app.Use(echoprometheus.NewMiddlewareWithConfig(echoprometheus.MiddlewareConfig{
 		Subsystem: "rosocp",
 		LabelFuncs: map[string]echoprometheus.LabelValueFunc{

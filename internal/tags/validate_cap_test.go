@@ -90,3 +90,38 @@ func TestValidateSyncRequest_TotalValueBudget(t *testing.T) {
 		t.Errorf("the rejection must name the total budget, got: %v", err)
 	}
 }
+
+// #1067: two namespace_tags entries for the same (cluster_uuid, namespace)
+// with different maps left the stored resolved_tags to Postgres's row order,
+// so replaying an identical payload could persist different configuration.
+func TestValidateSyncRequest_RejectsDuplicateNamespaceEntries(t *testing.T) {
+	base := SyncRequest{
+		OrgID:    "org-1067",
+		SyncedAt: "2026-01-05T00:00:00Z",
+		NamespaceTags: []NamespaceTags{
+			{ClusterUUID: "11111111-1111-1111-1111-111111111111", Namespace: "web", Tags: map[string]TagValue{"env": {"prod"}}},
+			{ClusterUUID: "11111111-1111-1111-1111-111111111111", Namespace: "web", Tags: map[string]TagValue{"env": {"stage"}}},
+		},
+	}
+	err := ValidateSyncRequest(base)
+	if err == nil {
+		t.Fatal("duplicate namespace_tags entries must be rejected")
+	}
+	if !strings.Contains(err.Error(), "namespace_tags[1] duplicates namespace_tags[0]") {
+		t.Fatalf("the error must name both indices, got %q", err.Error())
+	}
+
+	// Different clusters are different keys: the same namespace may appear once
+	// per cluster.
+	base.NamespaceTags[1].ClusterUUID = "22222222-2222-2222-2222-222222222222"
+	if err := ValidateSyncRequest(base); err != nil {
+		t.Fatalf("same namespace on a different cluster is not a duplicate: %v", err)
+	}
+
+	// Entries with an empty key are skipped by the sync loop; they must not be
+	// treated as duplicates of each other.
+	base.NamespaceTags = []NamespaceTags{{}, {}}
+	if err := ValidateSyncRequest(base); err != nil {
+		t.Fatalf("placeholder entries must keep their existing skip behaviour: %v", err)
+	}
+}

@@ -458,6 +458,17 @@ type Config struct {
 	TagsSource                 string `mapstructure:"ROS_TAGS_SOURCE"`
 	TagsAllowedServiceAccounts string `mapstructure:"ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS"`
 	TagsDevToken               string `mapstructure:"ROS_TAGS_DEV_TOKEN"`
+	// TagsTokenAudience pins the audience a tag-sync caller's token must be
+	// minted for (default ros-api, matching the projected token the Koku chart
+	// mounts). The review requests this audience and requires the response to
+	// confirm it, so a token minted for another service cannot call this API
+	// (#1067).
+	TagsTokenAudience string `mapstructure:"ROS_TAGS_TOKEN_AUDIENCE"`
+	// TrustedProxies is a CSV of IPs/CIDRs whose X-Forwarded-For header is
+	// honoured when deriving the logged client address. Empty (default) trusts
+	// no proxy: remote_ip is always the direct peer, so an in-cluster caller
+	// cannot forge its audit address (#1067).
+	TrustedProxies string `mapstructure:"ROS_TRUSTED_PROXIES"`
 	// TagsSyncMaxBodyMiB caps POST /internal/tags/sync request bodies in MiB (default 10).
 	TagsSyncMaxBodyMiB int64 `mapstructure:"ROS_TAGS_SYNC_MAX_BODY_MIB"`
 	// InternalTagsAuthRequired gates bearer auth on /internal/tags/* regardless of ROS_TAGS_SOURCE (default true).
@@ -1130,6 +1141,9 @@ func validateLoadedConfig(c *Config) {
 	}
 	if c.TagsSyncMaxBodyMiB <= 0 {
 		c.TagsSyncMaxBodyMiB = 10
+	}
+	if c.TagsTokenAudience == "" {
+		c.TagsTokenAudience = "ros-api"
 	}
 	if c.APIMaxOffset <= 0 {
 		c.APIMaxOffset = 10000

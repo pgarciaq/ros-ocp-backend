@@ -37,7 +37,32 @@ func ValidateTagAuthConfig() error {
 						"set an explicit allowlist of service accounts permitted to push tags",
 				)
 			}
+		} else if err := validateAllowlistEntries(allowed); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// validateAllowlistEntries rejects bare service-account names. A bare name
+// cannot express a namespace, so it matched the SA named "koku" in EVERY
+// namespace — strictly weaker than the allowlist implies (#1067). Qualified
+// entries are namespace:name or system:serviceaccount:namespace:name.
+func validateAllowlistEntries(raw string) error {
+	for _, entry := range parseAllowedServiceAccounts(raw) {
+		if strings.Contains(entry, ":") {
+			continue
+		}
+		msg := fmt.Sprintf(
+			"ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS entry %q is a bare service-account name; "+
+				"use namespace:name (or system:serviceaccount:namespace:name) — a bare name would match that SA in any namespace (#1067)",
+			entry,
+		)
+		if config.IsDevelopment() {
+			logging.GetLogger().Warn(msg)
+			continue
+		}
+		return fmt.Errorf("%s", msg)
 	}
 	return nil
 }
