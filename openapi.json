@@ -5558,6 +5558,25 @@
           "Settings"
         ],
         "summary": "Get threshold settings",
+        "description": "Deprecated alias: prefer GET /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes.",
+        "parameters": [
+          {
+            "name": "recommendation_type",
+            "in": "query",
+            "required": true,
+            "description": "The recommendation plugin to get thresholds for. Use GET /settings/capabilities to list valid values.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "container",
+                "namespace",
+                "node",
+                "gpu",
+                "pvc"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -5576,6 +5595,25 @@
           "Settings"
         ],
         "summary": "Update threshold settings",
+        "description": "Deprecated alias: prefer PUT /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes.",
+        "parameters": [
+          {
+            "name": "recommendation_type",
+            "in": "query",
+            "required": true,
+            "description": "The recommendation plugin to update thresholds for. Use GET /settings/capabilities to list valid values.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "container",
+                "namespace",
+                "node",
+                "gpu",
+                "pvc"
+              ]
+            }
+          }
+        ],
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
@@ -5597,6 +5635,25 @@
           "Settings"
         ],
         "summary": "Reset threshold settings",
+        "description": "Deprecated alias: prefer DELETE /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes.",
+        "parameters": [
+          {
+            "name": "recommendation_type",
+            "in": "query",
+            "required": true,
+            "description": "The recommendation plugin to reset thresholds for. Use GET /settings/capabilities to list valid values.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "container",
+                "namespace",
+                "node",
+                "gpu",
+                "pvc"
+              ]
+            }
+          }
+        ],
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"

@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,11 +58,35 @@ type openAPIPathItem struct {
 }
 
 type openAPIOperation struct {
-	Parameters []struct {
-		Name string `json:"name"`
-		In   string `json:"in"`
-	} `json:"parameters"`
-	Responses map[string]openAPIResponse `json:"responses"`
+	Parameters []openAPIParameter         `json:"parameters"`
+	Responses  map[string]openAPIResponse `json:"responses"`
+}
+
+type openAPIParameter struct {
+	Name     string `json:"name"`
+	In       string `json:"in"`
+	Required bool   `json:"required"`
+	Schema   struct {
+		Type string   `json:"type"`
+		Enum []string `json:"enum"`
+	} `json:"schema"`
+}
+
+// operation returns the spec operation for an HTTP method, or nil when the
+// path item does not document that method.
+func (item openAPIPathItem) operation(method string) *openAPIOperation {
+	switch strings.ToUpper(method) {
+	case http.MethodGet:
+		return item.Get
+	case http.MethodPut:
+		return item.Put
+	case http.MethodPost:
+		return item.Post
+	case http.MethodDelete:
+		return item.Delete
+	default:
+		return nil
+	}
 }
 
 type openAPIResponse struct {
@@ -1605,17 +1633,7 @@ func openAPIPathHasQueryParam(spec openAPISpecDoc, path, method, paramName strin
 	if err := json.Unmarshal(pathRaw, &item); err != nil {
 		return false
 	}
-	var op *openAPIOperation
-	switch strings.ToUpper(method) {
-	case http.MethodGet:
-		op = item.Get
-	case http.MethodPut:
-		op = item.Put
-	case http.MethodPost:
-		op = item.Post
-	case http.MethodDelete:
-		op = item.Delete
-	}
+	op := item.operation(method)
 	if op == nil {
 		return false
 	}
@@ -1625,6 +1643,154 @@ func openAPIPathHasQueryParam(spec openAPISpecDoc, path, method, paramName strin
 		}
 	}
 	return false
+}
+
+// validatingRoute is one Go route registration whose handler validates a
+// mandatory query parameter before doing any work.
+type validatingRoute struct {
+	method  string
+	path    string
+	handler string
+}
+
+// routesValidatingRecommendationType returns the route registrations whose
+// handler calls validateThresholdRecommendationType. It reads the package
+// source instead of a hand-maintained table so the next handler that grows the
+// validator is covered without editing this test.
+func routesValidatingRecommendationType(t *testing.T) []validatingRoute {
+	t.Helper()
+
+	dir := filepath.Join(filepath.Dir(openapiJSONPath()), "internal", "api")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err, "read %s", dir)
+
+	fileSet := token.NewFileSet()
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, parseErr := parser.ParseFile(fileSet, filepath.Join(dir, name), nil, 0)
+		require.NoError(t, parseErr, "parse %s", name)
+		files = append(files, file)
+	}
+
+	validatingHandlers := map[string]bool{}
+	var registrations []validatingRoute
+
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "validateThresholdRecommendationType" {
+					validatingHandlers[fn.Name.Name] = true
+				}
+				return true
+			})
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) != 2 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if sel.Sel.Name != "GET" && sel.Sel.Name != "PUT" && sel.Sel.Name != "DELETE" {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			path, unquoteErr := strconv.Unquote(lit.Value)
+			if unquoteErr != nil {
+				return true
+			}
+			handler, ok := call.Args[1].(*ast.Ident)
+			if !ok {
+				return true
+			}
+			registrations = append(registrations, validatingRoute{sel.Sel.Name, path, handler.Name})
+			return true
+		})
+	}
+
+	var out []validatingRoute
+	seen := map[string]bool{}
+	for _, reg := range registrations {
+		if !validatingHandlers[reg.handler] {
+			continue
+		}
+		key := reg.method + " " + reg.path
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, reg)
+	}
+	return out
+}
+
+// TestOpenAPI_MandatoryValidatorParamsAreDocumentedRequired is the #1032 guard:
+// an operation whose handler calls validateThresholdRecommendationType answers
+// 400 before the handler body runs unless the request carries
+// recommendation_type, so the spec must declare it as a required query
+// parameter. The affected operations are derived from the Go route table (see
+// routesValidatingRecommendationType) rather than named here, because the
+// drift was three operations documented with no parameters at all while the
+// sibling term-settings routes documented the same parameter as required — a
+// spec-generated client could not call them.
+func TestOpenAPI_MandatoryValidatorParamsAreDocumentedRequired(t *testing.T) {
+	const param = "recommendation_type"
+
+	spec := loadOpenAPISpec(t)
+	routes := routesValidatingRecommendationType(t)
+	require.GreaterOrEqual(t, len(routes), 3,
+		"found only %d route(s) whose handler validates %s; the source scan lost the registrations and the guard would pass by checking nothing",
+		len(routes), param)
+
+	for _, route := range routes {
+		// Routes on the v1 group carry no API prefix; a route registered on the
+		// root app would, so strip it when present.
+		specPath := strings.TrimPrefix(route.path, apiV1Prefix)
+		require.True(t, strings.HasPrefix(specPath, "/recommendations/openshift/"),
+			"registered route %s %s is not a recommendations route", route.method, route.path)
+
+		pathRaw, found := spec.Paths[specPath]
+		require.True(t, found,
+			"%s %s is registered in the Go router but missing from openapi.json", route.method, route.path)
+		var item openAPIPathItem
+		require.NoError(t, json.Unmarshal(pathRaw, &item))
+		op := item.operation(route.method)
+		require.NotNil(t, op, "%s %s is registered but not documented", route.method, specPath)
+
+		var declared bool
+		for _, p := range op.Parameters {
+			if p.In != "query" || p.Name != param {
+				continue
+			}
+			declared = true
+			assert.True(t, p.Required,
+				"%s %s: handler %s validates %s first, so it is mandatory, but the spec declares it optional — a generated client would omit it and get a 400",
+				route.method, specPath, route.handler, param)
+			assert.NotEmpty(t, p.Schema.Enum,
+				"%s %s: %s must document the accepted values; the validator rejects everything else with a 400",
+				route.method, specPath, param)
+		}
+		assert.True(t, declared,
+			"%s %s: handler %s calls validateThresholdRecommendationType, but the operation declares no %s query parameter (#1032)",
+			route.method, specPath, route.handler, param)
+	}
 }
 
 func TestOpenAPI_TagFilter_QueryParameters(t *testing.T) {
