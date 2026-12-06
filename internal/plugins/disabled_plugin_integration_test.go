@@ -88,18 +88,18 @@ func dispatchContainerIngestAndHooks(ctx context.Context, pool *pgxpool.Pool, or
 	if matched == nil {
 		return nil
 	}
-	rows, err := matched.IngestCSV(ctx, pool, r, orgID, clusterUUID)
+	result, err := matched.IngestCSV(ctx, pool, r, orgID, clusterUUID)
 	if err != nil {
 		return err
 	}
-	if len(rows) == 0 {
+	if len(result.Rows) == 0 && len(result.Coverage) == 0 {
 		return nil
 	}
 	hooks := plugin.ByTrait[plugin.IngestHook]()
 	for _, hook := range hooks {
 		for _, ht := range hook.HookAfterCSVTypes() {
 			if ht == "container" {
-				if hookErr := hook.AfterIngest(ctx, pool, rows, orgID, clusterUUID); hookErr != nil {
+				if hookErr := hook.AfterIngest(ctx, pool, result, orgID, clusterUUID); hookErr != nil {
 					return hookErr
 				}
 				break

@@ -128,7 +128,7 @@ func parseAndDigestCSVStream(
 	r io.Reader,
 	orgID, clusterUUID string,
 	opts ParseDigestOptions,
-) error {
+) ([]IngestCoverage, error) {
 	groupedAll := make(map[DigestKey][]metricSample, defaultGroupedAllCapacity)
 	groupedBH := make(map[DigestKey][]metricSample, defaultGroupedBHCapacity)
 	var gpuAccum *gpuStreamAccumulator
@@ -150,16 +150,16 @@ func parseAndDigestCSVStream(
 		var loadErr error
 		scheduleCache, loadErr = bhschedule.LoadSchedules(ctx, pool, orgID, clusterUUID)
 		if loadErr != nil {
-			return fmt.Errorf("load business hours schedules: %w", loadErr)
+			return nil, fmt.Errorf("load business hours schedules: %w", loadErr)
 		}
 		if scheduleCache != nil && !scheduleCache.ProducesBusinessHoursDigests() {
 			if err := pruneBusinessHoursDigests(ctx, pool, orgID, clusterUUID); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if scheduleCache != nil && !scheduleCache.ProducesNodeBusinessHoursDigests() {
 			if err := bhschedule.PruneClusterNodeBusinessHoursDigests(ctx, pool, orgID, clusterUUID); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if opts.EnableNode && scheduleCache != nil && scheduleCache.ProducesNodeBusinessHoursDigests() {
@@ -204,11 +204,11 @@ func parseAndDigestCSVStream(
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if rowCount == 0 {
 		logging.ForOrg(orgID, clusterUUID).Info("ProcessCSVToDigests: no rows parsed")
-		return nil
+		return nil, nil
 	}
 
 	grouped := mergeDigestGroups(groupedAll, groupedBH)
@@ -236,7 +236,7 @@ func parseAndDigestCSVStream(
 	}()
 
 	if err := ensureDigestPartitionsForKeys(ctx, pool, grouped); err != nil {
-		return fmt.Errorf("digest partitions: %w", err)
+		return nil, fmt.Errorf("digest partitions: %w", err)
 	}
 
 	// Container digests first, in either write shape. They are the primary
@@ -245,7 +245,7 @@ func parseAndDigestCSVStream(
 	// (#1009, ADR-0102) instead of rolling it back and replaying the file.
 	if useSingleIngestTx {
 		if err := commitContainerDigestsInSingleTx(ctx, pool, grouped, scheduleCache, orgID, clusterUUID); err != nil {
-			return err
+			return nil, err
 		}
 		logging.ForOrg(orgID, clusterUUID).WithFields(map[string]interface{}{
 			"upsert_elapsed": time.Since(upsertStart).Round(time.Millisecond),
@@ -253,7 +253,7 @@ func parseAndDigestCSVStream(
 		}).Infof("ProcessCSVToDigests: upserted %d digests", len(grouped))
 	} else {
 		if err := upsertContainerDigests(ctx, pool, grouped, scheduleCache); err != nil {
-			return err
+			return nil, err
 		}
 		logging.ForOrg(orgID, clusterUUID).WithFields(map[string]interface{}{
 			"upsert_elapsed": time.Since(upsertStart).Round(time.Millisecond),
@@ -301,8 +301,11 @@ func parseAndDigestCSVStream(
 		}
 	}
 
+	coverage := coverageFromDigestKeys(grouped)
 	if len(auxFailures) > 0 {
-		return &AuxiliaryError{Failures: auxFailures}
+		// The container digests are committed, so the coverage is real; the
+		// caller decides the ADR-0102 handling (#1009).
+		return coverage, &AuxiliaryError{Failures: auxFailures}
 	}
-	return nil
+	return coverage, nil
 }

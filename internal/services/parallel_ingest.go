@@ -388,9 +388,10 @@ func processContainerFileBatch(
 	}
 
 	// The per-file plugin dispatch is bypassed (#707/#757 precedent): the
-	// container plugin's IngestCSV returns no rows, so its AfterIngest hooks
-	// are no-ops; the hooks-failed flag is cleared after the flush to match
-	// the dispatch's behavior.
+	// batch streams every file into shared accumulators, so there is no
+	// per-file result to hand hooks. After Flush the batch runs the hooks
+	// once for the file set with its coverage, so per-file observers (the
+	// hcp tripwire, #1083) still see batched container files.
 	// Crash-window correctness (#758 review finding): done-marking is
 	// per-file, but a retry that skips done files individually would digest
 	// only the un-done subset and REPLACE the complete distribution. Skip
@@ -445,28 +446,42 @@ func processContainerFileBatch(
 	}
 
 	if err := batch.Flush(ctx); err != nil {
-		if isTransientKafkaProcessingError(err) {
-			return err, false
+		// Auxiliary digest failures after the container commit are non-fatal
+		// (#1009): the container data landed, so the files are still done and
+		// the degradation is recorded like a hook failure.
+		auxErrs, auxiliary := auxiliaryIngestHookErrors(err)
+		if !auxiliary {
+			if isTransientKafkaProcessingError(err) {
+				return err, false
+			}
+			// Permanent flush failure fails the whole batch's succeeded files:
+			// none were marked done, and their data did not land.
+			for _, filename := range succeeded {
+				handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeContainer), err)
+			}
+			return nil, true
 		}
-		// Permanent flush failure fails the whole batch's succeeded files:
-		// none were marked done, and their data did not land.
-		for _, filename := range succeeded {
-			handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeContainer), err)
+		applyIngestHookFailures(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid,
+			"auxiliary digest domain", auxErrs, true)
+	}
+	// Per-file hook observers (#1083): the batch bypasses DispatchCSV, so it
+	// runs the hooks once for the file set with the batch's coverage (before
+	// done-marking, so a crash cannot silently skip the observation). Hooks
+	// are non-fatal; the flag clearing is skipped when their result already
+	// recorded a degradation.
+	if len(succeeded) > 0 {
+		hookErrs := plugin.RunIngestHooks(ctx, pool, "container",
+			plugin.IngestResult{Coverage: batch.Coverage()},
+			kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid)
+		if len(hookErrs) > 0 {
+			applyIngestHookFailures(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid,
+				"IngestHook", hookErrs, true)
+		} else if err := engine.SetClusterIngestHooksFailed(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, false); err != nil {
+			log.Warnf("unable to clear ingest_hooks_failed: %v", err)
 		}
-		return nil, true
 	}
 	for _, filename := range succeeded {
 		markFileDone(ctx, pool, log, manifestID, filename)
-	}
-	// Mirror the plugin dispatch's post-ingest flag clearing (the hooks are
-	// no-ops on the container path — see the bypass comment above). Only
-	// when files actually ingested: an all-done replay runs no plugin, and
-	// clearing unconditionally could hide a later hook failure (#758 review
-	// finding).
-	if len(succeeded) > 0 {
-		if err := engine.SetClusterIngestHooksFailed(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, false); err != nil {
-			log.Warnf("unable to clear ingest_hooks_failed: %v", err)
-		}
 	}
 	return nil, permanentFailed
 }

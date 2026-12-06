@@ -58,6 +58,48 @@ func metricSamplesFromRows(rows []MetricRow) []metricSample {
 	return samples
 }
 
+// IngestCoverage is the compact per-file summary of the container digest
+// groups a streaming ingest wrote: one entry per distinct (namespace,
+// workload, workload_type) across every schedule. It exists so a per-file
+// observer (the HCP tripwire, #1083) can see what landed without the streaming
+// path retaining rows. It is bounded by the digest group count (#758), never
+// by the CSV row count.
+type IngestCoverage struct {
+	Namespace    string
+	Workload     string
+	WorkloadType string
+}
+
+// coverageFromDigestKeys dedupes the merged digest keys into coverage entries,
+// in a deterministic order so tests and logs are stable.
+func coverageFromDigestKeys(grouped map[DigestKey][]metricSample) []IngestCoverage {
+	type coverageKey struct{ namespace, workload, workloadType string }
+	seen := make(map[coverageKey]struct{}, len(grouped))
+	out := make([]IngestCoverage, 0, len(grouped))
+	for k := range grouped {
+		ck := coverageKey{k.Namespace, k.Workload, k.WorkloadType}
+		if _, ok := seen[ck]; ok {
+			continue
+		}
+		seen[ck] = struct{}{}
+		out = append(out, IngestCoverage{
+			Namespace:    k.Namespace,
+			Workload:     k.Workload,
+			WorkloadType: k.WorkloadType,
+		})
+	}
+	slices.SortFunc(out, func(a, b IngestCoverage) int {
+		if c := cmpStr(a.Namespace, b.Namespace); c != 0 {
+			return c
+		}
+		if c := cmpStr(a.Workload, b.Workload); c != 0 {
+			return c
+		}
+		return cmpStr(a.WorkloadType, b.WorkloadType)
+	})
+	return out
+}
+
 // DigestKey uniquely identifies a container-day and schedule stream for aggregation.
 type DigestKey struct {
 	OrgID         string

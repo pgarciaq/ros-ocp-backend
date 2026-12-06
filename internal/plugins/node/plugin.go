@@ -75,13 +75,20 @@ func (p *NodePlugin) HookAfterCSVTypes() []string {
 	return []string{"container"}
 }
 
-func (p *NodePlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []ingestion.MetricRow, orgID, clusterUUID string) error {
-	if err := ingestion.UpsertNodeDigests(ctx, pool, rows, orgID, clusterUUID); err != nil {
+func (p *NodePlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, result plugin.IngestResult, orgID, clusterUUID string) error {
+	// The pipeline writes node digests while it streams the container CSV
+	// (pipeline_stream.go, container_batch.go), so this hook only has work
+	// when an ingestor retained full rows. Coverage entries carry no node
+	// sample and must never trigger a second write (#1083).
+	if len(result.Rows) == 0 {
+		return nil
+	}
+	if err := ingestion.UpsertNodeDigests(ctx, pool, result.Rows, orgID, clusterUUID); err != nil {
 		return err
 	}
 
 	if config.HourlyNodeDigestsEnabled() {
-		accumulators := ingestion.AggregateNodeDigests(rows)
+		accumulators := ingestion.AggregateNodeDigests(result.Rows)
 		hourlyMap := ingestion.BuildHourlyNodeDigests(accumulators)
 		if err := ingestion.UpsertHourlyNodeDigests(ctx, pool, orgID, clusterUUID, hourlyMap); err != nil {
 			return fmt.Errorf("upserting hourly node digests: %w", err)

@@ -167,7 +167,7 @@ var (
 	HCPNamespaceRowsTotal = promauto.NewCounter(
 		prometheus.CounterOpts{
 			Name: "rosocp_hcp_namespace_rows_total",
-			Help: "Container rows observed in known HCP namespaces by the hcp ingest hook (#630)",
+			Help: "Container rows or digest groups observed in known HCP namespaces by the hcp ingest hook (#630, #1083)",
 		},
 	)
 

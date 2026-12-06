@@ -609,3 +609,42 @@ func TestContainerBatch_StagedAccountingAcrossChunkFlushes(t *testing.T) {
 		})
 	}
 }
+
+// #1083: the manifest batch bypasses DispatchCSV but still must hand the
+// per-file hooks what landed, or the HCP tripwire stays permanently zero on
+// the batched path too. Coverage is per (namespace, workload, type) group,
+// deduped across files, and must survive staging — staging clears the sample
+// maps, not the observation set.
+func TestContainerBatch_CoverageSurvivesStaging(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "1234567"
+
+	// Threshold 1 stages every group as it arrives: the coverage-map analogue
+	// of TestContainerBatch_StagingThresholdStillLossless.
+	t.Setenv("ROS_INGEST_FLUSH_BATCH_SIZE", "1")
+	config.ResetForTest()
+	_ = config.GetConfig()
+	batch, err := NewContainerDigestBatch(ctx, pool, orgID, testutil.TestClusterUUID, "manifest-batch-coverage", ParseDigestOptions{})
+	require.NoError(t, err)
+
+	// File 1: two distinct workloads in two namespaces.
+	twoGroups := csvHeader + "\n" +
+		containerHourRow("08", "2.0") +
+		"2026-10-25T08:00:00Z,2026-10-25T08:59:59Z,ns-2,pod-2,wl-2,StatefulSet,ctr-2,1.0,2.0,1.0,0.0,1048576.0,2097152.0,1048576.0,1048576.0,0\n"
+	_, err = batch.AddFile(ctx, strings.NewReader(twoGroups))
+	require.NoError(t, err)
+	require.NotZero(t, batch.digestBatchesStaged, "threshold 1 must have staged the groups")
+
+	// File 2: a new hour for an ALREADY-COVERED group — dedup must collapse it.
+	_, err = batch.AddFile(ctx, strings.NewReader(containerHourCSV("09", "0.1")))
+	require.NoError(t, err)
+	require.NoError(t, batch.Flush(ctx))
+
+	coverage := batch.Coverage()
+	assert.Equal(t, []IngestCoverage{
+		{Namespace: "ns-1", Workload: "wl-1", WorkloadType: "deployment"},
+		{Namespace: "ns-2", Workload: "wl-2", WorkloadType: "statefulset"},
+	}, coverage,
+		"batch coverage must list every ingested group once (sorted), including groups that were staged out of memory (#1083)")
+}

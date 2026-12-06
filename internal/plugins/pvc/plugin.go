@@ -76,11 +76,11 @@ func (p *PVCPlugin) SupportedCSVTypes() []string {
 	return []string{string(types.PayloadTypeStorage)}
 }
 
-func (p *PVCPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *PVCPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	if err := ingestion.ProcessStorageCSV(ctx, pool, r, orgID, clusterUUID); err != nil {
-		return nil, err
+		return plugin.IngestResult{}, err
 	}
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 
 func (p *PVCPlugin) RegisterRoutes(g *echo.Group) {

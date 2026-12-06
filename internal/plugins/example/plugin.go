@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 
-	"github.com/redhatinsights/ros-ocp-backend/internal/ingestion"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 )
@@ -43,9 +42,9 @@ func (p *ExamplePlugin) SupportedCSVTypes() []string {
 	return nil
 }
 
-func (p *ExamplePlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *ExamplePlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	logging.GetLogger().WithField("plugin", p.Name()).Debug("ExamplePlugin.IngestCSV")
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 
 func (p *ExamplePlugin) HookAfterCSVTypes() []string {
@@ -53,7 +52,7 @@ func (p *ExamplePlugin) HookAfterCSVTypes() []string {
 	return nil
 }
 
-func (p *ExamplePlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []ingestion.MetricRow, orgID, clusterUUID string) error {
+func (p *ExamplePlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, result plugin.IngestResult, orgID, clusterUUID string) error {
 	logging.GetLogger().WithField("plugin", p.Name()).Debug("ExamplePlugin.AfterIngest")
 	return nil
 }

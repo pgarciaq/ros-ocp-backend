@@ -54,11 +54,11 @@ func (p *SLOPlugin) SupportedCSVTypes() []string {
 	return []string{string(types.PayloadTypeSLO)}
 }
 
-func (p *SLOPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *SLOPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	if err := ingestion.ProcessSLOCSV(ctx, pool, r, orgID, clusterUUID); err != nil {
-		return nil, err
+		return plugin.IngestResult{}, err
 	}
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 
 func (p *SLOPlugin) RetentionTables() []string {

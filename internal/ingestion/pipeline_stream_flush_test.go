@@ -63,7 +63,7 @@ func TestStreamFlushKnobIgnored_SingleEOFFlushDespiteGroupCount(t *testing.T) {
 
 	before := counterValue(t, metrics.IngestFlushTotal)
 	csv := buildMultiContainerCSV(5)
-	err := parseAndDigestCSVStream(ctx, pool, strings.NewReader(csv), orgID, clusterUUID, ParseDigestOptions{})
+	_, err := parseAndDigestCSVStream(ctx, pool, strings.NewReader(csv), orgID, clusterUUID, ParseDigestOptions{})
 	require.NoError(t, err)
 
 	after := counterValue(t, metrics.IngestFlushTotal)
@@ -95,7 +95,7 @@ func TestIncrementalDigestFlush_SmallPayloadFlushesAtEOFOnly(t *testing.T) {
 
 	before := counterValue(t, metrics.IngestFlushTotal)
 	csv := buildMultiContainerCSV(2)
-	err := parseAndDigestCSVStream(ctx, pool, strings.NewReader(csv), orgID, clusterUUID, ParseDigestOptions{})
+	_, err := parseAndDigestCSVStream(ctx, pool, strings.NewReader(csv), orgID, clusterUUID, ParseDigestOptions{})
 	require.NoError(t, err)
 
 	after := counterValue(t, metrics.IngestFlushTotal)
@@ -185,7 +185,7 @@ func TestStreamFlushKnobIgnored_ContainerDayNotFragmented(t *testing.T) {
 		row(fmt.Sprintf("%02d", h), "container-a", "0.9")
 	}
 
-	err := parseAndDigestCSVStream(ctx, pool, strings.NewReader(b.String()), orgID, clusterUUID, ParseDigestOptions{})
+	_, err := parseAndDigestCSVStream(ctx, pool, strings.NewReader(b.String()), orgID, clusterUUID, ParseDigestOptions{})
 	require.NoError(t, err)
 
 	var sampleCount int

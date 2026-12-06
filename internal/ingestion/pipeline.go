@@ -68,19 +68,19 @@ func EnsureDigestPartitions(ctx context.Context, pool *pgxpool.Pool, keys []Dige
 // ParseAndDigestCSV parses container CSV in a single streaming pass, groups by
 // container-day, upserts usage samples (flushed every 1000 rows) and digests.
 //
+// It returns the per-file coverage (one entry per digest group) so per-file
+// hooks can observe what landed even though the streaming path retains no
+// rows (#1083).
+//
 // When opts enables the auxiliary GPU/node domains, their flush failures after
 // the container digests commit are returned as *AuxiliaryError: the container
 // ingest succeeded, and the caller decides the non-fatal handling (#1009).
-func ParseAndDigestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string, opts ...ParseDigestOptions) ([]MetricRow, error) {
+func ParseAndDigestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string, opts ...ParseDigestOptions) ([]IngestCoverage, error) {
 	var o ParseDigestOptions
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	err := parseAndDigestCSVStream(ctx, pool, r, orgID, clusterUUID, o)
-	if err != nil {
-		return nil, err
-	}
-	return nil, nil
+	return parseAndDigestCSVStream(ctx, pool, r, orgID, clusterUUID, o)
 }
 
 // ProcessCSVToDigests parses container CSV and upserts container digests, then always runs GPU and node

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
-	"github.com/redhatinsights/ros-ocp-backend/internal/ingestion"
 )
 
 type stubPlugin struct {
@@ -60,8 +59,8 @@ func (c *csvIngestorStub) SupportedCSVTypes() []string {
 	return []string{"container"}
 }
 
-func (c *csvIngestorStub) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
-	return nil, nil
+func (c *csvIngestorStub) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (IngestResult, error) {
+	return IngestResult{}, nil
 }
 
 func resetRegistry(t *testing.T) {
@@ -217,8 +216,8 @@ func (c *csvIngestorStubB) SupportedCSVTypes() []string {
 	return c.types
 }
 
-func (c *csvIngestorStubB) IngestCSV(_ context.Context, _ *pgxpool.Pool, _ io.Reader, _, _ string) ([]ingestion.MetricRow, error) {
-	return nil, nil
+func (c *csvIngestorStubB) IngestCSV(_ context.Context, _ *pgxpool.Pool, _ io.Reader, _, _ string) (IngestResult, error) {
+	return IngestResult{}, nil
 }
 
 func TestValidateCSVTypeClaims_noPanicWhenUnique(t *testing.T) {

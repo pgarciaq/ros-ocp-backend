@@ -34,11 +34,11 @@ func (p *ClusterQuotaPlugin) SupportedCSVTypes() []string {
 	return []string{string(types.PayloadTypeClusterQuota)}
 }
 
-func (p *ClusterQuotaPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *ClusterQuotaPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	if err := ingestion.ProcessClusterQuotaCSV(ctx, pool, r, orgID, clusterUUID); err != nil {
-		return nil, err
+		return plugin.IngestResult{}, err
 	}
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 
 func (p *ClusterQuotaPlugin) RegisterRoutes(g *echo.Group) {

@@ -77,6 +77,21 @@ type Plugin interface {
 	Priority() int
 }
 
+// IngestResult is a CSVIngestor's per-file output, handed to IngestHook
+// plugins. Exactly one channel is populated by the production ingestors:
+//
+//   - Rows carries the fully parsed rows when the ingestor retains them.
+//   - Coverage carries the compact per-file summary when the ingestor writes
+//     as it parses (the streaming container path retains no rows, #1083).
+//
+// Coverage is bounded by the digest group count (#758), never by the CSV row
+// count, so handing it to hooks does not reintroduce the peak-memory problem
+// streaming removed.
+type IngestResult struct {
+	Rows     []ingestion.MetricRow
+	Coverage []ingestion.IngestCoverage
+}
+
 // CSVIngestor plugins own CSV parsing for one or more logical CSV report types.
 // When a Kafka message arrives with a CSV matching one of the declared types,
 // the report processor routes the reader to this plugin's IngestCSV method.
@@ -86,21 +101,25 @@ type CSVIngestor interface {
 	// (e.g., "container", "storage", "snapshot", "namespace").
 	SupportedCSVTypes() []string
 	// IngestCSV parses the CSV content from r, processes it into domain-specific
-	// digest tables, and optionally returns MetricRow slices for downstream
-	// IngestHook plugins to consume. Return nil rows if no hooks need the data.
-	IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error)
+	// digest tables, and reports what it retained or covered so downstream
+	// IngestHook plugins can observe the file.
+	IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (IngestResult, error)
 }
 
-// IngestHook runs after a CSVIngestor has parsed matching CSV types. This allows
-// plugins to piggyback on another plugin's ingestion without owning the CSV
-// themselves (e.g., GPU and node plugins extract their data from container CSVs).
+// IngestHook runs once per successfully ingested CSV of a matching type, even
+// when the ingestor retained no rows. This allows plugins to piggyback on
+// another plugin's ingestion without owning the CSV themselves (e.g., GPU and
+// node plugins extract their data from container CSVs).
 type IngestHook interface {
 	Plugin
 	// HookAfterCSVTypes returns which CSV types trigger this hook (e.g., "container").
 	HookAfterCSVTypes() []string
-	// AfterIngest receives the MetricRow output from the primary CSVIngestor and
-	// extracts domain-specific data (e.g., GPU metrics, node capacity metrics).
-	AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []ingestion.MetricRow, orgID, clusterUUID string) error
+	// AfterIngest receives the ingestor's per-file result and extracts
+	// domain-specific data (e.g., GPU metrics, node capacity metrics, or the
+	// HCP tripwire counts). Hooks that need full rows must return early when
+	// result.Rows is empty; hooks that only need what landed use
+	// result.Coverage.
+	AfterIngest(ctx context.Context, pool *pgxpool.Pool, result IngestResult, orgID, clusterUUID string) error
 }
 
 // APIProvider registers HTTP routes on the authenticated API group. Each plugin

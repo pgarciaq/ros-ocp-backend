@@ -90,11 +90,11 @@ func (p *NamespacePlugin) SupportedCSVTypes() []string {
 	return []string{"namespace"}
 }
 
-func (p *NamespacePlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *NamespacePlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	if err := ingestion.ProcessNamespaceCSVToDigests(ctx, pool, r, orgID, clusterUUID); err != nil {
-		return nil, err
+		return plugin.IngestResult{}, err
 	}
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 
 func (p *NamespacePlugin) RegisterRoutes(g *echo.Group) {

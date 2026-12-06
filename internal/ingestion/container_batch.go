@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +80,12 @@ type ContainerDigestBatch struct {
 	memSamples          int
 	stagedSamples       int
 	digestBatchesStaged int
+
+	// coverage is the file-set's distinct (namespace, workload, type) set,
+	// surfaced after Flush so per-file observers (the hcp tripwire, #1083)
+	// see batched container files too. Bounded by the distinct group count,
+	// never by the row count, and never cleared by staging.
+	coverage map[IngestCoverage]struct{}
 }
 
 // NewContainerDigestBatch builds the manifest's shared stream state. Staged
@@ -101,6 +108,7 @@ func NewContainerDigestBatch(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 		runID:       uuid.NewString(),
 		groupedAll:  make(map[DigestKey][]metricSample, defaultGroupedAllCapacity),
 		groupedBH:   make(map[DigestKey][]metricSample, defaultGroupedBHCapacity),
+		coverage:    make(map[IngestCoverage]struct{}, defaultGroupedAllCapacity),
 	}
 	if opts.EnableGPU {
 		b.gpuAccum = newGPUStreamAccumulator()
@@ -155,7 +163,8 @@ func (b *ContainerDigestBatch) stageKeyThreshold() int {
 // staging threshold, the in-memory groups stage to the per-manifest table
 // (raw samples — lossless) and the maps clear, bounding memory. Returns the
 // parsed rows for hook-dispatch contract parity (nil today: the container
-// plugin's IngestCSV returns no rows).
+// plugin's IngestCSV returns no rows); call [ContainerDigestBatch.Coverage]
+// after Flush for the per-file-set observation hooks consume (#1083).
 func (b *ContainerDigestBatch) AddFile(ctx context.Context, r io.Reader) ([]MetricRow, error) {
 	_, err := forEachCSVRow(ctx, r, func(row MetricRow) error {
 		if err := ctx.Err(); err != nil {
@@ -163,6 +172,7 @@ func (b *ContainerDigestBatch) AddFile(ctx context.Context, r io.Reader) ([]Metr
 		}
 		b.totalRows++
 		b.memSamples++
+		b.coverage[IngestCoverage{Namespace: row.Namespace, Workload: row.WorkloadName, WorkloadType: row.WorkloadType}] = struct{}{}
 		appendGroupedRow(b.groupedAll, row, b.orgID, b.clusterUUID, ScheduleTypeAllHours, nil)
 		appendBusinessHoursRow(b.groupedBH, row, b.orgID, b.clusterUUID, b.scheduleCache)
 		if b.gpuAccum != nil {
@@ -269,6 +279,26 @@ func (b *ContainerDigestBatch) stageDigestGroups(ctx context.Context) error {
 		"ContainerDigestBatch: staged %d samples across %d groups (batch %d)", queued, len(grouped), b.digestBatchesStaged)
 	_ = start
 	return nil
+}
+
+// Coverage returns the distinct (namespace, workload, workload type) entries
+// the batch ingested, sorted for determinism. Valid after Flush; it is what
+// per-file hook consumers receive for batched container files (#1083).
+func (b *ContainerDigestBatch) Coverage() []IngestCoverage {
+	out := make([]IngestCoverage, 0, len(b.coverage))
+	for entry := range b.coverage {
+		out = append(out, entry)
+	}
+	slices.SortFunc(out, func(a, c IngestCoverage) int {
+		if cmp := cmpStr(a.Namespace, c.Namespace); cmp != 0 {
+			return cmp
+		}
+		if cmp := cmpStr(a.Workload, c.Workload); cmp != 0 {
+			return cmp
+		}
+		return cmpStr(a.WorkloadType, c.WorkloadType)
+	})
+	return out
 }
 
 // Flush finalizes the manifest: digests are computed per key — staged rows

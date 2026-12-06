@@ -60,32 +60,32 @@ func (p *VMPlugin) SupportedCSVTypes() []string {
 	}
 }
 
-func (p *VMPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *VMPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	buf := bufio.NewReader(r)
 	header, err := buf.ReadString('\n')
 	if err != nil && err != io.EOF {
-		return nil, fmt.Errorf("reading VM CSV header: %w", err)
+		return plugin.IngestResult{}, fmt.Errorf("reading VM CSV header: %w", err)
 	}
 	body := io.MultiReader(strings.NewReader(header), buf)
 	if isVMGPUDeviceCSVHeader(header) {
 		if err := ingestion.IngestVMGPUDeviceCSV(ctx, pool, body, orgID, clusterUUID); err != nil {
-			return nil, fmt.Errorf("ingesting VM GPU device CSV: %w", err)
+			return plugin.IngestResult{}, fmt.Errorf("ingesting VM GPU device CSV: %w", err)
 		}
 		logging.ForOrg(orgID, clusterUUID).Info("VMPlugin.IngestCSV: upserted VM GPU device rows")
-		return nil, nil
+		return plugin.IngestResult{}, nil
 	}
 	if isVMPVCCSVHeader(header) {
 		if err := ingestion.IngestVMPVCCSV(ctx, pool, body, orgID, clusterUUID); err != nil {
-			return nil, fmt.Errorf("ingesting VM PVC CSV: %w", err)
+			return plugin.IngestResult{}, fmt.Errorf("ingesting VM PVC CSV: %w", err)
 		}
 		logging.ForOrg(orgID, clusterUUID).Info("VMPlugin.IngestCSV: upserted VM PVC rows")
-		return nil, nil
+		return plugin.IngestResult{}, nil
 	}
 
 	if err := ingestion.ProcessVMCSV(ctx, pool, body, orgID, clusterUUID); err != nil {
-		return nil, fmt.Errorf("ingesting VM usage CSV: %w", err)
+		return plugin.IngestResult{}, fmt.Errorf("ingesting VM usage CSV: %w", err)
 	}
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 
 func isVMGPUDeviceCSVHeader(header string) bool { return ingestion.IsVMGPUDeviceCSVHeader(header) }

@@ -68,9 +68,10 @@ func TestPluginLifecycle_ContainerCSVToDigests(t *testing.T) {
 	}
 	require.NotNil(t, matched, "expected a CSVIngestor for 'container' CSV type")
 
-	rows, err := matched.IngestCSV(ctx, pool, strings.NewReader(containerCSVWithGPU), orgID, clusterUUID)
+	result, err := matched.IngestCSV(ctx, pool, strings.NewReader(containerCSVWithGPU), orgID, clusterUUID)
 	require.NoError(t, err)
-	_ = rows // streaming ingest persists directly; row slice may be empty
+	assert.Empty(t, result.Rows, "the streaming container ingest retains no rows")
+	assert.NotEmpty(t, result.Coverage, "the streaming ingest must report per-file coverage for hooks (#1083)")
 
 	var containerDigests int
 	err = pool.QueryRow(ctx,

@@ -67,11 +67,15 @@ func (p *ContainerPlugin) SupportedCSVTypes() []string {
 	return []string{"container"}
 }
 
-func (p *ContainerPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
-	return ingestion.ParseAndDigestCSV(ctx, pool, r, orgID, clusterUUID, ingestion.ParseDigestOptions{
+func (p *ContainerPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
+	coverage, err := ingestion.ParseAndDigestCSV(ctx, pool, r, orgID, clusterUUID, ingestion.ParseDigestOptions{
 		EnableGPU:  plugin.EnabledFor("gpu"),
 		EnableNode: plugin.EnabledFor("node"),
 	})
+	if err != nil {
+		return plugin.IngestResult{Coverage: coverage}, err
+	}
+	return plugin.IngestResult{Coverage: coverage}, nil
 }
 
 func (p *ContainerPlugin) RetentionTables() []string {

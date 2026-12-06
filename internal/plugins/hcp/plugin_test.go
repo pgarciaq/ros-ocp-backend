@@ -92,9 +92,9 @@ func TestHCPPlugin_AfterIngest_NilPoolDegrades(t *testing.T) {
 
 	p := &HCPPlugin{}
 	rows := []ingestion.MetricRow{{Namespace: "hc01-infra-hc01", WorkloadName: "etcd"}}
-	assert.NoError(t, p.AfterIngest(context.Background(), nil, rows, "org1", "cluster1"),
+	assert.NoError(t, p.AfterIngest(context.Background(), nil, plugin.IngestResult{Rows: rows}, "org1", "cluster1"),
 		"nil pool must degrade to no observation, never fail")
-	assert.NoError(t, p.AfterIngest(context.Background(), nil, nil, "org1", "cluster1"))
+	assert.NoError(t, p.AfterIngest(context.Background(), nil, plugin.IngestResult{}, "org1", "cluster1"))
 }
 func TestHCPPlugin_RegistersRoutes(t *testing.T) {
 	t.Setenv("ROS_ENABLED_PLUGINS", "")

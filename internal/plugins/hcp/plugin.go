@@ -81,11 +81,11 @@ func (p *HCPPlugin) SupportedCSVTypes() []string {
 
 // IngestCSV parses the W4 fleet-capacity snapshot and persists history
 // rows; no hooks consume the data, so no MetricRow output.
-func (p *HCPPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *HCPPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	if err := ingestion.ProcessHCPCapacityCSV(ctx, pool, r, orgID, clusterUUID); err != nil {
-		return nil, err
+		return plugin.IngestResult{}, err
 	}
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 
 // RegisterRoutes serves the dedicated HCP surface (#638). The no-route guard
@@ -132,13 +132,33 @@ func observeRows(rows []ingestion.MetricRow, hcpNamespaces map[string]bool) (hcp
 	return hcpRows, hcplib.UnknownWorkloads(workloadNames)
 }
 
+// observeCoverage is the coverage analogue of [observeRows]: one coverage
+// entry per container/day digest group, so the tripwire still sees HCP
+// traffic when the streaming ingestor retains no rows (#1083).
+func observeCoverage(coverage []ingestion.IngestCoverage, hcpNamespaces map[string]bool) (hcpRows int, unknown []string) {
+	var hcpSubset []ingestion.IngestCoverage
+	for _, entry := range coverage {
+		if !hcplib.GuardrailFor(entry.Namespace, hcpNamespaces) {
+			continue
+		}
+		hcpRows++
+		hcpSubset = append(hcpSubset, entry)
+	}
+	workloadNames := make([]string, 0, len(hcpSubset))
+	for _, entry := range hcpSubset {
+		workloadNames = append(workloadNames, entry.Workload)
+	}
+	return hcpRows, hcplib.UnknownWorkloads(workloadNames)
+}
+
 // AfterIngest resolves the persisted HCP namespace set once per ingest (one
 // SELECT, never per-row) and records tripwire telemetry. It never fails the
-// run: missing rows, unreadable state, and empty sets degrade to no
-// observation. The latest-row limitation is documented: #621 upgrades the
-// source to a report-scoped snapshot.
-func (p *HCPPlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []ingestion.MetricRow, orgID, clusterUUID string) error {
-	if pool == nil || len(rows) == 0 {
+// run: missing data, unreadable state, and empty sets degrade to no
+// observation. Rows are used when an ingestor retained them; otherwise the
+// per-file coverage (one entry per digest group) is what the streaming
+// container path reports (#1083).
+func (p *HCPPlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, result plugin.IngestResult, orgID, clusterUUID string) error {
+	if pool == nil || (len(result.Rows) == 0 && len(result.Coverage) == 0) {
 		return nil
 	}
 	maxLookbackDays := config.GetConfig().MaxLookbackDays
@@ -154,7 +174,13 @@ func (p *HCPPlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []
 	if len(set) == 0 {
 		return nil
 	}
-	hcpRows, unknown := observeRows(rows, set)
+	var hcpRows int
+	var unknown []string
+	if len(result.Rows) > 0 {
+		hcpRows, unknown = observeRows(result.Rows, set)
+	} else {
+		hcpRows, unknown = observeCoverage(result.Coverage, set)
+	}
 	metrics.HCPNamespaceRowsTotal.Add(float64(hcpRows))
 	metrics.HCPPinMissTotal.Add(float64(len(unknown)))
 	if len(unknown) > 0 {

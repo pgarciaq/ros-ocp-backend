@@ -76,8 +76,15 @@ func (p *GPUPlugin) HookAfterCSVTypes() []string {
 	return []string{"container"}
 }
 
-func (p *GPUPlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []ingestion.MetricRow, orgID, clusterUUID string) error {
-	return ingestion.UpsertGPUDigests(ctx, pool, rows, orgID, clusterUUID)
+func (p *GPUPlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, result plugin.IngestResult, orgID, clusterUUID string) error {
+	// The pipeline writes GPU digests while it streams the container CSV
+	// (pipeline_stream.go, container_batch.go), so this hook only has work
+	// when an ingestor retained full rows. Coverage entries carry no GPU
+	// sample and must never trigger a second write (#1083).
+	if len(result.Rows) == 0 {
+		return nil
+	}
+	return ingestion.UpsertGPUDigests(ctx, pool, result.Rows, orgID, clusterUUID)
 }
 
 func (p *GPUPlugin) EnrichResponse(ctx context.Context, resp interface{}) error {
