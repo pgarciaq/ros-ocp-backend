@@ -8,6 +8,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/sqlutil"
@@ -104,6 +105,9 @@ func GetSnapshotSummary(c echo.Context) error {
 			return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "invalid offset"})
 		}
 		offset = o
+	}
+	if capErr := listoptions.ValidateMaxOffset(offset); capErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": capErr.Error()})
 	}
 
 	groupBy, groupErr := resolveSnapshotSummaryGroupBy(c)

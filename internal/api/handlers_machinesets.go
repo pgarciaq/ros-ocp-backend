@@ -59,6 +59,9 @@ func GetMachineSetRecommendations(c echo.Context) error {
 		}
 		offset = o
 	}
+	if capErr := listoptions.ValidateMaxOffset(offset); capErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": capErr.Error()})
+	}
 
 	cursor, hasCursor, cursorErr := applyMachineSetCursor(c, "total_savings_cents")
 	if cursorErr != nil {

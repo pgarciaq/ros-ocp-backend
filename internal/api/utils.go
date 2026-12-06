@@ -234,9 +234,10 @@ func mapContainerQueryParameters(c echo.Context, dateColumn string, nativeDateWi
 	// sweep marks an abandoned cluster and prunes its catalog entries — gets
 	// them back from the fallback, and filter[stale]=only becomes
 	// indistinguishable from the default view.
-	applyRecommendationStaleFilter(c, queryParams, "recommendation_sets")
-
 	var errs []error
+	if err := applyRecommendationStaleFilter(c, queryParams, "recommendation_sets"); err != nil {
+		errs = append(errs, err)
+	}
 	if err := applyParamFilter(c, queryParams, "cluster", "recommendation_sets.cluster_uuid", model.ClusterMaxLen, true, SkipSanitizationForContainer); err != nil {
 		errs = append(errs, err)
 	}
@@ -656,13 +657,14 @@ func MapNamespaceQueryParameters(c echo.Context) (map[string]any, error) {
 	// which the native list falls back to whenever its key catalog has nothing
 	// left to page (an org whose namespaces are all stale). See
 	// mapContainerQueryParameters for the full rationale.
-	applyRecommendationStaleFilter(c, queryParams, "namespace_recommendation_sets")
-
 	var errs []error
+	if err := applyRecommendationStaleFilter(c, queryParams, "namespace_recommendation_sets"); err != nil {
+		errs = append(errs, err)
+	}
 	if err := applyParamFilter(c, queryParams, "cluster", "", model.ClusterMaxLen, true, SkipSanitizationForNamespace); err != nil {
 		errs = append(errs, err)
 	}
-	if err := applyParamFilter(c, queryParams, "project", "namespace_recommendation_sets.namespace_name", model.NamespaceMaxLen, false, SkipSanitizationForNamespace); err != nil {
+	if err := applyParamFilter(c, queryParams, "project", "namespace_recommendation_sets.namespace_name", model.NamespaceMaxLen, false, SkipSanitizationForNamespace, true); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {
@@ -954,7 +956,12 @@ func MapNativeNamespaceQueryParameters(c echo.Context) (map[string]interface{}, 
 	if err := applyNativeParamFilter(c, queryParams, "cluster", "", model.ClusterMaxLen, true, false); err != nil {
 		errs = append(errs, err)
 	}
-	if err := applyNativeParamFilter(c, queryParams, "project", "ns.namespace_name", model.NamespaceMaxLen, false, false); err != nil {
+	// The namespace page documents filter[project] as exact, comma-separated OR
+	// (docs-site/features/namespace-recommendations.md); include mode was an
+	// ILIKE substring, so filter[project]=prod also matched "production"
+	// (#1065). The container list keeps partial matching — its page documents
+	// that. Legacy namespace mapper below gets the same treatment.
+	if err := applyNativeParamFilter(c, queryParams, "project", "ns.namespace_name", model.NamespaceMaxLen, false, false, true); err != nil {
 		errs = append(errs, err)
 	}
 	if err := attachTagFiltersToQueryParams(c, queryParams); err != nil {
@@ -964,7 +971,9 @@ func MapNativeNamespaceQueryParameters(c echo.Context) (map[string]interface{}, 
 		return queryParams, errors.Join(errs...)
 	}
 
-	applyRecommendationStaleFilter(c, queryParams, "ns")
+	if err := applyRecommendationStaleFilter(c, queryParams, "ns"); err != nil {
+		errs = append(errs, err)
+	}
 
 	if idleVals := queryparams.IncludeValues(c, "idle_state"); len(idleVals) > 0 {
 		states, err := model.IdleStateFilterValues(strings.Join(idleVals, ","))
@@ -1011,17 +1020,26 @@ func MapNativeNamespaceQueryParameters(c echo.Context) (map[string]interface{}, 
 
 // applyRecommendationStaleFilter adds a stale column predicate from filter[stale].
 // columnPrefix is the SQL table alias (rs or ns).
-func applyRecommendationStaleFilter(c echo.Context, queryParams map[string]interface{}, columnPrefix string) {
+//
+// The value set is validated (#1065): filter[stale] used to accept anything and
+// treat the unknown as "false", so a typo answered 200 with a silently
+// different question than the one asked. Its siblings (term, category, engine,
+// idle_state) have answered 400 naming the valid set since #841/#959.
+func applyRecommendationStaleFilter(c echo.Context, queryParams map[string]interface{}, columnPrefix string) error {
 	staleKey := columnPrefix + ".stale = ?"
-	switch queryparams.FirstFilter(c, "stale") {
+	raw := queryparams.FirstFilter(c, "stale")
+	switch raw {
+	case "", "false":
+		// Unset or explicit "false": exclude stale (backward compatible).
+		queryParams[staleKey] = false
 	case "true":
 		// No filter — return both stale and non-stale.
 	case "only":
 		queryParams[staleKey] = true
 	default:
-		// "false" or unset: exclude stale (backward compatible).
-		queryParams[staleKey] = false
+		return namespaceAPIErrf(true, "invalid filter[stale] value: %q (valid: true, false, only)", raw)
 	}
+	return nil
 }
 
 func get_user_permissions(c echo.Context) map[string][]string {

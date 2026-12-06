@@ -506,7 +506,7 @@ var snapshotRecCSVHeader = []string{
 	"cluster_uuid", "namespace", "snapshot_name", "source_pvc_name",
 	"classification", "age_days", "restore_size_bytes",
 	"estimated_monthly_cost_value", "estimated_monthly_cost_units",
-	"source_pvc_exists", "last_restored_at",
+	"source_pvc_exists", "restored_pvc_count",
 	"notification_codes", "created_at", "last_reported", "count", "cluster_alias",
 }
 
@@ -525,7 +525,11 @@ func generateSnapshotRecCSV(_ context.Context, w io.Writer, data []SnapshotRecom
 			r.ClusterUUID, r.Namespace, r.SnapshotName, r.SourcePVCName,
 			r.RecommendationType, strconv.Itoa(r.AgeDays), strconv.FormatInt(r.RestoreSizeBytes, 10),
 			costVal, costUnits,
-			strconv.FormatBool(r.SourcePVCExists), "",
+			// #1065: last_restored_at was always "" — nothing in the pipeline
+			// records a restore timestamp, so the column advertised data the
+			// export could never carry. The never_restored classification reads
+			// restored_pvc_count, which now travels with the row.
+			strconv.FormatBool(r.SourcePVCExists), strconv.Itoa(r.RestoredPVCCount),
 			notificationMapCodesStr(r.Notifications), r.CreationTimestamp, r.LastReported,
 			strconv.Itoa(r.Count), r.ClusterAlias,
 		})); err != nil {

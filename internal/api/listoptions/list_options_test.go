@@ -189,3 +189,20 @@ func TestParsePagination(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateMaxOffset pins the shared cap for handlers that keep their own
+// strict offset parsing (#1065): they answered 400 for a malformed offset but
+// let any in-range-looking value through to an unbounded OFFSET scan.
+func TestValidateMaxOffset(t *testing.T) {
+	t.Setenv("ROS_API_MAX_OFFSET", "100")
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	require.Equal(t, 100, config.GetConfig().APIMaxOffset)
+
+	require.NoError(t, ValidateMaxOffset(0))
+	require.NoError(t, ValidateMaxOffset(100))
+
+	err := ValidateMaxOffset(101)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "offset exceeds maximum allowed value of 100")
+}

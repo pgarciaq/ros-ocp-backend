@@ -105,17 +105,12 @@ func GetQuotaRecommendations(c echo.Context) error {
 		})
 	}
 
-	limit := 20
-	offset := 0
-	if l := c.QueryParam("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 && v <= 100 {
-			limit = v
-		}
-	}
-	if o := c.QueryParam("offset"); o != "" {
-		if v, err := strconv.Atoi(o); err == nil && v >= 0 {
-			offset = v
-		}
+	// The shared parser, not a hand-rolled Atoi: an offset beyond
+	// ROS_API_MAX_OFFSET is a 400 everywhere instead of an unbounded OFFSET
+	// scan, and an invalid limit follows the same contract (#1065).
+	limit, offset, pageErr := listoptions.ParsePagination(c, 20)
+	if pageErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": pageErr.Error()})
 	}
 
 	orderCol, orderDir, orderErr := queryparams.ParseOrderBy(c, quotaAllowedOrderBy, quotaDefaultOrderBy, quotaDefaultOrderHow)

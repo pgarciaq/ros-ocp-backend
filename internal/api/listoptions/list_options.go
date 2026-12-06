@@ -178,6 +178,19 @@ func parseOffset(val string, maxOffset int) (int, error) {
 	return i, nil
 }
 
+// ValidateMaxOffset enforces the configured APIMaxOffset on an offset the
+// caller has already parsed strictly. List handlers that answer 400 for a
+// non-numeric offset keep their own parsing (they predate #531's lenient
+// fallback) but must apply the same cap; ParsePagination and ListAPIOptions
+// apply it through parseOffset.
+func ValidateMaxOffset(offset int) error {
+	maxOffset := config.GetConfig().APIMaxOffset
+	if maxOffset > 0 && offset > maxOffset {
+		return fmt.Errorf("offset exceeds maximum allowed value of %d; use cursor/keyset pagination for deeper result sets", maxOffset)
+	}
+	return nil
+}
+
 func parseLimit(val string) (int, error) {
 	if val == "" {
 		return DefaultLimit, nil

@@ -166,6 +166,9 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		}
 		offset = o
 	}
+	if capErr := listoptions.ValidateMaxOffset(offset); capErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": capErr.Error()})
+	}
 
 	orderByKey, orderHow, err := queryparams.ParseOrderByAPIKey(c, nodeUtilAllowedOrderBy, nodeUtilDefaultOrderBy, nodeUtilDefaultOrderHow)
 	if err != nil {
@@ -335,7 +338,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	if queryparams.GroupByField(c, "cluster") {
 		return getNodeUtilizationRecsGrouped(
 			c, ctx, pool, hlog, orgID, baseFrom, args, argIdx, limit, offset,
-			clusterFilter, dataDaysAvailable, minDataDays,
+			clusterFilter, dataDaysAvailable, minDataDays, termFilter, engineFilter,
 		)
 	}
 

@@ -357,11 +357,20 @@ func MapNativeQueryParameters(c echo.Context) (map[string]interface{}, error) {
 		}
 	}
 
-	applyRecommendationStaleFilter(c, queryParams, "rs")
+	if err := applyRecommendationStaleFilter(c, queryParams, "rs"); err != nil {
+		filterErrs = append(filterErrs, err)
+	}
 
-	// GPU presence filter: pushed to SQL for correct pagination.
-	if v := queryparams.FirstFilter(c, "has_gpu"); v != "" {
-		queryParams["rs.has_gpu = ?"] = (v == "true" || v == "1")
+	// GPU presence filter: pushed to SQL for correct pagination. Validated like
+	// the VM list's has_gpu so a typo is a 400, not a silent false (#1065).
+	if hasGPU, gpuErr := parseVMRecBoolFilter(c, "has_gpu"); gpuErr != nil {
+		filterErrs = append(filterErrs, gpuErr)
+	} else if hasGPU != nil {
+		queryParams["rs.has_gpu = ?"] = *hasGPU
+	}
+
+	if len(filterErrs) > 0 {
+		return queryParams, errors.Join(filterErrs...)
 	}
 
 	// GPU model filter: substring match pushed to SQL via ILIKE.
@@ -557,10 +566,13 @@ func GetNativeRecommendationSet(c echo.Context) error {
 	return c.JSON(http.StatusOK, detail)
 }
 
-// GetRecommendationSetListWithFallback tries the native engine first. If it
-// returns zero results, falls back to the legacy Kruize JSONB path. This
-// enables zero-downtime migration: containers not yet reprocessed by the
-// native engine are still served from the old data.
+// GetRecommendationSetListWithFallback serves the container list from the
+// native engine only. It does not fall back to the legacy Kruize JSONB path at
+// any point: an org with no native rows gets 200 and an empty page. Only the
+// per-ID detail lookup (GetRecommendationSetWithFallback) falls back, so a
+// paged read always stays inside one dataset instead of mixing pages from two.
+// The name is kept for the route wiring and its tests; the list itself is the
+// migration's authority (#1065).
 func GetRecommendationSetListWithFallback(c echo.Context) error {
 	xrhid, err := requireXRHID(c)
 	if err != nil {

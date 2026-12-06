@@ -34,9 +34,11 @@ func registerRecommendationRoutes(v1 *echo.Group) {
 	v1.GET("/recommendations/openshift/container", GetRecommendationSetList)
 	v1.GET("/recommendations/openshift/container/:recommendation-id", GetRecommendationSet)
 
-	// Project/Namespace
-	v1.GET("/recommendations/openshift/namespace", GetNamespaceRecommendationSetList)
-	v1.GET("/recommendations/openshift/namespace/:recommendation-id", GetNamespaceRecommendationSet)
+	// Project/Namespace routes are registered by namespace.APIProvider, which is
+	// what makes them disappear when the plugin is disabled. They used to be
+	// registered here as well, unconditionally, so disabling the plugin left the
+	// list and detail answering 200 from the legacy handlers while ingestion and
+	// processing for it were off (#1065).
 }
 
 const businessHoursPluginName = "business-hours"
@@ -122,6 +124,18 @@ func registerDisabledPluginRouteGuards(v1 *echo.Group) {
 		v1.GET("/recommendations/openshift/settings/hcp-correlation", disabledPluginRoute404("hcp"))
 		v1.PUT("/recommendations/openshift/settings/hcp-correlation", disabledPluginRoute404("hcp"))
 		v1.DELETE("/recommendations/openshift/settings/hcp-correlation", disabledPluginRoute404("hcp"))
+	}
+	if !pluginRecommendationRoutesActive("namespace") {
+		// Every prefix namespace.APIProvider registers: singular list/detail,
+		// the plural alias, and the legacy path. Without these a request for the
+		// prefix falls through to the parameterized container detail route
+		// ("namespace" is not a UUID) and answers 400 rather than the plugin
+		// contract's 404.
+		v1.GET("/recommendations/openshift/namespace", disabledPluginRoute404("namespace"))
+		v1.GET("/recommendations/openshift/namespace/*", disabledPluginRoute404("namespace"))
+		v1.GET("/recommendations/openshift/namespaces", disabledPluginRoute404("namespace"))
+		v1.GET("/recommendations/openshift/namespaces/*", disabledPluginRoute404("namespace"))
+		v1.GET("/openshift/namespace/recommendations", disabledPluginRoute404("namespace"))
 	}
 	registerBusinessHoursRouteGuards(v1)
 }

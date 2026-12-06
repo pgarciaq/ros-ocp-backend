@@ -45,8 +45,22 @@ func getNodeUtilizationRecsGrouped(
 	clusterFilter string,
 	dataDaysAvailable int,
 	minDataDays int,
+	termFilter, engineFilter string,
 ) error {
 	groupCol := "nr.cluster_uuid::text"
+
+	// A cluster's rows exist once per term x engine. Summing all of them made
+	// every group's estimated_monthly_savings the short+medium+long x
+	// cost+performance total — several times the medium/cost figure the same
+	// cluster reports in savings-summary and in the machineset rollup (#1065).
+	// With no explicit filter the group reports the same canonical pair those
+	// surfaces default to; an explicit filter narrows it as asked.
+	if termFilter == "" {
+		baseFrom += " AND nr.term = '" + nodeUtilPrimaryTerm + "'"
+	}
+	if engineFilter == "" {
+		baseFrom += " AND nr.engine = '" + nodeUtilPrimaryEngine + "'"
+	}
 
 	countQuery := `SELECT COUNT(DISTINCT ` + groupCol + `)` + baseFrom
 	var total int

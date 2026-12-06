@@ -21,6 +21,13 @@ func TestSanitizeCSVCell(t *testing.T) {
 		{"formula at", "@SUM(A1:A10)", "'@SUM(A1:A10)"},
 		{"formula tab", "\t=1+1", "'\t=1+1"},
 		{"formula cr", "\r=1+1", "'\r=1+1"},
+		// #1065: a leading minus on a number is not a formula. Prefixing it
+		// made every negative variation or savings cell a string for any
+		// programmatic reader while the JSON list served the number.
+		{"negative integer", "-5", "-5"},
+		{"negative decimal", "-12.34", "-12.34"},
+		{"negative exponent", "-1e10", "-1e10"},
+		{"negative with space is not a number", "- 12.34", "'- 12.34"},
 		{"minus in middle is safe", "my-cluster-alias", "my-cluster-alias"},
 		{"plus in middle is safe", "cpu+memory", "cpu+memory"},
 		{"equals in middle is safe", "key=value", "key=value"},

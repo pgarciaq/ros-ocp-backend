@@ -558,6 +558,13 @@ func TestGetSnapshotRecommendations_CSVExport(t *testing.T) {
 
 	seedSnapshotRecCluster(t, orgID)
 	insertSnapshotRecommendationWithCost(t, orgID, testutil.TestClusterUUID, "apps", "snap-csv", "orphaned", 14, 250)
+	// restored_pvc_count is the never_restored classifier's input; give it a
+	// value that cannot be confused with the default so the export assertion
+	// proves the column is wired to the row rather than always printing 0.
+	_, err := database.GetPool().Exec(context.Background(), `
+		UPDATE snapshot_recommendation_sets SET restored_pvc_count = 2
+		WHERE org_id = $1 AND snapshot_name = 'snap-csv'`, orgID)
+	require.NoError(t, err)
 
 	app := setupSnapshotRecsEcho()
 	req := httptest.NewRequest(
@@ -589,6 +596,11 @@ func TestGetSnapshotRecommendations_CSVExport(t *testing.T) {
 	assert.Equal(t, "2.50", dataRow[headerIndex["estimated_monthly_cost_value"]])
 	assert.Equal(t, "USD", dataRow[headerIndex["estimated_monthly_cost_units"]])
 	assert.Equal(t, "snap-test", dataRow[headerIndex["cluster_alias"]])
+	// #1065: the export used to advertise last_restored_at, which no pipeline
+	// stage writes, so the column was always empty. restored_pvc_count is what
+	// the never_restored classification actually reads.
+	assert.Equal(t, "2", dataRow[headerIndex["restored_pvc_count"]],
+		"the export must carry the classification's real input")
 }
 
 func snapshotRecCSVHeaderForTest() []string {
@@ -596,7 +608,7 @@ func snapshotRecCSVHeaderForTest() []string {
 		"cluster_uuid", "namespace", "snapshot_name", "source_pvc_name",
 		"classification", "age_days", "restore_size_bytes",
 		"estimated_monthly_cost_value", "estimated_monthly_cost_units",
-		"source_pvc_exists", "last_restored_at",
+		"source_pvc_exists", "restored_pvc_count",
 		"notification_codes", "created_at", "last_reported", "count", "cluster_alias",
 	}
 }

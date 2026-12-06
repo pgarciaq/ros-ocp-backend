@@ -229,6 +229,9 @@ func GetVMRecommendations(c echo.Context) error {
 		}
 		offset = v
 	}
+	if capErr := listoptions.ValidateMaxOffset(offset); capErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": capErr.Error()})
+	}
 
 	orderByKey, orderHow, err := queryparams.ParseOrderByAPIKey(c, vmRecAllowedOrderBy, vmRecDefaultOrderBy, listoptions.OrderAsc)
 	if err != nil {

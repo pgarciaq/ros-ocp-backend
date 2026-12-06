@@ -63,18 +63,6 @@ func TestContainerRecommendationRoutes_ResolveToSharedHandlers(t *testing.T) {
 			wantParamKey: "recommendation-id",
 			wantParamVal: recommendationID,
 		},
-		{
-			name:      "namespace list unchanged",
-			path:      "/api/cost-management/v1/recommendations/openshift/namespace",
-			wantRoute: "/api/cost-management/v1/recommendations/openshift/namespace",
-		},
-		{
-			name:         "namespace detail unchanged",
-			path:         "/api/cost-management/v1/recommendations/openshift/namespace/" + recommendationID,
-			wantRoute:    "/api/cost-management/v1/recommendations/openshift/namespace/:recommendation-id",
-			wantParamKey: "recommendation-id",
-			wantParamVal: recommendationID,
-		},
 	}
 
 	for _, tt := range tests {

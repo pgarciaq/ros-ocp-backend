@@ -1,5 +1,7 @@
 package api
 
+import "strconv"
+
 // sanitizeCSVCell prevents spreadsheet formula injection (CSV injection) by
 // prefixing cell values that start with formula-triggering characters with a
 // single quote. Spreadsheet applications (Excel, LibreOffice, Google Sheets)
@@ -17,6 +19,14 @@ func sanitizeCSVCell(value string) string {
 	}
 	switch value[0] {
 	case '=', '+', '-', '@', '\t', '\r':
+		// #1065: a negative number is not a formula. Prefixing it made every
+		// negative variation or savings cell a non-numeric string for any
+		// programmatic reader (`'\u201112.34` instead of `-12.34`) while the
+		// JSON list served the number. Numbers are safe as-is; only text that a
+		// spreadsheet would evaluate needs the guard.
+		if _, err := strconv.ParseFloat(value, 64); err == nil {
+			return value
+		}
 		return "'" + value
 	}
 	return value
