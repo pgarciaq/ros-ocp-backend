@@ -206,3 +206,89 @@ func TestNotifySynthManifestFileActivity_NoDoubleFireUnderBurstyResets(t *testin
 	}
 	assert.Equal(t, int32(1), runCount.Load(), "generation guard should allow only one deferred run")
 }
+
+// #1075 leg 2: a failed deferred run used to be logged and its debounce entry
+// deleted while the triggering Kafka message was already acked — the manifest's
+// recommendation cycle was lost until the next upload. The entry must survive
+// and retry with backoff.
+func TestDeferredManifestRecommendations_RetriesUntilSuccess(t *testing.T) {
+	config.ResetForTest()
+	t.Setenv("ROS_SYNTH_MANIFEST_QUIET_PERIOD", "1")
+	resetSynthManifestDebouncersForTest()
+	t.Cleanup(resetSynthManifestDebouncersForTest)
+
+	prevBase, prevMax := synthManifestRetryBaseDelay, synthManifestRetryMaxDelay
+	synthManifestRetryBaseDelay, synthManifestRetryMaxDelay = 50*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() {
+		synthManifestRetryBaseDelay, synthManifestRetryMaxDelay = prevBase, prevMax
+	})
+
+	pool := testutil.SetupTestDB(t)
+	msg := testKafkaMsg()
+	msg.Object_keys = []string{"org1234567/source=abc/date=2026-06-11/ocp_ros_usage.csv"}
+	manifestID := synthesizeManifestID(msg)
+
+	var runCount atomic.Int32
+	restore := setRunManifestRecommendationsHookForTest(func(context.Context, *pgxpool.Pool, types.KafkaMsg) error {
+		if runCount.Add(1) == 1 {
+			return assert.AnError
+		}
+		return nil
+	})
+	t.Cleanup(restore)
+
+	before := promtest.ToFloat64(manifestRecommendationRetriesTotal)
+	deferSynthManifestRecommendations(pool, msg, manifestID)
+
+	require.Eventually(t, func() bool {
+		return runCount.Load() >= 2
+	}, 5*time.Second, 20*time.Millisecond, "a failed deferred run must be retried, not dropped")
+
+	require.Eventually(t, func() bool {
+		_, loaded := synthManifestDebouncers.Load(manifestID)
+		return !loaded
+	}, 5*time.Second, 20*time.Millisecond, "the entry is removed once the retry succeeds")
+
+	assert.InDelta(t, 1, promtest.ToFloat64(manifestRecommendationRetriesTotal)-before, 0)
+}
+
+// While the failure persists the entry stays armed and keeps retrying; the
+// retry counter is what the next backoff is derived from.
+func TestDeferredManifestRecommendations_KeepsEntryWhileFailing(t *testing.T) {
+	config.ResetForTest()
+	t.Setenv("ROS_SYNTH_MANIFEST_QUIET_PERIOD", "1")
+	resetSynthManifestDebouncersForTest()
+	t.Cleanup(resetSynthManifestDebouncersForTest)
+
+	prevBase, prevMax := synthManifestRetryBaseDelay, synthManifestRetryMaxDelay
+	synthManifestRetryBaseDelay, synthManifestRetryMaxDelay = 30*time.Millisecond, 60*time.Millisecond
+	t.Cleanup(func() {
+		synthManifestRetryBaseDelay, synthManifestRetryMaxDelay = prevBase, prevMax
+	})
+
+	pool := testutil.SetupTestDB(t)
+	msg := testKafkaMsg()
+	msg.Object_keys = []string{"org1234567/source=abc/date=2026-06-11/ocp_ros_usage.csv"}
+	manifestID := synthesizeManifestID(msg)
+
+	var runCount atomic.Int32
+	restore := setRunManifestRecommendationsHookForTest(func(context.Context, *pgxpool.Pool, types.KafkaMsg) error {
+		runCount.Add(1)
+		return assert.AnError
+	})
+	t.Cleanup(restore)
+
+	deferSynthManifestRecommendations(pool, msg, manifestID)
+
+	require.Eventually(t, func() bool {
+		return runCount.Load() >= 2
+	}, 5*time.Second, 20*time.Millisecond, "the entry must not be dropped after the first failure")
+
+	entryIface, loaded := synthManifestDebouncers.Load(manifestID)
+	require.True(t, loaded, "the debounce entry stays registered while retries are pending")
+	entry := entryIface.(*synthManifestDebounce)
+	entry.mu.Lock()
+	retries := entry.retries
+	entry.mu.Unlock()
+	assert.GreaterOrEqual(t, retries, 1)
+}

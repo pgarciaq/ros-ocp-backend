@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -217,10 +218,24 @@ const (
 // markDLQFilesFailed moves a dropped or dead-lettered message's files to a
 // terminal report_file_status row and records the ingestion failure metric.
 //
-// Expectations are registered first: MarkReportFileFailed is UPDATE-only, and a
-// message that dies before ensureManifestExpectations — the October shape, where
-// CreateRHAccount fails during a DB outage (#893) — has no row to update. Without
-// this, the terminal path would leave no trace of the file at all.
+// The failure is applied to the MANIFEST'S TRACKED set — the rows
+// ensureManifestExpectations registered — not to a set re-derived from the
+// message (#1075). A dead-lettered message used to re-derive basenames from
+// files/object_keys even when metadata.expected_files named more; the
+// registered rows it missed stayed pending forever and the manifest could
+// never settle. When the message's declared set disagrees with the tracked set
+// the divergence is logged as an error and the tracked rows are still the ones
+// marked: they are the source of truth, and marking a different set would
+// strand them again.
+//
+// Rows already done are left alone — another file's success is not undone by
+// this message's failure.
+//
+// Expectations are registered first when the manifest has no rows yet:
+// MarkReportFileFailed is UPDATE-only, and a message that dies before
+// ensureManifestExpectations — the October shape, where CreateRHAccount fails
+// during a DB outage (#893) — has no row to update. Without this, the terminal
+// path would leave no trace of the file at all.
 //
 // Best-effort: unparsable payloads and missing DB pools are logged and skipped.
 func markDLQFilesFailed(log *logrus.Entry, msg *kafka.Message, disposition, reason string) {
@@ -239,25 +254,72 @@ func markDLQFilesFailed(log *logrus.Entry, msg *kafka.Message, disposition, reas
 	}
 	ctx := context.Background()
 	manifestID := manifestIDFromMsg(kafkaMsg)
-	expected := make([]string, 0, len(kafkaMsg.Files))
-	for i, file := range kafkaMsg.Files {
-		expected = append(expected, filenameForFileIndex(kafkaMsg, file, i))
+	declared := expectedFilenamesForMsg(kafkaMsg)
+
+	tracked, err := model.ListReportFileStatuses(ctx, pool, manifestID)
+	if err != nil {
+		log.Errorf("kafka: unable to read tracked files for DLQ marking (manifest=%s): %v", manifestID, err)
+		return
 	}
-	if err := model.EnsureReportFileExpectations(ctx, pool, manifestID,
-		kafkaMsg.Metadata.Cluster_uuid, kafkaMsg.Metadata.Org_id,
-		expected, reportTypeForFilename); err != nil {
-		log.Errorf("kafka: unable to register expected files before DLQ marking: %v", err)
+	if len(tracked) == 0 {
+		// The message died before expectations were registered (#893).
+		if err := model.EnsureReportFileExpectations(ctx, pool, manifestID,
+			kafkaMsg.Metadata.Cluster_uuid, kafkaMsg.Metadata.Org_id,
+			declared, reportTypeForFilename); err != nil {
+			log.Errorf("kafka: unable to register expected files before DLQ marking (manifest=%s): %v", manifestID, err)
+			return
+		}
+		tracked, err = model.ListReportFileStatuses(ctx, pool, manifestID)
+		if err != nil {
+			log.Errorf("kafka: unable to re-read tracked files for DLQ marking (manifest=%s): %v", manifestID, err)
+			return
+		}
+	} else if onlyDeclared, onlyTracked := filenameSetDifference(declared, tracked); len(onlyDeclared) > 0 || len(onlyTracked) > 0 {
+		log.WithFields(logrus.Fields{
+			"manifest_id":    manifestID,
+			"declared_files": onlyDeclared,
+			"tracked_only":   onlyTracked,
+		}).Errorf("kafka: DLQ message declares a file set that differs from the manifest's tracked expectations; marking the tracked rows (manifest=%s)", manifestID)
 	}
+
 	errMsg := fmt.Sprintf("%s: %s", disposition, reason)
-	for i, file := range kafkaMsg.Files {
-		filename := filenameForFileIndex(kafkaMsg, file, i)
-		reportType := reportTypeForFilename(filename)
-		if err := model.MarkReportFileFailed(ctx, pool, manifestID, filename, errMsg); err != nil {
-			log.Errorf("kafka: failed to record DLQ file failure for %s: %v", filename, err)
+	for _, row := range tracked {
+		if row.Status == model.ReportFileDone {
 			continue
 		}
-		recordFileFailure(log, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, reportType, "dlq")
+		if err := model.MarkReportFileFailed(ctx, pool, manifestID, row.Filename, errMsg); err != nil {
+			log.Errorf("kafka: failed to record DLQ file failure for %s: %v", row.Filename, err)
+			continue
+		}
+		recordFileFailure(log, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, row.ReportType, "dlq")
 	}
+}
+
+// filenameSetDifference compares the message's declared filenames with the
+// manifest's tracked rows. Returned slices contain the names present on only
+// one side, sorted for a stable log line.
+func filenameSetDifference(declared []string, tracked []model.ReportFileStatusRow) (onlyDeclared, onlyTracked []string) {
+	declaredSet := make(map[string]struct{}, len(declared))
+	for _, name := range declared {
+		declaredSet[name] = struct{}{}
+	}
+	trackedSet := make(map[string]struct{}, len(tracked))
+	for _, row := range tracked {
+		trackedSet[row.Filename] = struct{}{}
+	}
+	for name := range declaredSet {
+		if _, ok := trackedSet[name]; !ok {
+			onlyDeclared = append(onlyDeclared, name)
+		}
+	}
+	for name := range trackedSet {
+		if _, ok := declaredSet[name]; !ok {
+			onlyTracked = append(onlyTracked, name)
+		}
+	}
+	slices.Sort(onlyDeclared)
+	slices.Sort(onlyTracked)
+	return onlyDeclared, onlyTracked
 }
 
 func handleKafkaTransientError(consumer kafkaCommitter, producer kafkaMessageProducer, msg *kafka.Message, kafkaTransientErr error) {

@@ -2,34 +2,52 @@ package kafka
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
-	"github.com/sirupsen/logrus"
 )
 
-var p *kafka.Producer = nil
-var log *logrus.Entry = nil
+// #1075: p is a process-wide singleton created on first use. It used to be a
+// bare check-then-set on a package global, so with KafkaParallel > 1 the first
+// messages of a process on two partitions could both observe nil, both create
+// a librdkafka producer (one leaked with live broker connections), and race on
+// the write. The mutex makes construction single-flight; CloseProducer serializes
+// against it so shutdown cannot swap the global under a reader.
+var (
+	producerMu sync.Mutex
+	p          *kafka.Producer
+)
+
+// newProducer constructs the librdkafka producer. A test seam: the concurrent
+// first-use test counts constructions without needing a broker.
+var newProducer = kafka.NewProducer
 
 // GetProducer returns the shared Kafka producer, initializing it on first use.
+// It returns nil when construction fails; the next call retries (a sync.Once
+// would pin the failure for the process lifetime).
 func GetProducer() *kafka.Producer {
+	producerMu.Lock()
+	defer producerMu.Unlock()
 	if p == nil {
-		startProducer()
+		p = startProducer()
 	}
 	return p
 }
 
 // CloseProducer closes the shared producer if it was initialized.
 func CloseProducer() {
+	producerMu.Lock()
+	defer producerMu.Unlock()
 	if p != nil {
 		p.Close()
 		p = nil
 	}
 }
 
-func startProducer() {
+func startProducer() *kafka.Producer {
 	cfg := config.GetConfig()
 	var configMap kafka.ConfigMap
 
@@ -54,33 +72,26 @@ func startProducer() {
 		}
 	}
 
-	producer, err := kafka.NewProducer(&configMap)
+	producer, err := newProducer(&configMap)
 	if err != nil {
-		log.Errorf("Error creating kafka producer")
-		return
+		logging.GetLogger().Errorf("Error creating kafka producer: %v", err)
+		return nil
 	}
-
-	p = producer
-
+	return producer
 }
 
 const sendMessageMaxRetries = 3
 
 func SendMessage(msg []byte, topic string, key string) error {
-	if log == nil {
-		log = logging.GetLogger()
-	}
-	if p == nil {
-		log.Info("initializing kafka producer")
-		GetProducer()
-	}
-	if p == nil {
+	log := logging.GetLogger()
+	producer := GetProducer()
+	if producer == nil {
 		return fmt.Errorf("kafka producer failed to initialize; cannot send message to topic %s", topic)
 	}
 
 	var lastErr error
 	for attempt := 0; attempt < sendMessageMaxRetries; attempt++ {
-		lastErr = sendMessageOnce(msg, topic, key)
+		lastErr = sendMessageOnce(producer, msg, topic, key)
 		if lastErr == nil {
 			return nil
 		}
@@ -95,10 +106,11 @@ func SendMessage(msg []byte, topic string, key string) error {
 	return lastErr
 }
 
-func sendMessageOnce(msg []byte, topic string, key string) error {
+func sendMessageOnce(producer *kafka.Producer, msg []byte, topic string, key string) error {
+	log := logging.GetLogger()
 	delivery_chan := make(chan kafka.Event)
 	defer close(delivery_chan)
-	err := p.Produce(&kafka.Message{
+	err := producer.Produce(&kafka.Message{
 		TopicPartition: kafka.TopicPartition{Topic: &topic, Partition: kafka.PartitionAny},
 		Key:            []byte(key),
 		Value:          []byte(msg),

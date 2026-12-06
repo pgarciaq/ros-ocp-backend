@@ -27,10 +27,40 @@ var manifestRecommendationDeferredTotal = promauto.NewCounter(prometheus.Counter
 	Help: "Manifest recommendation runs deferred for synthesized manifest IDs pending quiet period",
 })
 
+var manifestRecommendationRetriesTotal = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "rosocp_manifest_recommendation_retries_total",
+	Help: "Deferred manifest recommendation runs retried after a failed attempt",
+})
+
+// Retry backoff for a deferred run that fails. The entry is never dropped on
+// failure (it used to be: the error was logged and the entry deleted, so the
+// manifest's recommendation cycle was lost until the next upload, #1075).
+// Batches on a down database retry every few seconds, then back off to the
+// cap instead of hammering it.
+var (
+	synthManifestRetryBaseDelay = 5 * time.Second
+	synthManifestRetryMaxDelay  = 2 * time.Minute
+)
+
+func synthManifestRetryDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := synthManifestRetryBaseDelay
+	for i := 1; i < attempt && delay < synthManifestRetryMaxDelay; i++ {
+		delay *= 2
+	}
+	if delay > synthManifestRetryMaxDelay {
+		delay = synthManifestRetryMaxDelay
+	}
+	return delay
+}
+
 type synthManifestDebounce struct {
 	mu         sync.Mutex
 	timer      *time.Timer
 	generation uint64
+	retries    int
 	kafkaMsg   types.KafkaMsg
 	pool       *pgxpool.Pool
 }
@@ -104,6 +134,7 @@ func deferSynthManifestRecommendations(pool *pgxpool.Pool, kafkaMsg types.KafkaM
 
 	entry.kafkaMsg = kafkaMsg
 	entry.pool = pool
+	entry.retries = 0
 
 	period := synthManifestQuietPeriod()
 	scheduleSynthManifestTimer(entry, manifestID, period)
@@ -138,10 +169,36 @@ func fireSynthManifestRecommendations(manifestID string, entry *synthManifestDeb
 		return
 	}
 	if err := runManifestRecommendations(ctx, p, msg); err != nil {
+		// The message was already acked as success (ADR-0165 defers the run
+		// past the ack), so dropping the entry loses the cycle entirely. Keep
+		// it and retry with backoff until it succeeds or shutdown (#1075).
 		log := logging.ForOrg(msg.Metadata.Org_id, msg.Metadata.Cluster_uuid)
-		log.Errorf("deferred manifest recommendations failed: %v", err)
+		log.Errorf("deferred manifest recommendations failed; will retry: %v", err)
+		retrySynthManifestRecommendations(manifestID, entry, gen)
+		return
 	}
 	synthManifestDebouncers.Delete(manifestID)
+}
+
+// retrySynthManifestRecommendations re-arms a failed deferred run. firedGen is
+// the generation the failed attempt ran under: if new file activity already
+// scheduled a fresher timer, that one supersedes this retry.
+func retrySynthManifestRecommendations(manifestID string, entry *synthManifestDebounce, firedGen uint64) {
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if debouncerShutdown.Load() {
+		synthManifestDebouncers.Delete(manifestID)
+		return
+	}
+	if entry.generation != firedGen {
+		return
+	}
+	entry.retries++
+	delay := synthManifestRetryDelay(entry.retries)
+	manifestRecommendationRetriesTotal.Inc()
+	logging.ForOrg(entry.kafkaMsg.Metadata.Org_id, entry.kafkaMsg.Metadata.Cluster_uuid).
+		Warnf("retrying deferred manifest recommendations in %s (attempt %d)", delay, entry.retries)
+	scheduleSynthManifestTimer(entry, manifestID, delay)
 }
 
 // notifySynthManifestFileActivity resets the quiet-period timer when new files register

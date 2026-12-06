@@ -42,6 +42,42 @@ func EnsureReportFileExpectations(
 	return nil
 }
 
+// ReportFileStatusRow is one tracked manifest file and its ingestion status.
+type ReportFileStatusRow struct {
+	Filename   string
+	ReportType string
+	Status     string
+}
+
+// ListReportFileStatuses returns every file tracked for a manifest, ordered by
+// filename. This is the expectation set EnsureReportFileExpectations wrote —
+// the source of truth for which rows must reach a terminal state (#1075).
+func ListReportFileStatuses(ctx context.Context, pool *pgxpool.Pool, manifestID string) ([]ReportFileStatusRow, error) {
+	if manifestID == "" {
+		return nil, nil
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT filename, report_type, status
+		FROM report_file_status
+		WHERE manifest_id = $1
+		ORDER BY filename`,
+		manifestID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ReportFileStatusRow
+	for rows.Next() {
+		var row ReportFileStatusRow
+		if err := rows.Scan(&row.Filename, &row.ReportType, &row.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 // GetReportFileStatus returns the status for a manifest file, or empty string if not tracked.
 func GetReportFileStatus(ctx context.Context, pool *pgxpool.Pool, manifestID, filename string) (string, error) {
 	if manifestID == "" {

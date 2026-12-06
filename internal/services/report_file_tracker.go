@@ -108,15 +108,25 @@ func reportTypeForFilename(filename string) string {
 	return string(utils.DetermineCSVType(filename))
 }
 
+// expectedFilenamesForMsg derives a message's expected manifest file basenames.
+// metadata.expected_files is authoritative when the producer supplies it; the
+// Files list is the legacy fallback. Both expectation registration and the DLQ
+// terminal path use this one derivation, so the two cannot disagree about
+// which files a message is responsible for (#1075).
+func expectedFilenamesForMsg(kafkaMsg types.KafkaMsg) []string {
+	if len(kafkaMsg.Metadata.Expected_files) > 0 {
+		return kafkaMsg.Metadata.Expected_files
+	}
+	out := make([]string, len(kafkaMsg.Files))
+	for i, fileURL := range kafkaMsg.Files {
+		out[i] = filenameForFileIndex(kafkaMsg, fileURL, i)
+	}
+	return out
+}
+
 func ensureManifestExpectations(ctx context.Context, pool *pgxpool.Pool, kafkaMsg types.KafkaMsg) error {
 	manifestID := manifestIDFromMsg(kafkaMsg)
-	expected := kafkaMsg.Metadata.Expected_files
-	if len(expected) == 0 {
-		expected = make([]string, len(kafkaMsg.Files))
-		for i, fileURL := range kafkaMsg.Files {
-			expected[i] = filenameForFileIndex(kafkaMsg, fileURL, i)
-		}
-	}
+	expected := expectedFilenamesForMsg(kafkaMsg)
 	if err := model.EnsureReportFileExpectations(
 		ctx, pool, manifestID,
 		kafkaMsg.Metadata.Cluster_uuid,
