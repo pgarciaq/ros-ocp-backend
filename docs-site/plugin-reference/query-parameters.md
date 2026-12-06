@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-06
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -294,6 +294,13 @@ Which tags are available depends on **`ROS_TAGS_SOURCE`** (see [Configuration �
 |------|-------------------|----------------------|-----------|
 | On-prem (chart default) and SaaS | `api` | Koku pushes to `org_container_keys.resolved_tags` | After summarization + push; up to ~6h if push fails |
 | On-prem (advanced) | `db` | ROS reads Koku PostgreSQL tables (`reporting_ocptags_values`) at query time | After last Koku OCP summarization |
+
+In `api` mode a push arrives only after the caller is authenticated: Koku presents a
+ServiceAccount token (audience `ros-api`), ROS verifies it with TokenReview and matches the
+qualified identity against `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`. A rejected push leaves the
+previous tags in place, so a filter can look healthy while sync is failing — see
+[Configuration → Authentication](../configuration.md#authentication-api-source-only) for the
+chain, the `namespace:name` entry rule, and the failure modes.
 
 **Prerequisites (both modes):**
 

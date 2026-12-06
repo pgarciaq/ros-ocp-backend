@@ -10,7 +10,7 @@ snapshot staleness, etc.), see [Configurability Reference](../architecture/confi
 This document focuses on **platform wiring**, **performance tuning**, and
 **operational controls**.
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-06
 
 ---
 
@@ -260,7 +260,7 @@ exposed for list filtering when tag sync is enabled.
 |----------|---------|---------|
 | `ROS_TAGS_ENABLED` | `true` | Master switch for tag list filters (and push API when source=api). Koku has a separate setting of the same name that defaults to `false`; the chart wires both. |
 | `ROS_TAGS_SOURCE` | `api` (chart / deployed); `db` (binary unset) | `api` = push into `resolved_tags` (on-prem chart and SaaS default); `db` = direct Koku PostgreSQL reads (advanced). |
-| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated Kubernetes ServiceAccount names allowed to call the push API (api source only). |
+| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated Kubernetes ServiceAccounts allowed to call the push API (api source only), written `namespace:name`; a bare name is refused at startup. |
 | `ROS_TAGS_DEV_TOKEN` | (empty) | Dev-only bearer token fallback for push auth (api source). |
 | `ROS_TAGS_SYNC_MAX_BODY_MIB` | `10` | Max request body size (MiB) for `POST /internal/tags/sync` (api source). |
 | `ROS_SETTINGS_MAX_BODY_MIB` | `1` | Max request body size (MiB) for settings writes (`PUT`/`POST`/`PATCH`/`DELETE` under `/recommendations/openshift/settings/`); larger bodies answer HTTP 413. |

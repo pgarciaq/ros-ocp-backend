@@ -39,32 +39,54 @@ sequenceDiagram
     participant KW as Koku worker
     participant ROS as ROS API
     participant K8s as Kubernetes API
+    KW->>KW: read projected SA token (audience ros-api)
     KW->>ROS: POST internal tags sync with Bearer token
-    ROS->>K8s: TokenReview for caller token
-    K8s-->>ROS: authenticated SA username
-    ROS->>ROS: optional SA allowlist check
+    ROS->>K8s: TokenReview {token, audiences:[ros-api]}
+    K8s-->>ROS: authenticated, user=system:serviceaccount:<ns>:<name>, audiences echoed
+    ROS->>ROS: exact allowlist match on namespace:name
     ROS-->>KW: 200 OK with updated row count
 ```
 
-1. ROS reads its own pod ServiceAccount token (reviewer identity).
-2. ROS POSTs `TokenReview` to `https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews`.
-3. The API confirms the caller token is authenticated and returns the ServiceAccount
-   username (`system:serviceaccount:<ns>:<name>`).
-4. Optionally, `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` restricts which SA names are accepted
-   (empty = any authenticated SA).
+1. Koku reads a **projected** ServiceAccount token whose audience is `ros-api`
+   (`ROS_TAGS_SA_TOKEN_PATH`; chart: `/var/run/secrets/ros/token`). The pod's default mount is
+   not used — its audience is the API server's.
+2. ROS reads its own pod ServiceAccount token (`KUBERNETES_SA_TOKEN_PATH`) as the reviewer
+   identity and POSTs `TokenReview` to `KUBERNETES_TOKEN_REVIEW_URL`
+   (default `https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews`)
+   with `spec.audiences: [ROS_TAGS_TOKEN_AUDIENCE]` (default `ros-api`).
+3. The request is accepted only when the API server returns `status.authenticated: true`,
+   **echoes that audience** in `status.audiences`, and the username starts with
+   `system:serviceaccount:`. The audience echo is the #1067 fix: forwarding the token's own
+   `aud` let a token minted for another service (for example `koku-api`) authenticate here.
+4. ROS matches the whole qualified identity against `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`
+   entries — exact string equality against `namespace:name` or
+   `system:serviceaccount:namespace:name`. Bare names are rejected at startup outside
+   development: a bare `koku` matched an SA named `koku` in any namespace (#1067).
+5. ROS logs `caller_sa`, `target_org_id` and `action`; rejections log the failed check as a
+   warning while the HTTP response stays a generic `401`.
+
+**Required RBAC:** creating a `TokenReview` is itself authorized. The ROS ServiceAccount must
+be bound to `system:auth-delegator`; the chart renders that ClusterRoleBinding when
+`ros.internalAuth.enabled` is true.
 
 **Why TokenReview:**
 
 - Zero shared secrets to distribute inside the cluster.
 - Native Kubernetes identity — caller must be a real pod ServiceAccount.
-- Standard RBAC: grant the Koku worker SA permission to reach ROS internal routes.
+- Standard RBAC: grant the Koku worker SA permission to reach ROS internal routes
+  (NetworkPolicy on-prem), and the ROS SA `system:auth-delegator`.
 
 **Dev fallback:** When `ROS_TAGS_DEV_TOKEN` is set **and** `DEVELOPMENT=true`, matching bearer tokens are accepted
 with a warning log. Use only for local/docker-compose where TokenReview is unavailable.
 Startup **fails** if the dev token is set outside development mode.
 Set the **same** token on Koku (`ROS_TAGS_DEV_TOKEN`) and ROS.
 
-**Production (api mode):** `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` must be non-empty. Empty allowlist is rejected at startup and at runtime outside development.
+**Production (api mode):** `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` must be non-empty and every
+entry qualified. An empty allowlist (which would accept any authenticated SA) and a bare name
+are both fatal at startup outside development.
+
+Public, example-driven version of this section:
+[`docs-site/configuration.md` → Authentication](https://github.com/pgarciaq/ros-ocp-backend/blob/main/docs-site/configuration.md#authentication-api-source-only).
 
 ### Internal `org_id` scope (by design)
 
@@ -80,8 +102,11 @@ Internal endpoints (`POST /internal/tags/sync`, `GET /internal/tags/status`, `PO
 |----------|---------|---------|
 | `ROS_TAGS_ENABLED` | `true` | Master switch for tag sync API and list filters (cost-onprem chart default) |
 | `ROS_TAGS_SOURCE` | `api` (chart) / `db` (binary) | Must be `api` for push endpoints to accept traffic (`db` is advanced shared-PostgreSQL only) |
-| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated SA names; empty accepts any authenticated SA |
+| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated SA entries in `namespace:name` form; a bare name is refused at startup; empty is fatal outside development (it would accept any authenticated SA) |
 | `ROS_TAGS_DEV_TOKEN` | (empty) | Dev-only static bearer token |
+| `ROS_TAGS_TOKEN_AUDIENCE` | `ros-api` | Audience pinned in the TokenReview request; the response must echo it |
+| `KUBERNETES_SA_TOKEN_PATH` | `/var/run/secrets/kubernetes.io/serviceaccount/token` | ROS's own SA token, used as the TokenReview credential |
+| `KUBERNETES_TOKEN_REVIEW_URL` | `https://kubernetes.default.svc/apis/authentication.k8s.io/v1/tokenreviews` | TokenReview endpoint |
 | `ROS_INTERNAL_ALLOWED_ORGS` | (empty) | Optional comma-separated org IDs internal endpoints may target; empty allows all |
 
 Implementation: [`internal/tags/auth.go`](../../internal/tags/auth.go),
@@ -175,15 +200,24 @@ binding for the ROS ServiceAccount; wrong `KUBERNETES_TOKEN_REVIEW_URL`; API ser
 
 ### Caller token rejected
 
-**Symptoms:** `token not authenticated` or `service account "…" is not allowed`.
+**Symptoms:** `token not authenticated`, `service account "…" is not allowed`, or
+`token review did not confirm audience`.
 
-**Causes:** Expired projected token; SA not in `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`; non-SA user token.
+**Causes:** Expired projected token; SA's qualified identity not in
+`ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`; token minted without `audience: ros-api` (an audience
+mismatch is the most common on a fresh install — Koku's *default* pod token has the wrong
+audience); non-SA user token.
 
 **Recovery:**
 
-1. Confirm Koku worker uses the expected ServiceAccount.
-2. Add SA name to `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` or leave empty for any SA.
-3. Check projected token volume mount on Koku worker pod.
+1. Confirm Koku worker uses the expected ServiceAccount and the **projected** token volume
+   (`audience: ros-api`), not the default mount.
+2. Add the qualified identity to `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`
+   (`namespace:name` or `system:serviceaccount:namespace:name`). Leaving it empty is not an
+   option outside development — startup refuses it.
+3. Reproduce with a token you mint yourself:
+   `kubectl -n <ns> create token <sa> --audience=ros-api --duration=10m`, then call
+   `GET /internal/tags/status?org_id=<id>` with it.
 
 ### Koku cannot read SA token
 

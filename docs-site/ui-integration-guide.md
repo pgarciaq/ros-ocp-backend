@@ -1,6 +1,6 @@
 # ROS UI Integration Guide
 
-> **Last verified:** 2026-11-02
+> **Last verified:** 2026-12-06
 
 Practical API reference for **koku-ui** developers building OpenShift Resource Optimization
 (ROS) pages against the native Go engine in `ros-ocp-backend`.

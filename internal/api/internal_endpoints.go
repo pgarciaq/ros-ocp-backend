@@ -35,6 +35,12 @@ func authenticateInternalCaller(c echo.Context) (saName string, httpErr *echo.HT
 	bearerToken := tags.BearerTokenFromHeader(c.Request().Header.Get(echo.HeaderAuthorization))
 	sa, err := tags.AuthenticateInternalCaller(c.Request().Context(), bearerToken)
 	if err != nil {
+		// The response stays generic on purpose (it must not reveal which check
+		// failed), but the reason has to reach the operator's log: a wrong
+		// audience, a missing auth-delegator binding, and an unlisted ServiceAccount
+		// are otherwise indistinguishable from a bad token — the failure mode the
+		// chart's bare-name allowlist default hid for a full release.
+		requestLogger(c, "").WithError(err).Warn("internal endpoint auth rejected")
 		return "", echo.NewHTTPError(http.StatusUnauthorized, "invalid or missing service account token")
 	}
 	return sa, nil

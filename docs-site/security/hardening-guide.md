@@ -1,6 +1,6 @@
 # Deployment Hardening Guide
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-06
 
 This guide provides step-by-step instructions for deploying ROS-OCP Backend with
 FedRAMP-equivalent security controls in on-premise environments. Following these
@@ -269,9 +269,29 @@ All security-related environment variables:
 | `ROS_TAGS_DEV_TOKEN` | (empty) | (empty) | Must remain empty in production |
 | `ROS_CSV_ALLOWED_HOSTS` | (empty) | Explicit allowlist | S3/MinIO hosts for CSV fetch |
 | `ROS_INTERNAL_TAGS_AUTH_REQUIRED` | `true` | `true` | Require SA auth on internal endpoints |
-| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Explicit SA list | Allowlisted service accounts |
+| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Explicit SA allowlist (`namespace:name`) | Allowlisted service accounts |
 | `DEVELOPMENT` | `false` | `false` | Must be false in production |
 | `ROS_RBAC_CACHE_TTL` | `60s` | `60s` | Permission cache TTL |
+
+### Internal service-to-service authentication (`ROS_TAGS_SOURCE=api`)
+
+This path can write tag data for any tenant, so tighten it deliberately:
+
+- **Qualified allowlist only.** `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` entries are
+  `namespace:name` (or `system:serviceaccount:namespace:name`). ROS refuses to start on a bare
+  name: it would match that ServiceAccount in *any* namespace (#1067).
+- **Keep the audience pinned.** `ROS_TAGS_TOKEN_AUDIENCE` (default `ros-api`) is the audience
+  ROS requires TokenReview to confirm. Do not widen it to the API server's own audience — that
+  reopens the hole where a token minted for another service authenticates here.
+- **Keep the reviewer binding minimal.** The ROS ServiceAccount needs `system:auth-delegator`
+  and nothing more; the chart's ClusterRoleBinding grants exactly that.
+- **Never disable the check in production.** `ROS_INTERNAL_TAGS_AUTH_REQUIRED=false` and
+  `ROS_TAGS_DEV_TOKEN` are development switches; the dev token is fatal outside development.
+- **Scope target orgs where you can.** `ROS_INTERNAL_ALLOWED_ORGS` narrows which tenants an
+  authenticated caller may act on.
+
+The chain, the RBAC object, and worked examples are in
+[Configuration → Authentication](../configuration.md#authentication-api-source-only).
 
 ---
 
@@ -285,6 +305,8 @@ All security-related environment variables:
 | Kafka `PLAINTEXT` protocol | Messages unencrypted on wire | Switch to `SASL_SSL` |
 | Reusing image tags | Old (possibly vulnerable) image cached | Always use unique tags (`imagePullPolicy: IfNotPresent`) |
 | Missing NetworkPolicy | All cluster traffic can reach ROS | Deploy with Helm chart defaults (includes policies) |
+| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS=koku` (bare name) | ROS exits at startup: "bare service-account name" | Qualify it: `<namespace>:koku` |
+| Tag push returns `401` with no detail | Token audience, missing `system:auth-delegator`, or an unlisted ServiceAccount | Read the ROS warning log, which names the failed check |
 | `org_id` set as `org1234567` in Keycloak | Schema becomes `orgorg1234567` | Use bare number: `1234567` |
 
 ---

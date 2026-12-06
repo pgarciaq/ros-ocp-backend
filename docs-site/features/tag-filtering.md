@@ -1,6 +1,6 @@
 # Tag filtering
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-06
 
 !!! info "Quick Facts"
     **Filter syntax:** `filter[tag:key]=value` to include, `exclude[tag:key]=value` to exclude (bracket notation, preferred); `?tag=key:value` for the legacy flat include form  
@@ -82,7 +82,7 @@ per-resource history routes (for example `GET .../containers/{id}` or
 |----------|---------|-------------|
 | `ROS_TAGS_ENABLED` | `true` | Master switch for tag filters and tag `group_by` on savings summary |
 | `ROS_TAGS_SOURCE` | `api` (chart / deployed default); binary unset default is `db` | How ROS resolves namespace tags. `api` = Koku push sync into `resolved_tags` (on-prem chart and SaaS). `db` = direct Koku PostgreSQL reads (advanced shared-DB only) |
-| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated service account names authorized to call the internal push sync endpoint |
+| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated service accounts authorized to call the internal push sync endpoint, written `namespace:name` (or `system:serviceaccount:namespace:name`); a bare name is refused at startup because it would match that SA in any namespace |
 
 When `ROS_TAGS_ENABLED=false`, tag query parameters are ignored and list APIs return unfiltered results.
 
@@ -182,6 +182,20 @@ trigger a recompute per click.
 
 Sync triggers, example Helm env vars, manual sync commands, and authentication are documented
 in [Configuration → Tag Sync](../configuration.md#tag-sync).
+
+### Authentication (push sync)
+
+Koku → ROS calls are authenticated with Kubernetes **ServiceAccount tokens**. Koku presents a
+projected token whose audience is `ros-api`; ROS verifies it with the **TokenReview** API,
+requires that audience to be echoed back, and then matches the caller's qualified identity
+(`system:serviceaccount:<namespace>:<name>`) against `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`.
+Entries are written `namespace:name` — a bare `koku` is refused at startup because it would
+match that ServiceAccount in *any* namespace (#1067). The auth mechanism itself is unchanged;
+only the entry spelling was tightened.
+
+The ROS ServiceAccount must hold the `system:auth-delegator` ClusterRole (the chart binds it).
+Full chain, RBAC, worked examples (`kubectl create token … --audience=ros-api`) and the
+failure-mode table: [Configuration → Authentication](../configuration.md#authentication-api-source-only).
 
 ## Tag lifecycle
 

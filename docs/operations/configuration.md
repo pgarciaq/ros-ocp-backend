@@ -320,7 +320,7 @@ exposed for list filtering when tag sync is enabled.
 |----------|---------|---------|
 | `ROS_TAGS_ENABLED` | `true` | Master switch for tag list filters (and push API when source=api); cost-onprem chart default. |
 | `ROS_TAGS_SOURCE` | `api` (chart) / `db` (binary) | `api` (chart default) = Koku push into `resolved_tags`; `db` (binary default, advanced) = direct Koku PostgreSQL reads on shared instance. |
-| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated Kubernetes ServiceAccount names allowed to call the push API (api source only). **Required non-empty in production when `ROS_TAGS_SOURCE=api`.** |
+| `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS` | (empty) | Comma-separated Kubernetes ServiceAccounts allowed to call the push API (api source only), written `namespace:name`; a bare name is refused at startup. **Required non-empty in production when `ROS_TAGS_SOURCE=api`.** |
 | `ROS_TAGS_DEV_TOKEN` | (empty) | Dev-only bearer token fallback for push auth (api source). **Blocked at startup when `DEVELOPMENT` is not `true`.** |
 | `ROS_TAGS_SYNC_MAX_BODY_MIB` | `10` | Max request body size (MiB) for `POST /internal/tags/sync` (api source). |
 | `ROS_SETTINGS_MAX_BODY_MIB` | `1` | Max request body size (MiB) for settings writes (`PUT`/`POST`/`PATCH`/`DELETE` under `/recommendations/openshift/settings/`); larger bodies answer HTTP 413. |

@@ -1,6 +1,6 @@
 # GPU MIG Recommendations
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-06
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/gpu/mig`  
