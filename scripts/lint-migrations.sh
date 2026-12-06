@@ -37,10 +37,18 @@ lint_file() {
   check_stmt() {
     upper="${stmt^^}"
     if [[ "$upper" =~ CREATE[[:space:]]+(UNIQUE[[:space:]]+)?INDEX ]] && [[ ! "$upper" =~ CONCURRENTLY ]]; then
-      local table first
+      local table first pattern
       first="$(echo "$stmt" | grep -m1 -io 'CREATE[^;]*' | head -c 120)"
       for table in ${LARGE_TABLES//,/ }; do
-        if [[ "$upper" =~ ON[[:space:]]+${table^^} ]] || [[ "$upper" =~ ON[[:space:]]+\"${table}\" ]]; then
+        # Match the index target in every shape a migration uses: unquoted,
+        # quoted, schema-qualified (public."x", "public"."x") and ON ONLY.
+        # The statement was uppercased into $upper, so the compared name must
+        # be uppercased too — interpolating the lowercase name into the quoted
+        # branch made that branch dead and shipped locking indexes unflagged
+        # (#1033). The trailing class keeps node_recommendations_archive from
+        # matching node_recommendations.
+        pattern="ON[[:space:]]+(ONLY[[:space:]]+)?(\"?[A-Z_][A-Z0-9_]*\"?\.)?\"?${table^^}\"?([^A-Z0-9_]|$)"
+        if [[ "$upper" =~ $pattern ]]; then
           echo "ERROR: $base creates a non-CONCURRENT index on large table '$table'"
           echo "       $first"
           echo "       Use docs/operations/large-table-migrations.md (K8s Job + commented migration)."
