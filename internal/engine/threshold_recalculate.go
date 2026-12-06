@@ -409,10 +409,7 @@ func recalculateContainerCluster(ctx context.Context, pool *pgxpool.Pool, orgID,
 	log := logging.ForOrg(orgID, clusterUUID)
 	start, now := RecalcDateRange()
 	appCfg := config.GetConfig()
-	oomCfg := OOMConfig{
-		BaseBump: appCfg.OOMBaseBump,
-		MaxBump:  appCfg.OOMMaxBump,
-	}
+	oomCfg := OOMBumpParams()
 
 	var costData *costdata.ClusterCostData
 	if appCfg.SavingsEstimatesEnabled {

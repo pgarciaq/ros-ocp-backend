@@ -34,6 +34,21 @@ type OOMConfig struct {
 	MaxBump  float64
 }
 
+// OOMBumpParams resolves the OOM memory bump parameters from configuration.
+//
+// Every path that runs the memory recommender must take its bump parameters
+// from here. The business-hours streams built their own OOMConfig{} and
+// silently kept the compiled defaults (0.15/1.60) while the all-hours path
+// honoured ROS_OOM_BASE_BUMP / ROS_OOM_MAX_BUMP, so the same container got two
+// different memory requests depending on which path produced the row (#1068).
+func OOMBumpParams() OOMConfig {
+	cfg := config.GetConfig()
+	if cfg == nil {
+		return OOMConfig{}
+	}
+	return OOMConfig{BaseBump: cfg.OOMBaseBump, MaxBump: cfg.OOMMaxBump}
+}
+
 // streamBatchSize is the number of containers accumulated before emitting a batch (ADR-0171).
 const streamBatchSize = 500
 

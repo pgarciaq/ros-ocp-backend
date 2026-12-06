@@ -336,6 +336,12 @@ exposed for list filtering when tag sync is enabled.
 
 Startup validation (`ValidateConfig`) logs **warnings** (non-fatal) when: internal tags auth is enabled without `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`; CORS origins are empty or `*` in production; or `ROS_INTERNAL_ALLOWED_ORGS` is set while `ROS_INTERNAL_TAGS_AUTH_REQUIRED=false`.
 
+Quota percentage pins are validated by `engine.ValidateThresholdEnvConfig()` (called from service startup) and are
+**fatal** when invalid: both resolvers treat a non-positive high/medium value (and a negative headroom) as "unset" and
+fall back to the platform default, while `locked_fields` still reports the field as pinned — the tenant is refused a
+value that is not in force and the typo never surfaces. A non-integer or out-of-range `ROS_QUOTA_*` /
+`ROS_CLUSTER_QUOTA_*` value stops startup with the variable, field and accepted range named.
+
 Koku pushes resolved namespace tags via `POST /api/cost-management/v1/internal/tags/sync`
 using `Authorization: Bearer <service-account-token>`. Sync freshness is available at
 `GET /api/cost-management/v1/internal/tags/status?org_id=<org_id>`.

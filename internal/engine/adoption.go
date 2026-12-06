@@ -56,13 +56,20 @@ func MarkAdopted(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID str
 
 	namespaces := make([]string, len(keys))
 	workloads := make([]string, len(keys))
+	workloadTypes := make([]string, len(keys))
 	containers := make([]string, len(keys))
 	for i, key := range keys {
 		namespaces[i] = key.Namespace
 		workloads[i] = key.Workload
+		workloadTypes[i] = key.WorkloadType
 		containers[i] = key.ContainerName
 	}
 
+	// The match includes workload_type (#1068): (namespace, workload,
+	// container_name) is not unique in recommendation_sets — the same pod name
+	// can exist under more than one workload kind — so the previous match
+	// marked every row of the collision, not just the one whose prior
+	// recommendation the current requests were compared against.
 	tag, err := pool.Exec(ctx, `
 		UPDATE recommendation_sets rs
 		SET recommendation_applied_at = $1,
@@ -70,13 +77,14 @@ func MarkAdopted(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID str
 				array_remove(notification_codes, $4::smallint),
 				$4::smallint
 			)
-		FROM unnest($5::text[], $6::text[], $7::text[]) AS t(namespace, workload, container_name)
+		FROM unnest($5::text[], $6::text[], $7::text[], $8::text[]) AS t(namespace, workload, workload_type, container_name)
 		WHERE rs.org_id = $2 AND rs.cluster_uuid = $3
 			AND rs.namespace = t.namespace
 			AND rs.workload = t.workload
+			AND rs.workload_type = t.workload_type
 			AND rs.container_name = t.container_name
 			AND rs.recommendation_applied_at IS NULL`,
-		now, orgID, clusterUUID, notifCode, namespaces, workloads, containers,
+		now, orgID, clusterUUID, notifCode, namespaces, workloads, workloadTypes, containers,
 	)
 	if err != nil {
 		return fmt.Errorf("batch mark adopted: %w", err)

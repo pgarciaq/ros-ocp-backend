@@ -406,10 +406,7 @@ func runContainerRecommendations(ctx context.Context, kafkaMsg types.KafkaMsg) e
 	now := time.Now().UTC()
 	appCfg := config.GetConfig()
 	start := now.AddDate(0, 0, -appCfg.MaxLookbackDays)
-	oomCfg := engine.OOMConfig{
-		BaseBump: appCfg.OOMBaseBump,
-		MaxBump:  appCfg.OOMMaxBump,
-	}
+	oomCfg := engine.OOMBumpParams()
 
 	var costData *costdata.ClusterCostData
 	if appCfg.SavingsEstimatesEnabled {

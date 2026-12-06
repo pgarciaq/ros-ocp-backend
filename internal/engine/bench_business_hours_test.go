@@ -64,7 +64,7 @@ func BenchmarkDualRecommendation_Overhead(b *testing.B) {
 	b.Run("all_hours_plus_business_hours", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			benchmarkAllHoursRec(allHours)
-			_ = recommendContainerStream(bhRows, terms, defaultContainerSizingThresholds)
+			_ = recommendContainerStream(bhRows, terms, defaultContainerSizingThresholds, OOMConfig{})
 		}
 	})
 
@@ -74,7 +74,7 @@ func BenchmarkDualRecommendation_Overhead(b *testing.B) {
 		start := time.Now()
 		for i := 0; i < b.N; i++ {
 			benchmarkAllHoursRec(allHours)
-			_ = recommendContainerStream(bhRows, terms, defaultContainerSizingThresholds)
+			_ = recommendContainerStream(bhRows, terms, defaultContainerSizingThresholds, OOMConfig{})
 		}
 		ms := float64(time.Since(start).Nanoseconds()) / float64(b.N) / 1e6
 		b.ReportMetric(ms, "ms/op")

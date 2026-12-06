@@ -617,7 +617,7 @@ func TestRecommendContainer_DecayIndependent(t *testing.T) {
 	require.NoError(t, err)
 	key := containerKey{Namespace: testutil.TestNamespace, Workload: testutil.TestWorkload, WorkloadType: testutil.TestWorkloadType, ContainerName: testutil.TestContainer}
 	terms := DefaultTerms()
-	bhByTerm := recommendContainerStream(bhGrouped[key], terms, defaultContainerSizingThresholds)
+	bhByTerm := recommendContainerStream(bhGrouped[key], terms, defaultContainerSizingThresholds, OOMConfig{})
 	bhMedium := bhByTerm["medium_term"]["cost"].CPURequestMillicores
 
 	require.NotNil(t, bhMedium)

@@ -25,7 +25,8 @@ func LoadSchedules(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID s
 		SELECT cluster_uuid::text, namespace, timezone, days,
 			to_char(start_time, 'HH24:MI') AS start_time,
 			to_char(end_time, 'HH24:MI') AS end_time,
-			off_hours_weight, enabled
+			off_hours_weight, enabled,
+			reship_pending_since IS NOT NULL AS reship_pending
 		FROM business_hours_schedules
 		WHERE org_id = $1
 		  AND (cluster_uuid = $2::uuid OR cluster_uuid = $3::uuid)`,
@@ -52,10 +53,11 @@ func LoadSchedules(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID s
 			endTime        string
 			offHoursWeight float32
 			enabled        bool
+			reshipPending  bool
 		)
 		if err := rows.Scan(
 			&rowClusterUUID, &namespace, &timezone, &days,
-			&startTime, &endTime, &offHoursWeight, &enabled,
+			&startTime, &endTime, &offHoursWeight, &enabled, &reshipPending,
 		); err != nil {
 			return nil, fmt.Errorf("scanning business hours schedule: %w", err)
 		}
@@ -80,7 +82,7 @@ func LoadSchedules(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID s
 			s := sched
 			cache.org = &s
 		case rowClusterUUID == clusterUUID && namespace == "":
-			if IsPendingMarkerStub(sched) {
+			if IsPendingMarkerStub(sched, reshipPending) {
 				continue
 			}
 			s := sched
@@ -107,7 +109,8 @@ func LoadSchedulesForClusters(ctx context.Context, pool *pgxpool.Pool, orgID str
 		SELECT cluster_uuid::text, namespace, timezone, days,
 			to_char(start_time, 'HH24:MI') AS start_time,
 			to_char(end_time, 'HH24:MI') AS end_time,
-			off_hours_weight, enabled
+			off_hours_weight, enabled,
+			reship_pending_since IS NOT NULL AS reship_pending
 		FROM business_hours_schedules
 		WHERE org_id = $1
 		  AND (cluster_uuid = ANY($2::uuid[]) OR cluster_uuid = $3::uuid)`,
@@ -132,10 +135,11 @@ func LoadSchedulesForClusters(ctx context.Context, pool *pgxpool.Pool, orgID str
 			endTime        string
 			offHoursWeight float32
 			enabled        bool
+			reshipPending  bool
 		)
 		if err := rows.Scan(
 			&rowClusterUUID, &namespace, &timezone, &days,
-			&startTime, &endTime, &offHoursWeight, &enabled,
+			&startTime, &endTime, &offHoursWeight, &enabled, &reshipPending,
 		); err != nil {
 			return nil, fmt.Errorf("scanning business hours schedule: %w", err)
 		}
@@ -160,7 +164,7 @@ func LoadSchedulesForClusters(ctx context.Context, pool *pgxpool.Pool, orgID str
 			s := sched
 			orgDefault = &s
 		case namespace == "":
-			if IsPendingMarkerStub(sched) {
+			if IsPendingMarkerStub(sched, reshipPending) {
 				continue
 			}
 			s := sched

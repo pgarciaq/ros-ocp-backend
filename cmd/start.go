@@ -40,6 +40,13 @@ func runServiceStartup(ctx context.Context) {
 	if err := engine.ValidateTermEnvConfig(); err != nil {
 		startCmdLog.Fatal(err)
 	}
+	// #1068: a quota/cluster-quota value pinned by the environment must be
+	// applied or stop startup. The resolvers drop a non-positive value while
+	// locked_fields still reports it pinned, so an invalid pin both lies to the
+	// tenant and hides the operator's mistake.
+	if err := engine.ValidateThresholdEnvConfig(); err != nil {
+		startCmdLog.Fatal(err)
+	}
 	engine.InitTermConfigCache(config.GetConfig())
 	if err := config.ValidateSecurityConfig(); err != nil {
 		startCmdLog.Fatal(err)

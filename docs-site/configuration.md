@@ -536,6 +536,11 @@ keys in **Settings → Tags** only.
 
 Startup validation logs warnings (non-fatal) for internal auth without SA allowlist, permissive/empty CORS in production, and org allowlist with auth disabled.
 
+Quota percentage pins are validated separately and are **fatal** when invalid: a non-integer or out-of-range
+`ROS_QUOTA_*` / `ROS_CLUSTER_QUOTA_*` value would otherwise be replaced by the platform default while the settings
+API still reports the field as environment-locked. The process exits instead, naming the variable, the field and the
+accepted range.
+
 ### Koku environment variables (push sync — on-prem default and SaaS)
 
 When `ROS_TAGS_SOURCE=db` (advanced on-prem only), these variables are **ignored** — Koku

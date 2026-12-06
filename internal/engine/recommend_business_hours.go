@@ -119,6 +119,7 @@ func recommendContainerStream(
 	digests []DigestRow,
 	terms []TermConfig,
 	sizingThresholds SizingThresholdSettings,
+	oomCfg OOMConfig,
 ) map[string]map[string]BusinessHoursEngineResult {
 	if len(digests) == 0 {
 		return nil
@@ -136,8 +137,8 @@ func recommendContainerStream(
 		oomTotal := sumOOMCounts(windowRows)
 		cpuCfgCost := CPUConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, "cost")
 		cpuCfgPerf := CPUConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, "performance")
-		memCfgCost := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, OOMConfig{}, "cost")
-		memCfgPerf := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, OOMConfig{}, "performance")
+		memCfgCost := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, oomCfg, "cost")
+		memCfgPerf := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, oomCfg, "performance")
 
 		for _, profile := range []string{"cost", "performance"} {
 			if len(windowRows) == 0 {
@@ -227,6 +228,11 @@ func EnrichNativeContainerResultsWithBusinessHours(
 		return nil
 	}
 
+	// #1068: the OOM bump parameters are resolved once per page and shared by
+	// every stream, so business-hours sizing uses the same values the
+	// all-hours path used instead of the compiled defaults.
+	oomCfg := OOMBumpParams()
+
 	byCluster := make(map[string][]int)
 	clusterUUIDs := make([]string, 0)
 	seenCluster := make(map[string]bool)
@@ -302,7 +308,7 @@ func EnrichNativeContainerResultsWithBusinessHours(
 			if len(digests) == 0 {
 				continue
 			}
-			bhByTerm := recommendContainerStream(digests, terms, sizingThresholds)
+			bhByTerm := recommendContainerStream(digests, terms, sizingThresholds, oomCfg)
 			attachBusinessHoursToContainerTerms(r, bhByTerm)
 		}
 	}
@@ -561,7 +567,7 @@ func scanNamespaceDigestRows(rows pgx.Rows) (map[string]map[namespaceKey][]Diges
 	return grouped, nil
 }
 
-func recommendNamespaceStream(digests []DigestRow, terms []TermConfig, sizingThresholds SizingThresholdSettings) map[string]map[string]BusinessHoursEngineResult {
+func recommendNamespaceStream(digests []DigestRow, terms []TermConfig, sizingThresholds SizingThresholdSettings, oomCfg OOMConfig) map[string]map[string]BusinessHoursEngineResult {
 	if len(digests) == 0 {
 		return nil
 	}
@@ -576,8 +582,8 @@ func recommendNamespaceStream(digests []DigestRow, terms []TermConfig, sizingThr
 
 		cpuCfgCost := CPUConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, "cost")
 		cpuCfgPerf := CPUConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, "performance")
-		memCfgCost := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, OOMConfig{}, "cost")
-		memCfgPerf := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, OOMConfig{}, "performance")
+		memCfgCost := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, oomCfg, "cost")
+		memCfgPerf := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, oomCfg, "performance")
 
 		for _, profile := range []string{"cost", "performance"} {
 			if len(windowRows) == 0 {
@@ -641,6 +647,11 @@ func EnrichNativeNamespaceResultsWithBusinessHours(
 	if !config.BusinessHoursFeatureEnabled() || pool == nil || len(results) == 0 {
 		return nil
 	}
+
+	// #1068: the OOM bump parameters are resolved once per page and shared by
+	// every stream, so business-hours sizing uses the same values the
+	// all-hours path used instead of the compiled defaults.
+	oomCfg := OOMBumpParams()
 
 	byCluster := make(map[string][]int)
 	clusterUUIDs := make([]string, 0)
@@ -709,7 +720,7 @@ func EnrichNativeNamespaceResultsWithBusinessHours(
 			if len(digests) == 0 {
 				continue
 			}
-			bhByTerm := recommendNamespaceStream(digests, terms, sizingThresholds)
+			bhByTerm := recommendNamespaceStream(digests, terms, sizingThresholds, oomCfg)
 			attachBusinessHoursToNamespaceTerms(r, bhByTerm)
 		}
 	}
