@@ -33,7 +33,7 @@ data:
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "${cloudwatch}"
           },
           "fieldConfig": {
             "defaults": {
@@ -117,7 +117,7 @@ data:
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource}"
+                "uid": "${cloudwatch}"
               },
               "editorMode": "code",
               "expr": "sum(aws_kafka_sum_offset_lag_sum{topic=~\".*hccm.ros.events\", consumer_group=\"ros-ocp\"})",
@@ -161,8 +161,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -227,8 +226,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -293,8 +291,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -359,8 +356,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -425,8 +421,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -491,8 +486,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -557,8 +551,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -623,8 +616,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -902,8 +894,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -968,8 +959,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -1069,7 +1059,7 @@ data:
                   },
                   {
                     "color": "red",
-                    "value": 80
+                    "value": 0.8
                   }
                 ]
               },
@@ -1136,8 +1126,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -1202,8 +1191,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -1303,7 +1291,7 @@ data:
                   },
                   {
                     "color": "red",
-                    "value": 80
+                    "value": 0.8
                   }
                 ]
               },
@@ -1370,8 +1358,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -1449,8 +1436,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -1961,8 +1947,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -2027,8 +2012,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -2093,8 +2077,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -2159,8 +2142,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -2225,8 +2207,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -2291,8 +2272,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -2681,8 +2661,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -2747,8 +2726,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4205,8 +4183,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4270,8 +4247,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4335,8 +4311,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4512,8 +4487,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4577,8 +4551,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4867,8 +4840,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4933,8 +4905,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -4999,8 +4970,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -5049,7 +5019,7 @@ data:
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${datasource}"
+            "uid": "${DatasourceRDS}"
           },
           "description": "",
           "fieldConfig": {
@@ -5074,8 +5044,7 @@ data:
                   }
                 ]
               },
-              "unit": "none",
-              "noValue": "0"
+              "unit": "none"
             },
             "overrides": []
           },
@@ -5110,7 +5079,7 @@ data:
             {
               "datasource": {
                 "type": "prometheus",
-                "uid": "${datasource}"
+                "uid": "${DatasourceRDS}"
               },
               "editorMode": "code",
               "expr": "aws_rds_free_storage_space_average{job=~\"cloudwatch-exporter.*\",dbinstance_identifier=\"$namespace\"} / 1000 /1000 /1000",
@@ -5600,6 +5569,34 @@ data:
             ],
             "query": "rosocp-prod,cost-onprem",
             "type": "custom"
+          },
+          {
+            "current": {
+              "text": "aws-resources-exporter-production",
+              "value": "PCEFB875D6FD018FC"
+            },
+            "includeAll": false,
+            "label": "aws-cloudwatch",
+            "name": "cloudwatch",
+            "options": [],
+            "query": "prometheus",
+            "refresh": 1,
+            "regex": "/aws-resources-exporter-(production|stage)/",
+            "type": "datasource"
+          },
+          {
+            "current": {
+              "text": "appsrep11ue1-prometheus",
+              "value": "P677746A44F299DAF"
+            },
+            "includeAll": false,
+            "label": "DatasourceRDS",
+            "name": "DatasourceRDS",
+            "options": [],
+            "query": "prometheus",
+            "refresh": 1,
+            "regex": "(appsrep11ue1|appsres11ue1)-prometheus",
+            "type": "datasource"
           }
         ]
       },
