@@ -423,14 +423,7 @@ func evalSleepSignature(days map[string]map[sleepKey]*sleepWorkloadDay, windowSt
 // the NodePool rollups — authoritative pool counts for the reclaim estimate.
 func loadHCWorkerNodes(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string) (int, error) {
 	var nodes int64
-	err := pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(spec_replicas), 0) FROM (
-			SELECT DISTINCT ON (pool_name) pool_name, spec_replicas
-			FROM hosted_nodepool_rollups
-			WHERE org_id = $1 AND hc_cluster_id = $2
-			ORDER BY pool_name, collected_at DESC
-		) latest`,
-		orgID, hcID).Scan(&nodes)
+	err := pool.QueryRow(ctx, hcWorkerNodesQuery, orgID, hcID).Scan(&nodes)
 	if err != nil {
 		return 0, fmt.Errorf("load hc worker nodes: %w", err)
 	}

@@ -32,6 +32,43 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ros_nr_org_cluster_node_term
     ON node_recommendations (org_id, cluster_uuid, node, term);
 ```
 
+## Large-table data rewrites
+
+`CREATE INDEX` is not the only statement that can hold a transaction open on a large table: a
+`UPDATE ... WHERE <condition>` that rewrites many rows runs in the same golang-migrate transaction.
+The repo hit this with [`migrations/000152_normalize_workload_type_lowercase.up.sql`](../../migrations/000152_normalize_workload_type_lowercase.up.sql)
+(#1077): it lowercases `workload_type` on `daily_container_digests`, `container_usage_samples`,
+`recommendation_sets`, `gpu_container_digests`, `org_container_keys`, `recommendation_quality` and
+`workloads`. On a steady-state install no row matches and the migration is cheap; on an install whose
+rows predate lowercase ingestion every row matches, and the whole rewrite holds row locks and bloats
+the largest tables until the transaction commits.
+
+The rewrite itself is still correct and idempotent (`LOWER(LOWER(x)) = LOWER(x)`). What is expensive
+is doing it in one transaction, so the pre-step moves it out of band and in committed batches:
+
+1. **Pre-normalize in batches** — run
+   [`scripts/pre-normalize-workload-type.sh`](../../scripts/pre-normalize-workload-type.sh) against the
+   target database before `./rosocp db migrate up`:
+
+   ```bash
+   PGHOST=... PGPORT=5432 PGDATABASE=... PGUSER=... PGPASSWORD=... \
+     ./scripts/pre-normalize-workload-type.sh
+   ```
+
+   Each batch commits (`ROS_NORMALIZE_BATCH_SIZE`, default 10000 rows), so locks are short-lived and
+   the script is re-runnable. It skips tables an install does not have.
+
+2. **Watch for the migration's warning** — `000152` raises a `WARNING` naming any participating table
+   whose planner estimate is >= 100000 rows. Reaching the migration with that warning means the
+   pre-step was skipped on a populated install; the upgrade still completes, but it is the expensive
+   path, and the warning is the record of it.
+
+3. **Run migrate** — the `UPDATE`s then touch zero rows and the upgrade is a fast no-op pass.
+
+The same shape applies to any future migration that rewrites rather than indexes: batch the data
+change out of band, keep the migration statement set-based and idempotent, and make the migration say
+in its log when it is about to do the expensive thing.
+
 ## Upgrade runbook checklist
 
 - [ ] Identify new indexes in the release migration comments

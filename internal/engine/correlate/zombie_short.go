@@ -42,13 +42,7 @@ type poolDayState struct {
 // A day with no rows is absent (unknown); autoscaling strings ride
 // along as context but never gate (zero means zero, whatever the mode).
 func loadPoolDayStates(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, start, end time.Time) (map[string]*poolDayState, error) {
-	rows, err := pool.Query(ctx, `
-		SELECT window_start, pool_name, spec_replicas, status_replicas
-		FROM hosted_nodepool_rollups
-		WHERE org_id = $1 AND hc_cluster_id = $2
-		  AND window_start >= $3 AND window_end <= $4
-		ORDER BY window_start ASC`,
-		orgID, hcID, start, end)
+	rows, err := pool.Query(ctx, poolDayStatesQuery, orgID, hcID, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("load pool snapshots: %w", err)
 	}

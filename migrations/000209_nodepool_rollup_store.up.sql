@@ -20,6 +20,16 @@ CREATE TABLE IF NOT EXISTS hosted_nodepool_rollups (
     PRIMARY KEY (org_id, cluster_uuid, hc_cluster_id, pool_name, window_start, window_end, source)
 ) PARTITION BY RANGE (window_start);
 
+-- #1077: the evaluators (internal/engine/correlate zombie_short.go,
+-- sleep.go) read by (org_id, hc_cluster_id, window range). The primary key
+-- has cluster_uuid between org_id and hc_cluster_id, so hc_cluster_id can
+-- never be an index condition for those queries: they would scan every
+-- org row inside the pruned partitions, once per HC per evaluation cycle.
+-- This index matches the read predicate. Installs that already ran 000209
+-- get it from 000233; on a fresh install the 000233 statement is a no-op.
+CREATE INDEX IF NOT EXISTS idx_hosted_nodepool_rollups_org_hc_window
+    ON hosted_nodepool_rollups (org_id, hc_cluster_id, window_start, window_end);
+
 DO $$
 DECLARE
     month_start DATE;
