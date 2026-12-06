@@ -12,12 +12,19 @@ type pvcGroup struct {
 	snapshots []int
 }
 
-var managedToolPrefixes = map[string]string{
-	"velero.io/":             "Velero",
-	"k10.kasten.io/":         "Kasten K10",
-	"backup.openshift.io/":   "OpenShift Backup",
-	"triliovault.trilio.io/": "Trilio",
-	"stash.appscode.com/":    "Stash/KubeStash",
+// managedToolPrefixes is an ORDERED precedence list, not a map (#1070). A
+// snapshot can carry labels from more than one tool — Velero creates it and a
+// meta-tool (Trilio) then manages the backup — and map iteration order made
+// `managed_by` change between runs for the same snapshot. The first prefix that
+// any label starts with wins, so Velero leads: it is the label the operator
+// documents and reads elsewhere. Changing this order changes only `managed_by`,
+// never a recommendation amount.
+var managedToolPrefixes = []struct{ prefix, tool string }{
+	{"velero.io/", "Velero"},
+	{"k10.kasten.io/", "Kasten K10"},
+	{"backup.openshift.io/", "OpenShift Backup"},
+	{"triliovault.trilio.io/", "Trilio"},
+	{"stash.appscode.com/", "Stash/KubeStash"},
 }
 
 // ClassifySnapshotInventory classifies already-loaded inventory rows with no pool.
@@ -187,10 +194,14 @@ func detectManagedTool(labels map[string]string) string {
 	// Empty input yields "": callers must not read that as "verified
 	// unmanaged" — it also means labels were absent or unparseable
 	// (see the force-empty contract in csv/parse_snapshot.go).
-	for key := range labels {
-		for prefix, tool := range managedToolPrefixes {
-			if strings.HasPrefix(key, prefix) {
-				return tool
+	//
+	// Prefix order decides, not label order: the outer loop only asks whether
+	// ANY label carries the prefix, and the inner loop is the declared
+	// precedence, so the answer does not depend on Go map iteration (#1070).
+	for _, mt := range managedToolPrefixes {
+		for key := range labels {
+			if strings.HasPrefix(key, mt.prefix) {
+				return mt.tool
 			}
 		}
 	}

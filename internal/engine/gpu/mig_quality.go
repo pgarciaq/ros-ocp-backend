@@ -12,17 +12,32 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 )
 
+// gpuQualityAnchorTerm is the term the quality metrics describe. The quality
+// table is keyed without a term, so exactly one recommendation per container
+// can be tracked. The short term (term order 1) is the anchor: it is the
+// recommendation the API presents as current — the container quality reader
+// pins the same term (`ReadOldRecommendations` ... `term = 'short'`). The read
+// and the build both use this constant, so they cannot compare different
+// terms (#1070).
+const gpuQualityAnchorTerm = "short"
+
 // OldGPUMIGRecommendation holds previous recommendation values read from
-// recommendation_sets before StoreGPUClassifications overwrites them.
+// gpu_mig_recommendation_sets before StoreGPUClassifications overwrites them.
 type OldGPUMIGRecommendation struct {
 	RecommendedGPUProfile string
 	CurrentGPUProfile     string
 	UpdatedAt             time.Time
 }
 
-// ReadClusterOldGPUMIGRecommendations fetches existing recommendation_sets rows
-// for GPU containers (those with a non-empty recommended_gpu_profile) before
-// they are overwritten.
+// ReadClusterOldGPUMIGRecommendations fetches the container's existing
+// anchor-term row before StoreGPUClassifications overwrites it.
+//
+// #1070: this read used to target `recommendation_sets`, which has no
+// `recommended_gpu_profile` column at all, so every call failed with
+// `column "recommended_gpu_profile" does not exist`; the caller logged a
+// warning and skipped the quality write, which is why
+// gpu_mig_recommendation_quality stayed empty. GPU MIG recommendations live in
+// gpu_mig_recommendation_sets, keyed by (container, term).
 func ReadClusterOldGPUMIGRecommendations(
 	ctx context.Context, pool *pgxpool.Pool,
 	orgID, clusterUUID string,
@@ -30,12 +45,11 @@ func ReadClusterOldGPUMIGRecommendations(
 	rows, err := pool.Query(ctx, `
 		SELECT namespace, workload, container_name,
 			COALESCE(recommended_gpu_profile, ''), updated_at
-		FROM recommendation_sets
+		FROM gpu_mig_recommendation_sets
 		WHERE org_id = $1 AND cluster_uuid = $2
-			AND has_gpu = true
-			AND recommended_gpu_profile IS NOT NULL
+			AND term = $3
 			AND recommended_gpu_profile != ''`,
-		orgID, clusterUUID)
+		orgID, clusterUUID, gpuQualityAnchorTerm)
 	if err != nil {
 		return nil, fmt.Errorf("ReadClusterOldGPUMIGRecommendations: %w", err)
 	}
@@ -187,6 +201,22 @@ func WriteGPUMIGQuality(ctx context.Context, pool *pgxpool.Pool, qualityRows []G
 	return nil
 }
 
+// anchorGPURec returns the row the quality metric describes: the anchor term's
+// recommendation. The slice arrives in the caller's term order, which is not a
+// contract — pre-#1070 the first non-empty row in whatever order the caller
+// used became the baseline, so stability could compare different terms between
+// runs. Empty means the container has no anchor-term recommendation yet (it may
+// still have other terms): the metric is not computed rather than borrowed from
+// another term.
+func anchorGPURec(recs []*GPURec) *GPURec {
+	for _, rec := range recs {
+		if rec != nil && rec.Term == gpuQualityAnchorTerm {
+			return rec
+		}
+	}
+	return nil
+}
+
 // BuildGPUMIGQualityRows computes quality metrics for GPU MIG recommendations
 // by comparing new recommendations against old ones and checking contention.
 func BuildGPUMIGQualityRows(
@@ -204,61 +234,49 @@ func BuildGPUMIGQualityRows(
 	measuredAt := time.Date(nowClock.Year(), nowClock.Month(), nowClock.Day(), 0, 0, 0, 0, time.UTC)
 	since := nowClock.AddDate(0, 0, -14)
 
-	type qk struct {
-		key    GPUContainerKey
-		engine string
-	}
-	seen := map[qk]bool{}
 	var rows []GPUMIGQualityRow
 
 	for containerKey, recs := range newRecs {
 		ns, wl, cn := containerKey.Namespace, containerKey.Workload, containerKey.ContainerName
+		key := GPUContainerKey{Namespace: ns, Workload: wl, ContainerName: cn}
 
-		for _, rec := range recs {
-			if rec.RecommendedGPUProfile == "" {
-				continue
-			}
-			engine := "cost"
-			key := GPUContainerKey{Namespace: ns, Workload: wl, ContainerName: cn}
-			k := qk{key: key, engine: engine}
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-
-			var stabilityPct float32 = 1.0
-			var adopted bool
-			var ageHours int64
-
-			if old, ok := oldRecs[key]; ok {
-				stabilityPct = ComputeGPUMIGStability(old.RecommendedGPUProfile, rec.RecommendedGPUProfile)
-				currentProfile := currentProfiles[key]
-				adopted = DetectGPUMIGAdoption(currentProfile, old.RecommendedGPUProfile)
-				ageHours = core.ComputeRecommendationAgeHours(old.UpdatedAt, nowClock)
-			}
-
-			var contentionDays int64
-			if pool != nil {
-				cnt, err := CountGPUContentionDays(ctx, pool, orgID, clusterUUID, ns, wl, cn, since)
-				if err == nil {
-					contentionDays = cnt
-				}
-			}
-
-			rows = append(rows, GPUMIGQualityRow{
-				MeasuredAt:           measuredAt,
-				OrgID:                orgID,
-				ClusterUUID:          clusterUUID,
-				Namespace:            ns,
-				Workload:             wl,
-				ContainerName:        cn,
-				Engine:               engine,
-				StabilityPct:         stabilityPct,
-				AdoptionDetected:     adopted,
-				ContentionDays:       contentionDays,
-				RecommendationAgeHrs: ageHours,
-			})
+		rec := anchorGPURec(recs)
+		if rec == nil || rec.RecommendedGPUProfile == "" {
+			continue
 		}
+
+		var stabilityPct float32 = 1.0
+		var adopted bool
+		var ageHours int64
+
+		if old, ok := oldRecs[key]; ok {
+			stabilityPct = ComputeGPUMIGStability(old.RecommendedGPUProfile, rec.RecommendedGPUProfile)
+			currentProfile := currentProfiles[key]
+			adopted = DetectGPUMIGAdoption(currentProfile, old.RecommendedGPUProfile)
+			ageHours = core.ComputeRecommendationAgeHours(old.UpdatedAt, nowClock)
+		}
+
+		var contentionDays int64
+		if pool != nil {
+			cnt, err := CountGPUContentionDays(ctx, pool, orgID, clusterUUID, ns, wl, cn, since)
+			if err == nil {
+				contentionDays = cnt
+			}
+		}
+
+		rows = append(rows, GPUMIGQualityRow{
+			MeasuredAt:           measuredAt,
+			OrgID:                orgID,
+			ClusterUUID:          clusterUUID,
+			Namespace:            ns,
+			Workload:             wl,
+			ContainerName:        cn,
+			Engine:               "cost",
+			StabilityPct:         stabilityPct,
+			AdoptionDetected:     adopted,
+			ContentionDays:       contentionDays,
+			RecommendationAgeHrs: ageHours,
+		})
 	}
 	return rows
 }

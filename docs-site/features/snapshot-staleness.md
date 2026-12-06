@@ -1,6 +1,6 @@
 # Snapshot Staleness
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-06
 
 !!! info "Quick Facts"
     **What it does:** Classifies VolumeSnapshots as orphaned, never-restored, redundant, stale, managed, or active  
@@ -54,6 +54,12 @@ Precedence when multiple rules apply: **orphaned** → **managed** → **redunda
 | **active** | Recent snapshot or `restored_pvc_count > 0` | No notification (healthy) |
 
 `active` rows do not emit snapshot notification codes (31–35).
+
+`managed_by` names one tool even when a snapshot carries labels from several
+(a Velero backup that a meta-tool now manages). The precedence is fixed —
+Velero → Kasten K10 → OpenShift Backup → Trilio → Stash/KubeStash — so the same
+snapshot always reports the same tool. The label is informational: it does not
+change the classification or any savings amount.
 
 ## API endpoints
 

@@ -160,7 +160,7 @@ For each entity type, the engine reads prior values before writing new rows:
 - **Containers:** `ReadClusterOldRecommendations()` in [`internal/engine/quality.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/quality.go) reads `recommendation_sets`
 - **PVCs:** `ReadClusterOldPVCRecommendations()` in [`internal/engine/pvc_quality.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/pvc_quality.go) reads `pvc_recommendation_sets`
 - **VMs:** `ReadClusterOldVMRecommendations()` in [`internal/engine/vm_quality.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/vm_quality.go) reads `vm_recommendations`
-- **GPU MIG:** `ReadClusterOldGPURecommendations()` in [`internal/engine/gpu_quality.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/gpu_quality.go) reads `gpu_mig_recommendation_sets`
+- **GPU MIG:** `ReadClusterOldGPUMIGRecommendations()` in [`internal/engine/gpu/mig_quality.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/gpu/mig_quality.go) reads `gpu_mig_recommendation_sets`. That table holds one row per container × term, but a quality row has no term of its own, so the **short** term is the anchor: the prior short-term profile is compared with the new short-term profile, and a container with no short-term recommendation gets no quality row rather than borrowing another term's baseline.
 - **Snapshots:** Adoption uses snapshot inventory disappearance (no prior recommendation comparison needed)
 
 Stability and adoption metrics use this pre-overwrite comparison.
@@ -183,7 +183,7 @@ stability = max(0, 1.0 - |bytes_variation|/100)
 
 **VMs:** weighted average of vCPU and memory variation (same formula as containers).
 
-**GPU MIG:** binary — **1.0** if the recommended MIG profile is unchanged, **0.0** if it changed.
+**GPU MIG:** binary — **1.0** if the recommended MIG profile is unchanged, **0.0** if it changed. The comparison uses the short term on both sides (see [previous generation](#what-previous-generation-means)).
 
 **Snapshots:** N/A — snapshots have categorical recommendations (delete, reduce frequency) where continuous stability scoring does not apply. `stability_pct` is always null.
 

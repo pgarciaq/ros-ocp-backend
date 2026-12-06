@@ -19,8 +19,11 @@ type ClusterQuotaRecommendationHistoryRow struct {
 	RiskLevel          string    `json:"risk_level"`
 	RecommendedHard    *int64    `json:"recommended_hard,omitempty"`
 	CurrentHard        *int64    `json:"current_hard,omitempty"`
-	CurrentUsed        *int64    `json:"current_used,omitempty"`
-	UtilizationPercent *int      `json:"utilization_percent,omitempty"`
+	// CurrentUsed is nil only for rows written before #1070, when a genuinely
+	// observed zero was stored as NULL. A present 0 is an observed zero-usage
+	// resource, which a restart or a tight quota makes common.
+	CurrentUsed        *int64 `json:"current_used,omitempty"`
+	UtilizationPercent *int   `json:"utilization_percent,omitempty"`
 }
 
 // AppendClusterQuotaRecommendationHistory inserts per-resource snapshots after each CRQ upsert.
@@ -40,7 +43,8 @@ func AppendClusterQuotaRecommendationHistory(ctx context.Context, pool *pgxpool.
 					r.OrgID, r.ClusterUUID, r.ClusterQuotaName,
 					entry.resource, r.RecommendationType, r.RiskLevel,
 					nullableInt64(entry.recommendedHard), nullableInt64(entry.currentHard),
-					nullableInt64(entry.currentUsed), entry.utilizationPercent,
+					// #1070: see the namespace writer — 0 usage is data.
+					entry.currentUsed, entry.utilizationPercent,
 				}, core.AppendClusterQuotaExplArgs(nil, r.Expl)...)...,
 			)
 			if err != nil {

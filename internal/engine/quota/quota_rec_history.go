@@ -19,8 +19,11 @@ type QuotaRecommendationHistoryRow struct {
 	RiskLevel          string    `json:"risk_level"`
 	RecommendedHard    *int64    `json:"recommended_hard,omitempty"`
 	CurrentHard        *int64    `json:"current_hard,omitempty"`
-	CurrentUsed        *int64    `json:"current_used,omitempty"`
-	UtilizationPercent *int      `json:"utilization_percent,omitempty"`
+	// CurrentUsed is nil only for rows written before #1070, when a genuinely
+	// observed zero was stored as NULL. A present 0 is an observed zero-usage
+	// resource, which a restart or a tight quota makes common.
+	CurrentUsed        *int64 `json:"current_used,omitempty"`
+	UtilizationPercent *int   `json:"utilization_percent,omitempty"`
 }
 
 // AppendQuotaRecommendationHistory inserts per-resource snapshots after each quota upsert.
@@ -40,7 +43,10 @@ func AppendQuotaRecommendationHistory(ctx context.Context, pool *pgxpool.Pool, r
 					r.OrgID, r.ClusterUUID, r.Namespace, r.QuotaName,
 					entry.resource, r.RecommendationType, r.RiskLevel,
 					nullableInt64(entry.recommendedHard), nullableInt64(entry.currentHard),
-					nullableInt64(entry.currentUsed), entry.utilizationPercent,
+					// #1070: every entry has hard > 0, and the used counter is a
+					// measurement — 0 is "nothing is using it", not "not observed".
+					// Only the legacy rows this fix stops writing are NULL.
+					entry.currentUsed, entry.utilizationPercent,
 				}, core.AppendQuotaExplArgs(nil, r.Expl)...)...,
 			)
 			if err != nil {
