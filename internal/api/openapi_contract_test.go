@@ -812,17 +812,12 @@ func collectLocalRefs(node interface{}, where string, out map[string][]string) {
 // from this map, and fails on a mapped path once it is documented or its route
 // disappears, so the list can only shrink (#1052 leg 3).
 var openAPIUndocumentedResponses = map[string]string{
-	"/recommendations/openshift/cluster-quota":                               "bare 200; the only test naming this path asserts a filter, not the body",
-	"/recommendations/openshift/cluster-quota/detail":                        "bare 200; no contract test starts a request",
 	"/recommendations/openshift/containers/{recommendation-id}/oom-timeline": "bare 200; no contract test and no OOM timeline fixture",
 	"/recommendations/openshift/instance-types":                              "bare 200; no contract test",
 	"/recommendations/openshift/machinesets":                                 "bare 200; no contract test and no machineset fixture",
 	"/recommendations/openshift/namespace":                                   "bare 200; list and detail tests read the envelope only",
 	"/recommendations/openshift/namespace/{recommendation-id}":               "bare 200; no contract test",
 	"/recommendations/openshift/nodes/{recommendation-id}":                   "bare 200; the detail test resolves nothing to assert against",
-	"/recommendations/openshift/quota":                                       "bare 200; its list test asserts no row fields",
-	"/recommendations/openshift/quota/detail":                                "bare 200; its detail test asserts no row fields",
-	"/recommendations/openshift/quota/{quota-id}/trend":                      "bare 200; no contract test",
 	"/recommendations/openshift/settings/gpu":                                "bare 200; assertThresholdPluginFields asserts three fields instead",
 	"/recommendations/openshift/settings/hcp-correlation":                    "bare 200; no contract test",
 	"/recommendations/openshift/settings/node":                               "bare 200; assertThresholdPluginFields asserts three fields instead",
@@ -1863,6 +1858,23 @@ func seedOpenAPIQuotaRecommendation(t *testing.T, pool *pgxpool.Pool, orgID stri
 	)
 	require.NoError(t, err)
 
+	// A second quota in the same cluster whose recommendation type maps to a
+	// category. The list test reads both rows, so `category` is observed rather
+	// than only declared.
+	_, err = pool.Exec(ctx, `
+		INSERT INTO quota_recommendation_sets (
+			org_id, cluster_uuid, namespace,
+			cpu_request_hard_millicores, cpu_request_used_millicores,
+			memory_request_hard_bytes, memory_request_used_bytes,
+			recommendation_type, risk_level, last_observed_at
+		) VALUES ($1, $2::uuid, $3, 4000, 3800, 4294967296, 3145728000,
+			'oversized', 'medium', NOW())
+		ON CONFLICT (org_id, cluster_uuid, namespace, quota_name) DO UPDATE SET
+			recommendation_type = EXCLUDED.recommendation_type`,
+		orgID, clusterUUID, namespace+"-2",
+	)
+	require.NoError(t, err)
+
 	return clusterUUID, namespace
 }
 
@@ -1876,12 +1888,62 @@ func TestOpenAPI_QuotaList_ResponseFields(t *testing.T) {
 	_, _ = seedOpenAPIQuotaRecommendation(t, pool, orgID)
 	e := setupContractTestEcho(t, pool, orgID)
 
-	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/quota?limit=1")
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/quota?limit=10")
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/quota")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
-	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("QuotaRecommendation"))
+	rowSchema := spec.componentSchema("QuotaRecommendation")
+	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), rowSchema)
+
+	// Every row, not only data[0]: the seed carries one tighten row (no
+	// category) and one oversized row (category), so one shape alone would leave
+	// the other's fields unverified.
+	var list map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
+	rows, ok := list["data"].([]interface{})
+	require.True(t, ok)
+	require.Len(t, rows, 2, "both seeded quotas must be listed")
+	categories := 0
+	for i, item := range rows {
+		row, ok := item.(map[string]interface{})
+		require.True(t, ok)
+		assertObjectHasSpecProperties(t, row, rowSchema, fmt.Sprintf("data[%d]", i))
+		if _, ok := row["category"]; ok {
+			categories++
+		}
+	}
+	assert.Equal(t, 1, categories, "exactly the oversized row carries a category")
+}
+
+func TestOpenAPI_QuotaTrend_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-quota-trend"
+	clusterUUID, namespace := seedOpenAPIQuotaRecommendation(t, pool, orgID)
+
+	reportDate := time.Now().UTC().AddDate(0, 0, -2).Truncate(24 * time.Hour)
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO daily_namespace_quota_digests (
+			org_id, cluster_uuid, namespace, report_date,
+			cpu_request_hard, cpu_request_used,
+			memory_request_hard, memory_request_used
+		) VALUES ($1, $2::uuid, $3, $4, 100000, 25000, 4294967296, 1073741824)`,
+		orgID, clusterUUID, namespace, reportDate)
+	require.NoError(t, err)
+
+	quotaID := model.NativeQuotaID(clusterUUID, namespace, "")
+	e := setupContractTestEcho(t, pool, orgID)
+	rec := makeContractRequest(t, e, fmt.Sprintf("%s/recommendations/openshift/quota/%s/trend",
+		apiV1Prefix, quotaID))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	trendSchema := getResponseSchema(spec, "/recommendations/openshift/quota/{quota-id}/trend")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), trendSchema)
+	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("QuotaTrendEntry"))
 }
 
 func TestOpenAPI_QuotaDetail_ResponseFields(t *testing.T) {
@@ -1906,6 +1968,86 @@ func TestOpenAPI_QuotaDetail_ResponseFields(t *testing.T) {
 	history, ok := detail["history"].([]interface{})
 	require.True(t, ok, "detail response must include history array")
 	require.NotEmpty(t, history, "seeded quota history must appear in detail response")
+	first, ok := history[0].(map[string]interface{})
+	require.True(t, ok)
+	assertObjectHasSpecProperties(t, first, spec.componentSchema("QuotaRecommendationHistoryEntry"), "history[0]")
+}
+
+// seedOpenAPIClusterQuotaRecommendation seeds one cluster resource quota with
+// two namespaces and one history row.
+func seedOpenAPIClusterQuotaRecommendation(t *testing.T, pool *pgxpool.Pool, orgID string) (clusterUUID, crqName string) {
+	t.Helper()
+	ctx := context.Background()
+	clusterUUID = testutil.TestClusterUUID
+	crqName = "openapi-crq"
+
+	_, err := pool.Exec(ctx, `
+		INSERT INTO cluster_quota_recommendation_sets (
+			org_id, cluster_uuid, cluster_quota_name,
+			cpu_request_hard, cpu_request_used, cpu_request_recommended,
+			recommendation_type, risk_level, namespaces,
+			utilization_cpu_request_percent,
+			savings_cpu_millicores_freed, savings_memory_bytes_freed,
+			savings_storage_bytes_freed, savings_pods_freed,
+			estimated_savings_cents, notification_codes
+		) VALUES ($1, $2::uuid, $3, 100000, 25000, 36000, 'tighten', 'low',
+			'openapi-ns-a,openapi-ns-b', 25, 2000, 1073741824, 5368709120, 5, 1200,
+			ARRAY[]::smallint[])
+		ON CONFLICT (org_id, cluster_uuid, cluster_quota_name) DO NOTHING`,
+		orgID, clusterUUID, crqName)
+	require.NoError(t, err)
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO cluster_quota_recommendation_history (
+			org_id, cluster_uuid, cluster_quota_name,
+			resource, recommendation_type, risk_level,
+			recommended_hard, current_hard, current_used, utilization_percent
+		) VALUES ($1, $2::uuid, $3, 'cpu_request', 'tighten', 'low', 36000, 100000, 25000, 25)`,
+		orgID, clusterUUID, crqName)
+	require.NoError(t, err)
+	return clusterUUID, crqName
+}
+
+func TestOpenAPI_ClusterQuotaList_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-crq-list"
+	_, _ = seedOpenAPIClusterQuotaRecommendation(t, pool, orgID)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/cluster-quota?limit=1")
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	listSchema := getResponseSchema(spec, "/recommendations/openshift/cluster-quota")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
+	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("ClusterQuotaRecommendation"))
+}
+
+func TestOpenAPI_ClusterQuotaDetail_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-crq-detail"
+	clusterUUID, crqName := seedOpenAPIClusterQuotaRecommendation(t, pool, orgID)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, fmt.Sprintf("%s/recommendations/openshift/cluster-quota/detail?cluster_uuid=%s&cluster_quota_name=%s",
+		apiV1Prefix, clusterUUID, crqName))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	detailSchema := getResponseSchema(spec, "/recommendations/openshift/cluster-quota/detail")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), detailSchema)
+
+	var detail map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detail))
+	history, ok := detail["history"].([]interface{})
+	require.True(t, ok, "detail response must include history array")
+	require.NotEmpty(t, history, "seeded cluster-quota history must appear in detail response")
 	first, ok := history[0].(map[string]interface{})
 	require.True(t, ok)
 	assertObjectHasSpecProperties(t, first, spec.componentSchema("QuotaRecommendationHistoryEntry"), "history[0]")

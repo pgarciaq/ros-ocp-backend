@@ -5827,7 +5827,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/ClusterQuotaRecommendationList"
                 }
               }
             }
@@ -5896,7 +5896,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/ClusterQuotaRecommendationDetail"
                 }
               }
             }
@@ -6269,7 +6269,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/QuotaRecommendationList"
                 }
               }
             }
@@ -6347,7 +6347,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/QuotaRecommendationDetail"
                 }
               }
             }
@@ -6367,7 +6367,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/QuotaTrendResponse"
                 }
               }
             }
@@ -10009,28 +10009,6 @@
           "min_data_days"
         ]
       },
-      "RecommendationHistoryLinks": {
-        "type": "object",
-        "description": "Pagination links for the recommendation history lists. previous and next are omitted when absent.",
-        "properties": {
-          "first": {
-            "type": "string"
-          },
-          "previous": {
-            "type": "string"
-          },
-          "next": {
-            "type": "string"
-          },
-          "last": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "first",
-          "last"
-        ]
-      },
       "HistoryList": {
         "type": "object",
         "properties": {
@@ -12480,7 +12458,7 @@
             "$ref": "#/components/schemas/RecommendationHistoryMeta"
           },
           "links": {
-            "$ref": "#/components/schemas/RecommendationHistoryLinks"
+            "$ref": "#/components/schemas/PaginationLinks"
           }
         },
         "required": [
@@ -13129,7 +13107,7 @@
             "$ref": "#/components/schemas/RecommendationHistoryMeta"
           },
           "links": {
-            "$ref": "#/components/schemas/RecommendationHistoryLinks"
+            "$ref": "#/components/schemas/PaginationLinks"
           }
         },
         "required": [
@@ -13242,7 +13220,7 @@
             "$ref": "#/components/schemas/RecommendationHistoryMeta"
           },
           "links": {
-            "$ref": "#/components/schemas/RecommendationHistoryLinks"
+            "$ref": "#/components/schemas/PaginationLinks"
           }
         },
         "required": [
@@ -13251,8 +13229,171 @@
           "links"
         ]
       },
-      "QuotaRecommendation": {
+      "PaginationLinks": {
         "type": "object",
+        "description": "Pagination links shared by the list endpoints. previous and next are omitted when absent.",
+        "properties": {
+          "first": {
+            "type": "string"
+          },
+          "previous": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          },
+          "last": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "last"
+        ]
+      },
+      "QuotaResourceValues": {
+        "type": "object",
+        "description": "One quota's values per resource dimension. Only the dimensions the quota sets are present; a missing field means the quota has no value for it, not zero.",
+        "properties": {
+          "cpu_request_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "cpu_limit_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "memory_request_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "memory_limit_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "storage_request_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "pods": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "QuotaUtilizationPercents": {
+        "type": "object",
+        "description": "Per-dimension utilization percentages. Only the dimensions the quota sets are present.",
+        "properties": {
+          "cpu_request_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "cpu_limit_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "memory_request_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "memory_limit_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "storage_request_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "pods_percent": {
+            "type": "number",
+            "nullable": true
+          }
+        }
+      },
+      "QuotaCapacityFreed": {
+        "type": "object",
+        "description": "Capacity the recommended quota would release.",
+        "properties": {
+          "cpu_millicores": {
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "type": "integer"
+          },
+          "storage_request_bytes": {
+            "type": "integer"
+          },
+          "pods_freed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_millicores",
+          "memory_bytes"
+        ]
+      },
+      "QuotaListMeta": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "has_next": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "limit",
+          "offset",
+          "has_next",
+          "currency"
+        ]
+      },
+      "QuotaRecommendationList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaRecommendation"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/QuotaListMeta"
+          },
+          "links": {
+            "$ref": "#/components/schemas/PaginationLinks"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ]
+      },
+      "QuotaRecommendationDetail": {
+        "type": "object",
+        "description": "One namespace quota recommendation with its per-resource history.",
         "properties": {
           "id": {
             "type": "string"
@@ -13269,31 +13410,442 @@
           "recommendation_type": {
             "type": "string"
           },
-          "category": {
+          "risk_level": {
+            "type": "string"
+          },
+          "headroom_basis_points": {
+            "type": "integer",
+            "description": "Request headroom used for the recommendation, in basis points."
+          },
+          "quota_hard": {
+            "$ref": "#/components/schemas/QuotaResourceValues"
+          },
+          "quota_used": {
+            "$ref": "#/components/schemas/QuotaResourceValues"
+          },
+          "quota_recommended": {
+            "$ref": "#/components/schemas/QuotaResourceValues"
+          },
+          "utilization": {
+            "$ref": "#/components/schemas/QuotaUtilizationPercents"
+          },
+          "capacity_freed": {
+            "$ref": "#/components/schemas/QuotaCapacityFreed"
+          },
+          "estimated_savings": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MoneyAmount"
+              }
+            ]
+          },
+          "notifications": {
+            "type": "object",
+            "description": "Notification codes keyed by code, in the Kruize format."
+          },
+          "last_observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaRecommendationHistoryEntry"
+            }
+          },
+          "explanation": {
+            "type": "object",
+            "description": "Per-term explanation of how the recommendation was derived."
+          }
+        },
+        "required": [
+          "cluster_uuid",
+          "namespace",
+          "recommendation_type",
+          "risk_level",
+          "headroom_basis_points"
+        ]
+      },
+      "QuotaTrendEntry": {
+        "type": "object",
+        "description": "One day of quota hard-vs-used for a namespace, for the cpu and memory request dimensions.",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "cpu_request_hard_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "cpu_request_used_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "memory_request_hard_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "memory_request_used_bytes": {
+            "type": "integer",
+            "nullable": true
+          }
+        },
+        "required": [
+          "date",
+          "cpu_request_hard_millicores",
+          "cpu_request_used_millicores",
+          "memory_request_hard_bytes",
+          "memory_request_used_bytes"
+        ]
+      },
+      "QuotaTrendMeta": {
+        "type": "object",
+        "description": "The quota the trend belongs to and the window that was queried.",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "cluster_uuid": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "count",
+          "cluster_uuid",
+          "namespace",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "QuotaTrendResponse": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/QuotaTrendMeta"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaTrendEntry"
+            }
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ]
+      },
+      "ClusterQuotaResourceValues": {
+        "type": "object",
+        "description": "One cluster resource quota's values per dimension. Only the dimensions the quota sets are present.",
+        "properties": {
+          "cpu_request_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "cpu_limit_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "memory_request_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "memory_limit_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "storage_request_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "pods": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "ClusterQuotaUtilizationPercents": {
+        "type": "object",
+        "description": "Per-dimension utilization percentages for a cluster resource quota. A CRQ has no cpu/memory limit dimensions.",
+        "properties": {
+          "cpu_request_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "memory_request_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "storage_request_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "pods_percent": {
+            "type": "number",
+            "nullable": true
+          }
+        }
+      },
+      "ClusterQuotaCapacityFreed": {
+        "type": "object",
+        "description": "Capacity the recommended cluster quota would release.",
+        "properties": {
+          "cpu_cores_freed": {
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "type": "integer"
+          },
+          "storage_request_bytes": {
+            "type": "integer"
+          },
+          "pods_freed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_cores_freed",
+          "memory_bytes"
+        ]
+      },
+      "ClusterQuotaListMeta": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "has_next": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "limit",
+          "offset",
+          "has_next",
+          "currency"
+        ]
+      },
+      "ClusterQuotaRecommendation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "cluster_uuid": {
+            "type": "string"
+          },
+          "cluster_quota_name": {
+            "type": "string"
+          },
+          "recommendation_type": {
             "type": "string"
           },
           "risk_level": {
             "type": "string"
           },
           "quota_hard": {
-            "type": "object",
-            "nullable": true
+            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
           },
           "quota_used": {
-            "type": "object",
-            "nullable": true
+            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
           },
           "quota_recommended": {
-            "type": "object",
-            "nullable": true
+            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
           },
           "utilization": {
-            "type": "object",
-            "nullable": true
+            "$ref": "#/components/schemas/ClusterQuotaUtilizationPercents"
           },
           "capacity_freed": {
+            "$ref": "#/components/schemas/ClusterQuotaCapacityFreed"
+          },
+          "estimated_savings": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MoneyAmount"
+              }
+            ]
+          },
+          "notifications": {
             "type": "object",
-            "nullable": true
+            "description": "Notification codes keyed by code, in the Kruize format."
+          },
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Namespaces the cluster quota covers. The column is a comma-separated TEXT value; the handler splits it."
+          }
+        },
+        "required": [
+          "id",
+          "cluster_uuid",
+          "cluster_quota_name",
+          "recommendation_type",
+          "risk_level"
+        ]
+      },
+      "ClusterQuotaRecommendationList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClusterQuotaRecommendation"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ClusterQuotaListMeta"
+          },
+          "links": {
+            "$ref": "#/components/schemas/PaginationLinks"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ]
+      },
+      "ClusterQuotaRecommendationDetail": {
+        "type": "object",
+        "description": "One cluster resource quota recommendation with its per-resource history.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "cluster_uuid": {
+            "type": "string"
+          },
+          "cluster_quota_name": {
+            "type": "string"
+          },
+          "recommendation_type": {
+            "type": "string"
+          },
+          "risk_level": {
+            "type": "string"
+          },
+          "quota_hard": {
+            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
+          },
+          "quota_used": {
+            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
+          },
+          "quota_recommended": {
+            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
+          },
+          "utilization": {
+            "$ref": "#/components/schemas/ClusterQuotaUtilizationPercents"
+          },
+          "capacity_freed": {
+            "$ref": "#/components/schemas/ClusterQuotaCapacityFreed"
+          },
+          "estimated_savings": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MoneyAmount"
+              }
+            ]
+          },
+          "notifications": {
+            "type": "object",
+            "description": "Notification codes keyed by code, in the Kruize format."
+          },
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaRecommendationHistoryEntry"
+            }
+          },
+          "explanation": {
+            "type": "object",
+            "description": "Per-term explanation of how the recommendation was derived."
+          }
+        },
+        "required": [
+          "cluster_uuid",
+          "cluster_quota_name",
+          "recommendation_type",
+          "risk_level"
+        ]
+      },
+      "QuotaRecommendation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Deterministic uuid v5 over cluster, namespace and quota name."
+          },
+          "cluster_uuid": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "quota_name": {
+            "type": "string"
+          },
+          "recommendation_type": {
+            "type": "string",
+            "description": "The action the engine recommends, for example tighten."
+          },
+          "category": {
+            "type": "string",
+            "description": "Sizing class derived from recommendation_type: oversized, undersized or optimized. Omitted for recommendation types that map to none of them (for example tighten)."
+          },
+          "risk_level": {
+            "type": "string"
+          },
+          "quota_hard": {
+            "$ref": "#/components/schemas/QuotaResourceValues"
+          },
+          "quota_used": {
+            "$ref": "#/components/schemas/QuotaResourceValues"
+          },
+          "quota_recommended": {
+            "$ref": "#/components/schemas/QuotaResourceValues"
+          },
+          "utilization": {
+            "$ref": "#/components/schemas/QuotaUtilizationPercents"
+          },
+          "capacity_freed": {
+            "$ref": "#/components/schemas/QuotaCapacityFreed"
           },
           "estimated_savings": {
             "nullable": true,
@@ -13304,15 +13856,21 @@
             ]
           },
           "last_observed_at": {
-            "type": "string"
+            "type": "string",
+            "format": "date-time"
           },
           "notifications": {
-            "type": "object"
-          },
-          "count": {
-            "type": "integer"
+            "type": "object",
+            "description": "Notification codes keyed by code, in the Kruize format."
           }
-        }
+        },
+        "required": [
+          "id",
+          "cluster_uuid",
+          "namespace",
+          "recommendation_type",
+          "risk_level"
+        ]
       },
       "VMTermSettings": {
         "type": "object",
