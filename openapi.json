@@ -5098,7 +5098,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/GPUThresholdSettings"
                 }
               }
             }
@@ -5279,7 +5279,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NodeThresholdSettings"
                 }
               }
             }
@@ -5334,7 +5334,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/PVCThresholdSettings"
                 }
               }
             }
@@ -5568,7 +5568,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ThresholdSettings"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NodeThresholdSettings"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GPUThresholdSettings"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PVCThresholdSettings"
+                    }
+                  ]
                 }
               }
             }
@@ -9775,6 +9788,10 @@
               "type": "string"
             },
             "description": "Fields locked by environment variables (read-only via API)."
+          },
+          "settings_locked": {
+            "type": "boolean",
+            "description": "True when every field on this surface is locked by environment variables."
           }
         },
         "required": [
@@ -9792,6 +9809,307 @@
           "mem_trend_slope_threshold",
           "low_confidence_threshold",
           "sparse_data_threshold",
+          "locked_fields"
+        ]
+      },
+      "NodeThresholdSettings": {
+        "type": "object",
+        "description": "Node classification and per-engine sizing settings, resolved from the compiled defaults, the tenant override and the environment locks. The GET response for /settings/node, and the shape the deprecated /settings/thresholds alias returns for recommendation_type=node.",
+        "properties": {
+          "underutil_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Fraction of allocatable CPU/memory below which a node counts as underutilized."
+          },
+          "overcommit_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Requests-to-allocatable ratio above which a node counts as overcommitted."
+          },
+          "allocatable_factor": {
+            "type": "number",
+            "format": "double",
+            "description": "Share of a node's capacity treated as allocatable when free capacity is computed."
+          },
+          "stranded_imbalance_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "CPU-versus-memory imbalance above which the smaller resource counts as stranded."
+          },
+          "ema_alpha": {
+            "type": "number",
+            "format": "double",
+            "description": "Smoothing factor of the exponential moving average over daily digests."
+          },
+          "cost_target_utilization": {
+            "type": "number",
+            "format": "double",
+            "description": "CPU utilization the cost engine sizes a node to."
+          },
+          "perf_target_utilization": {
+            "type": "number",
+            "format": "double",
+            "description": "CPU utilization the performance engine sizes a node to."
+          },
+          "perf_consolidation_headroom_multiplier": {
+            "type": "number",
+            "format": "double",
+            "description": "Headroom multiplier the performance engine applies before allowing a consolidation."
+          },
+          "trend_min_days": {
+            "type": "integer",
+            "description": "Digest days required before a trend is reported."
+          },
+          "zombie_cpu_p95_mc": {
+            "type": "integer",
+            "format": "int64",
+            "description": "CPU p95 in millicores at or below which a node with few pods counts as a zombie."
+          },
+          "zombie_max_pods": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pod count at or below which a node qualifies as a zombie."
+          },
+          "idle_cpu_util_pct": {
+            "type": "integer",
+            "format": "int64",
+            "description": "CPU utilization percentage at or below which a node counts as idle."
+          },
+          "idle_mem_util_pct": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory utilization percentage at or below which a node counts as idle."
+          },
+          "idle_max_pods": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pod count at or below which an idle node still counts as idle."
+          },
+          "pod_headroom_consolidation_gate": {
+            "type": "number",
+            "format": "double",
+            "description": "Pod headroom below which consolidation is refused."
+          },
+          "pod_headroom_notification_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Pod headroom below which a notification is raised."
+          },
+          "locked_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields locked by environment variables (read-only via API)."
+          },
+          "settings_locked": {
+            "type": "boolean",
+            "description": "True when every field on this surface is locked by environment variables."
+          }
+        },
+        "required": [
+          "underutil_threshold",
+          "overcommit_threshold",
+          "allocatable_factor",
+          "stranded_imbalance_threshold",
+          "ema_alpha",
+          "cost_target_utilization",
+          "perf_target_utilization",
+          "perf_consolidation_headroom_multiplier",
+          "trend_min_days",
+          "zombie_cpu_p95_mc",
+          "zombie_max_pods",
+          "idle_cpu_util_pct",
+          "idle_mem_util_pct",
+          "idle_max_pods",
+          "pod_headroom_consolidation_gate",
+          "pod_headroom_notification_threshold",
+          "locked_fields"
+        ]
+      },
+      "GPUThresholdSettings": {
+        "type": "object",
+        "description": "GPU classification, confidence and time-slicing settings, resolved the same way as the node settings. The GET response for /settings/gpu.",
+        "properties": {
+          "idle_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "GPU utilization at or below which a device counts as idle."
+          },
+          "underutilized_sm_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Streaming-multiprocessor utilization below which a GPU counts as underutilized."
+          },
+          "underutilized_tensor_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Tensor-core utilization below which a GPU counts as underutilized."
+          },
+          "membound_dram_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "DRAM utilization above which a workload counts as memory-bound."
+          },
+          "membound_tensor_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Tensor utilization below which a memory-bound workload is classified that way."
+          },
+          "fb_headroom_factor": {
+            "type": "number",
+            "format": "double",
+            "description": "Framebuffer headroom multiplier applied to the recommended GPU memory."
+          },
+          "compute_bound_dram_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "DRAM utilization below which a workload counts as compute-bound."
+          },
+          "mig_fb_percentile": {
+            "type": "number",
+            "format": "double",
+            "description": "Percentile of framebuffer usage used to size a MIG profile."
+          },
+          "confidence_days_tier1": {
+            "type": "integer",
+            "description": "Digest days that put a GPU recommendation in confidence tier 1."
+          },
+          "confidence_days_tier2": {
+            "type": "integer",
+            "description": "Digest days that put a GPU recommendation in confidence tier 2."
+          },
+          "confidence_days_tier3": {
+            "type": "integer",
+            "description": "Digest days that put a GPU recommendation in confidence tier 3."
+          },
+          "spike_ratio_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "p95-to-median ratio above which a usage spike is detected."
+          },
+          "spike_confidence_penalty": {
+            "type": "number",
+            "format": "double",
+            "description": "Confidence multiplier applied when a usage spike is detected."
+          },
+          "no_profiling_confidence_factor": {
+            "type": "number",
+            "format": "double",
+            "description": "Confidence multiplier when the device reports no profiling data."
+          },
+          "timeslicing_majority_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Share of replicas that must be impacted before a time-slicing recommendation is made."
+          },
+          "timeslicing_min_replicas": {
+            "type": "integer",
+            "description": "Fewest replicas a time-slicing recommendation covers."
+          },
+          "timeslicing_max_replicas": {
+            "type": "integer",
+            "description": "Most replicas a time-slicing recommendation covers."
+          },
+          "timeslicing_base_penalty": {
+            "type": "number",
+            "format": "double",
+            "description": "Confidence penalty applied to every time-sliced replica."
+          },
+          "timeslicing_impacted_weight": {
+            "type": "number",
+            "format": "double",
+            "description": "Weight of an impacted replica in the time-slicing confidence."
+          },
+          "node_freshness_days": {
+            "type": "integer",
+            "description": "Days after which node-level GPU metrics are considered stale."
+          },
+          "locked_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields locked by environment variables (read-only via API)."
+          },
+          "settings_locked": {
+            "type": "boolean",
+            "description": "True when every field on this surface is locked by environment variables."
+          }
+        },
+        "required": [
+          "idle_threshold",
+          "underutilized_sm_threshold",
+          "underutilized_tensor_threshold",
+          "membound_dram_threshold",
+          "membound_tensor_threshold",
+          "fb_headroom_factor",
+          "compute_bound_dram_threshold",
+          "mig_fb_percentile",
+          "confidence_days_tier1",
+          "confidence_days_tier2",
+          "confidence_days_tier3",
+          "spike_ratio_threshold",
+          "spike_confidence_penalty",
+          "no_profiling_confidence_factor",
+          "timeslicing_majority_threshold",
+          "timeslicing_min_replicas",
+          "timeslicing_max_replicas",
+          "timeslicing_base_penalty",
+          "timeslicing_impacted_weight",
+          "node_freshness_days",
+          "locked_fields"
+        ]
+      },
+      "PVCThresholdSettings": {
+        "type": "object",
+        "description": "PVC right-sizing classification settings. The GET response for /settings/pvc.",
+        "properties": {
+          "oversized_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Usage ratio below which a PVC counts as oversized."
+          },
+          "near_full_threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Usage ratio at or above which a PVC counts as near full."
+          },
+          "min_trend_days": {
+            "type": "integer",
+            "description": "Days of usage required before a growth trend is fitted."
+          },
+          "recommended_size_multiplier": {
+            "type": "integer",
+            "description": "Growth multiplier applied to the fitted size when a new capacity is recommended."
+          },
+          "min_recommended_gib": {
+            "type": "integer",
+            "description": "Floor for a recommended capacity, in GiB."
+          },
+          "days_to_full_alert": {
+            "type": "integer",
+            "description": "Days-to-full below which the near-full notification is raised."
+          },
+          "locked_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields locked by environment variables (read-only via API)."
+          },
+          "settings_locked": {
+            "type": "boolean",
+            "description": "True when every field on this surface is locked by environment variables."
+          }
+        },
+        "required": [
+          "oversized_threshold",
+          "near_full_threshold",
+          "min_trend_days",
+          "recommended_size_multiplier",
+          "min_recommended_gib",
+          "days_to_full_alert",
           "locked_fields"
         ]
       },

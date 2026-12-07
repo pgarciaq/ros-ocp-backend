@@ -818,11 +818,7 @@ var openAPIUndocumentedResponses = map[string]string{
 	"/recommendations/openshift/namespace":                                   "bare 200; list and detail tests read the envelope only",
 	"/recommendations/openshift/namespace/{recommendation-id}":               "bare 200; no contract test",
 	"/recommendations/openshift/nodes/{recommendation-id}":                   "bare 200; the detail test resolves nothing to assert against",
-	"/recommendations/openshift/settings/gpu":                                "bare 200; assertThresholdPluginFields asserts three fields instead",
 	"/recommendations/openshift/settings/hcp-correlation":                    "bare 200; no contract test",
-	"/recommendations/openshift/settings/node":                               "bare 200; assertThresholdPluginFields asserts three fields instead",
-	"/recommendations/openshift/settings/pvc":                                "bare 200; assertThresholdPluginFields asserts three fields instead",
-	"/recommendations/openshift/settings/thresholds":                         "bare 200; deprecated alias whose test reads no properties",
 	"/recommendations/openshift/snapshots/age-distribution":                  "bare 200; no contract test and no snapshot fixture",
 	"/recommendations/openshift/snapshots/cost-by-type":                      "bare 200; no contract test and no snapshot fixture",
 	"/recommendations/openshift/snapshots/summary":                           "bare 200; no contract test and no snapshot fixture",
@@ -881,8 +877,10 @@ func TestOpenAPI_GETResponsesAreDocumented(t *testing.T) {
 }
 
 // describesObject reports whether a response schema documents an object: it
-// resolves through $ref and allOf, and an array counts when its items resolve to
-// a documented object.
+// resolves through $ref, allOf and oneOf/anyOf, and an array counts when its
+// items resolve to a documented object. oneOf is how a response whose shape the
+// query selects among components is written down; a branch that documents an
+// object is a documented shape.
 func (spec openAPISpecDoc) describesObject(raw json.RawMessage) bool {
 	var node map[string]interface{}
 	if err := json.Unmarshal(raw, &node); err != nil {
@@ -913,10 +911,12 @@ func (spec openAPISpecDoc) describesObjectNode(node map[string]interface{}, dept
 	if props, ok := node["properties"].(map[string]interface{}); ok && len(props) > 0 {
 		return true
 	}
-	if members, ok := node["allOf"].([]interface{}); ok {
-		for _, member := range members {
-			if object, ok := member.(map[string]interface{}); ok && spec.describesObjectNode(object, depth+1) {
-				return true
+	for _, combinator := range []string{"allOf", "oneOf", "anyOf"} {
+		if members, ok := node[combinator].([]interface{}); ok {
+			for _, member := range members {
+				if object, ok := member.(map[string]interface{}); ok && spec.describesObjectNode(object, depth+1) {
+					return true
+				}
 			}
 		}
 	}
@@ -1050,9 +1050,24 @@ func TestOpenAPI_ThresholdSettings_ResponseFields(t *testing.T) {
 	schema := getResponseSchema(spec, "/recommendations/openshift/settings/container")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
 
-	deprecatedRec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/settings/thresholds?recommendation_type=container")
-	require.Equal(t, http.StatusOK, deprecatedRec.Code, "body: %s", deprecatedRec.Body.String())
-	assert.Equal(t, "true", deprecatedRec.Header().Get("Deprecation"))
+	// The deprecated alias serves whichever shape recommendation_type selects,
+	// written down as oneOf. The envelope helpers resolve neither a combinator
+	// nor the query parameter, so each type is asserted against the component
+	// the handler's own switch returns — the same component the canonical
+	// /settings/{type} route points at.
+	aliasShapes := []struct{ recType, component string }{
+		{"container", "ThresholdSettings"},
+		{"namespace", "ThresholdSettings"},
+		{"node", "NodeThresholdSettings"},
+		{"gpu", "GPUThresholdSettings"},
+		{"pvc", "PVCThresholdSettings"},
+	}
+	for _, shape := range aliasShapes {
+		deprecatedRec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/settings/thresholds?recommendation_type="+shape.recType)
+		require.Equal(t, http.StatusOK, deprecatedRec.Code, "recommendation_type=%s body: %s", shape.recType, deprecatedRec.Body.String())
+		assert.Equal(t, "true", deprecatedRec.Header().Get("Deprecation"), "recommendation_type=%s", shape.recType)
+		assertResponseHasSpecProperties(t, deprecatedRec.Body.Bytes(), spec.componentSchema(shape.component))
+	}
 }
 
 func TestOpenAPI_SavingsSummary_ResponseFields(t *testing.T) {
@@ -1686,9 +1701,6 @@ func TestOpenAPI_NodeThresholdSettings_ResponseFields(t *testing.T) {
 
 	schema := getResponseSchema(spec, "/recommendations/openshift/settings/node")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
-	assertThresholdPluginFields(t, rec.Body.Bytes(), []string{
-		"cost_target_utilization", "underutil_threshold", "locked_fields",
-	})
 }
 
 func TestOpenAPI_GPUThresholdSettings_ResponseFields(t *testing.T) {
@@ -1704,9 +1716,6 @@ func TestOpenAPI_GPUThresholdSettings_ResponseFields(t *testing.T) {
 
 	schema := getResponseSchema(spec, "/recommendations/openshift/settings/gpu")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
-	assertThresholdPluginFields(t, rec.Body.Bytes(), []string{
-		"idle_threshold", "underutilized_sm_threshold", "locked_fields",
-	})
 }
 
 func seedOpenAPIPVCRecommendation(t *testing.T, pool *pgxpool.Pool, orgID string) (namespace, pvcName string) {
@@ -1822,9 +1831,6 @@ func TestOpenAPI_PVCThresholdSettings_ResponseFields(t *testing.T) {
 
 	schema := getResponseSchema(spec, "/recommendations/openshift/settings/pvc")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
-	assertThresholdPluginFields(t, rec.Body.Bytes(), []string{
-		"oversized_threshold", "near_full_threshold", "locked_fields",
-	})
 }
 
 func seedOpenAPIQuotaRecommendation(t *testing.T, pool *pgxpool.Pool, orgID string) (clusterUUID, namespace string) {
