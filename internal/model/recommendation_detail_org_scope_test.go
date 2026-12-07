@@ -31,6 +31,10 @@ func TestDetailQueries_ScopeByOrgID(t *testing.T) {
 		assert.Contains(t, strings.ToLower(sql), "org_id")
 		assert.Contains(t, sql, orgID)
 		assert.NotContains(t, strings.ToLower(sql), "rh_accounts")
+		// #1054: a bare org_id/orgID pair is satisfied by an org-scoped
+		// clusters join with the recommendation row unconstrained (the #840
+		// shape). Only the qualified predicate proves the row is scoped.
+		assert.Contains(t, sql, "recommendation_sets.org_id = ")
 	})
 
 	t.Run("legacy namespace detail", func(t *testing.T) {
@@ -41,6 +45,10 @@ func TestDetailQueries_ScopeByOrgID(t *testing.T) {
 			})
 		assert.Contains(t, strings.ToLower(sql), "org_id")
 		assert.Contains(t, sql, orgID)
+		// #1054: the join's `clusters.org_id = namespace_recommendation_sets.org_id`
+		// correlation satisfies the unqualified assertions even when the
+		// namespace row itself is unscoped.
+		assert.Contains(t, sql, "namespace_recommendation_sets.org_id = ")
 	})
 
 	t.Run("native container detail", func(t *testing.T) {
@@ -68,5 +76,9 @@ func TestDetailQueries_ScopeByOrgID(t *testing.T) {
 		assert.Contains(t, sql, orgID)
 		assert.Contains(t, sql, recID)
 		assert.NotContains(t, strings.ToLower(sql), "rh_accounts")
+		// #1054: same masking as native container — the clusters join carries
+		// its own org condition, so the qualified namespace predicate is the
+		// only proof the recommendation row is scoped.
+		assert.Contains(t, sql, "ns.org_id = ")
 	})
 }

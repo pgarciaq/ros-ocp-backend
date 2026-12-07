@@ -637,6 +637,13 @@ func tagFilterDBExistsClause(orgID, clusterExpr, namespaceExpr string, filters [
 	}
 	args := []interface{}{}
 	idx := nextArg
+	// The inner ock.org_id predicate is defence in depth, not observable
+	// behaviour: the summary predicates below run against this org's tenant
+	// schema and reference the row only through (cluster_uuid, namespace), so
+	// a foreign org's row with the same pair satisfies the EXISTS exactly when
+	// this org's own row does. Removing it is an equivalent mutation no
+	// fixture can detect (#1054) — unlike the api-mode builders, which read
+	// the row's resolved_tags and therefore leak without it.
 	inner := fmt.Sprintf(`EXISTS (
 		SELECT 1 FROM org_container_keys ock
 		WHERE ock.org_id = $%d
@@ -731,6 +738,9 @@ func tagFilterDBExistsClauseCommaNamespaces(
 	}
 	args := []interface{}{orgID}
 	idx := nextArg + 1
+	// Same defence-in-depth note as tagFilterDBExistsClause: the fragment is
+	// evaluated in this org's schema and correlated only by cluster/namespace,
+	// so this predicate is not mutation-observable (#1054).
 	inner := fmt.Sprintf(`EXISTS (
 		SELECT 1
 		FROM unnest(string_to_array(COALESCE(%s, ''), ',')) AS member(ns),
