@@ -24,6 +24,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`openapi.json` describes what the router serves, so a
+  spec-validating client stops getting refused
+  ([#1059](https://github.com/pgarciaq/ros-ocp-backend/issues/1059)):** the
+  document had drifted from the handlers in every direction a client reads.
+  86 error answers carried no body at all and 16 response references pointed at
+  components that were never defined, so a generated client saw an undeclared
+  content type on exactly the answers a caller must handle. Every 4xx/5xx now
+  resolves `application/json` to the shared `ErrorResponse`
+  (`{message}` required), with `BadRequest`, `Unauthorized` and
+  `ForbiddenEntitlement` as reusable components;
+  `SettingsWriteForbidden` keeps its own because the environment lock answers
+  `{error, locked}` with no message and its `oneOf` also covers the
+  permission-denied shape. Three corrections change what a client may send or
+  receives: `workload_type` loses its enum — the validator
+  (`validateWorkloadTypeValues`) only rejects empty, `<none>`, whitespace and
+  values over 63 characters, so the closed set refused values the server
+  accepts, and `GET /workload-types` is the discovery surface;
+  `/settings/terms` gains `vm` among the accepted `recommendation_type` values,
+  matching `plugin.ByTrait[TermProvider]` and what
+  `GET /settings/capabilities` advertises; and `/settings/thresholds` is marked
+  `deprecated` on all three operations and documents the required
+  `recommendation_type`, matching the `Deprecation` and `Link` headers it has
+  been sending. `/nodes/{node}` documents the five parameters the handler
+  reads (`term`, `filter[engine]`, `include`, `start_date`, `end_date`) and the
+  `400`/`401`/`404`/`503` it can answer instead of `200` alone. 38
+  plugin-gated operations gain `x-plugin-required` (28 → 66, 10 markers) so the
+  served copy stops listing routes that answer `404` on that deployment, and
+  two `container` markers are removed because those routes are core-registered
+  and keep answering with the plugin disabled. `info.description` states the
+  plugin caveats instead of a list that omitted `vm`, `quota`, `cluster-quota`
+  and `hcp`. Contract tests fail on each mechanism — the error envelope per
+  answer, the enums against their live validators, the node-detail parameters
+  against the handler's reads, and the markers against a census of the real
+  route table under 11 disabled-plugin configurations.
+
 - **MIG rows record the workload kind, so the item `id` resolves
   ([#1129](https://github.com/pgarciaq/ros-ocp-backend/issues/1129)):** the GPU
   digest carried `workload_type` all along, but the recommendation query never
