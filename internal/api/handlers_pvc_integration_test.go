@@ -631,32 +631,66 @@ func TestGetPVCRecommendations_FilterTermShortTermAlias(t *testing.T) {
 }
 
 func TestGetPVCRecommendations_FilterTag(t *testing.T) {
+	withTagsEnabled(t)
+
 	orgID := "org-pvc-tag-" + uuid.New().String()[:8]
 	pool := testutil.SetupTestDB(t)
 	database.Pool = pool
 	t.Cleanup(func() { database.Pool = nil })
 
 	seedPVCRecCluster(t, orgID)
-	insertPVCRecommendation(t, orgID, "apps", "pvc-tagged", "gp3-csi", "healthy", "", "", 0.4)
+	// The tag predicate is an EXISTS over org_container_keys correlated by
+	// (cluster_uuid, namespace), not by the PVC row itself, so two PVCs in one
+	// namespace are indistinguishable to it. Each PVC gets its own namespace
+	// and key row; otherwise "matches anything" and a working filter agree.
+	insertPVCRecommendation(t, orgID, "apps-prod", "pvc-prod", "gp3-csi", "oversized", "", "", 0.1)
+	insertPVCRecommendation(t, orgID, "apps-stage", "pvc-stage", "gp3-csi", "healthy", "", "", 0.5)
+
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO org_container_keys (org_id, cluster_uuid, namespace, workload, workload_type, container_name, resolved_tags)
+		VALUES ($1, $2, 'apps-prod', 'wl-prod', 'Deployment', 'ctr-prod', '{"environment":"production"}'::jsonb),
+		       ($1, $2, 'apps-stage', 'wl-stage', 'Deployment', 'ctr-stage', '{"environment":"staging"}'::jsonb)
+		ON CONFLICT (org_id, namespace, workload, container_name)
+		DO UPDATE SET resolved_tags = EXCLUDED.resolved_tags, cluster_uuid = EXCLUDED.cluster_uuid`,
+		orgID, testutil.TestClusterUUID)
+	require.NoError(t, err)
 
 	app := echo.New()
 	v1 := app.Group("/api/cost-management/v1")
 	v1.Use(ros_middleware.Identity)
 	v1.GET("/recommendations/openshift/pvcs", api.GetPVCRecommendations)
 
-	req := httptest.NewRequest(
-		http.MethodGet,
-		"/api/cost-management/v1/recommendations/openshift/pvcs?filter[tag:environment]=production&limit=20",
-		nil,
-	)
-	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
-	rec := httptest.NewRecorder()
-	app.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	query := func(tagValue string) api.PVCRecommendationListResponse {
+		t.Helper()
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/api/cost-management/v1/recommendations/openshift/pvcs?filter%5Btag%3Aenvironment%5D="+tagValue+"&limit=20",
+			nil,
+		)
+		req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	var resp api.PVCRecommendationListResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.GreaterOrEqual(t, resp.Meta.Count, 0)
+		var resp api.PVCRecommendationListResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp
+	}
+
+	prod := query("production")
+	require.Equal(t, 1, prod.Meta.Count, "only the PVC in the production-tagged namespace may match")
+	require.Len(t, prod.Data, 1)
+	assert.Equal(t, "pvc-prod", prod.Data[0].PersistentVolumeClaim)
+
+	stage := query("staging")
+	require.Equal(t, 1, stage.Meta.Count, "the sibling namespace's value must select its own PVC")
+	require.Len(t, stage.Data, 1)
+	assert.Equal(t, "pvc-stage", stage.Data[0].PersistentVolumeClaim)
+
+	none := query("qa")
+	assert.Equal(t, 0, none.Meta.Count, "a value no PVC carries must return nothing, not everything")
+	assert.Empty(t, none.Data)
 }
 
 func TestGetPVCRecommendations_OrphanedIdleFields(t *testing.T) {

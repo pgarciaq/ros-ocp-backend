@@ -770,7 +770,7 @@ func TestGetNodeRecommendations_RBAC_GlobalWildcard(t *testing.T) {
 	database.Pool = pool
 	t.Cleanup(func() { database.Pool = nil })
 
-	_, cluster2 := seedTwoClustersWithGPUData(t, pool)
+	cluster1, cluster2 := seedTwoClustersWithGPUData(t, pool)
 
 	app := setupNodeRecsEchoWithRBAC(t, map[string][]string{
 		"*": {},
@@ -784,14 +784,18 @@ func TestGetNodeRecommendations_RBAC_GlobalWildcard(t *testing.T) {
 
 	var resp model.NodeRecommendationListResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.Greater(t, resp.Meta.Count, 1, "global wildcard should see all clusters")
+	// Two nodes x {short,medium,long} = 6 term-level rows (both engines nest
+	// inside each row). A wildcard narrowed to one cluster still clears a `> 1`
+	// comparison, so pin the count and the exact cluster set instead (#1061).
+	require.Equal(t, 6, resp.Meta.Count, "global wildcard should see both clusters' recommendations")
 
 	clusters := map[string]bool{}
 	for _, r := range resp.Data {
 		clusters[r.ClusterUUID] = true
 	}
-	assert.True(t, len(clusters) >= 2 || clusters[cluster2],
-		"global wildcard should include both clusters")
+	require.Len(t, clusters, 2, "global wildcard should include both clusters")
+	assert.True(t, clusters[cluster1], "global wildcard should include cluster 1")
+	assert.True(t, clusters[cluster2], "global wildcard should include cluster 2")
 }
 
 // --- Pagination integration tests ---
@@ -856,16 +860,69 @@ func TestGetNodeRecommendations_LimitOnePerRecommendation(t *testing.T) {
 
 func TestGetNodeRecommendations_OrderByConfidence_PersistedTable(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
 	database.Pool = pool
 	t.Cleanup(func() { database.Pool = nil })
 
+	orgID := "org-gpu-ts-order-confidence"
+	clusterUUID := testutil.TestClusterUUID
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (9401, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (9401, $1, 'confidence-order-cluster', 'src-oc', now()) ON CONFLICT DO NOTHING`, clusterUUID)
+	require.NoError(t, err)
+
+	// Three distinct confidences: asc and desc must be exact mirrors. Values are
+	// exact in binary32 so the decoded float32s compare without a delta.
+	rows := []struct {
+		node string
+		conf float32
+	}{
+		{"confidence-node-low", 0.25},
+		{"confidence-node-mid", 0.5},
+		{"confidence-node-high", 0.75},
+	}
+	for i, row := range rows {
+		_, err = pool.Exec(ctx, `
+			INSERT INTO node_gpu_timeslicing_recommendations (
+				org_id, cluster_uuid, node_name, gpu_model, term,
+				recommended_replicas, confidence, confidence_level
+			) VALUES ($1, $2::uuid, $3, 'NVIDIA T4', 'medium', $4, $5, $5)`,
+			orgID, clusterUUID, row.node, i+1, row.conf)
+		require.NoError(t, err)
+	}
+
 	app := setupNodeRecsEcho()
-	req := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/gpu/timeslicing?order_by=confidence&order_how=asc", nil)
-	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
-	rec := httptest.NewRecorder()
-	app.ServeHTTP(rec, req)
-	// With persisted node_gpu_timeslicing_recommendations (Phase 0), confidence is a valid SQL order column.
-	require.Equal(t, http.StatusOK, rec.Code)
+	get := func(orderHow string) []model.NodeGPURecommendation {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/cost-management/v1/recommendations/openshift/gpu/timeslicing?order_by=confidence&order_how="+orderHow, nil)
+		req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+		var resp model.NodeRecommendationListResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp.Data
+	}
+	confidences := func(recs []model.NodeGPURecommendation) []float32 {
+		out := make([]float32, 0, len(recs))
+		for _, r := range recs {
+			out = append(out, r.Confidence)
+		}
+		return out
+	}
+
+	asc := get("asc")
+	require.Len(t, asc, 3)
+	assert.Equal(t, []float32{0.25, 0.5, 0.75}, confidences(asc),
+		"order_how=asc must sort by the persisted confidence column, lowest first")
+
+	desc := get("desc")
+	require.Len(t, desc, 3)
+	assert.Equal(t, []float32{0.75, 0.5, 0.25}, confidences(desc),
+		"order_how=desc must reverse that order; identical sequences mean order_by was ignored")
 }
 
 func TestGetNodeRecommendations_InvalidOrderBy(t *testing.T) {
@@ -2305,7 +2362,7 @@ func TestNodeUtilization_DataDaysAvailable_CountsDistinctDays(t *testing.T) {
 	// Create partition covering our test dates then insert 5 distinct days of node digests
 	start := time.Now().AddDate(0, 0, -6)
 	firstMonth := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
-	lastDay := start.AddDate(0, 0, 4)
+	lastDay := start.AddDate(0, 0, 5)
 	lastMonth := time.Date(lastDay.Year(), lastDay.Month(), 1, 0, 0, 0, 0, time.UTC)
 	for m := firstMonth; !m.After(lastMonth); m = m.AddDate(0, 1, 0) {
 		monthEnd := m.AddDate(0, 1, 0)
@@ -2331,6 +2388,37 @@ func TestNodeUtilization_DataDaysAvailable_CountsDistinctDays(t *testing.T) {
 			day, orgID, clusterUUID)
 		require.NoError(t, err)
 	}
+
+	// A second node on an existing day makes COUNT(*) 6 while the distinct-day
+	// count stays 5 — the old fixture had one row per day, where both readings
+	// agree (#1061).
+	_, err = pool.Exec(ctx, `
+		INSERT INTO daily_node_digests (
+			bucket_date, org_id, cluster_uuid, node,
+			cpu_usage_p50_mc, cpu_usage_p95_mc,
+			mem_usage_p50_kib, mem_usage_p95_kib,
+			max_cpu_allocatable_mc, max_mem_allocatable_kib,
+			max_cpu_requests_mc, max_mem_requests_kib,
+			max_pod_count, sample_count
+		) VALUES ($1, $2, $3::uuid, 'worker-count-2',
+			100, 200, 1024, 2048, 4000, 16384, 2000, 8192, 10, 24)`,
+		start, orgID, clusterUUID)
+	require.NoError(t, err)
+
+	// A business_hours row on a sixth date catches a missing
+	// schedule_type = 'all_hours' predicate: without it the count is 6 (#1061).
+	_, err = pool.Exec(ctx, `
+		INSERT INTO daily_node_digests (
+			bucket_date, org_id, cluster_uuid, node, schedule_type,
+			cpu_usage_p50_mc, cpu_usage_p95_mc,
+			mem_usage_p50_kib, mem_usage_p95_kib,
+			max_cpu_allocatable_mc, max_mem_allocatable_kib,
+			max_cpu_requests_mc, max_mem_requests_kib,
+			max_pod_count, sample_count
+		) VALUES ($1, $2, $3::uuid, 'worker-count', 'business_hours',
+			100, 200, 1024, 2048, 4000, 16384, 2000, 8192, 10, 24)`,
+		start.AddDate(0, 0, 5), orgID, clusterUUID)
+	require.NoError(t, err)
 
 	app := setupNativeRecommendationRoutesEcho()
 	req := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/nodes", nil)

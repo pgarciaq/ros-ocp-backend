@@ -447,8 +447,10 @@ func TestGetContainerDetail_DualEnginePresence(t *testing.T) {
 	assert.True(t, foundPerf, "detail should include recommendation_engines.performance")
 }
 
-// TestContainerDetail_EngineValuesDiverge requires both engines on detail; for divergent
-// sizing in manual/E2E runs, ingest nise/examples/ocp_dual_engine/.
+// TestContainerDetail_EngineValuesDiverge requires both engines on the detail
+// endpoint and asserts the performance engine sizes strictly above the cost
+// engine on every term: the digest fixture's p98 sits above its p60, so equal
+// values mean one engine's config was served under both names.
 func TestContainerDetail_EngineValuesDiverge(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
@@ -521,7 +523,7 @@ func TestContainerDetail_EngineValuesDiverge(t *testing.T) {
 
 		foundCost := false
 		foundPerf := false
-		for _, termRaw := range terms {
+		for termName, termRaw := range terms {
 			term, ok := termRaw.(map[string]interface{})
 			if !ok {
 				continue
@@ -543,17 +545,22 @@ func TestContainerDetail_EngineValuesDiverge(t *testing.T) {
 			}
 			costCPU, costHas := engineCPUAmount(costEng)
 			perfCPU, perfHas := engineCPUAmount(perfEng)
-			if costHas && perfHas && costCPU != perfCPU {
-				diverged = true
-			}
+			require.True(t, costHas && perfHas,
+				"detail %s term %s must expose config.requests.cpu.amount for both engines", item.ID, termName)
+			// The fixture's p60 sits below its p98, so the cost engine must size
+			// strictly below the performance engine on every term. Identical
+			// values mean one engine's config was served under both names
+			// (#1061); the previous version only logged this.
+			require.Less(t, costCPU, perfCPU,
+				"detail %s term %s: cost engine CPU %v must be below performance engine CPU %v",
+				item.ID, termName, costCPU, perfCPU)
+			diverged = true
 		}
 		assert.True(t, foundCost, "detail %s should include recommendation_engines.cost", item.ID)
 		assert.True(t, foundPerf, "detail %s should include recommendation_engines.performance", item.ID)
 	}
 
-	if !diverged {
-		t.Log("cost and performance values are equal for this test data; divergence not verifiable (use nise/examples/ocp_dual_engine for divergent fixtures)")
-	}
+	require.True(t, diverged, "at least one term must show cost and performance sizing diverging")
 }
 
 func TestGetNamespaceList_FilterEngine(t *testing.T) {
@@ -1194,6 +1201,10 @@ func TestGetNativeRecommendationSetList_GPUEnrichment(t *testing.T) {
 
 	// Seed CPU/memory digests + recommendations
 	testutil.SeedDigestSeriesFrom(t, pool, start, 7, 200, 10, 524288, 1024)
+	// A second container with CPU digests but no GPU digests. With only the GPU
+	// container seeded, filter[has_gpu]=false returns nothing and its assertion
+	// loop passes no matter what the filter does (#1061).
+	testutil.SeedDigestSeriesForContainer(t, pool, start, 7, "cpu-only-container", 400, 0, 1048576, 0)
 	end := start.AddDate(0, 0, 6)
 	recs, err := engine.RecommendAllWorkloads(ctx, pool, testutil.TestOrgID, testutil.TestClusterUUID, start, end, engine.OOMConfig{})
 	require.NoError(t, err)
@@ -1297,8 +1308,11 @@ func TestGetNativeRecommendationSetList_GPUEnrichment(t *testing.T) {
 			Data []model.DetailResponse `json:"data"`
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		require.NotEmpty(t, response.Data, "fixture seeds a container without GPU digests, so has_gpu=false must not be empty")
 		for _, d := range response.Data {
 			assert.Empty(t, d.GPU, "has_gpu=false should only return items without GPU data")
+			assert.Equal(t, "cpu-only-container", d.Container,
+				"has_gpu=false must exclude the GPU-bearing container")
 		}
 	})
 

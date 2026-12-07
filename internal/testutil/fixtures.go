@@ -462,6 +462,14 @@ func SeedNamespaceQuotaDigest(t *testing.T, pool *pgxpool.Pool, row NamespaceQuo
 // instead of BaseDate. Use with RecentStart() for API integration tests.
 func SeedDigestSeriesFrom(t *testing.T, pool *pgxpool.Pool, start time.Time, days int, baseCPU, cpuStep, baseMem, memStep int64) {
 	t.Helper()
+	SeedDigestSeriesForContainer(t, pool, start, days, TestContainer, baseCPU, cpuStep, baseMem, memStep)
+}
+
+// SeedDigestSeriesForContainer is SeedDigestSeriesFrom for an explicit container
+// name, so a fixture can hold a second container with the same realistic
+// distributions (e.g. one without GPU digests).
+func SeedDigestSeriesForContainer(t *testing.T, pool *pgxpool.Pool, start time.Time, days int, containerName string, baseCPU, cpuStep, baseMem, memStep int64) {
+	t.Helper()
 	for i := 0; i < days; i++ {
 		cpuVal := baseCPU + int64(i)*cpuStep
 		memVal := baseMem + int64(i)*memStep
@@ -472,7 +480,7 @@ func SeedDigestSeriesFrom(t *testing.T, pool *pgxpool.Pool, start time.Time, day
 			Namespace:        TestNamespace,
 			Workload:         TestWorkload,
 			WorkloadType:     TestWorkloadType,
-			ContainerName:    TestContainer,
+			ContainerName:    containerName,
 			CPURequestP50MC:  cpuVal - 20,
 			CPURequestP95MC:  cpuVal + 10,
 			CPUUsageP50MC:    cpuVal - 10,
