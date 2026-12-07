@@ -815,13 +815,10 @@ var openAPIUndocumentedResponses = map[string]string{
 	"/recommendations/openshift/cluster-quota":                               "bare 200; the only test naming this path asserts a filter, not the body",
 	"/recommendations/openshift/cluster-quota/detail":                        "bare 200; no contract test starts a request",
 	"/recommendations/openshift/containers/{recommendation-id}/oom-timeline": "bare 200; no contract test and no OOM timeline fixture",
-	"/recommendations/openshift/gpu/timeslicing/history":                     "bare 200; its test validates rows against a component with no properties",
 	"/recommendations/openshift/instance-types":                              "bare 200; no contract test",
 	"/recommendations/openshift/machinesets":                                 "bare 200; no contract test and no machineset fixture",
 	"/recommendations/openshift/namespace":                                   "bare 200; list and detail tests read the envelope only",
 	"/recommendations/openshift/namespace/{recommendation-id}":               "bare 200; no contract test",
-	"/recommendations/openshift/namespaces/{recommendation-id}/history":      "bare 200; its test validates rows against a component with no properties",
-	"/recommendations/openshift/node/{node-id}/hourly-utilization":           "bare 200; no contract test",
 	"/recommendations/openshift/nodes/{recommendation-id}":                   "bare 200; the detail test resolves nothing to assert against",
 	"/recommendations/openshift/quota":                                       "bare 200; its list test asserts no row fields",
 	"/recommendations/openshift/quota/detail":                                "bare 200; its detail test asserts no row fields",
@@ -834,7 +831,6 @@ var openAPIUndocumentedResponses = map[string]string{
 	"/recommendations/openshift/snapshots/age-distribution":                  "bare 200; no contract test and no snapshot fixture",
 	"/recommendations/openshift/snapshots/cost-by-type":                      "bare 200; no contract test and no snapshot fixture",
 	"/recommendations/openshift/snapshots/summary":                           "bare 200; no contract test and no snapshot fixture",
-	"/recommendations/openshift/vms/{vm_name}/history":                       "bare 200; its test validates rows against a component with no properties",
 	"/openshift/namespace/recommendations":                                   "bare 200; legacy alias that only the route census references",
 }
 
@@ -1251,6 +1247,55 @@ func TestOpenAPI_GPUTimeslicingHistory_ResponseFields(t *testing.T) {
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/gpu/timeslicing/history")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("NodeGPUTimeslicingHistoryRow"))
+}
+
+func TestOpenAPI_NodeHourlyUtilization_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-node-hourly"
+	clusterUUID, nodeName := seedOpenAPINodeHourlyDigests(t, pool, orgID)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, fmt.Sprintf("%s/recommendations/openshift/node/%s/hourly-utilization?cluster_uuid=%s&days=2",
+		apiV1Prefix, nodeName, clusterUUID))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	listSchema := getResponseSchema(spec, "/recommendations/openshift/node/{node-id}/hourly-utilization")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
+	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("NodeHourlyUtilizationRow"))
+}
+
+func seedOpenAPINodeHourlyDigests(t *testing.T, pool *pgxpool.Pool, orgID string) (clusterUUID, nodeName string) {
+	t.Helper()
+	ctx := context.Background()
+	clusterUUID = testutil.TestClusterUUID
+	nodeName = "openapi-hourly-node"
+
+	_, err := pool.Exec(ctx,
+		`INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'openapi-hourly', 'src-openapi-hourly', now()) ON CONFLICT DO NOTHING`,
+		clusterUUID,
+	)
+	require.NoError(t, err)
+
+	reportDate := time.Now().UTC().AddDate(0, 0, -1).Truncate(24 * time.Hour)
+	testutil.EnsureMonthlyPartition(t, pool, "hourly_node_digests", reportDate)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO hourly_node_digests (
+			org_id, cluster_uuid, node_name, report_date, hour,
+			cpu_usage_p95_mc, mem_usage_p95_kib, sample_count, max_pod_count
+		) VALUES
+			($1, $2::uuid, $3, $4, 0, 120, 3072, 6, 12),
+			($1, $2::uuid, $3, $4, 1, 180, 4096, 6, 13)`,
+		orgID, clusterUUID, nodeName, reportDate)
+	require.NoError(t, err)
+	return clusterUUID, nodeName
 }
 
 func TestOpenAPI_VMRecommendations_ResponseFields(t *testing.T) {

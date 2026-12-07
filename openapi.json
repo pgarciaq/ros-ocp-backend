@@ -3352,7 +3352,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/VMRecommendationHistoryList"
                 }
               }
             }
@@ -5983,7 +5983,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NodeGPUTimeslicingHistoryList"
                 }
               }
             }
@@ -6122,7 +6122,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NamespaceRecommendationHistoryList"
                 }
               }
             }
@@ -6171,7 +6171,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NodeHourlyUtilizationList"
                 }
               }
             }
@@ -9969,6 +9969,68 @@
           }
         }
       },
+      "RecommendationHistoryMeta": {
+        "type": "object",
+        "description": "Pagination metadata for the recommendation history lists (VM, namespace, node GPU time-slicing). offset and next_cursor are omitted when they are zero/empty.",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "has_next": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "min_data_days": {
+            "type": "integer"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "count",
+          "limit",
+          "has_next",
+          "currency",
+          "min_data_days"
+        ]
+      },
+      "RecommendationHistoryLinks": {
+        "type": "object",
+        "description": "Pagination links for the recommendation history lists. previous and next are omitted when absent.",
+        "properties": {
+          "first": {
+            "type": "string"
+          },
+          "previous": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          },
+          "last": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "last"
+        ]
+      },
       "HistoryList": {
         "type": "object",
         "properties": {
@@ -12383,13 +12445,118 @@
           },
           "estimated_savings_cents": {
             "type": "integer",
-            "nullable": true
+            "nullable": true,
+            "description": "Estimated monthly savings in cents; omitted when the snapshot recorded none."
           },
           "recorded_at": {
             "type": "string",
             "format": "date-time"
           }
-        }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "cluster_uuid",
+          "node_name",
+          "gpu_model",
+          "term",
+          "recommended_replicas",
+          "confidence",
+          "candidate_count",
+          "impacted_count",
+          "recorded_at"
+        ]
+      },
+      "NodeGPUTimeslicingHistoryList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeGPUTimeslicingHistoryRow"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/RecommendationHistoryMeta"
+          },
+          "links": {
+            "$ref": "#/components/schemas/RecommendationHistoryLinks"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ]
+      },
+      "NodeHourlyUtilizationRow": {
+        "type": "object",
+        "description": "One hourly node digest: the p95 usage the recommendation engine read for that hour.",
+        "properties": {
+          "report_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "cpu_usage_p95_mc": {
+            "type": "integer"
+          },
+          "mem_usage_p95_kib": {
+            "type": "integer"
+          },
+          "sample_count": {
+            "type": "integer"
+          },
+          "max_pod_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "report_date",
+          "hour",
+          "cpu_usage_p95_mc",
+          "mem_usage_p95_kib",
+          "sample_count",
+          "max_pod_count"
+        ]
+      },
+      "NodeHourlyUtilizationMeta": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "days": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "days"
+        ]
+      },
+      "NodeHourlyUtilizationList": {
+        "type": "object",
+        "description": "Hourly series for one (cluster, node). It carries no links: the window is the days parameter, not a cursor.",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeHourlyUtilizationRow"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/NodeHourlyUtilizationMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
       },
       "VMRecommendationDetail": {
         "type": "object",
@@ -12930,13 +13097,92 @@
             "type": "string",
             "format": "date-time"
           }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "cluster_id",
+          "vm_name",
+          "namespace",
+          "term",
+          "engine",
+          "recommended_vcpu",
+          "recommended_memory_gib",
+          "recommended_instance_type",
+          "gpu_classification",
+          "recommended_gpu_action",
+          "category",
+          "confidence",
+          "created_at"
+        ]
+      },
+      "VMRecommendationHistoryList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VMRecommendationHistoryRow"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/RecommendationHistoryMeta"
+          },
+          "links": {
+            "$ref": "#/components/schemas/RecommendationHistoryLinks"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ]
+      },
+      "HistoryResourceValues": {
+        "type": "object",
+        "description": "One resource dimension of a namespace history snapshot. A CPU row carries the millicore fields, a memory row the KiB fields; the others are omitted.",
+        "properties": {
+          "request_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "limit_millicores": {
+            "type": "integer",
+            "nullable": true
+          },
+          "request_kib": {
+            "type": "integer",
+            "nullable": true
+          },
+          "limit_kib": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "HistoryUtilization": {
+        "type": "object",
+        "description": "Stored variation between the current and the recommended values, in percent.",
+        "properties": {
+          "request_variation_percent": {
+            "type": "number",
+            "nullable": true
+          },
+          "limit_variation_percent": {
+            "type": "number",
+            "nullable": true
+          }
         }
       },
       "NamespaceRecommendationHistoryRow": {
         "type": "object",
         "properties": {
           "resource": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "cpu",
+              "memory"
+            ]
           },
           "recommendation_type": {
             "type": "string"
@@ -12949,13 +13195,17 @@
             "format": "date-time"
           },
           "recommended": {
-            "type": "object"
+            "$ref": "#/components/schemas/HistoryResourceValues"
           },
           "current": {
-            "type": "object"
+            "$ref": "#/components/schemas/HistoryResourceValues"
           },
           "utilization": {
-            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HistoryUtilization"
+              }
+            ],
             "nullable": true
           },
           "confidence_level": {
@@ -12968,7 +13218,38 @@
               "type": "integer"
             }
           }
-        }
+        },
+        "required": [
+          "resource",
+          "recommendation_type",
+          "term",
+          "recorded_at",
+          "recommended",
+          "current",
+          "notification_codes"
+        ]
+      },
+      "NamespaceRecommendationHistoryList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamespaceRecommendationHistoryRow"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/RecommendationHistoryMeta"
+          },
+          "links": {
+            "$ref": "#/components/schemas/RecommendationHistoryLinks"
+          }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ]
       },
       "QuotaRecommendation": {
         "type": "object",
