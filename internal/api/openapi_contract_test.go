@@ -317,16 +317,77 @@ func openAPIOptionalPropertyFields() map[string]struct{} {
 	}
 }
 
+// specViolations reports every way obj disagrees with schema:
+//
+//   - a property the schema requires that the body omits;
+//   - a property the body carries that the schema never declares.
+//
+// Presence model (#1052): when a schema declares "required", exactly those
+// properties must be present and the remaining documented ones are optional.
+// When it declares none, every documented property must be present — the
+// contract a schema without an optionality marker implies today. The global
+// openAPIOptionalPropertyFields allowlist is subtracted either way; a test
+// pins its exact membership so it cannot grow into a silent escape hatch.
+//
+// The second rule is what makes the suite fail when a handler starts serving a
+// field nobody documented. Without it, a schema can only ever be too strict.
+func specViolations(obj map[string]interface{}, schema map[string]interface{}, label string) []string {
+	declared := schemaPropertyNames(schema)
+	if len(declared) == 0 {
+		// A 200 response described as a bare {"type":"object"} documents
+		// nothing, so it can neither require nor forbid a field. That is the
+		// defect #1052 exists to remove; callers assert against real schemas.
+		return nil
+	}
+
+	declaredSet := make(map[string]struct{}, len(declared))
+	for _, name := range declared {
+		declaredSet[name] = struct{}{}
+	}
+
+	mustBePresent := declared
+	if required, ok := schema["required"].([]interface{}); ok && len(required) > 0 {
+		mustBePresent = make([]string, 0, len(required))
+		for _, raw := range required {
+			name, ok := raw.(string)
+			if !ok {
+				continue
+			}
+			mustBePresent = append(mustBePresent, name)
+		}
+		sort.Strings(mustBePresent)
+	}
+
+	optional := openAPIOptionalPropertyFields()
+	var out []string
+	for _, name := range mustBePresent {
+		if _, skip := optional[name]; skip {
+			continue
+		}
+		if _, ok := obj[name]; !ok {
+			out = append(out, fmt.Sprintf("%s missing spec-defined property %q", label, name))
+		}
+	}
+
+	bodyKeys := make([]string, 0, len(obj))
+	for name := range obj {
+		bodyKeys = append(bodyKeys, name)
+	}
+	sort.Strings(bodyKeys)
+	for _, name := range bodyKeys {
+		if _, ok := declaredSet[name]; ok {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s carries undeclared property %q; document it in openapi.json", label, name))
+	}
+	return out
+}
+
 func assertObjectHasSpecProperties(t *testing.T, obj map[string]interface{}, schema map[string]interface{}, label string) {
 	t.Helper()
 	require.NotNil(t, schema, "%s schema must be resolved from openapi.json", label)
-	optionalFields := openAPIOptionalPropertyFields()
-	for _, prop := range schemaPropertyNames(schema) {
-		if _, skip := optionalFields[prop]; skip {
-			continue
-		}
-		_, ok := obj[prop]
-		assert.True(t, ok, "%s missing spec-defined property %q", label, prop)
+	for _, violation := range specViolations(obj, schema, label) {
+		assert.Fail(t, violation)
 	}
 }
 
@@ -337,25 +398,85 @@ func assertResponseHasSpecProperties(t *testing.T, body []byte, schema map[strin
 	var resp map[string]interface{}
 	require.NoError(t, json.Unmarshal(body, &resp))
 
-	optionalFields := openAPIOptionalPropertyFields()
+	for _, violation := range specViolations(resp, schema, "response") {
+		assert.Fail(t, violation)
+	}
+}
 
-	if required, ok := schema["required"].([]interface{}); ok && len(required) > 0 {
-		for _, r := range required {
-			name, ok := r.(string)
-			require.True(t, ok)
-			_, exists := resp[name]
-			assert.True(t, exists, "response missing required property %q", name)
-		}
-		return
+// TestSpecViolations pins the presence model directly, one case per rule, so a
+// regression names the rule it broke instead of only "a response test went red"
+// (#1052).
+func TestSpecViolations(t *testing.T) {
+	withRequired := map[string]interface{}{
+		"type":       "object",
+		"properties": map[string]interface{}{"a": map[string]interface{}{}, "b": map[string]interface{}{}},
+		"required":   []interface{}{"a"},
+	}
+	withoutRequired := map[string]interface{}{
+		"type":       "object",
+		"properties": map[string]interface{}{"a": map[string]interface{}{}, "b": map[string]interface{}{}},
+	}
+	bare := map[string]interface{}{"type": "object"}
+	withAllowlisted := map[string]interface{}{
+		"type":       "object",
+		"properties": map[string]interface{}{"a": map[string]interface{}{}, "warnings": map[string]interface{}{}},
 	}
 
-	for _, prop := range schemaPropertyNames(schema) {
-		if _, skip := optionalFields[prop]; skip {
-			continue
-		}
-		_, ok := resp[prop]
-		assert.True(t, ok, "response missing spec-defined property %q", prop)
+	cases := []struct {
+		name   string
+		obj    map[string]interface{}
+		schema map[string]interface{}
+		want   []string
+	}{
+		{name: "required present, optional omitted", obj: map[string]interface{}{"a": 1}, schema: withRequired},
+		{name: "required and optional present", obj: map[string]interface{}{"a": 1, "b": 2}, schema: withRequired},
+		{name: "required omitted", obj: map[string]interface{}{"b": 2}, schema: withRequired,
+			want: []string{`response missing spec-defined property "a"`}},
+		{name: "undeclared field", obj: map[string]interface{}{"a": 1, "z": 2}, schema: withRequired,
+			want: []string{`response carries undeclared property "z"; document it in openapi.json`}},
+		{name: "required omitted and undeclared carried", obj: map[string]interface{}{"z": 2}, schema: withRequired,
+			want: []string{`response missing spec-defined property "a"`, `response carries undeclared property "z"; document it in openapi.json`}},
+		{name: "without required every declared property must be present", obj: map[string]interface{}{"a": 1}, schema: withoutRequired,
+			want: []string{`response missing spec-defined property "b"`}},
+		{name: "bare object schema documents nothing", obj: map[string]interface{}{"anything": 1}, schema: bare},
+		{name: "allowlisted property may be absent", obj: map[string]interface{}{"a": 1}, schema: withAllowlisted},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, specViolations(tc.obj, tc.schema, "response"))
+		})
+	}
+}
+
+// TestOpenAPIOptionalPropertyFields_Pinned holds the allowlist that both
+// presence helpers subtract. It is keyed by property name alone, so a name
+// added here stops that property being required in *every* schema that
+// declares it — the cheapest way to make a new assertion pass and the fastest
+// way to rebuild a suite that cannot fail (#1052). Adding a name is a
+// deliberate change: update this list and say why.
+func TestOpenAPIOptionalPropertyFields_Pinned(t *testing.T) {
+	pinned := []string{
+		"analytics_incomplete", "analytics_incomplete_at", "capacity_freed", "category",
+		"count", "cpu_savings", "currency", "daily_digests",
+		"daily_digests_business_hours", "data_days", "days_to_full", "dram_active_avg",
+		"estimated_monthly_savings", "estimated_monthly_waste", "estimated_savings", "explanation",
+		"fb_usage_max_mib", "gpu", "growth_bytes_per_day", "has_next",
+		"historical_usage", "hosted_cluster_id", "id", "idle_duration_days",
+		"idle_since", "incomplete", "ingest_hooks_failed", "ingest_hooks_failed_at",
+		"instance_type", "instance_type_reason", "locked_fields", "machineset_name",
+		"management", "mce_may_be_stale", "memory_savings", "mounted_by",
+		"next_cursor", "notifications", "persistentvolume", "pod_capacity",
+		"pod_scheduling_headroom", "quota_name", "recommended_bytes", "resize_note",
+		"settings_locked", "sm_active_avg", "suggested_instance_type", "tensor_pipe_active_avg",
+		"terms", "total_fb_mib", "usage_bytes_max", "vm_name",
+		"warnings",
+	}
+	got := make([]string, 0, len(pinned))
+	for name := range openAPIOptionalPropertyFields() {
+		got = append(got, name)
+	}
+	sort.Strings(got)
+	assert.Equal(t, pinned, got, "the optional-field allowlist weakened or grew; a name here exempts that property from every schema that declares it")
 }
 
 func assertResponseDataItemsHaveSpecProperties(t *testing.T, body []byte, itemSchema map[string]interface{}) {
@@ -553,20 +674,39 @@ func TestOpenAPI_SpecIsValidJSON(t *testing.T) {
 }
 
 // TestDuplicateJSONKeys_Detector guards the guard: the duplicate
-// detector itself must catch duplicates (path-level, nested with path)
-// and must not flag same-keys in sibling array elements.
+// detector itself must catch duplicates (path-level, nested with path,
+// after a string value) and must not flag same-keys in sibling array
+// elements.
+//
+// The string-value cases are the ones that regressed silently (#1052):
+// expectKey was cleared for a key and only restored by a non-string value,
+// so any duplicate following `"prop": "value"` was invisible — including the
+// exact #643 shape the detector exists for.
 func TestDuplicateJSONKeys_Detector(t *testing.T) {
-	clean := []byte(`{"paths": {"/a": {"get": {"x": 1}}, "/b": [1, "s", {"k": true}]}, "info": {"v": "1"}}`)
-	assert.Empty(t, duplicateJSONKeys(t, clean))
-	dupPath := []byte(`{"paths": {"/a": {"get": {}}, "/a": {"post": {}}}}`)
-	found := duplicateJSONKeys(t, dupPath)
-	require.Len(t, found, 1, "duplicate path key must be reported, got %v", found)
-	dupNested := []byte(`{"a": {"plots": {"x": 1}, "other": [1, 2], "plots": {"x": 2}}}`)
-	found2 := duplicateJSONKeys(t, dupNested)
-	require.Len(t, found2, 1, "nested duplicate must be reported with path, got %v", found2)
-	assert.Contains(t, found2[0], "plots")
-	dupArr := []byte(`{"a": [{"k": 1}, {"k": 2}]}`)
-	assert.Empty(t, duplicateJSONKeys(t, dupArr), "same key in sibling array elements is not a duplicate")
+	cases := []struct {
+		name  string
+		raw   string
+		want  int
+		hasIn string
+	}{
+		{name: "clean document", raw: `{"paths": {"/a": {"get": {"x": 1}}, "/b": [1, "s", {"k": true}]}, "info": {"v": "1"}}`},
+		{name: "duplicate path key", raw: `{"paths": {"/a": {"get": {}}, "/a": {"post": {}}}}`, want: 1, hasIn: "/a"},
+		{name: "nested duplicate", raw: `{"a": {"plots": {"x": 1}, "other": [1, 2], "plots": {"x": 2}}}`, want: 1, hasIn: "plots"},
+		{name: "same key in sibling array elements", raw: `{"a": [{"k": 1}, {"k": 2}]}`},
+		{name: "duplicate after a string value", raw: `{"summary":"a","summary":"b"}`, want: 1, hasIn: "summary"},
+		{name: "parameter object repeating name after in", raw: `{"parameters":[{"name":"q","in":"query","name":"r"}]}`, want: 1, hasIn: "name"},
+		{name: "string then duplicate inside an array element", raw: `{"paths":{"/a":{"parameters":[{"name":"x","description":"d","name":"y"}]}}}`, want: 1, hasIn: "name"},
+		{name: "two duplicates in a row after strings", raw: `{"a":"x","a":"y","b":"z","b":"w"}`, want: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			found := duplicateJSONKeys(t, []byte(tc.raw))
+			require.Len(t, found, tc.want, "got %v", found)
+			if tc.hasIn != "" {
+				assert.Contains(t, found[0], tc.hasIn)
+			}
+		})
+	}
 }
 
 // TestOpenAPI_SpecHasNoDuplicateKeys guards the #643 bug class:
@@ -579,6 +719,92 @@ func TestOpenAPI_SpecHasNoDuplicateKeys(t *testing.T) {
 	require.NoError(t, err)
 	dups := duplicateJSONKeys(t, raw)
 	assert.Empty(t, dups, "duplicate JSON keys silently collapse under last-wins parsing")
+}
+
+// openAPIUndefinedResponseRefs pins the response components openapi.json
+// references but never defines. It exists so the ref check below can run over
+// the whole spec instead of being skipped: an exemption is exact, and the test
+// fails once one becomes stale. Documenting the shared error contract behind
+// these three is a separate change (it needs its own body recon), so they stay
+// listed rather than silently ignored (#1052).
+var openAPIUndefinedResponseRefs = map[string]struct{}{
+	"#/components/responses/BadRequest":           {},
+	"#/components/responses/ForbiddenEntitlement": {},
+	"#/components/responses/Unauthorized":         {},
+}
+
+// TestOpenAPI_LocalRefsResolve fails when a local $ref names a component that
+// does not exist. An unresolvable ref resolves to a schema with no properties,
+// and every property assertion written against it then passes without checking
+// anything. That hole was live while authoring the savings-summary schema: it
+// was inserted into components.responses by mistake, the path's $ref dangled,
+// and the entire contract suite stayed green (#1052).
+func TestOpenAPI_LocalRefsResolve(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	raw, err := os.ReadFile(openapiJSONPath())
+	require.NoError(t, err)
+	var doc map[string]interface{}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+
+	refs := map[string][]string{}
+	collectLocalRefs(doc, "$", refs)
+	require.NotEmpty(t, refs, "the spec must reference its components")
+
+	names := make([]string, 0, len(refs))
+	for ref := range refs {
+		names = append(names, ref)
+	}
+	sort.Strings(names)
+
+	for _, ref := range names {
+		const schemaPrefix = "#/components/schemas/"
+		const responsePrefix = "#/components/responses/"
+		switch {
+		case strings.HasPrefix(ref, schemaPrefix):
+			name := strings.TrimPrefix(ref, schemaPrefix)
+			if _, ok := spec.Components.Schemas[name]; !ok {
+				assert.Fail(t, fmt.Sprintf(
+					"%s references undefined schema (used at %s); assertions behind an unresolvable ref check nothing",
+					ref, refs[ref][0]))
+			}
+		case strings.HasPrefix(ref, responsePrefix):
+			name := strings.TrimPrefix(ref, responsePrefix)
+			_, defined := spec.Components.Responses[name]
+			_, exempt := openAPIUndefinedResponseRefs[ref]
+			if !defined && !exempt {
+				assert.Fail(t, fmt.Sprintf(
+					"%s references undefined response (used at %s); define it, or list it in openAPIUndefinedResponseRefs with the reason",
+					ref, refs[ref][0]))
+			}
+			if defined && exempt {
+				assert.Fail(t, fmt.Sprintf("%s is defined now, so its openAPIUndefinedResponseRefs entry is stale", ref))
+			}
+		}
+	}
+
+	// An exemption for a ref nobody uses any more is a permanent hole; a fixed
+	// or deleted site must remove its entry.
+	for ref := range openAPIUndefinedResponseRefs {
+		assert.NotEmpty(t, refs[ref], "%s exemption is stale: nothing references it", ref)
+	}
+}
+
+// collectLocalRefs walks a decoded JSON document recording every local $ref
+// against the first location that uses it.
+func collectLocalRefs(node interface{}, where string, out map[string][]string) {
+	switch value := node.(type) {
+	case map[string]interface{}:
+		if ref, ok := value["$ref"].(string); ok && strings.HasPrefix(ref, "#/") {
+			out[ref] = append(out[ref], where)
+		}
+		for key, child := range value {
+			collectLocalRefs(child, where+"/"+key, out)
+		}
+	case []interface{}:
+		for i, child := range value {
+			collectLocalRefs(child, fmt.Sprintf("%s[%d]", where, i), out)
+		}
+	}
 }
 
 // duplicateJSONKeys walks the raw document tracking keys per object
@@ -621,6 +847,14 @@ func duplicateJSONKeys(t *testing.T, raw []byte) []string {
 			}
 		case string:
 			if len(stack) == 0 || !stack[len(stack)-1].isObject || !stack[len(stack)-1].expectKey {
+				// A string consumed as a value: commas are not tokens, so the
+				// next token in this object is a key again. Leaving expectKey
+				// false here made every key after a string value invisible to
+				// the duplicate check (#1052) — the #643 shape is exactly
+				// "summary":"a" followed by another "summary".
+				if len(stack) > 0 && stack[len(stack)-1].isObject {
+					stack[len(stack)-1].expectKey = true
+				}
 				continue // array element or object value, not a key
 			}
 			top := &stack[len(stack)-1]
@@ -718,14 +952,10 @@ func TestOpenAPI_SavingsSummary_ResponseFields(t *testing.T) {
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
 }
 
-func TestOpenAPI_NodeUtilizationDetail_ResponseFields(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires PostgreSQL")
-	}
-	spec := loadOpenAPISpec(t)
-	pool := testutil.SetupTestDB(t)
-	orgID := "org-openapi-node-detail"
-	e := setupContractTestEcho(t, pool, orgID)
+// seedOpenAPINodeRecommendation inserts one utilization row so a list or detail
+// response has a real item to validate against its row schema.
+func seedOpenAPINodeRecommendation(t *testing.T, pool *pgxpool.Pool, orgID, clusterAlias, nodeName string) {
+	t.Helper()
 	clusterUUID := testutil.TestClusterUUID
 
 	_, err := pool.Exec(context.Background(), `
@@ -733,7 +963,7 @@ func TestOpenAPI_NodeUtilizationDetail_ResponseFields(t *testing.T) {
 	require.NoError(t, err)
 	_, err = pool.Exec(context.Background(), `
 		INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
-		VALUES (1, $1, 'openapi-detail', 'src-od', now()) ON CONFLICT DO NOTHING`, clusterUUID)
+		VALUES (1, $1, $2, 'src-od', now()) ON CONFLICT DO NOTHING`, clusterUUID, clusterAlias)
 	require.NoError(t, err)
 	_, err = pool.Exec(context.Background(), `
 		INSERT INTO node_recommendations (
@@ -742,10 +972,22 @@ func TestOpenAPI_NodeUtilizationDetail_ResponseFields(t *testing.T) {
 			cpu_overcommit_ratio, category, idle_state,
 			stranded_resource, pod_count, trend_slope, notification_codes,
 			node_role
-		) VALUES ($1, $2::uuid, 'openapi-worker', 'medium', 'cost',
+		) VALUES ($1, $2::uuid, $3, 'medium', 'cost',
 			0.1, 0.2, 0.15, 0.25, 1.0, 'underutilized', 'active', NULL, 5, 0, '{}', 'worker')`,
-		orgID, clusterUUID)
+		orgID, clusterUUID, nodeName)
 	require.NoError(t, err)
+}
+
+func TestOpenAPI_NodeUtilizationDetail_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-node-detail"
+	e := setupContractTestEcho(t, pool, orgID)
+
+	seedOpenAPINodeRecommendation(t, pool, orgID, "openapi-detail", "openapi-worker")
 
 	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/nodes/openapi-worker")
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
@@ -763,11 +1005,18 @@ func TestOpenAPI_NodeRecommendations_ResponseFields(t *testing.T) {
 	orgID := "org-openapi-nodes"
 	e := setupContractTestEcho(t, pool, orgID)
 
+	// Seed a row: an empty list would make the row assertion below vacuous.
+	seedOpenAPINodeRecommendation(t, pool, orgID, "openapi-nodes", "openapi-nodes-worker")
+
 	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/nodes?limit=1")
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 	schema := getResponseSchema(spec, "/recommendations/openshift/nodes")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	rowSchema := spec.componentSchema("NodeUtilizationRec")
+	require.NotNil(t, rowSchema, "node list rows are described by the NodeUtilizationRec component")
+	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), rowSchema)
 }
 
 func seedOpenAPINodeGPUTimeslicingRecommendation(t *testing.T, pool *pgxpool.Pool, orgID string) {
@@ -820,6 +1069,10 @@ func TestOpenAPI_GPUTimeslicingRecommendations_ResponseFields(t *testing.T) {
 
 	schema := getResponseSchema(spec, "/recommendations/openshift/gpu/timeslicing")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	rowSchema := spec.componentSchema("NodeGPURecommendation")
+	require.NotNil(t, rowSchema, "timeslicing list rows are described by the NodeGPURecommendation component")
+	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), rowSchema)
 }
 
 func seedOpenAPINodeGPUTimeslicingHistory(t *testing.T, pool *pgxpool.Pool, orgID string) (clusterUUID, nodeName string) {
@@ -880,12 +1133,19 @@ func TestOpenAPI_VMRecommendations_ResponseFields(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	orgID := "org-openapi-vm"
 	e := setupContractTestEcho(t, pool, orgID)
+	seedOpenAPIVMRecommendation(t, pool, orgID)
 
 	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/vm?limit=1")
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 	schema := getResponseSchema(spec, "/recommendations/openshift/vm")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	// The envelope alone would let a list row's shape drift: data.items reuses
+	// the detail component, so it needs a real row to validate against.
+	rowSchema := spec.componentSchema("VMRecommendationDetail")
+	require.NotNil(t, rowSchema, "vm list rows are described by the VMRecommendationDetail component")
+	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), rowSchema)
 }
 
 func TestOpenAPI_VMRecommendationDetail_ResponseFields(t *testing.T) {
