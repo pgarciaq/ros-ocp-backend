@@ -2,14 +2,47 @@ package engine
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
+
+// statementTracer records the SQL of every statement issued through a pool.
+// TraceQueryStart fires once per Query/Exec call, so the count is statements
+// issued by the caller, not rows returned.
+type statementTracer struct {
+	mu   sync.Mutex
+	sqls []string
+}
+
+func (t *statementTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	t.mu.Lock()
+	t.sqls = append(t.sqls, data.SQL)
+	t.mu.Unlock()
+	return ctx
+}
+
+func (t *statementTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (t *statementTracer) reset() {
+	t.mu.Lock()
+	t.sqls = nil
+	t.mu.Unlock()
+}
+
+func (t *statementTracer) statements() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.sqls...)
+}
 
 func TestResolveSchedule_OrgDefaultOnly(t *testing.T) {
 	cache := bhschedule.NewCacheForTest(ptrSchedule(BusinessHoursSchedule{
@@ -162,16 +195,42 @@ func TestLoadSchedules_CacheSingleQuery(t *testing.T) {
 		_, _ = pool.Exec(ctx, `DELETE FROM business_hours_schedules WHERE org_id = $1`, orgID)
 	})
 
-	cache, err := LoadSchedules(ctx, pool, orgID, cluster)
+	// A dedicated pool carries the tracer, so only this test's statements are
+	// counted and the shared pool stays untouched (#1061). One connection keeps
+	// connection setup out of the measurement.
+	poolCfg, err := pgxpool.ParseConfig(pool.Config().ConnString())
 	require.NoError(t, err)
+	tracer := &statementTracer{}
+	poolCfg.ConnConfig.Tracer = tracer
+	poolCfg.MaxConns = 1
+	tracedPool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	require.NoError(t, err)
+	t.Cleanup(tracedPool.Close)
+	require.NoError(t, tracedPool.Ping(ctx), "warm the connection before measuring")
+	tracer.reset()
+
+	cache, err := LoadSchedules(ctx, tracedPool, orgID, cluster)
+	require.NoError(t, err)
+
+	afterLoad := tracer.statements()
+	require.Len(t, afterLoad, 1, "LoadSchedules must issue exactly one query, got %d: %v", len(afterLoad), afterLoad)
+	assert.Contains(t, afterLoad[0], "FROM business_hours_schedules",
+		"the one query must be the schedule load")
 
 	assert.Equal(t, "monday", cache.Resolve("other-ns").Days[0])
 	assert.Equal(t, "tuesday", cache.Resolve("ns-a").Days[0])
 
-	// Second resolve is in-memory (no additional LoadSchedules call needed).
+	// Resolving is in-memory: 100 resolves must not reach the database. The
+	// previous version counted nothing, so a per-resolve query stayed green.
 	for i := 0; i < 100; i++ {
 		_ = cache.Resolve("ns-a")
+		_ = cache.Resolve("other-ns")
+		_ = cache.ResolveCluster()
 	}
+	after := tracer.statements()
+	require.Len(t, after, 1,
+		"resolving schedules must stay in memory, but 300 resolves issued %d extra statements: %s",
+		len(after)-1, strings.Join(after[1:], " | "))
 }
 
 func TestResolveSchedule_OrgRowSentinelNulls(t *testing.T) {

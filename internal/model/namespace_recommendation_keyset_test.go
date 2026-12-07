@@ -19,6 +19,14 @@ import (
 
 func seedNativeNamespacePagination(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
+	seedNativeNamespacePaginationOrdered(t, pool, []string{"ns-alpha", "ns-beta", "ns-gamma"})
+}
+
+// seedNativeNamespacePaginationOrdered seeds the digests for the given
+// namespaces in the given order, so a test can make row-id order disagree with
+// the (cluster_uuid, namespace_name) tie-break.
+func seedNativeNamespacePaginationOrdered(t *testing.T, pool *pgxpool.Pool, namespaces []string) {
+	t.Helper()
 	ctx := context.Background()
 
 	database.DB = testutil.OpenTestGORM(pool)
@@ -30,7 +38,7 @@ func seedNativeNamespacePagination(t *testing.T, pool *pgxpool.Pool) {
 	require.NoError(t, err)
 
 	end := testutil.BaseDate.AddDate(0, 0, 6)
-	for _, ns := range []string{"ns-alpha", "ns-beta", "ns-gamma"} {
+	for _, ns := range namespaces {
 		testutil.SeedNamespaceDigestSeries(t, pool, ns, 7, 200, 10, 524288, 1024)
 	}
 
@@ -72,7 +80,12 @@ func TestGetNativeNamespaceRecommendations_KeysetPagination(t *testing.T) {
 func TestGetNativeNamespaceRecommendations_KeysetTiedSortColumn(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
-	seedNativeNamespacePagination(t, pool)
+	// Reverse alphabetical seeding puts insertion order (and so row-id order)
+	// out of step with name order: a tie-break that stopped using
+	// (cluster_uuid, namespace_name) would still paginate without duplicates,
+	// just in a different sequence, which the old "no duplicate page"
+	// assertion could not see (#1061).
+	seedNativeNamespacePaginationOrdered(t, pool, []string{"ns-gamma", "ns-beta", "ns-alpha"})
 
 	// Identical last_reported_at forces tie-breaking on (cluster_uuid, namespace_name).
 	_, err := pool.Exec(ctx, `UPDATE clusters SET last_reported_at = '2020-01-01T00:00:00Z' WHERE cluster_uuid = $1`, testutil.TestClusterUUID)
@@ -84,6 +97,7 @@ func TestGetNativeNamespaceRecommendations_KeysetTiedSortColumn(t *testing.T) {
 		OrderHow: listoptions.OrderDesc,
 	}
 	seen := map[string]struct{}{}
+	var order []string
 	for i := 0; i < 3; i++ {
 		page, err := model.GetNativeNamespaceRecommendations(testutil.TestOrgID, opts, nil, map[string][]string{"*": {}}, money.DefaultCurrency)
 		require.NoError(t, err)
@@ -92,6 +106,7 @@ func TestGetNativeNamespaceRecommendations_KeysetTiedSortColumn(t *testing.T) {
 		_, dup := seen[id]
 		assert.False(t, dup, "namespace %s appeared on multiple keyset pages", id)
 		seen[id] = struct{}{}
+		order = append(order, id)
 		if !page.HasNext {
 			break
 		}
@@ -102,7 +117,18 @@ func TestGetNativeNamespaceRecommendations_KeysetTiedSortColumn(t *testing.T) {
 		opts.AfterNSSortPresent = true
 		opts.AfterNSSortValue = page.LastAnchor.SortValue
 	}
-	assert.GreaterOrEqual(t, len(seen), 2)
+	require.Len(t, seen, 3, "three namespaces must be reachable page by page")
+
+	// The tied sort value leaves the tie-break to order the pages, ascending
+	// on namespace_name inside the single cluster. Asserting the sequence, not
+	// just its membership, is what pins the tie-break (#1061).
+	want := []string{
+		model.NativeNamespaceID(testutil.TestClusterUUID, "ns-alpha"),
+		model.NativeNamespaceID(testutil.TestClusterUUID, "ns-beta"),
+		model.NativeNamespaceID(testutil.TestClusterUUID, "ns-gamma"),
+	}
+	assert.Equal(t, want, order,
+		"tied rows must page in (cluster_uuid, namespace_name) order; a different order means the tie-break changed")
 }
 
 // TestGetNativeNamespaceRecommendations_DetailFilterEligibility is #842's

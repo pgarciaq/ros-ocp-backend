@@ -3,16 +3,19 @@ package api
 import (
 	"github.com/labstack/echo/v4"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/reship"
 )
 
-// RegisterTestInternalRoutes mounts internal API routes (tags sync/status) for contract tests.
+// RegisterTestInternalRoutes mounts internal API routes (tags sync/status) for
+// contract tests.
+//
+// It delegates to RegisterInternalRoutes (#1133), as RegisterV1RoutesForTest
+// does for v1 (#961). The hand-maintained copy had already drifted: it mounted
+// four of the five routes, so /internal/cost-groups/sync was invisible to the
+// route census in TestOpenAPI_AllRoutesHaveSpecPaths.
 func RegisterTestInternalRoutes(e *echo.Echo) {
-	internal := e.Group("/api/cost-management/v1/internal")
-	internal.POST("/tags/sync", PostTagsSync)
-	internal.GET("/tags/status", GetTagsStatus)
-	internal.POST("/recalculate-savings", PostRecalculateSavings)
-	internal.POST("/backfill-gpu-timeslicing", PostBackfillGPUTimeslicing)
+	RegisterInternalRoutes(e.Group("/api/cost-management/v1/internal"), config.GetConfig())
 }
 
 // RegisterTestReferenceRoutes mounts reference endpoints that do not require identity middleware.

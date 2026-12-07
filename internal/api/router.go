@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
@@ -12,6 +13,24 @@ import (
 // container recommendation routes. Kruize mode disables them.
 func nativeRecommendationRoutesActive() bool {
 	return !plugin.EnabledFor(plugin.KruizePluginName)
+}
+
+// RegisterInternalRoutes registers the internal platform endpoints on internal.
+//
+// It is the single registration site, as RegisterV1Routes is for v1 (#961):
+// StartAPIServer calls it, and the contract tests call it to census the route
+// set. The test copy mounted four of the five routes until #1133, so
+// /internal/cost-groups/sync could never be reported as serving without a spec
+// path — the next internal route added would have been invisible the same way.
+func RegisterInternalRoutes(internal *echo.Group, cfg *config.Config) {
+	// Tag sync is gated by ROS_TAGS_ENABLED in the handler; the body limit is
+	// applied before any handler reads the body.
+	internal.Use(middleware.BodyLimit(cfg.TagsSyncBodyLimit()))
+	internal.POST("/tags/sync", PostTagsSync)
+	internal.GET("/tags/status", GetTagsStatus)
+	internal.POST("/cost-groups/sync", PostCostGroupsSync)
+	internal.POST("/recalculate-savings", PostRecalculateSavings)
+	internal.POST("/backfill-gpu-timeslicing", PostBackfillGPUTimeslicing)
 }
 
 // RegisterV1Routes registers every v1 recommendation route on v1.

@@ -188,6 +188,25 @@ func (spec openAPISpecDoc) resolveSchema(raw json.RawMessage) map[string]interfa
 	return node
 }
 
+// jsonResponseSchema returns the schema of a response's JSON media type.
+//
+// openapi.json declares "application/json; charset=UTF-8" on seven paths (the
+// four primary container paths among them). Reading only the bare
+// "application/json" key returned no schema for those paths, so a renamed
+// property there could not fail anything (#1061). A media key matches when its
+// type, before any parameter, is application/json.
+func (r openAPIResponse) jsonResponseSchema() (json.RawMessage, bool) {
+	if schema, ok := r.Content["application/json"]; ok {
+		return schema.Schema, true
+	}
+	for mediaType, media := range r.Content {
+		if strings.EqualFold(strings.TrimSpace(strings.SplitN(mediaType, ";", 2)[0]), "application/json") {
+			return media.Schema, true
+		}
+	}
+	return nil, false
+}
+
 func getResponseSchema(spec openAPISpecDoc, path string) map[string]interface{} {
 	const status = "200"          // all contract checks assert the 200 response
 	const method = http.MethodGet // all contract checks use GET
@@ -199,17 +218,7 @@ func getResponseSchema(spec openAPISpecDoc, path string) map[string]interface{} 
 	if err := json.Unmarshal(pathRaw, &item); err != nil {
 		return nil
 	}
-	var op *openAPIOperation
-	switch strings.ToUpper(method) {
-	case http.MethodGet:
-		op = item.Get
-	case http.MethodPut:
-		op = item.Put
-	case http.MethodPost:
-		op = item.Post
-	case http.MethodDelete:
-		op = item.Delete
-	}
+	op := item.operation(method)
 	if op == nil {
 		return nil
 	}
@@ -217,11 +226,11 @@ func getResponseSchema(spec openAPISpecDoc, path string) map[string]interface{} 
 	if !ok {
 		return nil
 	}
-	content, ok := resp.Content["application/json"]
+	schema, ok := resp.jsonResponseSchema()
 	if !ok {
 		return nil
 	}
-	return spec.resolveSchema(content.Schema)
+	return spec.resolveSchema(schema)
 }
 
 func schemaPropertyNames(schema map[string]interface{}) []string {
@@ -302,6 +311,9 @@ func openAPIOptionalPropertyFields() map[string]struct{} {
 		"category":                     {},
 		"id":                           {},
 		"mce_may_be_stale":             {},
+		// management is a documented HCP-surface fact: the Recommendations
+		// component is shared, but canonical container rows never carry it.
+		"management": {},
 	}
 }
 
@@ -497,6 +509,12 @@ func collectRegisteredRoutePatterns(e *echo.Echo) map[string]struct{} {
 			continue
 		}
 		if route.Method == http.MethodHead {
+			continue
+		}
+		// A grouped Echo router with middleware registers a catch-all
+		// RouteNotFound for its prefix. That is a 404 handler, not an endpoint;
+		// counting it would report the group root as an undocumented route.
+		if route.Method == echo.RouteNotFound {
 			continue
 		}
 		key := route.Method + " " + normalizeRoutePattern(route.Path)
@@ -1017,10 +1035,11 @@ func TestOpenAPI_AllRoutesHaveSpecPaths(t *testing.T) {
 		"GET /healthz": {},
 		"GET /readyz":  {},
 		"GET /recommendations/openshift/openapi.json": {},
-		// Internal platform endpoints (no identity middleware, server.go:198-204):
-		// intentionally absent from the public spec.
+		// Internal platform endpoints (no identity middleware, registered by
+		// RegisterInternalRoutes): intentionally absent from the public spec.
 		"POST /internal/tags/sync":                {},
 		"GET /internal/tags/status":               {},
+		"POST /internal/cost-groups/sync":         {},
 		"POST /internal/recalculate-savings":      {},
 		"POST /internal/backfill-gpu-timeslicing": {},
 	}
@@ -1060,6 +1079,33 @@ func seedOpenAPINamespaceRecommendation(t *testing.T, pool *pgxpool.Pool) (names
 	return model.NativeNamespaceID(testutil.TestClusterUUID, namespaceName)
 }
 
+// TestOpenAPI_ContainerListPaths_ResponseFields pins the two primary container
+// list paths (#1061). Their 200 responses live under
+// "application/json; charset=UTF-8", a media key getResponseSchema could not
+// read, so nothing validated their payloads against the spec at all.
+func TestOpenAPI_ContainerListPaths_ResponseFields(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	app, identityHeader, _ := setupContractTestApp(t)
+
+	itemSchema := spec.componentSchema("Recommendations")
+	require.NotNil(t, itemSchema, "container list items are described by the Recommendations component")
+
+	for _, path := range []string{
+		"/recommendations/openshift",
+		"/recommendations/openshift/container",
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := contractGETRaw(t, app, identityHeader, apiV1Prefix+path+"?limit=5")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			schema := getResponseSchema(spec, path)
+			require.NotNil(t, schema, "%s must be described under a JSON media type in openapi.json", path)
+			assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+			assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), itemSchema)
+		})
+	}
+}
+
 func TestOpenAPI_NamespaceRecommendations_List_ResponseFields(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -1074,10 +1120,7 @@ func TestOpenAPI_NamespaceRecommendations_List_ResponseFields(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 	schema := getResponseSchema(spec, "/recommendations/openshift/namespaces")
-	if schema == nil {
-		// Canonical list path omits 200 content in openapi.json; use component schema.
-		schema = spec.componentSchema("NamespaceRecommendationList")
-	}
+	require.NotNil(t, schema, "openapi.json must describe the list response under its JSON media type")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
 }
 
@@ -1838,6 +1881,7 @@ func TestOpenAPI_AllRoutesHaveSpecEntry(t *testing.T) {
 		"GET /status":                             {},
 		"GET /internal/tags/status":               {},
 		"POST /internal/tags/sync":                {},
+		"POST /internal/cost-groups/sync":         {},
 		"POST /internal/recalculate-savings":      {},
 		"POST /internal/backfill-gpu-timeslicing": {},
 		// Legacy route kept for backward compatibility

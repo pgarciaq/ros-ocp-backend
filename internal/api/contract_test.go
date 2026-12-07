@@ -483,7 +483,50 @@ func TestContractIdleDetection_CSVExportIdleColumns(t *testing.T) {
 	records, err := reader.ReadAll()
 	require.NoError(t, err)
 	require.NotEmpty(t, records)
-	assert.Equal(t, api.NativeCSVHeader, records[0])
+
+	// Pinned literally, not via api.NativeCSVHeader: comparing against the
+	// variable the writer emits changes both sides at once, so a renamed column
+	// passed (#1061). Renaming a column is now a deliberate contract change.
+	assert.Equal(t, []string{
+		"cluster_uuid",
+		"cluster_alias",
+		"container",
+		"project",
+		"workload",
+		"workload_type",
+		"last_reported",
+		"source_id",
+		"pod_count_min",
+		"pod_count_max",
+		"pod_count_avg",
+		"estimated_monthly_savings",
+		"cpu_savings",
+		"memory_savings",
+		"estimated_monthly_waste",
+		"estimated_monthly_waste_currency",
+		"currency",
+		"idle_state",
+		"idle_since",
+		"idle_duration_days",
+		"peak_cpu_millicores",
+		"peak_memory_bytes",
+		"recommendation_term",
+		"recommendation_engine",
+		"rec_cpu_request_millicores",
+		"rec_cpu_limit_millicores",
+		"rec_memory_request_kib",
+		"rec_memory_limit_kib",
+		"current_cpu_request_millicores",
+		"current_cpu_limit_millicores",
+		"current_memory_request_kib",
+		"current_memory_limit_kib",
+		"variation_cpu_request_pct",
+		"variation_cpu_limit_pct",
+		"variation_memory_request_pct",
+		"variation_memory_limit_pct",
+		"confidence_level",
+		"notification_codes",
+	}, records[0], "container CSV header is a published contract; renaming a column needs a deliberate change here")
 
 	required := []string{
 		"idle_state",

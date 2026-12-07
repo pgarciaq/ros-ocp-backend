@@ -1,7 +1,6 @@
 package ingestion
 
 import (
-	"math"
 	"strings"
 	"testing"
 
@@ -298,7 +297,6 @@ func TestParseCSVRows_ReplicaColumns(t *testing.T) {
 	})
 }
 
-// TestRoundHalfToEven verifies our rounding matches math.Round behavior.
 func TestMetricRow_HasGPU(t *testing.T) {
 	assert.False(t, (&MetricRow{}).HasGPU())
 	row := MetricRow{GPUModel: "NVIDIA A100"}
@@ -431,13 +429,6 @@ func TestParseCSVRows_InstanceTypeColumn(t *testing.T) {
 		require.Len(t, rows, 1)
 		assert.Equal(t, "", rows[0].InstanceType)
 	})
-}
-
-func TestRoundHalfToEven(t *testing.T) {
-	assert.Equal(t, int64(1), int64(math.Round(0.5)))
-	assert.Equal(t, int64(2), int64(math.Round(1.5)))
-	assert.Equal(t, int64(2), int64(math.Round(2.4999)))
-	assert.Equal(t, int64(3), int64(math.Round(2.5)))
 }
 
 // --- Fuzz tests: ensure ParseCSVRows never panics on arbitrary input ---

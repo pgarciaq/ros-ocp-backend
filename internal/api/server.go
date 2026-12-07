@@ -247,12 +247,7 @@ func StartAPIServer(ctx context.Context) {
 
 	// Internal routes (no identity/RBAC middleware). Tag sync is gated by ROS_TAGS_ENABLED in handler.
 	internal := app.Group("/api/cost-management/v1/internal")
-	internal.Use(middleware.BodyLimit(cfg.TagsSyncBodyLimit()))
-	internal.POST("/tags/sync", PostTagsSync)
-	internal.GET("/tags/status", GetTagsStatus)
-	internal.POST("/cost-groups/sync", PostCostGroupsSync)
-	internal.POST("/recalculate-savings", PostRecalculateSavings)
-	internal.POST("/backfill-gpu-timeslicing", PostBackfillGPUTimeslicing)
+	RegisterInternalRoutes(internal, cfg)
 
 	v1 := app.Group("/api/cost-management/v1")
 	// Settings writes are bounded before any auth work: the body is read only
