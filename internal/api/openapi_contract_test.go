@@ -807,6 +807,134 @@ func collectLocalRefs(node interface{}, where string, out map[string][]string) {
 	}
 }
 
+// openAPIUndocumentedResponses pins the GET paths whose 200 schema is still a
+// bare {"type":"object"}. The floor below fails on any bare response missing
+// from this map, and fails on a mapped path once it is documented or its route
+// disappears, so the list can only shrink (#1052 leg 3).
+var openAPIUndocumentedResponses = map[string]string{
+	"/recommendations/openshift/cluster-quota":                               "bare 200; the only test naming this path asserts a filter, not the body",
+	"/recommendations/openshift/cluster-quota/detail":                        "bare 200; no contract test starts a request",
+	"/recommendations/openshift/containers/{recommendation-id}/oom-timeline": "bare 200; no contract test and no OOM timeline fixture",
+	"/recommendations/openshift/gpu/timeslicing/history":                     "bare 200; its test validates rows against a component with no properties",
+	"/recommendations/openshift/instance-types":                              "bare 200; no contract test",
+	"/recommendations/openshift/machinesets":                                 "bare 200; no contract test and no machineset fixture",
+	"/recommendations/openshift/namespace":                                   "bare 200; list and detail tests read the envelope only",
+	"/recommendations/openshift/namespace/{recommendation-id}":               "bare 200; no contract test",
+	"/recommendations/openshift/namespaces/{recommendation-id}/history":      "bare 200; its test validates rows against a component with no properties",
+	"/recommendations/openshift/node/{node-id}/hourly-utilization":           "bare 200; no contract test",
+	"/recommendations/openshift/nodes/{recommendation-id}":                   "bare 200; the detail test resolves nothing to assert against",
+	"/recommendations/openshift/quota":                                       "bare 200; its list test asserts no row fields",
+	"/recommendations/openshift/quota/detail":                                "bare 200; its detail test asserts no row fields",
+	"/recommendations/openshift/quota/{quota-id}/trend":                      "bare 200; no contract test",
+	"/recommendations/openshift/settings/gpu":                                "bare 200; assertThresholdPluginFields asserts three fields instead",
+	"/recommendations/openshift/settings/hcp-correlation":                    "bare 200; no contract test",
+	"/recommendations/openshift/settings/node":                               "bare 200; assertThresholdPluginFields asserts three fields instead",
+	"/recommendations/openshift/settings/pvc":                                "bare 200; assertThresholdPluginFields asserts three fields instead",
+	"/recommendations/openshift/settings/thresholds":                         "bare 200; deprecated alias whose test reads no properties",
+	"/recommendations/openshift/snapshots/age-distribution":                  "bare 200; no contract test and no snapshot fixture",
+	"/recommendations/openshift/snapshots/cost-by-type":                      "bare 200; no contract test and no snapshot fixture",
+	"/recommendations/openshift/snapshots/summary":                           "bare 200; no contract test and no snapshot fixture",
+	"/recommendations/openshift/vms/{vm_name}/history":                       "bare 200; its test validates rows against a component with no properties",
+	"/openshift/namespace/recommendations":                                   "bare 200; legacy alias that only the route census references",
+}
+
+// TestOpenAPI_GETResponsesAreDocumented is leg 3's floor: a 200 response whose
+// schema resolves to nothing cannot fail a property assertion, so the suite
+// reads as enforced while it is not (#1052). Bare responses that pre-date the
+// floor are pinned above with the reason they are still bare.
+func TestOpenAPI_GETResponsesAreDocumented(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+
+	paths := make([]string, 0, len(spec.Paths))
+	for path := range spec.Paths {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+
+	documented := 0
+	for _, path := range paths {
+		var item openAPIPathItem
+		require.NoError(t, json.Unmarshal(spec.Paths[path], &item))
+		if item.Get == nil {
+			continue
+		}
+		response, ok := item.Get.Responses["200"]
+		if !ok {
+			continue
+		}
+		reason, pinned := openAPIUndocumentedResponses[path]
+		schema, hasJSON := response.jsonResponseSchema()
+		switch {
+		case hasJSON && spec.describesObject(schema):
+			documented++
+			if pinned {
+				assert.Fail(t, fmt.Sprintf(
+					"%s is documented now, so its openAPIUndocumentedResponses entry is stale (was: %s)",
+					path, reason))
+			}
+		case !pinned:
+			assert.Fail(t, fmt.Sprintf(
+				"%s serves a 200 response with no documented properties; document it, or pin it in openAPIUndocumentedResponses with the reason",
+				path))
+		}
+	}
+
+	// The floor is only meaningful if most of the surface already clears it.
+	require.Greater(t, documented, 20, "expected the documented majority to resolve properties, got %d", documented)
+
+	for path, reason := range openAPIUndocumentedResponses {
+		_, ok := spec.Paths[path]
+		require.True(t, ok, "openAPIUndocumentedResponses pins %s, which is not a path in openapi.json", path)
+		require.NotEmpty(t, reason, "openAPIUndocumentedResponses needs a reason for %s", path)
+	}
+}
+
+// describesObject reports whether a response schema documents an object: it
+// resolves through $ref and allOf, and an array counts when its items resolve to
+// a documented object.
+func (spec openAPISpecDoc) describesObject(raw json.RawMessage) bool {
+	var node map[string]interface{}
+	if err := json.Unmarshal(raw, &node); err != nil {
+		return false
+	}
+	return spec.describesObjectNode(node, 0)
+}
+
+func (spec openAPISpecDoc) describesObjectNode(node map[string]interface{}, depth int) bool {
+	if node == nil || depth > 8 {
+		return false
+	}
+	if ref, ok := node["$ref"].(string); ok {
+		const prefix = "#/components/schemas/"
+		if !strings.HasPrefix(ref, prefix) {
+			return false
+		}
+		component, ok := spec.Components.Schemas[strings.TrimPrefix(ref, prefix)]
+		if !ok {
+			return false
+		}
+		var target map[string]interface{}
+		if err := json.Unmarshal(component, &target); err != nil {
+			return false
+		}
+		return spec.describesObjectNode(target, depth+1)
+	}
+	if props, ok := node["properties"].(map[string]interface{}); ok && len(props) > 0 {
+		return true
+	}
+	if members, ok := node["allOf"].([]interface{}); ok {
+		for _, member := range members {
+			if object, ok := member.(map[string]interface{}); ok && spec.describesObjectNode(object, depth+1) {
+				return true
+			}
+		}
+	}
+	if items, ok := node["items"].(map[string]interface{}); ok {
+		return spec.describesObjectNode(items, depth+1)
+	}
+	return false
+}
+
 // duplicateJSONKeys walks the raw document tracking keys per object
 // scope and returns descriptions of any key appearing twice in one
 // object (e.g. "paths./recommendations/...x" or "properties.plots").
