@@ -3508,7 +3508,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/ClusterInstanceTypesResponse"
                 }
               }
             }
@@ -5042,7 +5042,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/HCPCorrelationSettings"
                 }
               }
             }
@@ -5929,7 +5929,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/OOMTimelineResponse"
                 }
               }
             }
@@ -6104,7 +6104,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/MachineSetRecommendationList"
                 }
               }
             }
@@ -6185,26 +6185,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NodeHourlyUtilizationList"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/recommendations/openshift/nodes/{recommendation-id}": {
-      "get": {
-        "tags": [
-          "Recommendations"
-        ],
-        "summary": "Get node recommendation detail",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
                 }
               }
             }
@@ -6511,7 +6491,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NamespaceRecommendationList"
                 }
               }
             }
@@ -6557,7 +6537,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NamespaceRecommendation"
                 }
               }
             }
@@ -7986,7 +7966,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NamespaceRecommendationList"
                 }
               }
             }
@@ -9034,6 +9014,7 @@
       },
       "NamespaceRecommendationList": {
         "type": "object",
+        "description": "Paginated namespace recommendations. The native engine serves a slim row set and the Kruize fallback a legacy one; both carry the fields the row component requires, and both fill the same meta object.",
         "properties": {
           "data": {
             "type": "array",
@@ -9043,6 +9024,7 @@
           },
           "meta": {
             "type": "object",
+            "description": "Pagination metadata. The native engine and the Kruize fallback fill the same Collection type, so the field set does not depend on which branch served the request.",
             "properties": {
               "count": {
                 "type": "integer",
@@ -9055,29 +9037,49 @@
               },
               "offset": {
                 "type": "integer",
-                "minimum": 0,
-                "example": 0
+                "description": "Rows skipped. Omitted when zero."
+              },
+              "has_next": {
+                "type": "boolean",
+                "description": "True when another page exists after this one."
+              },
+              "next_cursor": {
+                "type": "string",
+                "description": "Opaque cursor for the next page, present only when the request used cursor paging and another page exists."
+              },
+              "currency": {
+                "type": "string",
+                "description": "Display currency the row money values are priced in. Empty when the serving branch does not resolve one (the Kruize fallback)."
+              },
+              "min_data_days": {
+                "type": "integer",
+                "description": "Shortest data window, in days, that the active recommendation terms require before a term is reported."
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Request-scoped warnings, for example an unknown tag key; omitted when there are none."
               }
-            }
+            },
+            "required": [
+              "count",
+              "limit",
+              "has_next",
+              "currency",
+              "min_data_days"
+            ]
           },
           "links": {
-            "type": "object",
-            "properties": {
-              "first": {
-                "type": "string"
-              },
-              "previous": {
-                "type": "string"
-              },
-              "next": {
-                "type": "string"
-              },
-              "last": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/PaginationLinks"
           }
-        }
+        },
+        "required": [
+          "data",
+          "meta",
+          "links"
+        ]
       },
       "NamespaceRecommendation": {
         "type": "object",
@@ -11554,6 +11556,78 @@
           }
         }
       },
+      "OOMTimelineResponse": {
+        "type": "object",
+        "description": "Per-day OOM kill counts for one container. The series is sparse: a day with no OOM kills has no entry, so a client draws gaps by date rather than by zero values.",
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/OOMTimelineMeta"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OOMTimelineEntry"
+            }
+          }
+        },
+        "required": [
+          "meta",
+          "data"
+        ]
+      },
+      "OOMTimelineMeta": {
+        "type": "object",
+        "description": "Echo of the queried container and window, with the total OOM kills the data array covers.",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total OOM kills across every entry in data."
+          },
+          "container_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Container recommendation id the timeline belongs to."
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of the returned window. Defaults to MaxLookbackDays ago (six months when unconfigured)."
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of the returned window. Defaults to today."
+          }
+        },
+        "required": [
+          "count",
+          "container_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "OOMTimelineEntry": {
+        "type": "object",
+        "description": "One day that recorded at least one OOM kill.",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Day the OOM kills were recorded on."
+          },
+          "oom_kill_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "OOM kills recorded for the container that day."
+          }
+        },
+        "required": [
+          "date",
+          "oom_kill_count"
+        ]
+      },
       "GPUSummaryResponse": {
         "type": "object",
         "properties": {
@@ -11924,6 +11998,136 @@
           "node_gpu_count",
           "trend_slope",
           "recommendation_terms"
+        ]
+      },
+      "MachineSetRecommendationList": {
+        "type": "object",
+        "description": "Machineset-level aggregation of the node recommendations for one term and engine, one row per machineset.",
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/MachineSetRecommendationMeta"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MachineSetRecommendation"
+            }
+          },
+          "links": {
+            "$ref": "#/components/schemas/PaginationLinks"
+          }
+        },
+        "required": [
+          "meta",
+          "data",
+          "links"
+        ]
+      },
+      "MachineSetRecommendationMeta": {
+        "type": "object",
+        "description": "Pagination metadata for the machineset list.",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Machinesets matching the query."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Maximum rows per page."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Rows skipped."
+          },
+          "has_next": {
+            "type": "boolean",
+            "description": "True when another page exists after this one."
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Opaque cursor for the next page, present only when the request used cursor paging and another page exists."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Display currency the savings are priced in."
+          }
+        },
+        "required": [
+          "count",
+          "limit",
+          "offset",
+          "has_next",
+          "currency"
+        ]
+      },
+      "MachineSetRecommendation": {
+        "type": "object",
+        "description": "One machineset's aggregated node counts and savings. current_node_count is the number of member nodes, recommended_node_count is what remains after the summed node reductions, and total_monthly_savings sums the member nodes' savings.",
+        "properties": {
+          "machineset_name": {
+            "type": "string",
+            "description": "Machineset the member nodes belong to."
+          },
+          "cluster_uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cluster_alias": {
+            "type": "string",
+            "description": "Cluster display name; omitted when the cluster has no alias."
+          },
+          "instance_type": {
+            "type": "string",
+            "description": "Instance type shared by the member nodes; omitted when the nodes do not agree or report none."
+          },
+          "current_node_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Member nodes the machineset runs today."
+          },
+          "recommended_node_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nodes the machineset should keep after the summed per-node reductions."
+          },
+          "excess_nodes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "current_node_count minus recommended_node_count."
+          },
+          "total_monthly_savings": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          },
+          "avg_cpu_utilization": {
+            "type": "number",
+            "format": "double",
+            "description": "Mean CPU utilization (0-1) across the member nodes."
+          },
+          "avg_memory_utilization": {
+            "type": "number",
+            "format": "double",
+            "description": "Mean memory utilization (0-1) across the member nodes."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the member nodes."
+          }
+        },
+        "required": [
+          "machineset_name",
+          "cluster_uuid",
+          "current_node_count",
+          "recommended_node_count",
+          "excess_nodes",
+          "avg_cpu_utilization",
+          "avg_memory_utilization",
+          "nodes"
         ]
       },
       "NotificationCodeDefinition": {
@@ -12963,6 +13167,123 @@
           }
         }
       },
+      "HCPCorrelationSettings": {
+        "type": "object",
+        "description": "Effective HCP correlation settings for the caller's org: stored overrides where present, environment defaults elsewhere. locked_fields names the fields an operator pinned through the environment; settings_locked appears only when at least one field is locked.",
+        "properties": {
+          "h_p99_threshold_s": {
+            "type": "number",
+            "format": "double",
+            "description": "Host p99 latency threshold, in seconds, above which a hosted control plane counts as degraded."
+          },
+          "h_baseline_multiple": {
+            "type": "number",
+            "format": "double",
+            "description": "Multiple of the host baseline that the p99 latency must exceed to count as a spike."
+          },
+          "c_cpu_pct": {
+            "type": "number",
+            "format": "double",
+            "description": "CPU percentage on the control-plane host that counts as saturation.",
+            "minimum": 0
+          },
+          "c_etcd_p99_s": {
+            "type": "number",
+            "format": "double",
+            "description": "etcd p99 latency threshold, in seconds."
+          },
+          "window_h": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Correlation window length, in hours."
+          },
+          "skew_m": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Clock skew allowance between host and hosted metrics, in minutes."
+          },
+          "freshness_h": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How old host metrics may be, in hours, before they are treated as stale."
+          },
+          "expiry_h": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How long an advisory stays valid after it is computed, in hours."
+          },
+          "z_idle_req_per_day": {
+            "type": "number",
+            "format": "double",
+            "description": "Deprecated: requests per day below which a workload counted as idle. Accepted and stored, no longer read by the rule."
+          },
+          "z_idle_cpu_floor_mc": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Daily per-workload CPU, in millicores, at or above which a non-system workload counts as active."
+          },
+          "z_short_window_days": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Short zombie-detection window, in days."
+          },
+          "z_short_required_days": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Days in the short window a workload must look idle before it is reported."
+          },
+          "z_idle_window_days": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Long zombie-detection window, in days."
+          },
+          "sleep_window_days": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Sleep-detection window, in days."
+          },
+          "sleep_bh_activity_floor_mc": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Activity floor, in millicores, that keeps a workload awake during business hours."
+          },
+          "sleep_outside_bh_idle_floor_mc": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Idle floor, in millicores, below which a workload counts as asleep outside business hours."
+          },
+          "locked_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Settings fields pinned by environment configuration and therefore not writable through the API. Empty when nothing is pinned."
+          },
+          "settings_locked": {
+            "type": "boolean",
+            "description": "Present and true only when at least one field is pinned; omitted otherwise."
+          }
+        },
+        "required": [
+          "h_p99_threshold_s",
+          "h_baseline_multiple",
+          "c_cpu_pct",
+          "c_etcd_p99_s",
+          "window_h",
+          "skew_m",
+          "freshness_h",
+          "expiry_h",
+          "z_idle_req_per_day",
+          "z_idle_cpu_floor_mc",
+          "z_short_window_days",
+          "z_short_required_days",
+          "z_idle_window_days",
+          "sleep_window_days",
+          "sleep_bh_activity_floor_mc",
+          "sleep_outside_bh_idle_floor_mc",
+          "locked_fields"
+        ]
+      },
       "NodeGPUTimeslicingHistoryRow": {
         "type": "object",
         "properties": {
@@ -13690,6 +14011,101 @@
           "data",
           "meta",
           "links"
+        ]
+      },
+      "ClusterInstanceTypesResponse": {
+        "type": "object",
+        "description": "The instance-type catalog a cluster reported, with the VM preference counts the catalog is matched against.",
+        "properties": {
+          "cluster_uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "collected_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the cluster last reported its instance-type catalog."
+          },
+          "instance_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClusterInstanceTypeItem"
+            },
+            "description": "Catalog rows, ordered as collected."
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/ClusterInstanceTypePreferences"
+          }
+        },
+        "required": [
+          "cluster_uuid",
+          "collected_at",
+          "instance_types",
+          "preferences"
+        ]
+      },
+      "ClusterInstanceTypeItem": {
+        "type": "object",
+        "description": "One instance type offered by the cluster's cloud.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Provider instance type name."
+          },
+          "series": {
+            "type": "string",
+            "description": "Normalized series, for example general-purpose or memory-optimized."
+          },
+          "vcpu": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Virtual CPUs."
+          },
+          "memory_gib": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Memory in GiB."
+          },
+          "gpus": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "GPUs attached to the type; zero when none."
+          }
+        },
+        "required": [
+          "name",
+          "series",
+          "vcpu",
+          "memory_gib",
+          "gpus"
+        ]
+      },
+      "ClusterInstanceTypePreferences": {
+        "type": "object",
+        "description": "How many VM sizing preferences the cluster has configured, and whether any exist.",
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "True when the cluster has at least one preference."
+          },
+          "preference_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total configured preferences."
+          },
+          "vm_preference_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Preferences scoped to VM sizing."
+          }
+        },
+        "required": [
+          "configured",
+          "preference_count",
+          "vm_preference_count"
         ]
       },
       "HistoryResourceValues": {

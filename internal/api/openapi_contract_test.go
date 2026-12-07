@@ -811,16 +811,12 @@ func collectLocalRefs(node interface{}, where string, out map[string][]string) {
 // bare {"type":"object"}. The floor below fails on any bare response missing
 // from this map, and fails on a mapped path once it is documented or its route
 // disappears, so the list can only shrink (#1052 leg 3).
-var openAPIUndocumentedResponses = map[string]string{
-	"/recommendations/openshift/containers/{recommendation-id}/oom-timeline": "bare 200; no contract test and no OOM timeline fixture",
-	"/recommendations/openshift/instance-types":                              "bare 200; no contract test",
-	"/recommendations/openshift/machinesets":                                 "bare 200; no contract test and no machineset fixture",
-	"/recommendations/openshift/namespace":                                   "bare 200; list and detail tests read the envelope only",
-	"/recommendations/openshift/namespace/{recommendation-id}":               "bare 200; no contract test",
-	"/recommendations/openshift/nodes/{recommendation-id}":                   "bare 200; the detail test resolves nothing to assert against",
-	"/recommendations/openshift/settings/hcp-correlation":                    "bare 200; no contract test",
-	"/openshift/namespace/recommendations":                                   "bare 200; legacy alias that only the route census references",
-}
+// openAPIUndocumentedResponses is the shrink-only debt ledger for GET 200
+// responses that document nothing (#1052). It is empty: every GET path now
+// resolves a documented shape, and a new bare 200 has to be documented rather
+// than pinned. The map stays so the floor's allowlist branch keeps a fixture
+// for its own test.
+var openAPIUndocumentedResponses = map[string]string{}
 
 // TestOpenAPI_GETResponsesAreDocumented is leg 3's floor: a 200 response whose
 // schema resolves to nothing cannot fail a property assertion, so the suite
@@ -2292,6 +2288,337 @@ func TestOpenAPI_SnapshotCostByType_ResponseFields(t *testing.T) {
 		assert.Equal(t, expected.cents, row["total_cost_cents"], fmt.Sprintf("data[%d]", i))
 		assert.Equal(t, float64(1), row["count"], fmt.Sprintf("data[%d]", i))
 	}
+}
+
+// seedOpenAPIOMTimeline seeds one container recommendation and three days of
+// digests whose OOM counts differ (0, 1, 2). The distinct values are the point:
+// meta.count must be the sum (3), not the number of non-zero days (2), and the
+// zero day must stay out of the sparse series.
+func seedOpenAPIOMTimeline(t *testing.T, pool *pgxpool.Pool) (containerID string, start, end time.Time) {
+	t.Helper()
+	containerID = seedOOMRecommendationSet(t, pool)
+	baseDate := testutil.BaseDate
+	for i := range 3 {
+		testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+			BucketDate:     baseDate.AddDate(0, 0, i),
+			OrgID:          testutil.TestOrgID,
+			ClusterUUID:    testutil.TestClusterUUID,
+			Namespace:      oomTestNamespace,
+			Workload:       oomTestWorkload,
+			WorkloadType:   testutil.TestWorkloadType,
+			ContainerName:  oomTestContainer,
+			CPUUsageP95MC:  100,
+			MemUsageP95KiB: 1024,
+			OOMCountSum:    int64(i),
+			SampleCount:    24,
+		})
+	}
+	return containerID, baseDate, baseDate.AddDate(0, 0, 2)
+}
+
+func TestOpenAPI_OOMTimeline_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	containerID, start, end := seedOpenAPIOMTimeline(t, pool)
+	e := setupContractTestEcho(t, pool, testutil.TestOrgID)
+
+	rec := makeContractRequest(t, e, fmt.Sprintf(
+		"%s/recommendations/openshift/containers/%s/oom-timeline?start_date=%s&end_date=%s",
+		apiV1Prefix, containerID, start.Format("2006-01-02"), end.Format("2006-01-02"),
+	))
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	schema := getResponseSchema(spec, "/recommendations/openshift/containers/{recommendation-id}/oom-timeline")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	var resp struct {
+		Meta map[string]interface{}   `json:"meta"`
+		Data []map[string]interface{} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+
+	assertObjectHasSpecProperties(t, resp.Meta, spec.componentSchema("OOMTimelineMeta"), "meta")
+	assert.Equal(t, containerID, resp.Meta["container_id"], "meta echoes the queried container")
+	assert.Equal(t, start.Format("2006-01-02"), resp.Meta["start_date"])
+	assert.Equal(t, end.Format("2006-01-02"), resp.Meta["end_date"])
+	assert.Equal(t, float64(3), resp.Meta["count"], "count sums the OOM kills, it is not the number of non-zero days")
+
+	entrySchema := spec.componentSchema("OOMTimelineEntry")
+	require.Len(t, resp.Data, 2, "the day with zero OOM kills is absent: the series is sparse")
+	want := []struct {
+		date  string
+		count float64
+	}{
+		{start.AddDate(0, 0, 1).Format("2006-01-02"), 1},
+		{end.Format("2006-01-02"), 2},
+	}
+	for i, expected := range want {
+		label := fmt.Sprintf("data[%d]", i)
+		assertObjectHasSpecProperties(t, resp.Data[i], entrySchema, label)
+		assert.Equal(t, expected.date, resp.Data[i]["date"], label)
+		assert.Equal(t, expected.count, resp.Data[i]["oom_kill_count"], label)
+	}
+}
+
+func TestOpenAPI_ClusterInstanceTypes_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := testutil.TestOrgID
+	clusterUUID := uuid.New()
+	require.NoError(t, vm.UpsertClusterInstanceTypes(context.Background(), pool, orgID, clusterUUID, vm.ClusterInstanceTypesPayload{
+		ClusterUUID: clusterUUID.String(),
+		CollectedAt: time.Date(2026, 5, 31, 20, 0, 0, 0, time.UTC),
+		// Series carries the raw KubeVirt class label the ingest pipeline
+		// receives; the column stores the normalized series name.
+		InstanceTypes: []vm.ClusterInstanceTypeRecord{
+			{Name: "openapi.u1.large", Series: "general-purpose", VCPU: 2, MemoryGiB: 8, GPUs: 1},
+			{Name: "openapi.m1.small", Series: "memory-intensive", VCPU: 1, MemoryGiB: 4},
+		},
+	}))
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/instance-types?cluster_uuid="+clusterUUID.String())
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	schema := getResponseSchema(spec, "/recommendations/openshift/instance-types")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	var resp struct {
+		ClusterUUID   string                   `json:"cluster_uuid"`
+		CollectedAt   string                   `json:"collected_at"`
+		InstanceTypes []map[string]interface{} `json:"instance_types"`
+		Preferences   map[string]interface{}   `json:"preferences"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, clusterUUID.String(), resp.ClusterUUID)
+	assert.Equal(t, "2026-05-31T20:00:00Z", resp.CollectedAt, "collected_at is the catalog's own timestamp, not the request time")
+
+	itemSchema := spec.componentSchema("ClusterInstanceTypeItem")
+	require.Len(t, resp.InstanceTypes, 2)
+	// The catalog is served ordered by name (the list query's ORDER BY), not in
+	// the order the payload happened to list its rows.
+	want := []struct {
+		name   string
+		series string
+		vcpu   float64
+		memGiB float64
+		gpus   float64
+	}{
+		{"openapi.m1.small", "memory-optimized", 1, 4, 0},
+		{"openapi.u1.large", "general-purpose", 2, 8, 1},
+	}
+	for i, expected := range want {
+		label := fmt.Sprintf("instance_types[%d]", i)
+		assertObjectHasSpecProperties(t, resp.InstanceTypes[i], itemSchema, label)
+		assert.Equal(t, expected.name, resp.InstanceTypes[i]["name"], label)
+		assert.Equal(t, expected.series, resp.InstanceTypes[i]["series"], label)
+		assert.Equal(t, expected.vcpu, resp.InstanceTypes[i]["vcpu"], label)
+		assert.Equal(t, expected.memGiB, resp.InstanceTypes[i]["memory_gib"], label)
+		assert.Equal(t, expected.gpus, resp.InstanceTypes[i]["gpus"], label)
+	}
+
+	assertObjectHasSpecProperties(t, resp.Preferences, spec.componentSchema("ClusterInstanceTypePreferences"), "preferences")
+	assert.Equal(t, false, resp.Preferences["configured"], "no preferences are seeded, and the summary is still served")
+	assert.Equal(t, float64(0), resp.Preferences["preference_count"])
+	assert.Equal(t, float64(0), resp.Preferences["vm_preference_count"])
+}
+
+// seedOpenAPIMachineSets seeds two machinesets: worker-a with two nodes that
+// each reduce by one node and save 120000 cents, worker-b with one node that is
+// already optimal and saves 50000. The sums, the averages and the savings order
+// are all observable against the per-node values.
+func seedOpenAPIMachineSets(t *testing.T, pool *pgxpool.Pool, orgID string) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'openapi-ms-cluster', 'src-ms', now()) ON CONFLICT DO NOTHING`, testutil.TestClusterUUID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO node_recommendations (
+			org_id, cluster_uuid, node, term, engine,
+			cpu_util_p50, cpu_util_p95, mem_util_p50, mem_util_p95,
+			cpu_overcommit_ratio, category, idle_state,
+			stranded_resource, pod_count, trend_slope, notification_codes,
+			machineset_name, instance_type, node_count_reduction, estimated_savings_cents
+		) VALUES
+			($1, $2::uuid, 'openapi-ms-node-0', 'medium', 'cost',
+			 0.1, 0.40, 0.15, 0.60, 1.0, 'underutilized', 'active', NULL, 5, 0, '{}',
+			 'openapi-worker-a', 'm5.xlarge', 1, 120000),
+			($1, $2::uuid, 'openapi-ms-node-1', 'medium', 'cost',
+			 0.2, 0.44, 0.25, 0.64, 1.0, 'underutilized', 'active', NULL, 5, 0, '{}',
+			 'openapi-worker-a', 'm5.xlarge', 1, 120000),
+			($1, $2::uuid, 'openapi-ms-node-2', 'medium', 'cost',
+			 0.5, 0.55, 0.5, 0.55, 1.0, 'optimized', 'active', NULL, 20, 0, '{}',
+			 'openapi-worker-b', 'm5.2xlarge', 0, 50000)`,
+		orgID, testutil.TestClusterUUID)
+	require.NoError(t, err)
+}
+
+func TestOpenAPI_MachineSetRecommendations_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := testutil.TestOrgID
+	seedOpenAPIMachineSets(t, pool, orgID)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/machinesets")
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	schema := getResponseSchema(spec, "/recommendations/openshift/machinesets")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	var resp struct {
+		Meta map[string]interface{}   `json:"meta"`
+		Data []map[string]interface{} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+
+	assertObjectHasSpecProperties(t, resp.Meta, spec.componentSchema("MachineSetRecommendationMeta"), "meta")
+	assert.Equal(t, float64(2), resp.Meta["count"], "one row per machineset, not per node")
+	assert.Equal(t, float64(10), resp.Meta["limit"])
+	assert.Equal(t, float64(0), resp.Meta["offset"])
+	assert.Equal(t, false, resp.Meta["has_next"])
+	assert.NotEmpty(t, resp.Meta["currency"])
+
+	rowSchema := spec.componentSchema("MachineSetRecommendation")
+	require.Len(t, resp.Data, 2, "machinesets are grouped, not listed per node")
+
+	// Ordered by total savings, descending: 2 x 120000 then 50000 cents.
+	high, low := resp.Data[0], resp.Data[1]
+	assertObjectHasSpecProperties(t, high, rowSchema, "data[0]")
+	assertObjectHasSpecProperties(t, low, rowSchema, "data[1]")
+	assert.Equal(t, "openapi-worker-a", high["machineset_name"])
+	assert.Equal(t, float64(2), high["current_node_count"])
+	assert.Equal(t, float64(0), high["recommended_node_count"], "two nodes minus the summed reduction of two")
+	assert.Equal(t, float64(2), high["excess_nodes"])
+	assert.Equal(t, []interface{}{"openapi-ms-node-0", "openapi-ms-node-1"}, high["nodes"])
+	assert.InDelta(t, 0.42, high["avg_cpu_utilization"], 1e-6, "mean of the member nodes' p95")
+	assert.InDelta(t, 0.62, high["avg_memory_utilization"], 1e-6)
+	assertObjectHasSpecProperties(t, high["total_monthly_savings"].(map[string]interface{}), spec.componentSchema("MoneyAmount"), "data[0].total_monthly_savings")
+	assert.Equal(t, map[string]interface{}{"units": "USD", "value": "2400.00"}, high["total_monthly_savings"],
+		"savings sum the member nodes (2 x 120000 cents)")
+
+	assert.Equal(t, "openapi-worker-b", low["machineset_name"])
+	assert.Equal(t, float64(1), low["current_node_count"])
+	assert.Equal(t, float64(1), low["recommended_node_count"])
+	assert.Equal(t, float64(0), low["excess_nodes"])
+	assert.Equal(t, map[string]interface{}{"units": "USD", "value": "500.00"}, low["total_monthly_savings"])
+}
+
+// TestOpenAPI_NamespaceAliasPaths_ResponseFields pins the two namespace list
+// aliases and the deprecated detail alias. They serve the same handlers as the
+// canonical /namespaces paths, so they carry the same components, and the test
+// reads the nested meta object the canonical test only reads the envelope of.
+func TestOpenAPI_NamespaceAliasPaths_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := testutil.TestOrgID
+	namespaceID := seedOpenAPINamespaceRecommendation(t, pool)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	listSchema := spec.componentSchema("NamespaceRecommendationList")
+	require.NotNil(t, listSchema)
+	listProps, ok := listSchema["properties"].(map[string]interface{})
+	require.True(t, ok)
+	metaSchema, ok := listProps["meta"].(map[string]interface{})
+	require.True(t, ok, "the list meta is documented as an object")
+	rowSchema := spec.componentSchema("NamespaceRecommendation")
+	linkSchema := spec.componentSchema("PaginationLinks")
+
+	for _, path := range []string{
+		"/recommendations/openshift/namespace",
+		"/openshift/namespace/recommendations",
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := makeContractRequest(t, e, apiV1Prefix+path+"?limit=1")
+			require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+			schema := getResponseSchema(spec, path)
+			assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+			var resp struct {
+				Meta  map[string]interface{}   `json:"meta"`
+				Links map[string]interface{}   `json:"links"`
+				Data  []map[string]interface{} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+
+			assertObjectHasSpecProperties(t, resp.Meta, metaSchema, "meta")
+			assert.Equal(t, float64(1), resp.Meta["count"])
+			assert.Equal(t, float64(1), resp.Meta["limit"])
+			assert.Equal(t, false, resp.Meta["has_next"])
+			// The Kruize fallback does not resolve a currency, so the field is
+			// present but empty there; presence, not a value, is the contract.
+			assert.Contains(t, resp.Meta, "currency")
+			assert.Contains(t, resp.Meta, "min_data_days", "the term data-window floor is served on every list page")
+
+			assertObjectHasSpecProperties(t, resp.Links, linkSchema, "links")
+			require.Len(t, resp.Data, 1)
+			assertObjectHasSpecProperties(t, resp.Data[0], rowSchema, "data[0]")
+			assert.Equal(t, namespaceID, resp.Data[0]["id"])
+		})
+	}
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/namespace/"+namespaceID)
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), getResponseSchema(spec, "/recommendations/openshift/namespace/{recommendation-id}"))
+	var detail map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detail))
+	assertObjectHasSpecProperties(t, detail, rowSchema, "detail")
+	assert.Equal(t, namespaceID, detail["id"])
+
+	// The empty page takes the other branch (native miss, legacy fallback or an
+	// empty native page) and still serves the same envelope and meta shape.
+	empty := setupContractTestEcho(t, pool, "org-openapi-ns-alias-empty")
+	emptyRec := makeContractRequest(t, empty, apiV1Prefix+"/recommendations/openshift/namespace?limit=1")
+	require.Equal(t, http.StatusOK, emptyRec.Code, "body: %s", emptyRec.Body.String())
+	assertResponseHasSpecProperties(t, emptyRec.Body.Bytes(), getResponseSchema(spec, "/recommendations/openshift/namespace"))
+	var emptyResp struct {
+		Meta map[string]interface{}   `json:"meta"`
+		Data []map[string]interface{} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(emptyRec.Body.Bytes(), &emptyResp))
+	assertObjectHasSpecProperties(t, emptyResp.Meta, metaSchema, "empty meta")
+	assert.Equal(t, float64(0), emptyResp.Meta["count"])
+	assert.Empty(t, emptyResp.Data, "an empty page is an empty array, not null")
+}
+
+func TestOpenAPI_HCPCorrelationSettings_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	e := setupContractTestEcho(t, pool, "org-openapi-hcp-correlation")
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/settings/hcp-correlation")
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	// The component declares every setting the response struct serves, so a
+	// dropped field fails here and a new struct field without a schema fails too.
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), getResponseSchema(spec, "/recommendations/openshift/settings/hcp-correlation"))
+
+	var resp map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	locked, ok := resp["locked_fields"].([]interface{})
+	require.True(t, ok, "locked_fields is always an array, empty when no field is pinned")
+	assert.Empty(t, locked, "no field is pinned by configuration in the test environment")
+	assert.NotContains(t, resp, "settings_locked", "settings_locked is omitted unless a field is locked")
+	assert.Equal(t, float64(1), resp["window_h"], "the effective settings are the configured defaults")
 }
 
 func TestOpenAPI_IdleDetectionSettings_ResponseFields(t *testing.T) {
