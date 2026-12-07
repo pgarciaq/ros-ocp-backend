@@ -49,13 +49,11 @@ func TestRecommendCPU_CostModel_UsesP60(t *testing.T) {
 	}
 	cfg := DefaultCPUConfig(now, 0)
 	rec := RecommendCPU(rows, cfg)
-	// Cost recommendation derives from p60 (200mc) with margin
-	// Margin = 1 + (300-100)/150 = 2.33 → clamped to 1.50
-	// Expected: max(200*1.50, max+throttle) = max(300, 420) → 420? No, let's check the formula.
-	// effective = max(usage_pct, usage_max + throttle_avg)
-	// Actually the formula is: weighted percentile value * margin, then floor
-	// With no decay (halflife=0), it's just p60=200, margin=1.50, so 200*1.50=300
-	assert.GreaterOrEqual(t, rec.CostRequestMC, int64(200))
+	// finalizeCPU: cost = floor(p60 × margin) — there is no max+throttle arm.
+	// Margin = 1 + (p95−p50)/mean = 1 + (300−100)/150 = 2.33, clamped to 1.50.
+	// So 200 × 1.50 = 300 exactly. A p95 selector would give 450, p98 525,
+	// mean 225 and max 600 — all of which satisfied the old `>= 200`.
+	assert.Equal(t, int64(300), rec.CostRequestMC)
 }
 
 func TestRecommendCPU_PerfModel_UsesP98(t *testing.T) {
@@ -65,9 +63,9 @@ func TestRecommendCPU_PerfModel_UsesP98(t *testing.T) {
 	}
 	cfg := DefaultCPUConfig(now, 0)
 	rec := RecommendCPU(rows, cfg)
-	// Perf recommendation derives from p98 (350mc) with margin
-	assert.Greater(t, rec.PerfRequestMC, rec.CostRequestMC)
-	assert.GreaterOrEqual(t, rec.PerfRequestMC, int64(350))
+	// Perf derives from p98 (350mc) with the same 1.50 margin: 350 × 1.50 = 525.
+	// The old `>= 350` also passed for p60 (450) and p95 (450) selectors.
+	assert.Equal(t, int64(525), rec.PerfRequestMC)
 }
 
 func TestRecommendCPU_DualOutput_SinglePass(t *testing.T) {

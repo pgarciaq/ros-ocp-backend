@@ -17,8 +17,10 @@ func TestRecommendMemory_UsesMaxNotSort(t *testing.T) {
 	}
 	cfg := DefaultMemoryConfig(now, 0)
 	rec := RecommendMemory(rows, cfg)
-	// Perf model uses max (4096), min margin 1.15 → 4096 * 1.15 = 4710
-	assert.GreaterOrEqual(t, rec.PerfRequestKiB, int64(4096))
+	// Perf uses the window max (4096 KiB), not p95 (3072): margin is
+	// 1 + (p95−p50)/mean = 1 + (3072−2048)/2500 = 1.4096, so 4096 × 1.4096 = 5774.
+	// A p95-based perf would be 4330 — above the old `>= 4096` bound.
+	assert.Equal(t, int64(5774), rec.PerfRequestKiB)
 }
 
 func TestRecommendMemory_AdaptiveMargin_StableWorkload(t *testing.T) {

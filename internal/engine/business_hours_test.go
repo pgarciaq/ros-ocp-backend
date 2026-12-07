@@ -78,10 +78,18 @@ func TestInBusinessHours_PacificChatham(t *testing.T) {
 		EndTime:   "17:00",
 		Enabled:   true,
 	}
-	// Mon 10:00 Chatham (+12:45) ≈ Sun 21:15 UTC — use known offset case:
-	// Mon 2026-01-05 10:00 +1245 → 2026-01-04 21:15 UTC
-	interval := time.Date(2026, 1, 4, 21, 15, 0, 0, time.UTC)
-	assert.True(t, InBusinessHours(interval, sched))
+	// January is NZDT: Pacific/Chatham is +13:45, not the +12:45 standard
+	// offset (which is why the old "21:15 UTC = 10:00" comment was wrong —
+	// that instant is 11:00 local). Pin the window edges so a standard-offset
+	// or wrong-DST reading flips one of them.
+	assert.True(t, InBusinessHours(time.Date(2026, 1, 4, 19, 15, 0, 0, time.UTC), sched),
+		"Mon 09:00 local (start, inclusive) must be inside")
+	assert.False(t, InBusinessHours(time.Date(2026, 1, 4, 19, 14, 0, 0, time.UTC), sched),
+		"Mon 08:59 local must be outside")
+	assert.True(t, InBusinessHours(time.Date(2026, 1, 5, 3, 14, 0, 0, time.UTC), sched),
+		"Mon 16:59 local must be inside")
+	assert.False(t, InBusinessHours(time.Date(2026, 1, 5, 3, 15, 0, 0, time.UTC), sched),
+		"Mon 17:00 local (end, exclusive) must be outside")
 }
 
 func TestCombinedWeight_DesignExamples(t *testing.T) {

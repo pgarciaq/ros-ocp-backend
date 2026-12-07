@@ -13,6 +13,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	core "github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
 
 // serveMockEffectiveRates starts an httptest server that returns the given
@@ -151,32 +152,65 @@ func TestSavingsPipeline_Integration(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, freshRecs)
 
-		mockData := &costdata.ClusterCostData{
-			DistributionType: "memory",
-			Namespaces: map[string]costdata.NamespaceCosts{
-				testutil.TestNamespace: {
-					CostModelCPUCost: 73_000_000_000,
-					CostModelMemCost: 36_500_000_000,
-					InfraCost:        36_500_000_000,
-					DistributedCost:  21_900_000_000,
-					CPURequestHours:  730_000,
-					MemRequestHours:  730_000,
-				},
-			},
+		ns := costdata.NamespaceCosts{
+			CostModelCPUCost: 73_000_000_000,
+			CostModelMemCost: 36_500_000_000,
+			InfraCost:        36_500_000_000,
+			DistributedCost:  21_900_000_000,
+			CPURequestHours:  730_000,
+			MemRequestHours:  730_000,
+		}
+		card := func(dist string) *core.RateCard {
+			return costdata.ClusterCostDataToRateCard(&costdata.ClusterCostData{
+				MoneyScale:       costdata.MoneyScaleMicroCents,
+				DistributionType: dist,
+				Namespaces:       map[string]costdata.NamespaceCosts{testutil.TestNamespace: ns},
+			})
 		}
 
-		engine.ApplySavingsEstimates(freshRecs, costdata.ClusterCostDataToRateCard(mockData), 730)
+		// Same recommendations under both modes: the distribution type is the
+		// only difference, so any component delta is the infra routing.
+		cpuRecs := append([]engine.ContainerRec(nil), freshRecs...)
+		memRecs := append([]engine.ContainerRec(nil), freshRecs...)
+		engine.ApplySavingsEstimates(cpuRecs, card("cpu"), 730)
+		engine.ApplySavingsEstimates(memRecs, card("memory"), 730)
 
-		// With memory distribution, infra+distributed savings use memory delta
-		// instead of CPU delta. The total savings should differ from CPU distribution.
-		hasNonZero := false
-		for _, r := range freshRecs {
-			if r.EstimatedSavingsCents != nil && *r.EstimatedSavingsCents != 0 {
-				hasNonZero = true
-				break
+		infraTotal := ns.InfraCost + ns.DistributedCost
+		infraCPURate := core.EffectiveRateFromCPUTotals(infraTotal, ns.CPURequestHours)
+		infraMemRate := core.EffectiveRateFromMemTotals(infraTotal, ns.MemRequestHours)
+		require.NotZero(t, infraCPURate)
+		require.NotZero(t, infraMemRate)
+
+		sawDiff := false
+		for i := range freshRecs {
+			require.NotNil(t, cpuRecs[i].EstimatedSavingsCents)
+			require.NotNil(t, memRecs[i].EstimatedSavingsCents)
+			require.NotNil(t, cpuRecs[i].EstimatedCPUSavingsCents)
+			require.NotNil(t, cpuRecs[i].EstimatedMemSavingsCents)
+			require.NotNil(t, memRecs[i].EstimatedCPUSavingsCents)
+			require.NotNil(t, memRecs[i].EstimatedMemSavingsCents)
+
+			cpuDelta := freshRecs[i].CurrentCPURequestMC - freshRecs[i].RecCPURequestMC
+			memDelta := freshRecs[i].CurrentMemRequestKiB - freshRecs[i].RecMemRequestKiB
+			replicas := core.ReplicaCountForSavingsApply(&freshRecs[i])
+
+			// CPU mode adds infra+distributed to the CPU delta; memory mode
+			// adds it to the memory delta. Compute each routed amount from the
+			// mock's own totals, so "everything by CPU" cannot satisfy both.
+			// ±1 cent absorbs the rounding of two separately rounded sums.
+			wantCPUShift := core.MicroCentsToCents(core.CPUSavingsMicroCents(cpuDelta, infraCPURate, 730, replicas))
+			wantMemShift := core.MicroCentsToCents(core.MemSavingsMicroCentsFromKiB(memDelta, infraMemRate, 730, replicas))
+			gotCPUShift := *cpuRecs[i].EstimatedCPUSavingsCents - *memRecs[i].EstimatedCPUSavingsCents
+			gotMemShift := *memRecs[i].EstimatedMemSavingsCents - *cpuRecs[i].EstimatedMemSavingsCents
+			assert.InDelta(t, wantCPUShift, gotCPUShift, 1,
+				"cpu distribution must route infra to the CPU component (rec %d)", i)
+			assert.InDelta(t, wantMemShift, gotMemShift, 1,
+				"memory distribution must route infra to the memory component (rec %d)", i)
+			if gotCPUShift != 0 || gotMemShift != 0 {
+				sawDiff = true
 			}
 		}
-		assert.True(t, hasNonZero, "memory distribution should still produce non-zero savings")
+		assert.True(t, sawDiff, "distribution mode must change the savings breakdown")
 	})
 
 	t.Run("namespace missing from cost data", func(t *testing.T) {

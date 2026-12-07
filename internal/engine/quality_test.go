@@ -100,8 +100,22 @@ func TestWriteRecommendationQuality_FullPipeline(t *testing.T) {
 	}
 
 	keys := ContainerKeys(results)
+	// Age the persisted short-term cost rec: the quality row must read its age
+	// from recommendation_sets.updated_at. This also proves the old-rec branch
+	// actually ran — skipping it would leave every column at its default
+	// (stability 1.0, adopted false, age 0), which the assertions below would
+	// otherwise accept.
+	_, err = pool.Exec(ctx, `
+		UPDATE recommendation_sets SET updated_at = now() - interval '24 hours 30 minutes'
+		WHERE org_id = $1 AND cluster_uuid = $2 AND engine = 'cost' AND term = 'short'
+		  AND namespace = $3 AND workload = $4 AND container_name = $5`,
+		testutil.TestOrgID, testutil.TestClusterUUID, testutil.TestNamespace, testutil.TestWorkload, testutil.TestContainer)
+	require.NoError(t, err)
 	oldCost, err := ReadOldRecommendations(ctx, pool, testutil.TestOrgID, testutil.TestClusterUUID, "cost", keys)
 	require.NoError(t, err)
+	// Require the old-rec branch to actually run: an empty map would make the
+	// stability/age assertions below pass through the "no previous rec" default.
+	require.NotEmpty(t, oldCost)
 	oldRecs := map[string]map[containerKey]OldRecommendation{"cost": oldCost, "performance": {}}
 
 	EnsureQualityPartitions(ctx, pool)
@@ -124,10 +138,16 @@ func TestWriteRecommendationQuality_FullPipeline(t *testing.T) {
 	).Scan(&measuredAt, &oomEventsAfter, &stabilityPct, &adopted, &ageHours)
 	require.NoError(t, err)
 
+	// The old recommendations were read back from the rows just written, so the
+	// per-engine "short" rec is unchanged: variation 0 ⇒ stability exactly 1.0
+	// (ComputeStabilityPct(0,0)) and the fixture's request (540mc) is not within
+	// the 5% adoption tolerance of the rec (644mc). The row was aged 24.5h above,
+	// so age truncates to 24.
 	assert.False(t, measuredAt.IsZero())
-	assert.GreaterOrEqual(t, oomEventsAfter, int64(0))
-	assert.GreaterOrEqual(t, stabilityPct, float32(0))
-	assert.LessOrEqual(t, stabilityPct, float32(1.0))
+	assert.Equal(t, int64(0), oomEventsAfter, "fixture has no OOM events")
+	assert.Equal(t, float32(1.0), stabilityPct, "unchanged recommendations must be exactly stable")
+	assert.False(t, adopted, "current request differs from the recommendation by more than 5%")
+	assert.Equal(t, int64(24), ageHours, "age is read from the persisted updated_at, not defaulted")
 }
 
 func TestWriteRecommendationQuality_StabilityAcrossCycles(t *testing.T) {
