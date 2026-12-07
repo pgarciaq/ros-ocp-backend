@@ -34,6 +34,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/vm"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
+	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 	"github.com/redhatinsights/ros-ocp-backend/internal/reship"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 
@@ -58,8 +59,10 @@ type openAPIPathItem struct {
 }
 
 type openAPIOperation struct {
-	Parameters []openAPIParameter         `json:"parameters"`
-	Responses  map[string]openAPIResponse `json:"responses"`
+	Parameters      []openAPIParameter         `json:"parameters"`
+	Responses       map[string]openAPIResponse `json:"responses"`
+	Deprecated      bool                       `json:"deprecated"`
+	XPluginRequired string                     `json:"x-plugin-required"`
 }
 
 type openAPIParameter struct {
@@ -721,18 +724,6 @@ func TestOpenAPI_SpecHasNoDuplicateKeys(t *testing.T) {
 	assert.Empty(t, dups, "duplicate JSON keys silently collapse under last-wins parsing")
 }
 
-// openAPIUndefinedResponseRefs pins the response components openapi.json
-// references but never defines. It exists so the ref check below can run over
-// the whole spec instead of being skipped: an exemption is exact, and the test
-// fails once one becomes stale. Documenting the shared error contract behind
-// these three is a separate change (it needs its own body recon), so they stay
-// listed rather than silently ignored (#1052).
-var openAPIUndefinedResponseRefs = map[string]struct{}{
-	"#/components/responses/BadRequest":           {},
-	"#/components/responses/ForbiddenEntitlement": {},
-	"#/components/responses/Unauthorized":         {},
-}
-
 // TestOpenAPI_LocalRefsResolve fails when a local $ref names a component that
 // does not exist. An unresolvable ref resolves to a schema with no properties,
 // and every property assertion written against it then passes without checking
@@ -769,23 +760,12 @@ func TestOpenAPI_LocalRefsResolve(t *testing.T) {
 			}
 		case strings.HasPrefix(ref, responsePrefix):
 			name := strings.TrimPrefix(ref, responsePrefix)
-			_, defined := spec.Components.Responses[name]
-			_, exempt := openAPIUndefinedResponseRefs[ref]
-			if !defined && !exempt {
+			if _, ok := spec.Components.Responses[name]; !ok {
 				assert.Fail(t, fmt.Sprintf(
-					"%s references undefined response (used at %s); define it, or list it in openAPIUndefinedResponseRefs with the reason",
+					"%s references undefined response (used at %s); define it under components.responses — a dangling ref documents nothing (#1052, #1059)",
 					ref, refs[ref][0]))
 			}
-			if defined && exempt {
-				assert.Fail(t, fmt.Sprintf("%s is defined now, so its openAPIUndefinedResponseRefs entry is stale", ref))
-			}
 		}
-	}
-
-	// An exemption for a ref nobody uses any more is a permanent hole; a fixed
-	// or deleted site must remove its entry.
-	for ref := range openAPIUndefinedResponseRefs {
-		assert.NotEmpty(t, refs[ref], "%s exemption is stale: nothing references it", ref)
 	}
 }
 
@@ -3292,4 +3272,583 @@ func TestOpenAPI_HCPCapacityHistory_ResponseFields(t *testing.T) {
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/hcp/fleet-capacity/history")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("HCPCapacityRow"))
+}
+
+// ---------------------------------------------------------------------------
+// #1059: the spec must describe the bodies, parameters, enums and plugin gates
+// the handlers actually have. Each test below fails for its own mechanism.
+// ---------------------------------------------------------------------------
+
+// resolveSpecResponse follows a response-level $ref into components.responses.
+func resolveSpecResponse(t *testing.T, spec openAPISpecDoc, response openAPIResponse) openAPIResponse {
+	t.Helper()
+	if response.Ref == "" {
+		return response
+	}
+	const prefix = "#/components/responses/"
+	require.True(t, strings.HasPrefix(response.Ref, prefix), "unexpected response ref %q", response.Ref)
+	component, ok := spec.Components.Responses[strings.TrimPrefix(response.Ref, prefix)]
+	require.True(t, ok, "%s does not resolve; a dangling response ref documents nothing", response.Ref)
+	var resolved openAPIResponse
+	require.NoError(t, json.Unmarshal(component, &resolved))
+	return resolved
+}
+
+// responseStatusCodes sorts an operation's response codes so failures list them
+// deterministically.
+func responseStatusCodes(op *openAPIOperation) []string {
+	codes := make([]string, 0, len(op.Responses))
+	for code := range op.Responses {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
+}
+
+func operationMap(item openAPIPathItem) map[string]*openAPIOperation {
+	return map[string]*openAPIOperation{
+		http.MethodGet:    item.Get,
+		http.MethodPut:    item.Put,
+		http.MethodPost:   item.Post,
+		http.MethodDelete: item.Delete,
+	}
+}
+
+// TestOpenAPI_ErrorResponsesCarryTheSharedEnvelope fails when a 4xx/5xx answer
+// is documented without a JSON body, or with a body other than the shared
+// ErrorResponse component.
+//
+// The defect this catches (#1059): 102 error answers carried no content at all
+// and 50 more referenced the never-defined components.responses.BadRequest /
+// Unauthorized / ForbiddenEntitlement, so the only machine-readable error
+// contract in the document was a status code. A schema with no body also made
+// every property assertion written against it pass without checking anything.
+func TestOpenAPI_ErrorResponsesCarryTheSharedEnvelope(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	const errorSchemaRef = "#/components/schemas/ErrorResponse"
+	const settingsLockedRef = "#/components/responses/SettingsWriteForbidden"
+
+	checked := 0
+	for path, raw := range spec.Paths {
+		var item openAPIPathItem
+		require.NoError(t, json.Unmarshal(raw, &item))
+		for method, op := range operationMap(item) {
+			if op == nil {
+				continue
+			}
+			for _, code := range responseStatusCodes(op) {
+				status, err := strconv.Atoi(code)
+				if err != nil || status < 400 {
+					continue
+				}
+				checked++
+				response := resolveSpecResponse(t, spec, op.Responses[code])
+				schema, ok := response.jsonResponseSchema()
+				if !ok || len(schema) == 0 {
+					assert.Fail(t, fmt.Sprintf(
+						"%s %s %s documents no application/json body; every error answer is a JSON object (#1059)",
+						method, path, code))
+					continue
+				}
+
+				if op.Responses[code].Ref == settingsLockedRef {
+					// The environment-lock 403 answers {error, locked} — no
+					// message — so it is its own component whose oneOf also
+					// covers the permission-denied shape with a message.
+					assertSettingsLockedEnvelope(t, spec, schema)
+					continue
+				}
+
+				var ref struct {
+					Ref string `json:"$ref"`
+				}
+				require.NoError(t, json.Unmarshal(schema, &ref), "%s %s %s: unreadable schema", method, path, code)
+				assert.Equal(t, errorSchemaRef, ref.Ref,
+					"%s %s %s must reference the shared %s, not an ad-hoc body (#1059)", method, path, code, errorSchemaRef)
+			}
+		}
+	}
+
+	require.Greater(t, checked, 100,
+		"the walk found only %d error answers; the envelope contract would pass by checking almost nothing (#1059)", checked)
+
+	errSchema := spec.componentSchema("ErrorResponse")
+	require.NotNil(t, errSchema, "components.schemas.ErrorResponse is the envelope every error answer uses")
+	props, _ := errSchema["properties"].(map[string]interface{})
+	require.NotEmpty(t, props)
+	for _, name := range []string{"message", "status", "error", "locked", "locked_fields", "locked_terms", "validation_errors"} {
+		assert.Contains(t, props, name, "ErrorResponse must describe the %q field a handler emits", name)
+	}
+	required, _ := errSchema["required"].([]interface{})
+	assert.Contains(t, required, "message", "message is the one field every error body carries")
+}
+
+// assertSettingsLockedEnvelope checks the one documented oneOf error shape: the
+// settings-write 403, whose variants are the permission denial (status+message,
+// optional locked_fields) and the environment lock ({error, locked}, no message).
+func assertSettingsLockedEnvelope(t *testing.T, spec openAPISpecDoc, schema json.RawMessage) {
+	t.Helper()
+	resolved := spec.resolveSchema(schema)
+	require.NotNil(t, resolved)
+	variants, ok := resolved["oneOf"].([]interface{})
+	require.True(t, ok && len(variants) >= 2,
+		"SettingsWriteForbidden documents both the RBAC and lock shapes; got %v", resolved)
+	var requiresMessage, requiresLock bool
+	for _, variant := range variants {
+		v, ok := variant.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if ref, ok := v["$ref"].(string); ok {
+			if ref == "#/components/schemas/ErrorResponse" {
+				requiresMessage = true
+			}
+			continue
+		}
+		required := map[string]bool{}
+		if list, ok := v["required"].([]interface{}); ok {
+			for _, name := range list {
+				if s, ok := name.(string); ok {
+					required[s] = true
+				}
+			}
+		}
+		if required["message"] {
+			requiresMessage = true
+		}
+		if required["error"] && required["locked"] {
+			requiresLock = true
+		}
+	}
+	assert.True(t, requiresMessage, "one 403 variant must carry message; the permission denial has one")
+	assert.True(t, requiresLock, "one 403 variant must carry {error, locked}; the environment lock has no message")
+}
+
+// TestOpenAPI_WorkloadTypeIsOpenEnded fails if workload_type is documented as a
+// closed enum, or if a fabricated enum-validation message survives in the spec.
+//
+// The defect this catches (#1059, S29-06): the spec listed six workload kinds
+// while validateWorkloadTypeValues enforces only shape (non-empty, <=63 chars,
+// no whitespace, not "<none>") and real aggregator data contains "job". A
+// spec-validating client refused a value the server accepts, and the documented
+// 400 example text existed in no code path.
+func TestOpenAPI_WorkloadTypeIsOpenEnded(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	documented := map[string]bool{}
+	for path, raw := range spec.Paths {
+		var item openAPIPathItem
+		require.NoError(t, json.Unmarshal(raw, &item))
+		for method, op := range operationMap(item) {
+			if op == nil {
+				continue
+			}
+			for _, param := range op.Parameters {
+				if !strings.HasSuffix(param.Name, "workload_type") {
+					continue
+				}
+				documented[method+" "+path+" "+param.Name] = true
+				assert.Empty(t, param.Schema.Enum,
+					"%s %s %s: workload_type is matched exactly but its domain is open; an enum rejects values the server accepts (#1059)",
+					method, path, param.Name)
+			}
+		}
+	}
+	require.GreaterOrEqual(t, len(documented), 3,
+		"found only %d workload_type parameters; the open-domain check would pass by finding no parameters", len(documented))
+
+	raw, err := os.ReadFile(openapiJSONPath())
+	require.NoError(t, err)
+	for _, fabricated := range []string{"must be one of: daemonset", "invalid workload_type"} {
+		assert.NotContains(t, string(raw), fabricated,
+			"the spec documents an error message no handler produces: %q (#1059)", fabricated)
+	}
+}
+
+// TestOpenAPI_TermsEnumMatchesTermProviders fails when the recommendation_type
+// enum on /settings/terms drifts from the plugins that actually implement
+// TermProvider.
+//
+// The defect this catches (#1059, S29-05): the enum listed five plugins while
+// isValidTermPlugin accepts any plugin.ByTrait[TermProvider] entry — vm among
+// them — so a spec-validating client refused recommendation_type=vm that the
+// server accepts and persists, and that GET /settings/capabilities advertises.
+func TestOpenAPI_TermsEnumMatchesTermProviders(t *testing.T) {
+	enableAllPluginsForContractTest(t)
+	spec := loadOpenAPISpec(t)
+
+	var want []string
+	for _, provider := range plugin.ByTrait[plugin.TermProvider]() {
+		want = append(want, provider.Name())
+	}
+	sort.Strings(want)
+	require.NotEmpty(t, want, "no TermProvider plugins are registered; the enum check would compare against nothing")
+
+	path := "/recommendations/openshift/settings/terms"
+	raw, ok := spec.Paths[path]
+	require.True(t, ok)
+	var item openAPIPathItem
+	require.NoError(t, json.Unmarshal(raw, &item))
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		op := item.operation(method)
+		require.NotNil(t, op, "%s %s is not documented", method, path)
+		var param *openAPIParameter
+		for i := range op.Parameters {
+			if op.Parameters[i].Name == "recommendation_type" && op.Parameters[i].In == "query" {
+				param = &op.Parameters[i]
+			}
+		}
+		require.NotNil(t, param, "%s %s must document its required recommendation_type query parameter", method, path)
+		assert.ElementsMatch(t, want, param.Schema.Enum,
+			"%s %s: recommendation_type enum must be exactly the plugins that implement TermProvider (#1059)", method, path)
+	}
+}
+
+// TestOpenAPI_TermsEnumValuesAreAccepted proves the documented values live:
+// every enum value answers 200 and a value outside it is a 400.
+//
+// The registry comparison above reads the same table the handler consults, so
+// it cannot catch a second validator in the request path; this test can.
+func TestOpenAPI_TermsEnumValuesAreAccepted(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	const path = "/recommendations/openshift/settings/terms"
+
+	raw, ok := spec.Paths[path]
+	require.True(t, ok)
+	var item openAPIPathItem
+	require.NoError(t, json.Unmarshal(raw, &item))
+	op := item.Get
+	require.NotNil(t, op)
+	var documented []string
+	for _, param := range op.Parameters {
+		if param.Name == "recommendation_type" && param.In == "query" {
+			documented = append(documented, param.Schema.Enum...)
+		}
+	}
+	require.NotEmpty(t, documented, "the operation documents no recommendation_type values")
+
+	pool := testutil.SetupTestDB(t)
+	e := setupContractTestEcho(t, pool, "org-openapi-terms-values")
+	for _, value := range documented {
+		rec := makeContractRequest(t, e, apiV1Prefix+path+"?recommendation_type="+value)
+		assert.Equal(t, http.StatusOK, rec.Code,
+			"recommendation_type=%q is documented, so the route must accept it (body: %s)", value, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), `"window_days"`,
+			"recommendation_type=%q: a term settings answer carries each term's window_days", value)
+	}
+
+	rejected := makeContractRequest(t, e, apiV1Prefix+path+"?recommendation_type=not-a-plugin")
+	require.Equal(t, http.StatusBadRequest, rejected.Code,
+		"a value outside the enum is a 400 (body: %s)", rejected.Body.String())
+	assert.Contains(t, rejected.Body.String(), "supports terms",
+		"the 400 names the constraint the value violated")
+}
+
+// TestOpenAPI_ThresholdsAliasMatchesLiveValidator fails when the deprecated
+// /settings/thresholds recommendation_type enum disagrees with the live
+// validator, or when the deprecation the route announces is not in the spec.
+//
+// The defects this catches (#1059, S29-01/S29-02): the alias had no documented
+// parameters at all while every request without recommendation_type answers 400,
+// and it answered Deprecation: true with a successor Link while the spec showed
+// no deprecated flag. Both directions of the enum are checked against the
+// handler, so a plugin the alias starts accepting must also enter the spec.
+func TestOpenAPI_ThresholdsAliasMatchesLiveValidator(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-thresholds-alias"
+	e := setupContractTestEcho(t, pool, orgID)
+
+	const path = "/recommendations/openshift/settings/thresholds"
+	raw, ok := spec.Paths[path]
+	require.True(t, ok)
+	var item openAPIPathItem
+	require.NoError(t, json.Unmarshal(raw, &item))
+
+	enumSet := map[string]bool{}
+	var reference []string
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		op := item.operation(method)
+		require.NotNil(t, op, "%s %s is not documented", method, path)
+		assert.True(t, op.Deprecated,
+			"%s %s answers Deprecation: true and a successor Link, so the spec must mark it deprecated (#1059)", method, path)
+		var param *openAPIParameter
+		for i := range op.Parameters {
+			if op.Parameters[i].Name == "recommendation_type" && op.Parameters[i].In == "query" {
+				param = &op.Parameters[i]
+			}
+		}
+		require.NotNil(t, param, "%s %s must document its required recommendation_type query parameter", method, path)
+		require.True(t, param.Required,
+			"%s %s: the handler rejects a missing recommendation_type with 400, so it is mandatory", method, path)
+		if reference == nil {
+			reference = param.Schema.Enum
+			for _, value := range reference {
+				enumSet[value] = true
+			}
+			continue
+		}
+		assert.ElementsMatch(t, reference, param.Schema.Enum,
+			"%s %s: all three alias operations hit the same validator, so they document one enum (#1059)", method, path)
+	}
+	require.NotEmpty(t, enumSet, "the alias documents no recommendation_type values")
+
+	// Candidate set: every registered plugin (the validator's domain is plugin
+	// names) plus the documented values and one obvious non-value.
+	candidates := map[string]bool{"bogus": true}
+	for _, p := range plugin.All() {
+		candidates[p.Name()] = true
+	}
+	for value := range enumSet {
+		candidates[value] = true
+	}
+
+	var accepted, rejected int
+	for candidate := range candidates {
+		rec := makeContractRequest(t, e, apiV1Prefix+path+"?recommendation_type="+candidate)
+		body := rec.Body.String()
+		isRejected := rec.Code == http.StatusBadRequest && strings.Contains(body, "recommendation_type must be one of")
+		if isRejected {
+			rejected++
+		} else {
+			accepted++
+		}
+		assert.Equal(t, enumSet[candidate], !isRejected,
+			"recommendation_type=%q: spec enum membership is %v but the live validator %s (#1059)",
+			candidate, enumSet[candidate], map[bool]string{true: "rejects it", false: "accepts it"}[isRejected])
+	}
+	require.GreaterOrEqual(t, accepted, 2, "no candidate was accepted; the live comparison checked nothing")
+	require.GreaterOrEqual(t, rejected, 2, "no candidate was rejected; the live comparison checked nothing")
+
+	deprecatedRec := makeContractRequest(t, e, apiV1Prefix+path+"?recommendation_type=container")
+	require.Equal(t, http.StatusOK, deprecatedRec.Code, "body: %s", deprecatedRec.Body.String())
+	assert.Equal(t, "true", deprecatedRec.Header().Get("Deprecation"),
+		"the spec says deprecated; the live route must say so too")
+	assert.Contains(t, deprecatedRec.Header().Get("Link"), `rel="successor-version"`,
+		"a Deprecation announcement must name the successor route in Link")
+}
+
+// TestOpenAPI_NodeDetailDocumentsQueryParameters fails when the node-detail
+// operation stops documenting a handler-read query parameter, or documents one
+// the handler ignores, and proves each documented parameter is live.
+//
+// The defect this catches (#1059, S29-07): the operation documented only the
+// path parameter, cluster_uuid and the cluster filter refs while the handler
+// reads term, engine, include, start_date and end_date — a client built from
+// the spec could not select a term or date window.
+func TestOpenAPI_NodeDetailDocumentsQueryParameters(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	const path = "/recommendations/openshift/nodes/{node}"
+	raw, ok := spec.Paths[path]
+	require.True(t, ok)
+	var item openAPIPathItem
+	require.NoError(t, json.Unmarshal(raw, &item))
+	op := item.Get
+	require.NotNil(t, op)
+
+	queryParams := map[string]openAPIParameter{}
+	for _, param := range op.Parameters {
+		if param.In == "query" {
+			queryParams[param.Name] = param
+		}
+	}
+	for _, name := range []string{"term", "filter[engine]", "include", "start_date", "end_date"} {
+		assert.Contains(t, queryParams, name,
+			"%s does not document %q, which GetNodeUtilizationDetail reads (#1059)", path, name)
+	}
+	if term, ok := queryParams["term"]; ok {
+		assert.ElementsMatch(t, []string{"short", "medium", "long", "short_term", "medium_term", "long_term"}, term.Schema.Enum,
+			"term must document the spellings NormalizeRecommendationTermFilter accepts")
+	}
+	if engine, ok := queryParams["filter[engine]"]; ok {
+		assert.ElementsMatch(t, []string{"cost", "performance"}, engine.Schema.Enum,
+			"filter[engine] must document the values CollectEngineFilterValues accepts")
+	}
+	for _, code := range []string{"400", "404", "503"} {
+		assert.Contains(t, op.Responses, code,
+			"%s must document its %s answer; the handler emits it (#1059)", path, code)
+	}
+
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-node-detail-params"
+	e := setupContractTestEcho(t, pool, orgID)
+	// One row: term=medium, engine=cost, with explanation inputs so
+	// include=explanation has an object to add.
+	seedOpenAPINodeRecommendation(t, pool, orgID, "openapi-detail-params", "openapi-params-worker")
+	_, err := pool.Exec(context.Background(), `
+		UPDATE node_recommendations SET expl_data_days = 14, expl_target_utilization_bp = 5000
+		WHERE org_id = $1 AND node = $2`, orgID, "openapi-params-worker")
+	require.NoError(t, err)
+	detail := apiV1Prefix + "/recommendations/openshift/nodes/openapi-params-worker"
+
+	control := makeContractRequest(t, e, detail)
+	require.Equal(t, http.StatusOK, control.Code, "body: %s", control.Body.String())
+	assert.NotContains(t, control.Body.String(), `"explanation"`,
+		"include is opt-in, so the default answer carries no explanation")
+
+	for _, query := range []string{"?term=medium", "?filter[term]=medium"} {
+		rec := makeContractRequest(t, e, detail+query)
+		assert.Equal(t, http.StatusOK, rec.Code,
+			"%s selects the seeded term through %s and must answer 200 (body: %s)", detail, query, rec.Body.String())
+	}
+	for _, query := range []string{"?term=short", "?filter[term]=short_term"} {
+		rec := makeContractRequest(t, e, detail+query)
+		assert.Equal(t, http.StatusNotFound, rec.Code,
+			"%s does not select the seeded term for %s; term must narrow the answer (#1059)", detail, query)
+	}
+
+	badTerm := makeContractRequest(t, e, detail+"?term=enormous")
+	assert.Equal(t, http.StatusBadRequest, badTerm.Code,
+		"an invalid term is a 400, which the spec now documents")
+	assert.Contains(t, badTerm.Body.String(), "filter[term]",
+		"the 400 names the parameter the client has to fix")
+
+	badEngine := makeContractRequest(t, e, detail+"?filter[engine]=bogus")
+	require.Equal(t, http.StatusBadRequest, badEngine.Code,
+		"an invalid engine is a 400, which the spec now documents")
+	assert.Contains(t, badEngine.Body.String(), "invalid engine")
+
+	explained := makeContractRequest(t, e, detail+"?include=explanation")
+	require.Equal(t, http.StatusOK, explained.Code, "body: %s", explained.Body.String())
+	assert.Contains(t, explained.Body.String(), `"explanation"`,
+		"include=explanation must add the explanation object the spec documents")
+
+	badDates := makeContractRequest(t, e, detail+"?start_date=not-a-date&end_date=also-not")
+	assert.Equal(t, http.StatusOK, badDates.Code,
+		"an unparseable start_date/end_date is ignored, not rejected (#1059)")
+}
+
+// TestOpenAPI_PluginRequiredMatchesGating fails when the x-plugin-required
+// markers and the routes that actually disappear under a disabled plugin
+// disagree, in either direction.
+//
+// The defect this catches (#1059, S29-04): filterSpecByPlugins drops a path only
+// when an operation names a disabled plugin, but /settings/vm, /pvcs, /quota,
+// /cluster-quota, /snapshots* and /settings/hcp-correlation carried no marker
+// while their routes are removed (or replaced by the disabled-plugin 404) at
+// registration time — a spec-driven client generated callers for dead routes.
+// The false-marker direction is the same contract read backwards: a path that
+// keeps answering must not vanish from the served spec.
+func TestOpenAPI_PluginRequiredMatchesGating(t *testing.T) {
+	type configuration struct {
+		name  string
+		apply func(t *testing.T)
+	}
+	var configurations []configuration
+	for _, p := range plugin.All() {
+		name := p.Name()
+		configurations = append(configurations, configuration{
+			name: name,
+			apply: func(t *testing.T) {
+				t.Setenv("ROS_BUSINESS_HOURS_ENABLED", "true")
+				t.Setenv("ROS_DISABLED_PLUGINS", name)
+			},
+		})
+	}
+	// Business hours is a feature flag, not a plugin, but the spec gates its
+	// routes with the same marker mechanism.
+	configurations = append(configurations, configuration{
+		name: "business-hours",
+		apply: func(t *testing.T) {
+			t.Setenv("ROS_DISABLED_PLUGINS", "")
+			t.Setenv("ROS_BUSINESS_HOURS_ENABLED", "false")
+		},
+	})
+
+	t.Setenv("ROS_ENABLED_PLUGINS", "")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	t.Setenv("ROS_BUSINESS_HOURS_ENABLED", "true")
+	t.Setenv("ROS_VISUAL_INSIGHTS_ENABLED", "true")
+	config.ResetForTest()
+	_ = config.GetConfig()
+	baseline := registeredRouteHandlers(t)
+	require.Greater(t, len(baseline), 50, "the route census is empty; the gating comparison would check nothing")
+
+	markers := specPluginMarkers(t)
+	require.Greater(t, len(markers), 50, "the spec carries only %d x-plugin-required markers", len(markers))
+
+	known := map[string]bool{"business-hours": true}
+	for _, p := range plugin.All() {
+		known[p.Name()] = true
+	}
+	for key, marker := range markers {
+		if marker == "" {
+			continue
+		}
+		assert.True(t, known[marker],
+			"%s names plugin %q, which is not registered; the served-spec filter would never match it", key, marker)
+	}
+
+	for _, configuration := range configurations {
+		t.Run(configuration.name, func(t *testing.T) {
+			configuration.apply(t)
+			config.ResetForTest()
+			_ = config.GetConfig()
+			if configuration.name != "business-hours" {
+				require.False(t, plugin.EnabledFor(configuration.name),
+					"disabling %s did not take effect; the environment is not reaching the registry", configuration.name)
+			}
+			disabled := registeredRouteHandlers(t)
+
+			for key := range baseline {
+				disabledName, present := disabled[key]
+				gated := !present || strings.Contains(disabledName, "disabledPluginRoute404")
+				marked := markers[key] == configuration.name
+				if gated && !marked {
+					assert.Fail(t, fmt.Sprintf(
+						"%s is removed when %s is disabled, but the spec does not mark it x-plugin-required: %s — the served spec advertises a dead route (#1059)",
+						key, configuration.name, configuration.name))
+				}
+				if marked && !gated {
+					assert.Fail(t, fmt.Sprintf(
+						"%s is marked x-plugin-required: %s but still answers when %s is disabled; the served spec hides a live route (#1059)",
+						key, configuration.name, configuration.name))
+				}
+			}
+		})
+	}
+}
+
+// registeredRouteHandlers censuses the v1 route table with the current plugin
+// configuration, keyed the same way as openapi.json paths so a spec operation
+// and its registration share a key.
+func registeredRouteHandlers(t *testing.T) map[string]string {
+	t.Helper()
+	e := echo.New()
+	registerContractTestRoutes(e)
+	out := make(map[string]string)
+	for _, route := range e.Routes() {
+		if route.Method == http.MethodHead || route.Method == echo.RouteNotFound {
+			continue
+		}
+		out[route.Method+" "+normalizeRoutePattern(route.Path)] = route.Name
+	}
+	return out
+}
+
+// specPluginMarkers maps every documented operation to its x-plugin-required
+// value (empty when absent), keyed like registeredRouteHandlers.
+func specPluginMarkers(t *testing.T) map[string]string {
+	t.Helper()
+	spec := loadOpenAPISpec(t)
+	out := make(map[string]string)
+	for path, raw := range spec.Paths {
+		var item openAPIPathItem
+		require.NoError(t, json.Unmarshal(raw, &item))
+		for method, op := range operationMap(item) {
+			if op == nil {
+				continue
+			}
+			out[method+" "+normalizeRoutePattern(path)] = op.XPluginRequired
+		}
+	}
+	return out
 }
