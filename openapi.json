@@ -6440,7 +6440,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/SnapshotAgeDistribution"
                 }
               }
             }
@@ -6460,7 +6460,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/SnapshotCostByType"
                 }
               }
             }
@@ -6480,7 +6480,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/SnapshotSummaryList"
                 }
               }
             }
@@ -10862,6 +10862,264 @@
             "nullable": true
           }
         }
+      },
+      "SnapshotSummaryRow": {
+        "type": "object",
+        "description": "One namespace or cluster group of snapshot recommendations. group_by selects the grain: project (the default) groups by namespace with the cluster it sits on, cluster groups by cluster.",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "The namespace the group covers. Empty when group_by=cluster, where the natural key is the cluster."
+          },
+          "cluster_uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "snapshot_count": {
+            "type": "integer",
+            "description": "Snapshots in the group."
+          },
+          "actionable_snapshot_count": {
+            "type": "integer",
+            "description": "Snapshots whose type is orphaned, stale, never_restored or redundant."
+          },
+          "counts_by_type": {
+            "type": "object",
+            "description": "Snapshot count per recommendation type. Every type is present, including zero counts, so a client can read a series without nil checks.",
+            "properties": {
+              "orphaned": {
+                "type": "integer",
+                "description": "Snapshot count for this type."
+              },
+              "stale": {
+                "type": "integer",
+                "description": "Snapshot count for this type."
+              },
+              "never_restored": {
+                "type": "integer",
+                "description": "Snapshot count for this type."
+              },
+              "redundant": {
+                "type": "integer",
+                "description": "Snapshot count for this type."
+              },
+              "managed": {
+                "type": "integer",
+                "description": "Snapshot count for this type."
+              },
+              "active": {
+                "type": "integer",
+                "description": "Snapshot count for this type."
+              }
+            },
+            "required": [
+              "orphaned",
+              "stale",
+              "never_restored",
+              "redundant",
+              "managed",
+              "active"
+            ]
+          },
+          "total_restore_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Summed restore size of every snapshot in the group."
+          },
+          "total_restore_size_gib": {
+            "type": "number",
+            "format": "double",
+            "description": "total_restore_size_bytes in GiB."
+          },
+          "reclaimable_restore_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Summed restore size of the actionable types only."
+          },
+          "reclaimable_restore_size_gib": {
+            "type": "number",
+            "format": "double",
+            "description": "reclaimable_restore_size_bytes in GiB."
+          },
+          "total_monthly_holding_cost_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "Summed monthly holding cost of every snapshot in the group, in USD."
+          },
+          "reclaimable_monthly_holding_cost_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "Summed monthly holding cost of the actionable types only, in USD."
+          },
+          "age_days": {
+            "type": "object",
+            "description": "Oldest and newest snapshot age in the group, in days. Both are 0 when the group is empty.",
+            "properties": {
+              "min": {
+                "type": "integer",
+                "description": "Youngest snapshot age in days."
+              },
+              "max": {
+                "type": "integer",
+                "description": "Oldest snapshot age in days."
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ]
+          }
+        },
+        "required": [
+          "namespace",
+          "cluster_uuid",
+          "snapshot_count",
+          "actionable_snapshot_count",
+          "counts_by_type",
+          "total_restore_size_bytes",
+          "total_restore_size_gib",
+          "reclaimable_restore_size_bytes",
+          "reclaimable_restore_size_gib",
+          "total_monthly_holding_cost_usd",
+          "reclaimable_monthly_holding_cost_usd",
+          "age_days"
+        ]
+      },
+      "SnapshotSummaryList": {
+        "type": "object",
+        "description": "Paginated snapshot summary groups.",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "description": "Number of groups matching the query."
+              },
+              "limit": {
+                "type": "integer",
+                "description": "Maximum groups per page."
+              },
+              "offset": {
+                "type": "integer",
+                "description": "Groups skipped."
+              },
+              "currency": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "limit",
+              "offset",
+              "currency"
+            ]
+          },
+          "links": {
+            "$ref": "#/components/schemas/PaginationLinks"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotSummaryRow"
+            }
+          }
+        },
+        "required": [
+          "meta",
+          "links",
+          "data"
+        ]
+      },
+      "SnapshotAgeBucket": {
+        "type": "object",
+        "description": "One age bucket of the snapshot age histogram.",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Human label for the bucket, for example \"7-30 days\" or \"90+ days\"."
+          },
+          "min_days": {
+            "type": "integer",
+            "description": "Inclusive lower age bound in days."
+          },
+          "max_days": {
+            "type": "integer",
+            "format": "int",
+            "nullable": true,
+            "description": "Inclusive upper age bound in days. Null for the last, unbounded bucket."
+          },
+          "count": {
+            "type": "integer",
+            "description": "Snapshots whose age falls in the bucket."
+          }
+        },
+        "required": [
+          "label",
+          "min_days",
+          "max_days",
+          "count"
+        ]
+      },
+      "SnapshotAgeDistribution": {
+        "type": "object",
+        "description": "Snapshot counts bucketed by age, with the caller's bucket boundaries applied.",
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotAgeBucket"
+            },
+            "description": "One entry per bucket, in ascending age order, including empty buckets."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Snapshots across every bucket."
+          }
+        },
+        "required": [
+          "buckets",
+          "total"
+        ]
+      },
+      "SnapshotCostByTypeItem": {
+        "type": "object",
+        "description": "Snapshot holding cost and count for one recommendation type.",
+        "properties": {
+          "recommendation_type": {
+            "type": "string",
+            "description": "Snapshot recommendation type the cost is grouped by."
+          },
+          "total_cost_cents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Summed monthly holding cost for the type, in cents."
+          },
+          "count": {
+            "type": "integer",
+            "description": "Snapshots of this type."
+          }
+        },
+        "required": [
+          "recommendation_type",
+          "total_cost_cents",
+          "count"
+        ]
+      },
+      "SnapshotCostByType": {
+        "type": "object",
+        "description": "Snapshot holding cost grouped by recommendation type, most expensive first.",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotCostByTypeItem"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
       },
       "GPURecommendation": {
         "type": "object",

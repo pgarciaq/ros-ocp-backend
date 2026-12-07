@@ -819,9 +819,6 @@ var openAPIUndocumentedResponses = map[string]string{
 	"/recommendations/openshift/namespace/{recommendation-id}":               "bare 200; no contract test",
 	"/recommendations/openshift/nodes/{recommendation-id}":                   "bare 200; the detail test resolves nothing to assert against",
 	"/recommendations/openshift/settings/hcp-correlation":                    "bare 200; no contract test",
-	"/recommendations/openshift/snapshots/age-distribution":                  "bare 200; no contract test and no snapshot fixture",
-	"/recommendations/openshift/snapshots/cost-by-type":                      "bare 200; no contract test and no snapshot fixture",
-	"/recommendations/openshift/snapshots/summary":                           "bare 200; no contract test and no snapshot fixture",
 	"/openshift/namespace/recommendations":                                   "bare 200; legacy alias that only the route census references",
 }
 
@@ -2112,6 +2109,189 @@ func TestOpenAPI_SnapshotSettings_ResponseFields(t *testing.T) {
 		"inventory_fresh_hours",
 		"locked_fields",
 	})
+}
+
+// seedOpenAPISnapshotRecommendations seeds three snapshots in one namespace:
+// two actionable types and one active, with distinct sizes, ages and costs. The
+// distinct values are the point — a SUM cannot pass as a MAX, the actionable
+// filter is observable against a snapshot_count that differs from it, and the
+// ages land in different histogram buckets.
+func seedOpenAPISnapshotRecommendations(t *testing.T, pool *pgxpool.Pool, orgID string) (clusterUUID, namespace string) {
+	t.Helper()
+	ctx := context.Background()
+	clusterUUID = testutil.TestClusterUUID
+	namespace = "openapi-snapshot-ns"
+
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO snapshot_recommendation_sets (
+			org_id, cluster_uuid, namespace, snapshot_name, creation_timestamp,
+			restore_size_bytes, age_days, recommendation_type, estimated_cost_cents
+		) VALUES
+			($1, $2::uuid, $3, 'openapi-snap-orphaned', NOW() - INTERVAL '10 days', 1000, 10, 'orphaned', 100),
+			($1, $2::uuid, $3, 'openapi-snap-stale',    NOW() - INTERVAL '200 days', 2000, 200, 'stale', 200),
+			($1, $2::uuid, $3, 'openapi-snap-active',   NOW() - INTERVAL '20 days', 3000, 20, 'active', 400)`,
+		orgID, clusterUUID, namespace)
+	require.NoError(t, err)
+	return clusterUUID, namespace
+}
+
+func TestOpenAPI_SnapshotSummary_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-snapshot-summary"
+	clusterUUID, namespace := seedOpenAPISnapshotRecommendations(t, pool, orgID)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/snapshots/summary")
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	summarySchema := getResponseSchema(spec, "/recommendations/openshift/snapshots/summary")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), summarySchema)
+
+	var resp map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	rows, ok := resp["data"].([]interface{})
+	require.True(t, ok)
+	require.Len(t, rows, 1, "the three snapshots share one namespace, so they form one group")
+	row, ok := rows[0].(map[string]interface{})
+	require.True(t, ok)
+	assertObjectHasSpecProperties(t, row, spec.componentSchema("SnapshotSummaryRow"), "data[0]")
+
+	// The aggregates, not only the field names: sum-vs-max and
+	// actionable-vs-total differ in this fixture, so a wrong aggregate shows.
+	assert.Equal(t, float64(3), row["snapshot_count"])
+	assert.Equal(t, float64(2), row["actionable_snapshot_count"], "actionable counts the four actionable types, not every snapshot")
+	assert.Equal(t, float64(6000), row["total_restore_size_bytes"])
+	assert.Equal(t, float64(3000), row["reclaimable_restore_size_bytes"], "reclaimable sums the actionable rows only")
+	assert.Equal(t, float64(7), row["total_monthly_holding_cost_usd"])
+	assert.Equal(t, float64(3), row["reclaimable_monthly_holding_cost_usd"])
+	assert.Equal(t, namespace, row["namespace"])
+	assert.Equal(t, clusterUUID, row["cluster_uuid"])
+
+	counts, ok := row["counts_by_type"].(map[string]interface{})
+	require.True(t, ok, "counts_by_type is always an object, empty groups included")
+	assert.Equal(t, float64(1), counts["orphaned"])
+	assert.Equal(t, float64(1), counts["stale"])
+	assert.Equal(t, float64(1), counts["active"])
+	assert.Equal(t, float64(0), counts["managed"], "types with no rows still carry a zero")
+	ages, ok := row["age_days"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, float64(10), ages["min"])
+	assert.Equal(t, float64(200), ages["max"])
+
+	// group_by=cluster serves the same component with namespace empty: the key
+	// stays because the handler emits it unconditionally, and the cluster is
+	// then the group's identity.
+	clusterRec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/snapshots/summary?group_by[cluster]=*")
+	require.Equal(t, http.StatusOK, clusterRec.Code, "body: %s", clusterRec.Body.String())
+	require.NoError(t, json.Unmarshal(clusterRec.Body.Bytes(), &resp))
+	rows, ok = resp["data"].([]interface{})
+	require.True(t, ok)
+	require.NotEmpty(t, rows)
+	clusterRow, ok := rows[0].(map[string]interface{})
+	require.True(t, ok)
+	assertObjectHasSpecProperties(t, clusterRow, spec.componentSchema("SnapshotSummaryRow"), "data[0] grouped by cluster")
+	assert.Equal(t, "", clusterRow["namespace"])
+}
+
+func TestOpenAPI_SnapshotAgeDistribution_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-snapshot-age"
+	seedOpenAPISnapshotRecommendations(t, pool, orgID)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/snapshots/age-distribution")
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	distSchema := getResponseSchema(spec, "/recommendations/openshift/snapshots/age-distribution")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), distSchema)
+
+	var resp map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	buckets, ok := resp["buckets"].([]interface{})
+	require.True(t, ok)
+	require.Len(t, buckets, 4, "the default boundaries 7/30/90 produce four buckets")
+
+	// Ages 10 and 20 fall in 7-30, 200 falls in 90+; the empty buckets are
+	// still served, so a client can draw the histogram without filling gaps.
+	want := []struct {
+		label string
+		min   float64
+		max   interface{}
+		count float64
+	}{
+		{"<7 days", 0, float64(6), 0},
+		{"7-30 days", 7, float64(29), 2},
+		{"30-90 days", 30, float64(89), 0},
+		{"90+ days", 90, nil, 1},
+	}
+	for i, expected := range want {
+		bucket, ok := buckets[i].(map[string]interface{})
+		require.True(t, ok)
+		label := fmt.Sprintf("buckets[%d]", i)
+		assertObjectHasSpecProperties(t, bucket, spec.componentSchema("SnapshotAgeBucket"), label)
+		assert.Equal(t, expected.label, bucket["label"], label)
+		assert.Equal(t, expected.min, bucket["min_days"], label)
+		assert.Equal(t, expected.max, bucket["max_days"], label)
+		assert.Equal(t, expected.count, bucket["count"], label)
+	}
+	assert.Equal(t, float64(3), resp["total"])
+}
+
+func TestOpenAPI_SnapshotCostByType_ResponseFields(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-openapi-snapshot-cost"
+	seedOpenAPISnapshotRecommendations(t, pool, orgID)
+	e := setupContractTestEcho(t, pool, orgID)
+
+	rec := makeContractRequest(t, e, apiV1Prefix+"/recommendations/openshift/snapshots/cost-by-type")
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	costSchema := getResponseSchema(spec, "/recommendations/openshift/snapshots/cost-by-type")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), costSchema)
+
+	var resp map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	rows, ok := resp["data"].([]interface{})
+	require.True(t, ok)
+	require.Len(t, rows, 3, "one row per recommendation type present")
+
+	itemSchema := spec.componentSchema("SnapshotCostByTypeItem")
+	for i, raw := range rows {
+		row, ok := raw.(map[string]interface{})
+		require.True(t, ok)
+		assertObjectHasSpecProperties(t, row, itemSchema, fmt.Sprintf("data[%d]", i))
+	}
+
+	// Ordered by cost, descending, and each type sums its own rows.
+	want := []struct {
+		recType string
+		cents   float64
+	}{
+		{"active", 400},
+		{"stale", 200},
+		{"orphaned", 100},
+	}
+	for i, expected := range want {
+		row, ok := rows[i].(map[string]interface{})
+		require.True(t, ok)
+		assert.Equal(t, expected.recType, row["recommendation_type"], fmt.Sprintf("data[%d]", i))
+		assert.Equal(t, expected.cents, row["total_cost_cents"], fmt.Sprintf("data[%d]", i))
+		assert.Equal(t, float64(1), row["count"], fmt.Sprintf("data[%d]", i))
+	}
 }
 
 func TestOpenAPI_IdleDetectionSettings_ResponseFields(t *testing.T) {
