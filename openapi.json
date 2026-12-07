@@ -692,7 +692,7 @@
             "content": {
               "application/json; charset=UTF-8": {
                 "schema": {
-                  "$ref": "#/components/schemas/NativePlot"
+                  "$ref": "#/components/schemas/RecommendationDetail"
                 }
               }
             }
@@ -7149,7 +7149,7 @@
             "content": {
               "application/json; charset=UTF-8": {
                 "schema": {
-                  "$ref": "#/components/schemas/NativePlot"
+                  "$ref": "#/components/schemas/Recommendations"
                 }
               }
             }
@@ -7922,7 +7922,7 @@
                 "content": {
                     "application/json; charset=UTF-8": {
                         "schema": {
-                            "$ref": "#/components/schemas/NativePlot"
+                            "$ref": "#/components/schemas/RecommendationDetail"
                         }
                     }
                 }
@@ -8372,103 +8372,6 @@
             "type": "string",
             "example": "project-ros-A1"
           },
-          "recommendations": {
-            "type": "object",
-            "properties": {
-              "current": {
-                "type": "object",
-                "properties": {
-                  "limits": {
-                    "type": "object",
-                    "properties": {
-                      "cpu": {
-                        "type": "object",
-                        "properties": {
-                          "amount": {
-                            "type": "number",
-                            "example": 2
-                          },
-                          "format": {
-                            "type": "string",
-                            "example": ""
-                          }
-                        }
-                      },
-                      "memory": {
-                        "type": "object",
-                        "properties": {
-                          "amount": {
-                            "type": "number",
-                            "example": 30.715
-                          },
-                          "format": {
-                            "type": "string",
-                            "example": "Mi"
-                          }
-                        }
-                      }
-                    }
-                  },
-                  "requests": {
-                    "type": "object",
-                    "properties": {
-                      "cpu": {
-                        "type": "object",
-                        "properties": {
-                          "amount": {
-                            "type": "number",
-                            "example": 2
-                          },
-                          "format": {
-                            "type": "string",
-                            "example": ""
-                          }
-                        }
-                      },
-                      "memory": {
-                        "type": "object",
-                        "properties": {
-                          "amount": {
-                            "type": "number",
-                            "example": 20.391
-                          },
-                          "format": {
-                            "type": "string",
-                            "example": "Mi"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              },
-              "notification_codes": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                },
-                "description": "Notification codes for the row, deduplicated across terms and engines (ADR-0293 slim list shape). Served on HCP list rows and on engine-synthesized (native) rows of the classic lists; full per-engine notifications maps are detail-only and never nest on HCP list rows."
-              },
-              "monitoring_end_time": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "recommendation_terms": {
-                "type": "object",
-                "properties": {
-                  "long_term": {
-                    "$ref": "#/components/schemas/LongTermRecommendation"
-                  },
-                  "medium_term": {
-                    "$ref": "#/components/schemas/MediumTermRecommendation"
-                  },
-                  "short_term": {
-                    "$ref": "#/components/schemas/ShortTermRecommendation"
-                  }
-                }
-              }
-            }
-          },
           "source_id": {
             "type": "string",
             "example": "0920ff0d-f1d6-4fe2-8bf3-18e6074bd27b"
@@ -8515,6 +8418,467 @@
           "idle_state": {
             "type": "string",
             "description": "Idle classification (for example active or idle). Served on GET /recommendations/openshift; the /container list omits it."
+          },
+          "recommendations": {
+            "$ref": "#/components/schemas/RecommendationPayload"
+          }
+        },
+        "required": [
+          "cluster_alias",
+          "cluster_uuid",
+          "container",
+          "id",
+          "last_reported",
+          "project",
+          "recommendations",
+          "source_id",
+          "workload",
+          "workload_type"
+        ]
+      },
+      "RecommendationPayload": {
+        "type": "object",
+        "properties": {
+          "current": {
+            "type": "object",
+            "properties": {
+              "limits": {
+                "type": "object",
+                "properties": {
+                  "cpu": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 2
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": ""
+                      }
+                    }
+                  },
+                  "memory": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 30.715
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": "Mi"
+                      }
+                    }
+                  }
+                }
+              },
+              "requests": {
+                "type": "object",
+                "properties": {
+                  "cpu": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 2
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": ""
+                      }
+                    }
+                  },
+                  "memory": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 20.391
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": "Mi"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "notification_codes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Notification codes for the row, deduplicated across terms and engines (ADR-0293 slim list shape). Served on HCP list rows and on engine-synthesized (native) rows of the classic lists; full per-engine notifications maps are detail-only and never nest on HCP list rows."
+          },
+          "monitoring_end_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recommendation_terms": {
+            "type": "object",
+            "properties": {
+              "long_term": {
+                "$ref": "#/components/schemas/LongTermRecommendation"
+              },
+              "medium_term": {
+                "$ref": "#/components/schemas/MediumTermRecommendation"
+              },
+              "short_term": {
+                "$ref": "#/components/schemas/ShortTermRecommendation"
+              }
+            }
+          },
+          "estimated_monthly_savings": {
+            "$ref": "#/components/schemas/MoneyAmount",
+            "description": "Estimated monthly savings for the row. Served when savings estimates are enabled and cost data is available; omitted otherwise."
+          },
+          "replicas": {
+            "type": "object",
+            "description": "Replica facts behind the workload; served when the row carries replica data.",
+            "properties": {
+              "min": {
+                "type": "integer",
+                "description": "Fewest replicas observed over the window."
+              },
+              "max": {
+                "type": "integer",
+                "description": "Most replicas observed over the window."
+              },
+              "avg": {
+                "type": "integer",
+                "description": "Mean replica count over the window."
+              },
+              "desired": {
+                "type": "integer",
+                "description": "Desired replica count from the workload spec; omitted when unknown."
+              },
+              "available": {
+                "type": "integer",
+                "description": "Available replica count from the workload status; omitted when unknown."
+              },
+              "source": {
+                "type": "string",
+                "description": "Where the replica facts came from; omitted when unknown."
+              }
+            },
+            "required": [
+              "min",
+              "max",
+              "avg"
+            ]
+          },
+          "cpu_savings": {
+            "$ref": "#/components/schemas/MoneyAmount",
+            "description": "CPU portion of the estimated monthly savings; omitted when savings are unavailable."
+          },
+          "memory_savings": {
+            "$ref": "#/components/schemas/MoneyAmount",
+            "description": "Memory portion of the estimated monthly savings; omitted when savings are unavailable."
+          }
+        },
+        "required": [
+          "monitoring_end_time",
+          "recommendation_terms"
+        ]
+      },
+      "DetailRecommendationPayload": {
+        "type": "object",
+        "description": "Recommendation data of one container detail row on the native branch. The replicas and replica_optimization blocks are served when digest replica facts exist; the savings block when savings estimates are enabled and cost data is available.",
+        "properties": {
+          "current": {
+            "type": "object",
+            "properties": {
+              "limits": {
+                "type": "object",
+                "properties": {
+                  "cpu": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 2
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": ""
+                      }
+                    }
+                  },
+                  "memory": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 30.715
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": "Mi"
+                      }
+                    }
+                  }
+                }
+              },
+              "requests": {
+                "type": "object",
+                "properties": {
+                  "cpu": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 2
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": ""
+                      }
+                    }
+                  },
+                  "memory": {
+                    "type": "object",
+                    "properties": {
+                      "amount": {
+                        "type": "number",
+                        "example": 20.391
+                      },
+                      "format": {
+                        "type": "string",
+                        "example": "Mi"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "replicas": {
+            "type": "object",
+            "description": "Replica facts behind the workload; served when the row carries replica data.",
+            "properties": {
+              "min": {
+                "type": "integer",
+                "description": "Fewest replicas observed over the window."
+              },
+              "max": {
+                "type": "integer",
+                "description": "Most replicas observed over the window."
+              },
+              "avg": {
+                "type": "integer",
+                "description": "Mean replica count over the window."
+              },
+              "desired": {
+                "type": "integer",
+                "description": "Desired replica count from the workload spec; omitted when unknown."
+              },
+              "available": {
+                "type": "integer",
+                "description": "Available replica count from the workload status; omitted when unknown."
+              },
+              "source": {
+                "type": "string",
+                "description": "Where the replica facts came from; omitted when unknown."
+              }
+            },
+            "required": [
+              "min",
+              "max",
+              "avg"
+            ]
+          },
+          "replica_optimization": {
+            "type": "object",
+            "description": "Replica count recommendation for the workload; served when replica optimization applies.",
+            "properties": {
+              "recommended_replicas": {
+                "type": "integer",
+                "description": "Recommended replica count."
+              },
+              "confidence": {
+                "type": "string",
+                "description": "Confidence in the recommendation, for example high or medium."
+              },
+              "explanation": {
+                "type": "string",
+                "description": "Why the count was recommended; omitted when no explanation was produced."
+              }
+            },
+            "required": [
+              "recommended_replicas",
+              "confidence"
+            ]
+          },
+          "estimated_monthly_savings": {
+            "$ref": "#/components/schemas/MoneyAmount"
+          },
+          "monitoring_end_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recommendation_terms": {
+            "type": "object",
+            "properties": {
+              "long_term": {
+                "$ref": "#/components/schemas/LongTermRecommendation"
+              },
+              "medium_term": {
+                "$ref": "#/components/schemas/MediumTermRecommendation"
+              },
+              "short_term": {
+                "$ref": "#/components/schemas/ShortTermRecommendation"
+              }
+            }
+          }
+        },
+        "required": [
+          "monitoring_end_time",
+          "recommendation_terms"
+        ]
+      },
+      "RecommendationDetail": {
+        "type": "object",
+        "description": "One container recommendation detail, as served by the canonical and HCP detail routes. The native branch serves the full row; the legacy Kruize fallback serves the same core fields without the native-only ones (currency, idle_state, idle and peak metrics, GPU), so those are optional here. The HCP route additionally serves the topology facts hosted_cluster_id/incomplete/management.",
+        "properties": {
+          "cluster_alias": {
+            "type": "string",
+            "example": "test_cost_ocp_ros_3c462dbe"
+          },
+          "cluster_uuid": {
+            "type": "string",
+            "example": "d29c4b8b-f1a8-471c-ab95-b64e36bb51a9"
+          },
+          "container": {
+            "type": "string",
+            "example": "pod-ros-A11"
+          },
+          "id": {
+            "type": "string",
+            "example": "721eb376-13a9-43ab-868e-755aa1ce7f2a"
+          },
+          "last_reported": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2023-04-18T15:48:54.000Z"
+          },
+          "project": {
+            "type": "string",
+            "example": "project-ros-A1"
+          },
+          "source_id": {
+            "type": "string",
+            "example": "0920ff0d-f1d6-4fe2-8bf3-18e6074bd27b"
+          },
+          "workload": {
+            "type": "string",
+            "example": "pod-ros-A11"
+          },
+          "workload_type": {
+            "type": "string",
+            "example": "deploymentconfig"
+          },
+          "hosted_cluster_id": {
+            "type": "string",
+            "example": "d5d31999-89ed-4c13-b5e8-c9193f62e630",
+            "description": "Frozen HostedCluster association for HCP control-plane recommendations; omitted when unassociated."
+          },
+          "management": {
+            "type": "boolean",
+            "example": false,
+            "description": "Topology fact for the row's cluster: true when the clusters row's cluster_topology class is 'management'. Served as an explicit boolean on HCP surface rows (list and detail). Independent of incomplete - they answer different questions (which cluster vs is attribution missing)."
+          },
+          "incomplete": {
+            "type": "boolean",
+            "example": false,
+            "description": "True when the HCP surface row is evidenced (namespace in the clusters row's hcp_namespaces list or a complete fresh snapshot) but its hosted association is missing (hosted_cluster_id empty). Never fired under filter[scope]=management, whose rows sit outside hcp_namespaces by construction. Independent of management: an evidenced namespace on a management cluster legitimately has both flags true."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Display currency of the row amounts. Served by the native branch; omitted by the legacy fallback."
+          },
+          "idle_state": {
+            "type": "string",
+            "description": "Idle classification for the row (for example active or idle). Served by the native branch; omitted by the legacy fallback."
+          },
+          "recommendations": {
+            "$ref": "#/components/schemas/DetailRecommendationPayload"
+          },
+          "analytics_incomplete": {
+            "type": "boolean",
+            "description": "True when the row analytics are incomplete for the window; omitted otherwise."
+          },
+          "analytics_incomplete_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the incomplete analytics were last recorded; omitted when analytics are complete."
+          },
+          "ingest_hooks_failed": {
+            "type": "boolean",
+            "description": "True when a post-ingest hook failed for the row; omitted otherwise."
+          },
+          "ingest_hooks_failed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the ingest hook failure was recorded; omitted when no hook failed."
+          },
+          "idle_since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the current idle run; omitted when the row is not idle."
+          },
+          "idle_duration_days": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Length of the current idle run in days; omitted when the row is not idle."
+          },
+          "peak_cpu_millicores": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Peak CPU usage over the window in millicores; omitted when idle metrics are unavailable."
+          },
+          "peak_memory_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Peak memory usage over the window in bytes; omitted when idle metrics are unavailable."
+          },
+          "estimated_monthly_waste": {
+            "$ref": "#/components/schemas/MoneyAmount",
+            "description": "Monthly cost of the idle capacity; omitted when savings are disabled or the row is not idle."
+          },
+          "idle_recommendation": {
+            "type": "object",
+            "description": "Idle or zombie action for the row; omitted when the row is active.",
+            "properties": {
+              "action": {
+                "type": "string",
+                "description": "Action to take, for example terminate."
+              },
+              "confidence": {
+                "type": "string",
+                "description": "Confidence in the action, for example high or medium."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why the action was recommended."
+              }
+            },
+            "required": [
+              "action",
+              "confidence",
+              "reason"
+            ]
+          },
+          "gpu": {
+            "type": "object",
+            "description": "Per-GPU-model recommendations; omitted when the row carries no GPU data.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GPURecommendation"
+            }
           }
         },
         "required": [
@@ -8557,8 +8921,15 @@
                 "$ref": "#/components/schemas/PerformanceRecommendation"
               }
             }
+          },
+          "plots": {
+            "$ref": "#/components/schemas/NativePlot",
+            "description": "Digest-based percentile-band plot data (p50/p95/p99/max per bucket, ADR-0292). Served per term by the native branch; absent when no digest history exists or when the legacy Kruize body serves the row."
           }
-        }
+        },
+        "required": [
+          "recommendation_engines"
+        ]
       },
       "MediumTermRecommendation": {
         "type": "object",
@@ -8583,8 +8954,19 @@
                 "$ref": "#/components/schemas/PerformanceRecommendation"
               }
             }
+          },
+          "business_hours_plots": {
+            "$ref": "#/components/schemas/NativePlot",
+            "description": "Digest-based percentile-band plot data (p50/p95/p99/max per bucket, ADR-0292). Absent when business hours are not configured or no data exists."
+          },
+          "plots": {
+            "$ref": "#/components/schemas/NativePlot",
+            "description": "Digest-based percentile-band plot data (p50/p95/p99/max per bucket, ADR-0292). Served per term by the native branch; absent when no digest history exists or when the legacy Kruize body serves the row."
           }
-        }
+        },
+        "required": [
+          "recommendation_engines"
+        ]
       },
       "ShortTermRecommendation": {
         "type": "object",
@@ -8609,8 +8991,19 @@
                 "$ref": "#/components/schemas/PerformanceRecommendation"
               }
             }
+          },
+          "business_hours_plots": {
+            "$ref": "#/components/schemas/NativePlot",
+            "description": "Digest-based percentile-band plot data (p50/p95/p99/max per bucket, ADR-0292). Absent when business hours are not configured or no data exists."
+          },
+          "plots": {
+            "$ref": "#/components/schemas/NativePlot",
+            "description": "Digest-based percentile-band plot data (p50/p95/p99/max per bucket, ADR-0292). Served per term by the native branch; absent when no digest history exists or when the legacy Kruize body serves the row."
           }
-        }
+        },
+        "required": [
+          "recommendation_engines"
+        ]
       },
       "CostRecommendation": {
         "type": "object",

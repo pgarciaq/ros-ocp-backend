@@ -1542,6 +1542,261 @@ func TestOpenAPI_ContainerListPaths_ResponseFields(t *testing.T) {
 	}
 }
 
+// canonicalDetailID returns a container id whose native rows exist, so the
+// canonical detail route takes the native branch.
+func canonicalDetailID(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	var id string
+	require.NoError(t, database.Pool.QueryRow(ctx,
+		`SELECT container_id FROM recommendation_sets WHERE stale = false LIMIT 1`).Scan(&id))
+	require.NotEmpty(t, id)
+	return id
+}
+
+var detailTermComponents = map[string]string{
+	"short_term":  "ShortTermRecommendation",
+	"medium_term": "MediumTermRecommendation",
+	"long_term":   "LongTermRecommendation",
+}
+
+// assertDetailPayloadShape walks the nested recommendations payload against the
+// component that describes the serving branch: the native branch builds
+// DetailRecommendations, the legacy fallback serves the stored legacy payload.
+// duration_in_hours and recommendation_engines are demanded here rather than
+// declared required, because the shared term component is also used by the
+// list row, whose terms carry the engines only.
+func assertDetailPayloadShape(t *testing.T, spec openAPISpecDoc, body map[string]interface{}, payloadComponent string) {
+	t.Helper()
+	payload, ok := body["recommendations"].(map[string]interface{})
+	require.True(t, ok, "the detail body carries a recommendations object")
+	assertObjectHasSpecProperties(t, payload, spec.componentSchema(payloadComponent), "recommendations")
+
+	terms, ok := payload["recommendation_terms"].(map[string]interface{})
+	require.True(t, ok, "recommendations carries recommendation_terms")
+	for key, component := range detailTermComponents {
+		raw, ok := terms[key]
+		require.True(t, ok, "recommendation_terms carries %s", key)
+		term, ok := raw.(map[string]interface{})
+		require.True(t, ok, "%s is an object", key)
+		label := "recommendations.recommendation_terms." + key
+		assertObjectHasSpecProperties(t, term, spec.componentSchema(component), label)
+		assert.Contains(t, term, "duration_in_hours", "%s carries the term duration", label)
+		assert.Contains(t, term, "recommendation_engines", "%s carries its engine block", label)
+		if plots, present := term["plots"]; present {
+			plot, ok := plots.(map[string]interface{})
+			require.True(t, ok, "%s.plots is an object when present", label)
+			assertObjectHasSpecProperties(t, plot, spec.componentSchema("NativePlot"), label+".plots")
+		}
+	}
+}
+
+func detailBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]interface{} {
+	t.Helper()
+	var body map[string]interface{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body
+}
+
+// TestOpenAPI_ContainerDetailCanonical_ResponseFields pins the canonical
+// detail body: it takes the native branch, which serves currency, idle_state
+// and per-term plots, and the four native-only nested fields the legacy
+// fallback never carries.
+func TestOpenAPI_ContainerDetailCanonical_ResponseFields(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	app, identityHeader, ctx := setupContractTestApp(t)
+	id := canonicalDetailID(t, ctx)
+
+	// The contract fixture leaves the digest replica facts NULL, so the replicas
+	// and replica_optimization blocks are absent unless seeded. Seed them, so the
+	// component is checked against blocks the handler actually serves.
+	_, err := database.Pool.Exec(ctx, `UPDATE recommendation_sets
+		SET pod_count_min = 2, pod_count_max = 3, pod_count_avg = 2,
+		    desired_replicas = 3, available_replicas = 3,
+		    recommended_replicas = 2, replica_confidence = 'high',
+		    replica_explanation = 'steady load'
+		WHERE container_id = $1`, id)
+	require.NoError(t, err)
+
+	rec := contractGETRaw(t, app, identityHeader, apiV1Prefix+"/recommendations/openshift/"+id)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	schema := getResponseSchema(spec, "/recommendations/openshift/{recommendation-id}")
+	require.NotNil(t, schema)
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	body := detailBody(t, rec)
+	assert.Equal(t, id, body["id"])
+	assert.Contains(t, body, "currency", "the native branch prices the row")
+	assert.Contains(t, body, "idle_state", "the native branch classifies idleness")
+	assertDetailPayloadShape(t, spec, body, "DetailRecommendationPayload")
+
+	payload := body["recommendations"].(map[string]interface{})
+	replicas, ok := payload["replicas"].(map[string]interface{})
+	require.True(t, ok, "the seeded replica facts are served on the native branch")
+	assert.EqualValues(t, 2, replicas["min"])
+	assert.EqualValues(t, 3, replicas["max"])
+	assert.EqualValues(t, 2, replicas["avg"])
+	assert.EqualValues(t, 3, replicas["desired"])
+	assert.EqualValues(t, 3, replicas["available"])
+	assert.Equal(t, "kube_state_metrics", replicas["source"])
+	replicaOpt, ok := payload["replica_optimization"].(map[string]interface{})
+	require.True(t, ok, "the seeded replica recommendation is served on the native branch")
+	assert.EqualValues(t, 2, replicaOpt["recommended_replicas"])
+	assert.Equal(t, "high", replicaOpt["confidence"])
+	assert.Equal(t, "steady load", replicaOpt["explanation"])
+
+	terms := payload["recommendation_terms"].(map[string]interface{})
+	for key := range detailTermComponents {
+		term := terms[key].(map[string]interface{})
+		_, hasPlots := term["plots"]
+		assert.True(t, hasPlots, "%s carries digest plots on the native branch", key)
+		_, hasStart := term["monitoring_start_time"]
+		assert.False(t, hasStart, "%s is the native term shape: no monitoring_start_time", key)
+	}
+}
+
+// TestOpenAPI_ContainerDetailLegacyAlias_ResponseFields pins the detail alias,
+// which stays on the legacy handler in every mode: the 10 core fields, no
+// currency/idle_state, notification_codes on the payload and
+// monitoring_start_time on the terms instead of plots.
+func TestOpenAPI_ContainerDetailLegacyAlias_ResponseFields(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	app, identityHeader, ctx := setupContractTestApp(t)
+	id := canonicalDetailID(t, ctx)
+
+	rec := contractGETRaw(t, app, identityHeader, apiV1Prefix+"/recommendations/openshift/container/"+id)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	schema := getResponseSchema(spec, "/recommendations/openshift/container/{recommendation-id}")
+	require.NotNil(t, schema)
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	body := detailBody(t, rec)
+	assert.NotContains(t, body, "currency", "the alias keeps the legacy field set")
+	assert.NotContains(t, body, "idle_state")
+	assertDetailPayloadShape(t, spec, body, "RecommendationPayload")
+
+	payload := body["recommendations"].(map[string]interface{})
+	assert.Contains(t, payload, "notification_codes", "the legacy payload carries the deduplicated codes")
+	terms := payload["recommendation_terms"].(map[string]interface{})
+	for key := range detailTermComponents {
+		term := terms[key].(map[string]interface{})
+		_, hasStart := term["monitoring_start_time"]
+		assert.True(t, hasStart, "%s carries the legacy monitoring_start_time", key)
+		_, hasPlots := term["plots"]
+		assert.False(t, hasPlots, "%s is the legacy term shape: no plots", key)
+	}
+}
+
+// TestOpenAPI_ContainerDetailFallback_ResponseFields forces the native lookup
+// to miss (stale rows) so the canonical route serves its legacy fallback. The
+// same component must describe it, with the native-only fields absent.
+func TestOpenAPI_ContainerDetailFallback_ResponseFields(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	app, identityHeader, ctx := setupContractTestApp(t)
+	id := canonicalDetailID(t, ctx)
+
+	_, err := database.Pool.Exec(ctx,
+		`UPDATE recommendation_sets SET stale = true WHERE container_id = $1`, id)
+	require.NoError(t, err)
+
+	rec := contractGETRaw(t, app, identityHeader, apiV1Prefix+"/recommendations/openshift/"+id)
+	require.Equal(t, http.StatusOK, rec.Code, "the fallback must still serve: %s", rec.Body.String())
+
+	// Same declaration as the native branch: the fallback body is a subset.
+	schema := getResponseSchema(spec, "/recommendations/openshift/{recommendation-id}")
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	body := detailBody(t, rec)
+	assert.NotContains(t, body, "currency", "the fallback does not resolve a currency")
+	assert.NotContains(t, body, "idle_state")
+	assertDetailPayloadShape(t, spec, body, "RecommendationPayload")
+
+	terms := body["recommendations"].(map[string]interface{})["recommendation_terms"].(map[string]interface{})
+	for key := range detailTermComponents {
+		term := terms[key].(map[string]interface{})
+		_, hasStart := term["monitoring_start_time"]
+		assert.True(t, hasStart, "%s is the legacy term shape on the fallback", key)
+	}
+}
+
+// TestOpenAPI_HCPDetail_ResponseFields pins the HCP detail: the native shape
+// plus the management topology fact, and a payload that carries
+// estimated_monthly_savings while current and plots can be absent.
+func TestOpenAPI_HCPDetail_ResponseFields(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	pool := testutil.SetupTestDB(t)
+	orgID := testutil.TestOrgID + "-openapi-hcp-detail"
+	database.DB = testutil.OpenTestGORM(pool)
+	database.Pool = pool
+	t.Cleanup(func() { database.DB = nil; database.Pool = nil })
+
+	t.Setenv("ROS_ENABLED_PLUGINS", "container,hcp")
+	config.ResetForTest()
+	_ = config.GetConfig()
+	t.Cleanup(func() { config.ResetForTest(); _ = config.GetConfig() })
+
+	seedManagementScopeFixtures(t, pool, orgID)
+	var id string
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`SELECT container_id FROM recommendation_sets WHERE org_id = $1 AND workload = 'pl-b'`, orgID).Scan(&id))
+
+	e := hcpTestEcho(nil)
+	req := httptest.NewRequest(http.MethodGet,
+		apiV1Prefix+"/recommendations/openshift/hcp/"+id+"?filter[scope]=management", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	schema := getResponseSchema(spec, "/recommendations/openshift/hcp/{recommendation-id}")
+	require.NotNil(t, schema)
+	assertResponseHasSpecProperties(t, rec.Body.Bytes(), schema)
+
+	body := detailBody(t, rec)
+	assert.Equal(t, true, body["management"], "the management row serves the topology fact")
+	assertDetailPayloadShape(t, spec, body, "DetailRecommendationPayload")
+	payload := body["recommendations"].(map[string]interface{})
+	assert.Contains(t, payload, "estimated_monthly_savings",
+		"the HCP payload prices the row; the component must declare it")
+}
+
+// TestOpenAPI_DetailPaths_UseIntendedComponents pins the component split that
+// the #1134 recon established: the container alias keeps the legacy body, while
+// the canonical and HCP detail routes serve the native-capable one. A response
+// check cannot catch a swap, because the legacy body is a subset of the native
+// body, so the reference itself is asserted.
+func TestOpenAPI_DetailPaths_UseIntendedComponents(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+
+	want := map[string]string{
+		"/recommendations/openshift/{recommendation-id}":           "RecommendationDetail",
+		"/recommendations/openshift/container/{recommendation-id}": "Recommendations",
+		"/recommendations/openshift/hcp/{recommendation-id}":       "RecommendationDetail",
+	}
+	for path, component := range want {
+		t.Run(path, func(t *testing.T) {
+			raw, ok := spec.Paths[path]
+			require.True(t, ok, "%s must be documented", path)
+			var item openAPIPathItem
+			require.NoError(t, json.Unmarshal(raw, &item))
+			op := item.operation(http.MethodGet)
+			require.NotNil(t, op, "%s must document GET", path)
+			resp, ok := op.Responses["200"]
+			require.True(t, ok, "%s must document a 200 response", path)
+			rawSchema, ok := resp.jsonResponseSchema()
+			require.True(t, ok, "%s must describe a JSON 200 response", path)
+
+			var node struct {
+				Ref string `json:"$ref"`
+			}
+			require.NoError(t, json.Unmarshal(rawSchema, &node))
+			require.Equal(t, "#/components/schemas/"+component, node.Ref,
+				"%s must be described by %s: the two bodies nest, so only the reference distinguishes them", path, component)
+		})
+	}
+}
+
 func TestOpenAPI_NamespaceRecommendations_List_ResponseFields(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
