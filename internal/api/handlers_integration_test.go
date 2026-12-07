@@ -570,12 +570,22 @@ func TestGetNamespaceList_FilterEngine(t *testing.T) {
 	require.NoError(t, err)
 
 	testutil.SeedNamespaceDigestSeries(t, pool, "ns-engine-filter", 7, 200, 10, 524288, 1024)
+	// #1053: a second namespace with a digest of its own, so it gets a key and
+	// is served at all; its cost rows are removed below.
+	testutil.SeedNamespaceDigestSeries(t, pool, "ns-perf-only", 7, 200, 10, 524288, 1024)
 	end := testutil.BaseDate.AddDate(0, 0, 6)
 	results, err := engine.RecommendAllNamespaces(ctx, pool, testutil.TestOrgID, testutil.TestClusterUUID, testutil.BaseDate, end)
 	require.NoError(t, err)
 	require.NotEmpty(t, results)
 	require.NoError(t, engine.WriteNamespaceRecommendations(ctx, pool, results))
 	require.NoError(t, model.RefreshOrgNamespaceKeys(ctx, pool, testutil.TestOrgID))
+	// #1053: keep only the performance engine for the control namespace. Asking
+	// for cost must not return it — the ns.engine predicate is the only thing
+	// that removes it, since the projection would still emit a cost block.
+	_, err = pool.Exec(ctx, `DELETE FROM namespace_recommendation_sets
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace_name = 'ns-perf-only' AND engine = 'cost'`,
+		testutil.TestOrgID, testutil.TestClusterUUID)
+	require.NoError(t, err)
 
 	app := echo.New()
 	v1 := app.Group("/api/cost-management/v1")
@@ -601,6 +611,14 @@ func TestGetNamespaceList_FilterEngine(t *testing.T) {
 			app.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assertContainerListEngineFilterResponse(t, rec.Body.Bytes(), tc.wantEngine)
+			_, projects := listIdentities(t, rec.Body.Bytes())
+			if tc.wantEngine == "cost" {
+				assert.NotContains(t, projects, "ns-perf-only",
+					"filter[engine]=cost must omit a namespace that has only the performance engine")
+			} else {
+				assert.Contains(t, projects, "ns-perf-only",
+					"the performance-only control namespace must be visible under its own engine")
+			}
 		})
 	}
 }
@@ -1532,6 +1550,22 @@ func TestGetNativeRecommendationSetList_BracketFilterSyntax(t *testing.T) {
 	end := start.AddDate(0, 0, 6)
 	recs, err := engine.RecommendAllWorkloads(ctx, pool, testutil.TestOrgID, testutil.TestClusterUUID, start, end, engine.OOMConfig{})
 	require.NoError(t, err)
+	// #1053: a container that exists only under the performance engine. Asking
+	// for cost must not return it. This is the only observable effect of the
+	// rs.engine predicate: the response projection still emits a cost block for
+	// an item it is handed, so without this control dropping the predicate is
+	// behaviour-preserving and no assertion can fail.
+	recs = append(recs, engine.ContainerRec{
+		OrgID:           testutil.TestOrgID,
+		ClusterUUID:     testutil.TestClusterUUID,
+		Namespace:       "payments",
+		Workload:        "perf-only",
+		WorkloadType:    "deployment",
+		ContainerName:   "perf-only",
+		Term:            "short",
+		Engine:          "performance",
+		RecCPURequestMC: 100,
+	})
 	require.NoError(t, engine.WriteRecommendationsAndRefreshOrg(ctx, pool, recs))
 
 	app := echo.New()
@@ -1577,6 +1611,14 @@ func TestGetNativeRecommendationSetList_BracketFilterSyntax(t *testing.T) {
 			app.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assertContainerListEngineFilterResponse(t, rec.Body.Bytes(), tc.wantEngine)
+			containers, _ := listIdentities(t, rec.Body.Bytes())
+			if tc.wantEngine == "cost" {
+				assert.NotContains(t, containers, "perf-only",
+					"filter[engine]=cost must omit a container that has only the performance engine")
+			} else {
+				assert.Contains(t, containers, "perf-only",
+					"the performance-only control container must be visible under its own engine")
+			}
 		})
 	}
 }
@@ -1746,7 +1788,6 @@ func assertContainerListEngineFilterResponse(t *testing.T, body []byte, wantEngi
 		otherEngine = "cost"
 	}
 
-	filterOmitsOtherEngine := true
 	for _, rawItem := range data {
 		item, ok := rawItem.(map[string]interface{})
 		require.True(t, ok)
@@ -1768,28 +1809,34 @@ func assertContainerListEngineFilterResponse(t *testing.T, body []byte, wantEngi
 			if _, ok := engines[wantEngine].(map[string]interface{}); ok {
 				foundWant = true
 			}
-			if _, ok := engines[otherEngine]; ok {
-				filterOmitsOtherEngine = false
-			}
+			// Unconditional: the previous gate only ran when the filter was
+			// already working, so removing the filter skipped the assertion.
+			assert.NotContains(t, engines, otherEngine,
+				"filter[engine]=%s should omit %q from recommendation_engines", wantEngine, otherEngine)
 		}
 		assert.True(t, foundWant, "expected %q engine data under recommendation_engines", wantEngine)
 	}
+}
 
-	if filterOmitsOtherEngine {
-		for _, rawItem := range data {
-			item := rawItem.(map[string]interface{})
-			terms := item["recommendations"].(map[string]interface{})["recommendation_terms"].(map[string]interface{})
-			for _, termRaw := range terms {
-				term := termRaw.(map[string]interface{})
-				engines, ok := term["recommendation_engines"].(map[string]interface{})
-				if !ok {
-					continue
-				}
-				assert.NotContains(t, engines, otherEngine,
-					"filter[engine]=%s should omit %q from recommendation_engines", wantEngine, otherEngine)
-			}
-		}
+// listIdentities returns the container and project (namespace) names in a
+// container/namespace list body. They are the identities a filter[engine]
+// request must include or omit: the per-term engine map cannot show an item
+// that exists only under the other engine, because the projection still
+// builds a block for the requested engine.
+func listIdentities(t *testing.T, body []byte) (containers, projects []string) {
+	t.Helper()
+	var resp struct {
+		Data []struct {
+			Container string `json:"container"`
+			Project   string `json:"project"`
+		} `json:"data"`
 	}
+	require.NoError(t, json.Unmarshal(body, &resp))
+	for _, item := range resp.Data {
+		containers = append(containers, item.Container)
+		projects = append(projects, item.Project)
+	}
+	return containers, projects
 }
 
 func TestGetNativeRecommendationSetList_OrderByVariationFields(t *testing.T) {

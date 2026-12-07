@@ -719,12 +719,16 @@ func TestGetNodeRecommendations_RBAC_ClusterAndNodeCombined(t *testing.T) {
 	database.Pool = pool
 	t.Cleanup(func() { database.Pool = nil })
 
-	cluster1, cluster2 := seedTwoClustersWithGPUData(t, pool)
+	cluster1, _ := seedTwoClustersWithGPUData(t, pool)
 
-	// User has access to cluster1 only, and only gpu-node-c1
+	// #1053: the cluster grant and the node grant name different clusters, so
+	// the intersection is empty. Cluster-only filtering returns cluster1's node
+	// and OR semantics returns cluster2's, so only an AND yields nothing — the
+	// previous fixture granted a node on the allowed cluster, where all three
+	// readings agree.
 	app := setupNodeRecsEchoWithRBAC(t, map[string][]string{
 		"openshift.cluster": {cluster1},
-		"openshift.node":    {"gpu-node-c1"},
+		"openshift.node":    {"gpu-node-c2"},
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/gpu/timeslicing", nil)
@@ -735,14 +739,30 @@ func TestGetNodeRecommendations_RBAC_ClusterAndNodeCombined(t *testing.T) {
 
 	var resp model.NodeRecommendationListResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.Greater(t, resp.Meta.Count, 0)
-	for _, r := range resp.Data {
+	require.Equal(t, 0, resp.Meta.Count,
+		"cluster1 grant and gpu-node-c2 grant must intersect to empty")
+	require.Empty(t, resp.Data)
+
+	// The positive half: a node grant on the allowed cluster still returns its
+	// row, so the empty result above is the intersection and not an
+	// over-restrictive filter.
+	appAllowed := setupNodeRecsEchoWithRBAC(t, map[string][]string{
+		"openshift.cluster": {cluster1},
+		"openshift.node":    {"gpu-node-c1"},
+	})
+	reqAllowed := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/gpu/timeslicing", nil)
+	reqAllowed.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	recAllowed := httptest.NewRecorder()
+	appAllowed.ServeHTTP(recAllowed, reqAllowed)
+	require.Equal(t, http.StatusOK, recAllowed.Code)
+
+	var respAllowed model.NodeRecommendationListResponse
+	require.NoError(t, json.Unmarshal(recAllowed.Body.Bytes(), &respAllowed))
+	require.Greater(t, respAllowed.Meta.Count, 0)
+	for _, r := range respAllowed.Data {
 		assert.Equal(t, cluster1, r.ClusterUUID)
 		assert.Equal(t, "gpu-node-c1", r.NodeName)
 	}
-
-	// Verify cluster2 data exists but is filtered out
-	_ = cluster2
 }
 
 func TestGetNodeRecommendations_RBAC_GlobalWildcard(t *testing.T) {
@@ -1842,6 +1862,21 @@ func TestGetNodeList_FilterTag(t *testing.T) {
 		ON CONFLICT DO NOTHING`, testutil.TestOrgID, testutil.TestClusterUUID)
 	require.NoError(t, err)
 
+	// #1053: a second cluster whose namespaces carry no environment=production
+	// key. Without it the tagged cluster answers the same 2 nodes with the
+	// filter applied or ignored, so the tag clause could be deleted unseen.
+	const untaggedCluster = "33333333-3333-3333-3333-333333333333"
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'tag-filter-untagged', 'src-tf2', now()) ON CONFLICT DO NOTHING`, untaggedCluster)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO node_recommendations (org_id, cluster_uuid, node, term, engine, category,
+			cpu_util_p50, cpu_util_p95, mem_util_p50, mem_util_p95, cpu_overcommit_ratio, pod_count, trend_slope,
+			notification_codes, estimated_savings_cents, updated_at)
+		VALUES ($1, $2::uuid, 'node-untagged', 'medium', 'cost', 'optimized', 50, 60, 50, 60, 1, 5, 0, '{}', 10000, now())
+		ON CONFLICT DO NOTHING`, testutil.TestOrgID, untaggedCluster)
+	require.NoError(t, err)
+
 	app := setupNativeRecommendationRoutesEcho()
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/cost-management/v1/recommendations/openshift/nodes?filter%5Btag%3Aenvironment%5D=production", nil)
@@ -1852,10 +1887,13 @@ func TestGetNodeList_FilterTag(t *testing.T) {
 
 	var resp model.NodeUtilizationListResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	// Tag filter matches at cluster scope when any workload on the cluster has the tag.
-	require.Len(t, resp.Data, 2)
+	// Tag filter matches at cluster scope when any workload on the cluster has
+	// the tag, so node-untagged's cluster must be excluded entirely.
+	require.Len(t, resp.Data, 2, "only the tagged cluster's nodes may be returned")
 	for _, row := range resp.Data {
 		assert.Contains(t, []string{"node-prod", "node-other"}, row.Node)
+		assert.NotEqual(t, "node-untagged", row.Node,
+			"a cluster with no matching tag leaked into the tag-filtered list")
 	}
 }
 
