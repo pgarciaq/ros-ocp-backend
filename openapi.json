@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "ROS OCP Backend API",
-    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. Disabled plugin routes return `404 Not Found`. Available plugins: `container`, `namespace`, `gpu`, `node`, `pvc`, `snapshot`, `kruize`. Default: all native plugins enabled, kruize disabled. See docs/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu, 365 for pvc.",
+    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /openapi.json` omits it, so a generated client never calls a dead plugin path. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker and this copy still lists them. Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.",
     "version": "v1",
     "license": {
       "name": "GPLv3",
@@ -31,10 +31,24 @@
             }
           },
           "401": {
-            "description": "Missing or invalid identity"
+            "description": "Missing or invalid identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Database unavailable or query failed"
+            "description": "Database unavailable or query failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -45,7 +59,6 @@
           "Optimizations"
         ],
         "summary": "Get all recommendations",
-        "x-plugin-required": "container",
         "description": "This feature is in limited preview for select customers. Refer to [this link](https://github.com/RedHatInsights/ros-ocp-backend/blob/main/openapi.json) if you want checkout the OpenAPI spec file.",
         "externalDocs": {
           "description": "Please refer to this blog post if you want to be included in the preview",
@@ -97,54 +110,30 @@
           {
             "name": "workload_type",
             "in": "query",
-            "description": "Exact match on workload type.",
+            "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "daemonset",
-                "deployment",
-                "deploymentconfig",
-                "replicaset",
-                "replicationcontroller",
-                "statefulset"
-              ],
               "example": "daemonset"
             }
           },
           {
             "name": "exclude[workload_type]",
             "in": "query",
-            "description": "Exclude by workload type.",
+            "description": "Exclude by workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "daemonset",
-                "deployment",
-                "deploymentconfig",
-                "replicaset",
-                "replicationcontroller",
-                "statefulset"
-              ],
               "example": "daemonset"
             }
           },
           {
             "name": "filter[exact:workload_type]",
             "in": "query",
-            "description": "Exact match on workload type.",
+            "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "daemonset",
-                "deployment",
-                "deploymentconfig",
-                "replicaset",
-                "replicationcontroller",
-                "statefulset"
-              ],
               "example": "daemonset"
             }
           },
@@ -571,17 +560,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "example": "error"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "invalid workload_type \"not-a-real-type\", must be one of: daemonset, deployment, deploymentconfig, replicaset, replicationcontroller, statefulset"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -589,10 +568,9 @@
           "401": {
             "description": "User is not authorized",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "User is not authorized to access the resource"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -602,13 +580,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string",
-                      "example": "unable to fetch records from database"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -700,10 +672,9 @@
           "401": {
             "description": "User is not authorized",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "User is not authorized to access the resource"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -713,8 +684,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "recommendation not found"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -743,7 +713,8 @@
                 "namespace",
                 "node",
                 "gpu",
-                "pvc"
+                "pvc",
+                "vm"
               ]
             }
           }
@@ -760,7 +731,14 @@
             }
           },
           "400": {
-            "description": "Missing or invalid recommendation_type"
+            "description": "Missing or invalid recommendation_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -784,7 +762,8 @@
                 "namespace",
                 "node",
                 "gpu",
-                "pvc"
+                "pvc",
+                "vm"
               ]
             }
           }
@@ -814,29 +793,21 @@
             }
           },
           "400": {
-            "description": "Validation error (invalid name, window_days out of range, min_data_days > window_days, etc.)"
+            "description": "Validation error (invalid name, window_days out of range, min_data_days > window_days, etc.)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "One or more terms are locked by administrator environment variables and cannot be modified",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "example": "error"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "locked_terms": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -863,7 +834,8 @@
                 "namespace",
                 "node",
                 "gpu",
-                "pvc"
+                "pvc",
+                "vm"
               ]
             }
           }
@@ -883,7 +855,14 @@
             }
           },
           "400": {
-            "description": "Missing or invalid recommendation_type"
+            "description": "Missing or invalid recommendation_type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -909,7 +888,14 @@
             }
           },
           "404": {
-            "description": "Feature disabled via ROS_BUSINESS_HOURS_ENABLED"
+            "description": "Feature disabled via ROS_BUSINESS_HOURS_ENABLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -946,10 +932,24 @@
             }
           },
           "400": {
-            "description": "Invalid body (timezone, days, HH:MM, or start_time equal to end_time). Overnight windows (end_time before start_time) are accepted."
+            "description": "Invalid body (timezone, days, HH:MM, or start_time equal to end_time). Overnight windows (end_time before start_time) are accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Feature disabled via ROS_BUSINESS_HOURS_ENABLED"
+            "description": "Feature disabled via ROS_BUSINESS_HOURS_ENABLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -968,7 +968,14 @@
             "description": "Override removed"
           },
           "404": {
-            "description": "Feature disabled or override not found"
+            "description": "Feature disabled or override not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1015,10 +1022,24 @@
             }
           },
           "400": {
-            "description": "Invalid query parameters"
+            "description": "Invalid query parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Feature disabled or cluster not found"
+            "description": "Feature disabled or cluster not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1056,7 +1077,14 @@
             }
           },
           "404": {
-            "description": "Feature disabled or cluster not found"
+            "description": "Feature disabled or cluster not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1105,10 +1133,24 @@
             }
           },
           "400": {
-            "description": "Invalid body (timezone, days, HH:MM, or start_time equal to end_time). Overnight windows (end_time before start_time) are accepted."
+            "description": "Invalid body (timezone, days, HH:MM, or start_time equal to end_time). Overnight windows (end_time before start_time) are accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Feature disabled or cluster not found"
+            "description": "Feature disabled or cluster not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1139,7 +1181,14 @@
             "description": "Override removed"
           },
           "404": {
-            "description": "Feature disabled or override not found"
+            "description": "Feature disabled or override not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1186,7 +1235,14 @@
             }
           },
           "404": {
-            "description": "Feature disabled or namespace not found"
+            "description": "Feature disabled or namespace not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1244,10 +1300,24 @@
             }
           },
           "400": {
-            "description": "Invalid body (timezone, days, HH:MM, or start_time equal to end_time). Overnight windows (end_time before start_time) are accepted."
+            "description": "Invalid body (timezone, days, HH:MM, or start_time equal to end_time). Overnight windows (end_time before start_time) are accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Feature disabled or namespace not found"
+            "description": "Feature disabled or namespace not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1287,7 +1357,14 @@
             "description": "Override removed"
           },
           "404": {
-            "description": "Feature disabled or override not found"
+            "description": "Feature disabled or override not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1505,13 +1582,34 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1699,13 +1797,34 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1893,13 +2012,27 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2080,13 +2213,27 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2267,13 +2414,27 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2464,13 +2625,27 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2613,13 +2788,27 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2648,13 +2837,34 @@
             }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Plugin disabled \u2014 enable the `gpu` plugin via ROS_ENABLED_PLUGINS"
+            "description": "Plugin disabled \u2014 enable the `gpu` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2783,13 +2993,34 @@
             }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Plugin disabled \u2014 enable the `gpu` plugin via ROS_ENABLED_PLUGINS"
+            "description": "Plugin disabled \u2014 enable the `gpu` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2888,16 +3119,44 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Plugin disabled \u2014 enable the `gpu` plugin via ROS_ENABLED_PLUGINS"
+            "description": "Plugin disabled \u2014 enable the `gpu` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3614,16 +3873,44 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Plugin disabled \u2014 enable the `node` plugin via ROS_ENABLED_PLUGINS"
+            "description": "Plugin disabled \u2014 enable the `node` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3709,13 +3996,34 @@
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3804,7 +4112,14 @@
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "503": {
-            "description": "Database unavailable"
+            "description": "Database unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3830,10 +4145,24 @@
             }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Internal server error"
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3912,7 +4241,14 @@
             }
           },
           "400": {
-            "description": "Invalid query parameter value"
+            "description": "Invalid query parameter value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -3921,10 +4257,24 @@
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "404": {
-            "description": "Visual insights feature is not enabled"
+            "description": "Visual insights feature is not enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable due to a database error"
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3935,6 +4285,7 @@
           "PVC Recommendations"
         ],
         "summary": "List PVC right-sizing recommendations",
+        "x-plugin-required": "pvc",
         "description": "Returns PVC (PersistentVolumeClaim) right-sizing recommendations for the authenticated organization. Identifies oversized PVCs (usage < 20% capacity), near-full PVCs (usage > 85% capacity), orphaned PVCs (zero usage), and projects growth trends with days-to-full estimates.",
         "operationId": "getPVCRecommendations",
         "parameters": [
@@ -4074,10 +4425,34 @@
             }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `pvc` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Internal server error"
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4088,6 +4463,7 @@
           "Snapshot Recommendations"
         ],
         "summary": "List snapshot staleness recommendations",
+        "x-plugin-required": "snapshot",
         "description": "Returns VolumeSnapshot recommendations for the authenticated organization. Identifies orphaned snapshots (source PVC deleted), stale snapshots (age exceeds threshold), never-restored snapshots, redundant snapshots (newer exists for same PVC), and managed snapshots (backup tool detected).",
         "operationId": "getSnapshotRecommendations",
         "parameters": [
@@ -4239,10 +4615,34 @@
             }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Internal server error"
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4253,6 +4653,7 @@
           "Snapshot Settings"
         ],
         "summary": "Get snapshot settings",
+        "x-plugin-required": "snapshot",
         "description": "Returns the current snapshot classification thresholds and cost rate for the authenticated organization. Fields locked by environment variables are listed in `locked_fields`. `cost_per_gib_month_usd` is null when neither the tenant nor the environment set a rate, and `cost_per_gib_month_usd_source` says which value is in force; snapshot savings are then priced per cluster from that cluster's cost-model storage rate.",
         "operationId": "getSnapshotSettings",
         "responses": {
@@ -4310,10 +4711,34 @@
             }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Internal server error"
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -4322,6 +4747,7 @@
           "Snapshot Settings"
         ],
         "summary": "Update snapshot settings",
+        "x-plugin-required": "snapshot",
         "description": "Updates snapshot classification thresholds and cost rate. Partial updates supported. Returns 403 if any requested field is locked by an environment variable.",
         "operationId": "putSnapshotSettings",
         "requestBody": {
@@ -4398,23 +4824,47 @@
             }
           },
           "400": {
-            "description": "Invalid request body"
-          },
-          "401": {
-            "description": "User is not authorized"
-          },
-          "403": {
-            "description": "Field is locked by environment variable, or the caller lacks wildcard cost-management:settings:write permission. A permission denial does not modify settings or trigger dependent work.",
+            "description": "Invalid request body",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SettingsWriteForbidden"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+  "$ref": "#/components/responses/SettingsWriteForbidden"
+},
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
           },
           "500": {
-            "description": "Internal server error"
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -4423,12 +4873,23 @@
           "Settings"
         ],
         "summary": "Reset snapshot settings",
+        "x-plugin-required": "snapshot",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
           "204": {
             "description": "No Content"
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4439,16 +4900,34 @@
           "Snapshot Settings"
         ],
         "summary": "Clear the organization cost rate",
+        "x-plugin-required": "snapshot",
         "description": "Removes only the organization's cost-per-GiB override, leaving the age thresholds untouched. Snapshot savings are then priced from the `ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock, or from each cluster's cost-model storage rate when the lock is absent, and `GET /settings/snapshot` reports `cost_per_gib_month_usd: null` with source `unset`. A rate locked by an environment variable answers 403.",
         "responses": {
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
           "204": {
             "description": "No Content"
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4459,6 +4938,7 @@
           "Namespace Optimizations"
         ],
         "summary": "Get namespace recommendation list",
+        "x-plugin-required": "namespace",
         "description": "Get namespace/project resource optimization recommendations. Nested business_hours is omitted on list (including unfiltered NamespaceDetailResponse rows); it is detail-only. This feature is in limited preview for select customers.",
         "operationId": "getNamespaceRecommendationList",
         "parameters": [
@@ -4791,10 +5271,19 @@
           "401": {
             "description": "User is not authorized",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "User is not authorized to access the resource"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `namespace` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4804,16 +5293,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string",
-                      "example": "Unsupported response format."
-                    }
-                  },
-                  "required": [
-                    "message"
-                  ]
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4823,17 +5303,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "example": "error"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "unable to fetch records from database"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4847,6 +5317,7 @@
           "Namespace Optimizations"
         ],
         "summary": "Get namespace recommendation by ID",
+        "x-plugin-required": "namespace",
         "description": "Get a single namespace resource optimization recommendation by UUID. Nested business_hours is attached here when a schedule is enabled (list omits it). This feature is in limited preview for select customers.",
         "operationId": "getNamespaceRecommendationById",
         "parameters": [
@@ -4915,17 +5386,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "example": "error"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "bad recommendation-id for project"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4933,10 +5394,9 @@
           "401": {
             "description": "User is not authorized",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "User is not authorized to access the resource"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4946,8 +5406,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "recommendation not found"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4957,17 +5416,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "example": "error"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "unable to fetch records from database"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5036,6 +5485,7 @@
           "Settings"
         ],
         "summary": "Get HCP correlation policy settings",
+        "x-plugin-required": "hcp",
         "responses": {
           "200": {
             "description": "OK",
@@ -5043,6 +5493,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HCPCorrelationSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `hcp` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5054,6 +5514,7 @@
           "Settings"
         ],
         "summary": "Update HCP correlation policy settings",
+        "x-plugin-required": "hcp",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
@@ -5067,6 +5528,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `hcp` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5075,12 +5546,23 @@
           "Settings"
         ],
         "summary": "Reset HCP correlation policy settings",
+        "x-plugin-required": "hcp",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
           "204": {
             "description": "No Content"
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `hcp` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5383,6 +5865,7 @@
           "Settings"
         ],
         "summary": "Get quota recommendation settings",
+        "x-plugin-required": "quota",
         "responses": {
           "200": {
             "description": "Current quota settings",
@@ -5418,6 +5901,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5426,6 +5919,7 @@
           "Settings"
         ],
         "summary": "Update quota recommendation settings",
+        "x-plugin-required": "quota",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
@@ -5439,6 +5933,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5447,12 +5951,23 @@
           "Settings"
         ],
         "summary": "Reset quota recommendation settings",
+        "x-plugin-required": "quota",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
           "204": {
             "description": "No Content"
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5463,6 +5978,7 @@
           "Settings"
         ],
         "summary": "Get cluster-quota recommendation settings",
+        "x-plugin-required": "cluster-quota",
         "responses": {
           "200": {
             "description": "Current cluster-quota settings",
@@ -5498,6 +6014,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `cluster-quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5506,6 +6032,7 @@
           "Settings"
         ],
         "summary": "Update cluster-quota recommendation settings",
+        "x-plugin-required": "cluster-quota",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
@@ -5519,6 +6046,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `cluster-quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5527,12 +6064,23 @@
           "Settings"
         ],
         "summary": "Reset cluster-quota recommendation settings",
+        "x-plugin-required": "cluster-quota",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
           "204": {
             "description": "No Content"
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `cluster-quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5543,7 +6091,8 @@
           "Settings"
         ],
         "summary": "Get threshold settings",
-        "description": "Deprecated alias: prefer GET /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes.",
+        "deprecated": true,
+        "description": "Deprecated alias: prefer GET /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes. Answers carry `Deprecation: true` and `Link: <.../settings/{recommendation_type}>; rel=\"successor-version\"`. Only the plugins served here are accepted: `vm` is not one of them — it has `GET/PUT/DELETE /settings/vm` and `/settings/vm/terms`, and `?recommendation_type=vm` on this alias is a 400.",
         "parameters": [
           {
             "name": "recommendation_type",
@@ -5593,7 +6142,8 @@
           "Settings"
         ],
         "summary": "Update threshold settings",
-        "description": "Deprecated alias: prefer PUT /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes.",
+        "deprecated": true,
+        "description": "Deprecated alias: prefer PUT /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes. Answers carry `Deprecation: true` and `Link: <.../settings/{recommendation_type}>; rel=\"successor-version\"`. Only the plugins served here are accepted: `vm` is not one of them — it has `GET/PUT/DELETE /settings/vm` and `/settings/vm/terms`, and `?recommendation_type=vm` on this alias is a 400.",
         "parameters": [
           {
             "name": "recommendation_type",
@@ -5633,7 +6183,8 @@
           "Settings"
         ],
         "summary": "Reset threshold settings",
-        "description": "Deprecated alias: prefer DELETE /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes.",
+        "deprecated": true,
+        "description": "Deprecated alias: prefer DELETE /settings/{recommendation_type}. Requires recommendation_type, like the term-settings routes. Answers carry `Deprecation: true` and `Link: <.../settings/{recommendation_type}>; rel=\"successor-version\"`. Only the plugins served here are accepted: `vm` is not one of them — it has `GET/PUT/DELETE /settings/vm` and `/settings/vm/terms`, and `?recommendation_type=vm` on this alias is a 400.",
         "parameters": [
           {
             "name": "recommendation_type",
@@ -5668,6 +6219,7 @@
           "Settings"
         ],
         "summary": "Get VM settings",
+        "x-plugin-required": "vm",
         "responses": {
           "200": {
             "description": "OK",
@@ -5734,6 +6286,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5742,6 +6304,7 @@
           "Settings"
         ],
         "summary": "Update VM settings",
+        "x-plugin-required": "vm",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
@@ -5752,6 +6315,16 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5763,12 +6336,23 @@
           "Settings"
         ],
         "summary": "Reset VM settings",
+        "x-plugin-required": "vm",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
           "204": {
             "description": "No Content"
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5779,6 +6363,7 @@
           "Settings"
         ],
         "summary": "Get VM term settings",
+        "x-plugin-required": "vm",
         "responses": {
           "200": {
             "description": "OK",
@@ -5786,6 +6371,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VMTermSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5797,6 +6392,7 @@
           "Settings"
         ],
         "summary": "Update VM term settings",
+        "x-plugin-required": "vm",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
@@ -5810,6 +6406,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5818,12 +6424,23 @@
           "Settings"
         ],
         "summary": "Reset VM term settings",
+        "x-plugin-required": "vm",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
           "204": {
             "description": "No Content"
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5834,6 +6451,7 @@
           "Recommendations"
         ],
         "summary": "List cluster-quota recommendations",
+        "x-plugin-required": "cluster-quota",
         "responses": {
           "200": {
             "description": "OK",
@@ -5841,6 +6459,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ClusterQuotaRecommendationList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `cluster-quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5874,6 +6502,7 @@
           "Recommendations"
         ],
         "summary": "Get cluster-quota recommendation detail",
+        "x-plugin-required": "cluster-quota",
         "parameters": [
           {
             "name": "cluster_uuid",
@@ -5913,6 +6542,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `cluster-quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5943,6 +6582,7 @@
           "Recommendations"
         ],
         "summary": "Get GPU timeslicing recommendation history",
+        "x-plugin-required": "gpu",
         "parameters": [
           {
             "name": "cluster_uuid",
@@ -5997,6 +6637,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NodeGPUTimeslicingHistoryList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `gpu` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6078,16 +6728,44 @@
             }
           },
           "400": {
-            "description": "Missing node name or invalid term filter"
+            "description": "Missing node name or invalid term filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Node not found, or GPU plugin disabled"
+            "description": "Node not found, or GPU plugin disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -6098,6 +6776,7 @@
           "Recommendations"
         ],
         "summary": "List machineset recommendations",
+        "x-plugin-required": "node",
         "responses": {
           "200": {
             "description": "OK",
@@ -6105,6 +6784,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MachineSetRecommendationList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `node` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6129,6 +6818,7 @@
           "Recommendations"
         ],
         "summary": "Get namespace recommendation history",
+        "x-plugin-required": "namespace",
         "responses": {
           "200": {
             "description": "OK",
@@ -6136,6 +6826,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NamespaceRecommendationHistoryList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `namespace` plugin via ROS_ENABLED_PLUGINS — or the recommendation does not exist for the org.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6149,6 +6849,7 @@
           "Recommendations"
         ],
         "summary": "Get node hourly utilization",
+        "x-plugin-required": "node",
         "parameters": [
           {
             "name": "node-id",
@@ -6188,6 +6889,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `node` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -6198,6 +6909,7 @@
           "Recommendations"
         ],
         "summary": "Get PVC recommendation detail",
+        "x-plugin-required": "pvc",
         "parameters": [
           {
             "name": "cluster_uuid",
@@ -6246,6 +6958,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `pvc` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -6256,6 +6978,7 @@
           "Recommendations"
         ],
         "summary": "List quota recommendations",
+        "x-plugin-required": "quota",
         "responses": {
           "200": {
             "description": "OK",
@@ -6263,6 +6986,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/QuotaRecommendationList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6296,6 +7029,7 @@
           "Recommendations"
         ],
         "summary": "Get quota recommendation detail",
+        "x-plugin-required": "quota",
         "parameters": [
           {
             "name": "cluster_uuid",
@@ -6344,6 +7078,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -6354,6 +7098,7 @@
           "Recommendations"
         ],
         "summary": "Get quota trend data",
+        "x-plugin-required": "quota",
         "responses": {
           "200": {
             "description": "OK",
@@ -6361,6 +7106,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/QuotaTrendResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `quota` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6414,6 +7169,7 @@
           "Recommendations"
         ],
         "summary": "Get snapshot age distribution",
+        "x-plugin-required": "snapshot",
         "responses": {
           "200": {
             "description": "OK",
@@ -6421,6 +7177,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SnapshotAgeDistribution"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6434,6 +7200,7 @@
           "Recommendations"
         ],
         "summary": "Get snapshot cost by type",
+        "x-plugin-required": "snapshot",
         "responses": {
           "200": {
             "description": "OK",
@@ -6441,6 +7208,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SnapshotCostByType"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6454,6 +7231,7 @@
           "Recommendations"
         ],
         "summary": "Get snapshot summary",
+        "x-plugin-required": "snapshot",
         "responses": {
           "200": {
             "description": "OK",
@@ -6461,6 +7239,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SnapshotSummaryList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6485,6 +7273,7 @@
           "Recommendations"
         ],
         "summary": "List namespace recommendations (deprecated, use /namespaces)",
+        "x-plugin-required": "namespace",
         "responses": {
           "200": {
             "description": "OK",
@@ -6492,6 +7281,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NamespaceRecommendationList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `namespace` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6531,6 +7330,7 @@
           "Recommendations"
         ],
         "summary": "Get namespace recommendation detail (deprecated, use /namespaces)",
+        "x-plugin-required": "namespace",
         "responses": {
           "200": {
             "description": "OK",
@@ -6538,6 +7338,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NamespaceRecommendation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `namespace` plugin via ROS_ENABLED_PLUGINS — or the recommendation does not exist for the org.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6551,6 +7361,7 @@
           "Nodes"
         ],
         "summary": "Get node utilization detail",
+        "x-plugin-required": "node",
         "parameters": [
           {
             "name": "node",
@@ -6578,6 +7389,65 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "description": "Legacy flat alias for `filter[term]`. Restricts the returned `recommendation_terms` to one window. Accepts `short`, `medium`, `long` and their `_term` spellings, case-insensitively; any other value is a 400. When the node has no row for the selected window the answer is 404.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            }
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "description": "Restricts `recommendation_engines` to one engine; `engine` is the flat alias. Any value other than `cost` or `performance` is a 400. With more than one distinct value the filter is dropped and both engines are returned.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "Set to `explanation` to include the explanation object on each engine (opt-in). The comma-separated form is accepted; tokens other than `explanation` are ignored.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "description": "First day of the `daily_digests` window (`YYYY-MM-DD`), defaulting to 14 days before `end_date`. Only applies when visual insights are enabled; an unparseable value is ignored rather than rejected.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "YYYY-MM-DD"
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "description": "Last day of the `daily_digests` window (`YYYY-MM-DD`), defaulting to today (UTC). Only applies when visual insights are enabled; an unparseable value is ignored rather than rejected.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "YYYY-MM-DD"
           }
         ],
         "responses": {
@@ -6587,6 +7457,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NodeUtilizationDetailRec"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request: the cluster filter resolves to more than one cluster, or `term` / `filter[engine]` is outside its accepted set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `node` plugin via ROS_ENABLED_PLUGINS — or the node is unknown to the organization, to the caller's RBAC node scope, or to the resolved cluster filter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -6600,7 +7510,6 @@
           "Optimizations"
         ],
         "summary": "Get all recommendations",
-        "x-plugin-required": "container",
         "description": "This feature is in limited preview for select customers. Legacy compatibility list alias; prefer the canonical path. In native mode, start_date/end_date filter updated_at with the same current-month default as /recommendations/openshift. In Kruize-only mode, the legacy handler filters monitoring_end_time. The response retains the compatibility payload, including an empty source_id and UUID cluster_alias fallback when cluster metadata is absent; it is not byte-identical to the native DTO.",
         "externalDocs": {
           "description": "Please refer to this blog post if you want to be included in the preview",
@@ -6652,54 +7561,30 @@
           {
             "name": "workload_type",
             "in": "query",
-            "description": "Exact match on workload type.",
+            "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "daemonset",
-                "deployment",
-                "deploymentconfig",
-                "replicaset",
-                "replicationcontroller",
-                "statefulset"
-              ],
               "example": "daemonset"
             }
           },
           {
             "name": "exclude[workload_type]",
             "in": "query",
-            "description": "Exclude by workload type.",
+            "description": "Exclude by workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "daemonset",
-                "deployment",
-                "deploymentconfig",
-                "replicaset",
-                "replicationcontroller",
-                "statefulset"
-              ],
               "example": "daemonset"
             }
           },
           {
             "name": "filter[exact:workload_type]",
             "in": "query",
-            "description": "Exact match on workload type.",
+            "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "daemonset",
-                "deployment",
-                "deploymentconfig",
-                "replicaset",
-                "replicationcontroller",
-                "statefulset"
-              ],
               "example": "daemonset"
             }
           },
@@ -7036,17 +7921,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "example": "error"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "invalid workload_type \"not-a-real-type\", must be one of: daemonset, deployment, deploymentconfig, replicaset, replicationcontroller, statefulset"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7054,10 +7929,9 @@
           "401": {
             "description": "User is not authorized",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "User is not authorized to access the resource"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7067,13 +7941,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string",
-                      "example": "unable to fetch records from database"
-                    }
-                  }
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7157,10 +8025,9 @@
           "401": {
             "description": "User is not authorized",
             "content": {
-              "text/plain": {
+              "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "User is not authorized to access the resource"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7170,8 +8037,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "string",
-                  "example": "recommendation not found"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -7221,13 +8087,34 @@
             }
           },
           "400": {
-            "description": "Bad request: a value both kept and dropped, or too many cluster parameters"
+            "description": "Bad request: a value both kept and dropped, or too many cluster parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -7293,13 +8180,34 @@
             }
           },
           "400": {
-            "description": "Bad request: no cluster named, an alias resolving to more than one readable cluster, a value both kept and dropped, or invalid pagination"
+            "description": "Bad request: no cluster named, an alias resolving to more than one readable cluster, a value both kept and dropped, or invalid pagination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "401": {
-            "description": "User is not authorized"
+            "description": "User is not authorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Service unavailable"
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -7362,54 +8270,30 @@
             {
                 "name": "workload_type",
                 "in": "query",
-                "description": "Exact match on workload type.",
+                "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
                 "required": false,
                 "schema": {
                     "type": "string",
-                    "enum": [
-                        "daemonset",
-                        "deployment",
-                        "deploymentconfig",
-                        "replicaset",
-                        "replicationcontroller",
-                        "statefulset"
-                    ],
                     "example": "daemonset"
                 }
             },
             {
                 "name": "exclude[workload_type]",
                 "in": "query",
-                "description": "Exclude by workload type.",
+                "description": "Exclude by workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
                 "required": false,
                 "schema": {
                     "type": "string",
-                    "enum": [
-                        "daemonset",
-                        "deployment",
-                        "deploymentconfig",
-                        "replicaset",
-                        "replicationcontroller",
-                        "statefulset"
-                    ],
                     "example": "daemonset"
                 }
             },
             {
                 "name": "filter[exact:workload_type]",
                 "in": "query",
-                "description": "Exact match on workload type.",
+                "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
                 "required": false,
                 "schema": {
                     "type": "string",
-                    "enum": [
-                        "daemonset",
-                        "deployment",
-                        "deploymentconfig",
-                        "replicaset",
-                        "replicationcontroller",
-                        "statefulset"
-                    ],
                     "example": "daemonset"
                 }
             },
@@ -7771,48 +8655,31 @@
             "400": {
                 "description": "Bad request, e.g. invalid query parameter value",
                 "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "status": {
-                                    "type": "string",
-                                    "example": "error"
-                                },
-                                "message": {
-                                    "type": "string",
-                                    "example": "invalid workload_type \"not-a-real-type\", must be one of: daemonset, deployment, deploymentconfig, replicaset, replicationcontroller, statefulset"
-                                }
-                            }
-                        }
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/ErrorResponse"
                     }
+                  }
                 }
             },
             "401": {
                 "description": "User is not authorized",
                 "content": {
-                    "text/plain": {
-                        "schema": {
-                            "type": "string",
-                            "example": "User is not authorized to access the resource"
-                        }
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/ErrorResponse"
                     }
+                  }
                 }
             },
             "503": {
                 "description": "Service unavailable due to a database error",
                 "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "error": {
-                                    "type": "string",
-                                    "example": "unable to fetch records from database"
-                                }
-                            }
-                        }
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/ErrorResponse"
                     }
+                  }
                 }
             }
         },
@@ -7930,23 +8797,21 @@
             "401": {
                 "description": "User is not authorized",
                 "content": {
-                    "text/plain": {
-                        "schema": {
-                            "type": "string",
-                            "example": "User is not authorized to access the resource"
-                        }
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/ErrorResponse"
                     }
+                  }
                 }
             },
             "404": {
                 "description": "Container recommendation not found",
                 "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "string",
-                            "example": "recommendation not found"
-                        }
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/ErrorResponse"
                     }
+                  }
                 }
             }
         },
@@ -7970,6 +8835,16 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Plugin disabled — enable the `namespace` plugin via ROS_ENABLED_PLUGINS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -7983,7 +8858,8 @@
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
           }
         ],
-        "deprecated": true
+        "deprecated": true,
+        "x-plugin-required": "namespace"
       }
     }
   },
@@ -8032,6 +8908,36 @@
                   "message": "User does not have permission to modify settings"
                 }
               }
+            }
+          }
+        }
+      },
+      "ForbiddenEntitlement": {
+        "description": "The caller is not entitled to Cost Management (`entitlements.cost_management.is_entitled` must be true), or RBAC denies the action. The entitlement middleware produces the first kind, so its body carries `message` only.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The identity header is missing or undecodable, or a service-account token is invalid. The identity middleware produces most of these, so the body usually carries `message` only.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "The request cannot be served as sent: a required parameter is missing, a value is outside its accepted set, or a cluster filter resolves ambiguously.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
             }
           }
         }
@@ -15675,6 +16581,55 @@
           "value",
           "units"
         ]
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "The body every error answer carries. `message` is always present and is what a client should read. The extras identify the layer: `status` is the handler's classification (`error`, `not_found`, `bad_request`, `unauthorized`), `error` is the stable code the VM instance-types routes use instead, `validation_errors` and `locked_fields`/`locked_terms` accompany refused settings writes, and `locked` is reserved for the `ROS_SETTINGS_LOCKED` 403 — which carries no `message` and is therefore documented by `components.responses.SettingsWriteForbidden` instead. Responses produced by Echo's default error handler (the identity, entitlement, query-gate and rate-limiter middleware) carry `message` only.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Human-readable reason. Always present.",
+            "example": "recommendation_id query parameter is required"
+          },
+          "status": {
+            "type": "string",
+            "description": "Handler classification. `not_found` is what the disabled-plugin guard answers, so a client can distinguish `plugin 'vm' is not enabled` from a missing row without parsing the message.",
+            "example": "error"
+          },
+          "error": {
+            "type": "string",
+            "description": "Stable machine code used by the VM instance-types routes.",
+            "example": "bad_request"
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Present with `true` when `ROS_SETTINGS_LOCKED` refused a settings write."
+          },
+          "locked_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Field names an environment lock holds when a settings write is refused."
+          },
+          "locked_terms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Term names an environment lock holds; the 422 answer on PUT /settings/terms."
+          },
+          "validation_errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One entry per rejected field when a settings write fails validation."
+          }
+        }
       }
     },
     "securitySchemes": {
