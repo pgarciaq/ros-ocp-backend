@@ -189,6 +189,39 @@ func TestMergeFindings_MarksContestedWhenRefuted(t *testing.T) {
 	require.Contains(t, contested, "V20-LEG1-S09-01")
 }
 
+// The V20 gate must read every comment on an issue, not the last one that
+// mentions a claim. `load_sources` used to key a dict by issue number, so each
+// later comment on the same issue overwrote the earlier one: V20-LEG1-S03-02 was
+// recorded in comments on #1020 and #995 on 2026-11-30 and reported MISSING as
+// soon as either issue got another comment, even though both records were still
+// there. One claim lost is a red gate for a filing that is complete.
+func TestCoverage_SeesEveryCommentOnAnIssue(t *testing.T) {
+	root := reviewRoot(t)
+	dir := t.TempDir()
+	merge := filepath.Join(dir, "merge.md")
+	require.NoError(t, os.WriteFile(merge, []byte(
+		"| id | slice | sev | loc | legs | claim |\n"+
+			"| V20-LEG1-S09-01 | S09 | P3 | `internal/x.go:1` | 1 (glm-5-3) | fixture claim |\n"), 0o600))
+	issues := filepath.Join(dir, "issues.json")
+	require.NoError(t, os.WriteFile(issues, []byte(
+		`[{"number":1000,"title":"filed","labels":[],"body":""}]`), 0o600))
+	// The claim is named in the FIRST comment; the second is a later status note
+	// on the same issue that does not repeat it.
+	comments := filepath.Join(dir, "comments.json")
+	require.NoError(t, os.WriteFile(comments, []byte(
+		`[{"issue_url":"https://api.github.com/repos/o/r/issues/1000","body":"filed as V20-LEG1-S09-01"},`+
+			`{"issue_url":"https://api.github.com/repos/o/r/issues/1000","body":"V20 wave 2 status note"}]`), 0o600))
+
+	cmd := exec.Command("python3", filepath.Join(root, "scripts", "review", "coverage.py"), //nolint:gosec // G204: the repo's own gate on fixtures
+		"--merge", merge, "--issues-json", issues, "--comments-json", comments)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err,
+		"a claim recorded in an earlier comment on an issue must count, the later "+
+			"comment must not hide it: %s", out)
+	require.Contains(t, string(out), "missing 0", "output: %s", out)
+}
+
 func TestSlicesCoverage_EveryChangedFileResolves(t *testing.T) {
 	if testing.Short() {
 		t.Skip("coverage walks the pinned diff of two repositories")

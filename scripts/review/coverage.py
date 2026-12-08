@@ -87,30 +87,35 @@ def gh_api(path):
 
 
 def load_sources(args):
-    """Return {where: body} for issue bodies and comments."""
+    """Return [(where, body)] for issue bodies and every comment.
+
+    A list, not a dict keyed by issue: keying by issue kept only the last
+    comment that mentioned a claim, so a filing recorded in an earlier comment
+    disappeared as soon as any later comment landed on the same issue (#995,
+    V20-LEG1-S03-02).
+    """
     if args.issues_json and args.comments_json:
         issues = json.loads(Path(args.issues_json).read_text())
         comments = json.loads(Path(args.comments_json).read_text())
     else:
         issues = gh_api("repos/pgarciaq/ros-ocp-backend/issues?state=all&per_page=100")
         comments = gh_api("repos/pgarciaq/ros-ocp-backend/issues/comments?per_page=100")
-    sources = {}
+    sources = []
     for issue in issues:
-        body = issue.get("body") or ""
-        sources[f"#{issue['number']}"] = ("body", body)
+        sources.append((f"#{issue['number']}", issue.get("body") or ""))
     for comment in comments:
         body = comment.get("body") or ""
         if "V20" not in body:
             continue
         number = int(comment["issue_url"].rsplit("/", 1)[1])
-        sources[f"#{number} (comment)"] = ("comment", body)
+        sources.append((f"#{number} (comment)", body))
     return sources
 
 
 def claim_sites(sources):
     """Map claim id -> set of places naming it."""
     sites = {}
-    for where, (_kind, text) in sources.items():
+    for where, text in sources:
         for match in CLAIM_ID.finditer(text):
             sites.setdefault(match.group(0), set()).add(where)
         for match in CLAIM_RANGE.finditer(text):
