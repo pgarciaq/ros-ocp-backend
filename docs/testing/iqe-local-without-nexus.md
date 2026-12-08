@@ -949,3 +949,90 @@ Validated 2026-12-08 against the local API target (no cluster):
   or `pvc_recommendation_quality` rows, and the `DELETE`-triggered
   recalculation wrote none afterwards.
 
+## The sliced-node savings bound counts physical cards — a node whose slots outnumber them (#1110)
+
+`test_gpu_timeslicing_savings_bound.py` pins #1094 live. Before it, node
+time-slicing savings were bounded by `daily_node_digests.node_gpu_count` — the
+operator's `nvidia.com/gpu` **allocatable**, which on a time-sliced node is
+`cards × replicas` — instead of the physical card count. With C cards, R
+replicas and per-card rate, a packed sliced node claimed
+`min(candidates, slots) × rate × (1 − 1/R) = C × rate × (R − 1)`, up to
+`(R − 1)×` the node's GPU spend.
+
+**The bound in #1110's table cannot fail pre-fix.** It asks for
+`total ≤ cards × rate × (replicas − 1)`, and the buggy total is *identically*
+that expression — the assertion holds with equality against the defect. The
+distinguishing form divides the rate out, using the served per-card share:
+
+```
+savings_per_gpu = rate × (1 − 1/R)        # inventory-independent, same pre/post-fix
+total           = savings_per_gpu × min(candidates, inventory)
+
+physical bound:  total ≤ cards × savings_per_gpu
+```
+
+Post-fix the claim is `min(candidates, C) ≤ C`; pre-fix it is
+`min(candidates, C×R)`, which exceeds `C` whenever R ≥ 2 and the node is packed.
+That is the assertion the leg makes — no external rate lookup, because
+`savings_per_gpu` already carries the rate the API does not expose.
+
+The fixture (`gpu_timeslicing_bound_support.py`) seeds a private cluster with
+one node digest carrying **both** numbers — `node_gpu_cards = 1`,
+`node_gpu_count = 4` — and eight days of `gpu_container_digests` for four
+containers on that node. The utilization (SM 0.22, DRAM 0.10, tensor 0.05,
+T4 → non-MIG) classifies `underutilized` and makes `computeReplicas` return 4,
+so the seeded R is the R the node advertises and `min(candidates, slots)`
+saturates at the slot count. Eight days cover every term's `min_data_days`
+(short 1 / medium 3 / long 7), so all three terms serve a row.
+
+Both surfaces are asserted, and both read the same inventory query:
+
+1. `GET …/gpu/timeslicing/{node}` — computed at read time; the detail handler
+   never reads the persisted table, so this needs no recalculation.
+2. `GET …/gpu/timeslicing?filter[cluster]=…&filter[node]=…` — the persisted
+   path the deployed processor writes. The list serves persisted rows only once
+   the org has any, so the leg first triggers the recalculation.
+
+Prerequisites beyond the DSN in the #949 path:
+
+- a GPU monthly rate the API can fetch — `KOKU_MASU_URL` answering
+  `effective_rates` with `configured_rates.gpu_cost_per_month` for the seeded
+  cluster id. Without it both savings fields are omitted and the leg **skips**
+  naming that precondition: there is no number to bound. The local runs below
+  used a Koku-shaped stub (1,000 USD per card-month);
+- `ROS_THRESHOLD_RECALCULATION_ENABLED=true` — the settings PUT is the only
+  entry point that runs the recalculation on demand;
+- `timeslicing_base_penalty` unlocked on `settings/gpu` — it is the trigger
+  field, and the leg writes its **current value** back: the handler
+  recalculates after every settings write (#1066), while a confidence
+  multiplier cannot move the classification, the replica count or the savings.
+  A locked field or locked settings skip the leg;
+- the `IQE_ROS_DB_DSN` role needs `CREATE` on schema `public` — the seed
+  creates the `gpu_container_digests` / `daily_node_digests` month partitions
+  it writes into, unless ingestion already created them. A role without it
+  skips with the partition named.
+
+**Skip vs fail.** Unset/unreachable DSN, a missing driver, no GPU rate, a
+disabled `gpu` plugin, locked settings/trigger field, a `401`/`403` on the
+settings PUT, or a seed the schema no longer accepts ⇒ SKIP. No served row, a
+replica count that is not the seeded 4, a recalculation that persists nothing
+inside 300 s, or a served total above `cards × savings_per_gpu` ⇒ FAIL naming
+the claimed card shares and the two digest columns. Teardown drops the seeded
+cluster **before** the settings `DELETE`, and only deletes that override when
+the org had none — the PUT merged into whatever overrides existed.
+
+Validated 2026-12-08 against the local API target (no cluster):
+
+- clean `bin/rosocp` at `fb2806c2`: detail and list both served
+  `estimated_monthly_savings` 750.00 with `savings_per_gpu` 750.00 for 1 card /
+  4 slots / 4 candidates — one card share, inside the bound;
+- the same binary with `QueryNodeGPUCards`' `COALESCE` order swapped
+  (`COALESCE(MAX(node_gpu_count), MAX(node_gpu_cards))`, #1094's pre-fix
+  inventory): the leg failed on the detail route with
+  `estimated_monthly_savings 3000.00 exceeds 1 card(s) x savings_per_gpu
+  750.00 = 750.00 (it claims 4.00 card shares)`, naming `node_gpu_count = 4`
+  against `node_gpu_cards = 1`; with the detail assertion out of the way the
+  recalculation persisted `estimated_savings_cents` 300000 against
+  `savings_per_gpu_cents` 75000 on the list surface — the same overstatement;
+- teardown left no `clusters`, `gpu_container_digests`, `daily_node_digests`,
+  `node_gpu_timeslicing_recommendations` or `recommendation_thresholds` rows.
