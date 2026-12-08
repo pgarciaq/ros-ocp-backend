@@ -109,6 +109,6 @@ in the month.
 
 ## References
 
-- [`internal/engine/core/savings_int.go`](../../internal/engine/core/savings_int.go) — `HoursInMonth()` function
-- [`internal/engine/core/savings_int_test.go`](../../internal/engine/core/savings_int_test.go) — Calendar-accuracy tests
+- [`internal/engine/core/savings_int.go`](../../librobne/types/savings_int.go) — `HoursInMonth()` function
+- [internal/engine/core/savings_int_test.go](../../librobne/types/savings_int_test.go) — Calendar-accuracy tests
 - [GitHub issue #316](https://github.com/pgarciaq/ros-ocp-backend/issues/316) — Tracking issue

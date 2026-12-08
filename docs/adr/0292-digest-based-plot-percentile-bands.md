@@ -67,6 +67,6 @@ Rejected in ADR-0055 — payloads too large for namespace history at scale.
 
 ## References
 
-- [internal/model/boxplot.go](../../internal/model/boxplot.go)
+- [internal/model/boxplot.go](../../internal/model/percentile_bands.go)
 - [internal/engine/retention.go](../../internal/engine/retention.go)
 - [docs/performance/native-engine-audit-2026-06.md](../performance/native-engine-audit-2026-06.md) (E-2)

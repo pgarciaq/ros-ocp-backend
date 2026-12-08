@@ -50,5 +50,5 @@ Insufficient for cost/performance dual-engine UX.
 
 ## References
 
-- [internal/model/org_recommendation_terms.go](../../internal/model/org_recommendation_terms.go)
-- [internal/api/handlers_terms_settings.go](../../internal/api/handlers_terms_settings.go)
+- `internal/model/org_recommendation_terms.go`
+- [internal/api/handlers_terms_settings.go](../../internal/api/handlers_terms.go)

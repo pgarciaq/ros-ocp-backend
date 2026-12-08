@@ -49,5 +49,5 @@ Would disable GPU/VM API enrichers when Kruize runs — incorrect.
 
 ## References
 
-- [internal/plugins/registry.go](../../internal/plugins/registry.go)
-- [internal/api/routes.go](../../internal/api/routes.go)
+- [internal/plugins/registry.go](../../internal/plugin/registry.go)
+- [internal/api/routes.go](../../internal/api/router.go)

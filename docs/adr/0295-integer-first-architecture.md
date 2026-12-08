@@ -144,7 +144,7 @@ domains have well-defined scales (cents, millicores, KiB) that map naturally to
 
 ## References
 
-- [`internal/engine/savings_int.go`](../../internal/engine/savings_int.go) — centralized integer savings math
+- [`internal/engine/savings_int.go`](../../librobne/types/savings_int.go) — centralized integer savings math
 - [`internal/money/format.go`](../../internal/money/format.go) — cents ↔ display conversion
-- [`internal/engine/decay_table.go`](../../internal/engine/decay_table.go) — precomputed decay weight tables
+- [`internal/engine/decay_table.go`](../../librobne/types/decay_table.go) — precomputed decay weight tables
 - [Why the Native Engine Was Built](../../docs-site/architecture/motivation.md) — architectural rationale

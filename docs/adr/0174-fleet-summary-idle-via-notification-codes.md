@@ -44,4 +44,4 @@ Adds complexity for a temporary migration state without improving user-facing ac
 
 - [internal/api/handlers_fleet.go](../../internal/api/handlers_fleet.go)
 - [internal/model/idle_api.go](../../internal/model/idle_api.go)
-- [internal/engine/detect_idle.go](../../internal/engine/detect_idle.go)
+- [internal/engine/detect_idle.go](../../librobne/types/detect_idle.go)

@@ -26,4 +26,4 @@ Noise-resistant detection. Delayed alerting on genuine imbalance (by design).
 
 ## References
 
-- [internal/engine/recommend_nodes.go](internal/engine/recommend_nodes.go)
+- [internal/engine/recommend_nodes.go](../../internal/engine/node/recommend.go)

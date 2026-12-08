@@ -51,4 +51,4 @@ No framework dependency but significant boilerplate increase.
 ## References
 
 - [internal/api/server.go](../../internal/api/server.go)
-- [internal/api/routes.go](../../internal/api/routes.go)
+- [internal/api/routes.go](../../internal/api/router.go)

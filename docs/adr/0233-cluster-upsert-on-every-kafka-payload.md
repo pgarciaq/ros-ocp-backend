@@ -44,5 +44,5 @@ Breaking change for deployments still reading legacy paths; out of scope for ing
 
 ## References
 
-- [internal/processor/report_processor.go](../../internal/processor/report_processor.go)
+- [internal/processor/report_processor.go](../../internal/services/report_processor.go)
 - [internal/model/cluster.go](../../internal/model/cluster.go)

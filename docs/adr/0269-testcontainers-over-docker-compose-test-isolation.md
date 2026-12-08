@@ -72,5 +72,5 @@ This preserves migration state and static catalog data while resetting tenant-sc
 ## References
 
 - [internal/testutil/testdb.go](../../internal/testutil/testdb.go)
-- [internal/testutil/postgres.go](../../internal/testutil/postgres.go)
-- [internal/testutil/migrate.go](../../internal/testutil/migrate.go)
+- [internal/testutil/postgres.go](../../internal/testutil/testdb.go)
+- [internal/testutil/migrate.go](../../internal/testutil/migrations.go)

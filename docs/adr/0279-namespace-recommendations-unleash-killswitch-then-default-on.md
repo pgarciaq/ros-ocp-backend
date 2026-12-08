@@ -42,5 +42,5 @@ Risky for new recommendation class without production validation.
 
 ## References
 
-- [internal/plugins/namespace/namespace.go](../../internal/plugins/namespace/namespace.go)
-- [internal/plugins/registry.go](../../internal/plugins/registry.go)
+- [internal/plugins/namespace/namespace.go](../../internal/plugins/namespace/plugin.go)
+- [internal/plugins/registry.go](../../internal/plugin/registry.go)

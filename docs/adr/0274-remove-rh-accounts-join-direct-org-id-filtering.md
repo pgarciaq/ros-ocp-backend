@@ -42,5 +42,5 @@ Maintenance overhead without benefit.
 
 ## References
 
-- [internal/model/list_query.go](../../internal/model/list_query.go)
-- [migrations/000058_denormalize_org_id.up.sql](../../migrations/000058_denormalize_org_id.up.sql)
+- [internal/model/list_query.go](../../internal/model/list_response.go)
+- `migrations/000058_denormalize_org_id.up.sql`

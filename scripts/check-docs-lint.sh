@@ -14,6 +14,15 @@
 # External http(s) and {{ git_branch }} GitHub URLs are skipped (checked elsewhere
 # or resolve at MkDocs build). Class A Last-verified presence is checked.
 #
+# ADR file references are gated too (#1141). docs/adr/*.md is a record tree
+# that check-internal-links.sh deliberately excludes from its anchor/prose
+# checks, but an ADR's References section is the only pointer back to the code
+# the decision governs: the librobne extraction relocated the engine and 157 of
+# 1,717 references rotted with no gate to notice. This pass resolves each
+# in-scope file target the two ways the ADR convention allows — relative to
+# docs/adr/ or to the repo root — and fails when it exists at neither. Fenced
+# code is skipped: snippets are quoted artifacts, not links.
+#
 # Hard mode (CI and `make docs-lint`): omit DOCS_LINT_SOFT → exit 1 on findings.
 # Soft mode (report-only): DOCS_LINT_SOFT=1 or --soft, exposed as
 # `make docs-lint-soft`, exits 0 after printing the same findings. CI runs the
@@ -266,6 +275,27 @@ for md in sorted(docs_site.rglob("*.md")):
                 f"{rel}: {url} (no heading #{unquote(frag)} in {page.relative_to(docs_site_root)})"
             )
 
+# ADR file references (#1141). Scope: links in docs/adr/*.md whose target ends
+# in a code or document extension. The ADR convention allows two resolutions —
+# `internal/...` from the repo root and `../../internal/...` from docs/adr/ —
+# and both must keep working after this pass (existing ADRs use both).
+ADR_DIR = Path("docs/adr")
+ADR_ROOT = Path.cwd()
+ADR_SUFFIXES = (".go", ".md", ".sql", ".yaml", ".yml", ".json", ".sh")
+adr_dead: list[str] = []
+for adr in sorted(ADR_DIR.glob("*.md")):
+    text = strip_fenced_code(adr.read_text(encoding="utf-8", errors="replace"))
+    for m in LINK_RE.finditer(text):
+        url = m.group(2)
+        if is_external(url):
+            continue
+        target = unquote(urlparse(url).path)
+        if not target or not target.endswith(ADR_SUFFIXES):
+            continue
+        if (adr.parent / target).exists() or (ADR_ROOT / target).exists():
+            continue
+        adr_dead.append(f"{adr}: {target}")
+
 slug_drift = [
     f"{markdown!r} -> {heading_slug(markdown)!r}, expected {expected!r}"
     for markdown, expected in SLUG_CORPUS.items()
@@ -348,6 +378,7 @@ print(f"  escaped (Pages 404 risk):     {len(escaped)}")
 print(f"  escaped (allowlisted files):  {len(escaped_skipped)}  [{', '.join(sorted(SKIP_ESCAPE_FILES)) or 'none'}]")
 print(f"  broken in-site targets:       {len(broken)}")
 print(f"  broken in-page anchors:       {len(anchors)}")
+print(f"  dead ADR file references:     {len(adr_dead)}")
 
 def show(title: str, rows: list[str], limit: int = 40) -> None:
     if not rows:
@@ -362,6 +393,7 @@ show("ESCAPED — rewrite to GitHub blob/{{ git_branch }} or in-site path", esca
 show("NISE flag misuse — see the recipes page flag table", nise_flags)
 show("BROKEN in-site — fix path or remove", broken)
 show("BROKEN anchors — point at an existing heading (ids follow GitHub's slug rule)", anchors)
+show("DEAD ADR references — repoint to the current path or drop the link (#1141)", adr_dead)
 show("SLUG DRIFT — check-docs-lint's fallback disagrees with the published rule", slug_drift)
 
 missing_stamps = []
@@ -380,7 +412,10 @@ if missing_stamps:
 else:
     print("\ndocs-lint OK: Class A Last verified stamps present")
 
-findings = len(escaped) + len(broken) + len(anchors) + len(slug_drift) + len(missing_stamps) + len(nise_flags)
+findings = (
+    len(escaped) + len(broken) + len(anchors) + len(slug_drift)
+    + len(missing_stamps) + len(nise_flags) + len(adr_dead)
+)
 if findings == 0:
     print("\ndocs-lint: all checks passed")
     sys.exit(0)

@@ -54,5 +54,5 @@ Injection and index unfriendly; structured JSONB predicates used instead.
 
 ## References
 
-- [internal/api/tag_filters.go](../../internal/api/tag_filters.go)
+- [internal/api/tag_filters.go](../../internal/model/tag_filters.go)
 - [docs/operations/api-query-parameters.md](../operations/api-query-parameters.md)

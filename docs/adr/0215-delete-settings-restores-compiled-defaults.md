@@ -38,4 +38,4 @@ Cleaner semantics but more verbose for operators.
 ## References
 
 - [internal/api/handlers_threshold_settings.go](../../internal/api/handlers_threshold_settings.go)
-- [internal/api/handlers_business_hours.go](../../internal/api/handlers_business_hours.go)
+- [internal/api/handlers_business_hours.go](../../internal/api/handlers_business_hours_settings.go)

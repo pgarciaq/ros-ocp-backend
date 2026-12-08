@@ -39,4 +39,4 @@ Loses the signal that the workload cannot fit any MIG slice. Rejected.
 
 ## References
 
-- [internal/engine/vm_mig_optimal.go](../../internal/engine/vm_mig_optimal.go)
+- [internal/engine/vm_mig_optimal.go](../../librobne/vm/vm_mig_optimal.go)

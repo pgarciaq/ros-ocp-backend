@@ -42,5 +42,5 @@ Limits operator automation for fleet sizing at scale.
 
 ## References
 
-- [internal/api/handlers_machineset.go](../../internal/api/handlers_machineset.go)
+- [internal/api/handlers_machineset.go](../../internal/api/handlers_machinesets.go)
 - [docs/features/machineset-recommendations.md](../../docs/features/machineset-recommendations.md)

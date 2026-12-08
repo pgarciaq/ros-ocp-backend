@@ -205,4 +205,4 @@ Opt-in via `?include=explanation` keeps the default payload slim.
 - [`internal/engine/recommend_cpu_and_memory.go`](../../internal/engine/recommend_cpu_and_memory.go)
 - [`internal/engine/recommend_all.go`](../../internal/engine/recommend_all.go)
 - [`internal/model/recommendation_set_native.go`](../../internal/model/recommendation_set_native.go)
-- [`internal/engine/snapshot_classify.go`](../../internal/engine/snapshot_classify.go)
+- [`internal/engine/snapshot_classify.go`](../../internal/engine/snapshot/snapshot_classify.go)

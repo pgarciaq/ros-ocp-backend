@@ -1288,8 +1288,16 @@ duplicate schema change (#1060).
    anchor on the site and in the repo, duplicate suffixes included.
    `mkdocs build` reports the same mismatches as
    `INFO … does not contain an anchor` lines, which settle any disagreement.
+5. **Dead ADR file references** (`docs/adr/*.md`, issue #1141) — an ADR's
+   References section is the only pointer back to the code its decision
+   governs. Each file target must resolve relative to `docs/adr/` or to the
+   repo root; fenced code is skipped because snippets are quoted artifacts.
+   When a target moved, point the link at the current path and keep the label
+   the ADR was written against; when it no longer exists, keep the path as
+   literal text instead of a link.
 
-`make docs-lint` fails on escaped/broken relative links, dead anchors, or missing Class A stamps.
+`make docs-lint` fails on escaped/broken relative links, dead anchors, dead ADR
+references, or missing Class A stamps.
 `make docs-lint-soft` is report-only. CI workflow `docs-lint.yml` runs the hard check.
 Does **not** replace `make docs-drift`. One-shot rewriter used for the backlog:
 [`scripts/fix-docs-site-links.py`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/scripts/fix-docs-site-links.py).
@@ -1317,6 +1325,10 @@ Two details differ from `make docs-lint`:
    `docs/archive/`, `docs/historical/`, `docs/issues/`, `docs/plans/` and
    `docs/superpowers/` hold point-in-time records: rewriting their links would
    falsify the record, and new records would reintroduce breaks forever.
+   `docs/adr/` carries one exception: file existence of its References targets
+   is gated by `make docs-lint` (#1141), because a rotten pointer is what stops
+   a reader verifying the decision. Prose, decisions, snippets and anchors in
+   ADRs stay outside both gates.
 
 Links into sibling checkouts (`~/dev/koku/koku`, `koku-metrics-operator`,
 `cost-onprem-chart`, `iqe-*`) are skipped because CI does not check them out —

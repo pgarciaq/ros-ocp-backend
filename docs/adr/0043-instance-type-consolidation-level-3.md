@@ -18,7 +18,7 @@ More aggressive savings for uniform fleets. Only works with instance-type metada
 
 ## References
 
-- [internal/engine/recommend_nodes.go](internal/engine/recommend_nodes.go)
+- [internal/engine/recommend_nodes.go](../../internal/engine/node/recommend.go)
 
 ## Status Update (2026-06)
 

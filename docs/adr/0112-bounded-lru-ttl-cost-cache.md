@@ -81,5 +81,5 @@ Cost data cache (`internal/costdata`) exposes its own hit/miss/eviction metrics;
 
 ## References
 
-- [internal/costdata/lru_cache.go](internal/costdata/lru_cache.go)
+- `internal/costdata/lru_cache.go`
 - [internal/fleetsummary/cache.go](internal/fleetsummary/cache.go)

@@ -29,4 +29,4 @@ Explicit policy per state. More complex classification. Clear delete/keep guidan
 
 ## References
 
-- [internal/engine/snapshot_classify.go](internal/engine/snapshot_classify.go)
+- [internal/engine/snapshot_classify.go](../../internal/engine/snapshot/snapshot_classify.go)

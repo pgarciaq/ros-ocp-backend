@@ -47,5 +47,5 @@ Unnecessary complexity; event-driven cleanup sufficient.
 
 ## References
 
-- [internal/housekeeper/cleanup.go](../../internal/housekeeper/cleanup.go)
-- [docs/operations/runbooks/source-destroy-cleanup.md](../../docs/operations/runbooks/source-destroy-cleanup.md)
+- `internal/housekeeper/cleanup.go`
+- `docs/operations/runbooks/source-destroy-cleanup.md`

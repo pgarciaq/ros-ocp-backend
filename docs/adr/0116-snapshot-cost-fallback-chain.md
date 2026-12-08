@@ -30,4 +30,4 @@ Prior to this ADR, snapshot cost used a fixed default ($0.05/GiB) when Masu was 
 
 ## References
 
-- [internal/engine/snapshot_settings.go](internal/engine/snapshot_settings.go)
+- [internal/engine/snapshot_settings.go](../../internal/engine/snapshot/snapshot_settings.go)

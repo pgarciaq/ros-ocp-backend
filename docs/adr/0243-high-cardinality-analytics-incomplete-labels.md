@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by [CHANGELOG](../CHANGELOG.md) (Unreleased) — fleet-wide Prometheus cardinality audit (C-3)
+Superseded by [CHANGELOG](../../CHANGELOG.md) (Unreleased) — fleet-wide Prometheus cardinality audit (C-3)
 
 ## Context
 

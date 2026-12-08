@@ -47,5 +47,5 @@ Risk of sync storms on every list call; sync remains async push/pull path.
 
 ## References
 
-- [internal/api/tag_filters.go](../../internal/api/tag_filters.go)
-- [internal/tags/sync_metadata.go](../../internal/tags/sync_metadata.go)
+- [internal/api/tag_filters.go](../../internal/model/tag_filters.go)
+- [internal/tags/sync_metadata.go](../../internal/tags/sync.go)

@@ -29,4 +29,4 @@ Fresh data on every query. Compute cost on read. Requires samples retention.
 
 ## References
 
-- [internal/model/boxplot.go](internal/model/boxplot.go)
+- [internal/model/boxplot.go](../../internal/model/percentile_bands.go)

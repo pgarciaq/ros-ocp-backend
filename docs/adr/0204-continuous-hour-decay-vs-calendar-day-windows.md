@@ -41,5 +41,5 @@ Artificial boundaries create discontinuities at block edges. Rejected.
 
 ## References
 
-- [internal/engine/decay.go](../../internal/engine/decay.go)
+- [internal/engine/decay.go](../../librobne/types/decay.go)
 - [internal/engine/recommend_all.go](../../internal/engine/recommend_all.go)

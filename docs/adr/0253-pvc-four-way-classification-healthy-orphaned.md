@@ -51,5 +51,5 @@ Breaks list/detail parity for orphaned PVCs.
 
 ## References
 
-- [internal/plugins/pvc/classify.go](../../internal/plugins/pvc/classify.go)
-- [internal/engine/notification_codes.go](../../internal/engine/notification_codes.go)
+- [internal/plugins/pvc/classify.go](../../librobne/snapshot/classify.go)
+- [internal/engine/notification_codes.go](../../internal/engine/notifications.go)

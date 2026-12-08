@@ -44,5 +44,5 @@ Requires workload interference modeling not available in v1. Deferred.
 
 ## References
 
-- [internal/engine/gpu_timeslicing.go](../../internal/engine/gpu_timeslicing.go)
+- [internal/engine/gpu_timeslicing.go](../../internal/engine/gpu/timeslicing.go)
 - [internal/engine/notifications.go](../../internal/engine/notifications.go)

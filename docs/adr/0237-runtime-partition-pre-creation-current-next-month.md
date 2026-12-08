@@ -46,5 +46,5 @@ Blocks API mode when only processor needs partitions; rejected for deployment fl
 
 ## References
 
-- [internal/partition/ensure.go](../../internal/partition/ensure.go)
-- [internal/partition/registry.go](../../internal/partition/registry.go)
+- `internal/partition/ensure.go`
+- `internal/partition/registry.go`

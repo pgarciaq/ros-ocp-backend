@@ -49,7 +49,7 @@ Heavier than in-process coordinator; cross-process reship is single-worker per d
 
 - [internal/reship/trigger_guard.go](../../internal/reship/trigger_guard.go)
 - [internal/reship/service.go](../../internal/reship/service.go)
-- [internal/reship/lock_coordinator.go](../../internal/reship/lock_coordinator.go)
+- [internal/reship/lock_coordinator.go](../../internal/reship/lock.go)
 
 ## Amendment (2026-11-25, #863)
 

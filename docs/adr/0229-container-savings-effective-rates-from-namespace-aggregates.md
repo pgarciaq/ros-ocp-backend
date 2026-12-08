@@ -41,5 +41,5 @@ Too granular; massive API call volume.
 
 ## References
 
-- [internal/cost/effective_rates.go](../../internal/cost/effective_rates.go)
-- [internal/engine/savings_container.go](../../internal/engine/savings_container.go)
+- [internal/cost/effective_rates.go](../../internal/costdata/provider.go)
+- [internal/engine/savings_container.go](../../librobne/container/savings.go)

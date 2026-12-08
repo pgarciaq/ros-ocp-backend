@@ -18,4 +18,4 @@ Conservative on near-full alerts. Liberal on oversized flags. Trend minimum prev
 
 ## References
 
-- [internal/engine/pvc_recommend.go](internal/engine/pvc_recommend.go)
+- [internal/engine/pvc_recommend.go](../../internal/engine/pvc/pvc_recommend.go)

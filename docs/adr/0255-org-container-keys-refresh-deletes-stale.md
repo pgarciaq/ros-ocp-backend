@@ -49,4 +49,4 @@ Hours-long window where list shows dead containers.
 ## References
 
 - [internal/model/org_container_keys.go](../../internal/model/org_container_keys.go)
-- [internal/processor/keys_refresh.go](../../internal/processor/keys_refresh.go)
+- `internal/processor/keys_refresh.go`

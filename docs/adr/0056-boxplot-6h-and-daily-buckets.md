@@ -26,4 +26,4 @@ Balanced detail vs performance. Different visual resolution per term.
 
 ## References
 
-- [internal/model/boxplot.go](internal/model/boxplot.go)
+- [internal/model/boxplot.go](../../internal/model/percentile_bands.go)

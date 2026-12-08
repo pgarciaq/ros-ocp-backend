@@ -42,5 +42,5 @@ Product requirement for trend visibility; rejected.
 
 ## References
 
-- [migrations/000044_recommendation_history_daily.up.sql](../../migrations/000044_recommendation_history_daily.up.sql)
-- [internal/api/handlers_boxplot.go](../../internal/api/handlers_boxplot.go)
+- `migrations/000044_recommendation_history_daily.up.sql`
+- `internal/api/handlers_boxplot.go`

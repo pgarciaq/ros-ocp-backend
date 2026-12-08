@@ -40,4 +40,4 @@ Complex dual model with unclear product semantics.
 ## References
 
 - [internal/notifications/mapping.go](../../internal/notifications/mapping.go)
-- [internal/engine/recommend_container.go](../../internal/engine/recommend_container.go)
+- `internal/engine/recommend_container.go`

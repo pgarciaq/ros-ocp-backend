@@ -26,5 +26,5 @@ Recent data weighted more heavily. Half-life tunable per deployment. Requires de
 
 ## References
 
-- [internal/engine/decay.go](internal/engine/decay.go)
+- [internal/engine/decay.go](../../librobne/types/decay.go)
 - [internal/engine/term_config.go](internal/engine/term_config.go)

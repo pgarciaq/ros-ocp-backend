@@ -48,5 +48,5 @@ Considered for MachineSet Tier-2 ([ADR-0278](0278-machineset-tier2-engine-deferr
 
 ## References
 
-- [internal/model/recommendation_sets.go](../../internal/model/recommendation_sets.go)
-- [internal/services/csv_parser.go](../../internal/services/csv_parser.go)
+- [internal/model/recommendation_sets.go](../../internal/model/recommendation_set.go)
+- [internal/services/csv_parser.go](../../internal/ingestion/csvparser.go)

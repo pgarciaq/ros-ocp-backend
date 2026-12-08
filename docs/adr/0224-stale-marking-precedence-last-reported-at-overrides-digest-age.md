@@ -38,4 +38,4 @@ Requires explicit reship-in-progress flag on every cluster.
 
 ## References
 
-- [internal/engine/staleness.go](../../internal/engine/staleness.go)
+- `internal/engine/staleness.go`

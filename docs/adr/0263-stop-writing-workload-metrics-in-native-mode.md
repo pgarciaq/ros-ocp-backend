@@ -44,5 +44,5 @@ Breaks Kruize rollback path.
 
 ## References
 
-- [internal/processor/digest.go](../../internal/processor/digest.go)
-- [migrations/000012_workload_metrics.up.sql](../../migrations/000012_workload_metrics.up.sql)
+- [internal/processor/digest.go](../../internal/ingestion/digest.go)
+- `migrations/000012_workload_metrics.up.sql`

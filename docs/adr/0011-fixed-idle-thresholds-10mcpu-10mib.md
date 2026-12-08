@@ -18,7 +18,7 @@ Simple implementation. Not tunable per tenant. Sufficient for initial idle detec
 
 ## References
 
-- [internal/engine/detect_idle.go](internal/engine/detect_idle.go)
+- [internal/engine/detect_idle.go](../../librobne/types/detect_idle.go)
 
 ## Status Update (2026-06)
 

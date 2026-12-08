@@ -57,4 +57,4 @@ Performance inadequate for percentile computation at ingest scale.
 ## References
 
 - [go.mod](../../go.mod)
-- [cmd/rosocp/main.go](../../cmd/rosocp/main.go)
+- [cmd/rosocp/main.go](../../rosocp.go)

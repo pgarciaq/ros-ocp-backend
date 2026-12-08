@@ -39,5 +39,5 @@ Complex detection logic with overlapping side effects.
 
 ## References
 
-- [internal/api/handlers_business_hours.go](../../internal/api/handlers_business_hours.go)
+- [internal/api/handlers_business_hours.go](../../internal/api/handlers_business_hours_settings.go)
 - [internal/api/handlers_threshold_settings.go](../../internal/api/handlers_threshold_settings.go)

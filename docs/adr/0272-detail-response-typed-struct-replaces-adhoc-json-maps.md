@@ -43,5 +43,5 @@ Build complexity; generated code hard to debug and customize.
 
 ## References
 
-- [internal/api/detail_response.go](../../internal/api/detail_response.go)
-- [internal/api/handlers_detail.go](../../internal/api/handlers_detail.go)
+- [internal/api/detail_response.go](../../internal/model/detail_response.go)
+- `internal/api/handlers_detail.go`

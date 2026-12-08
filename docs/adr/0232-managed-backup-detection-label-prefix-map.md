@@ -43,5 +43,5 @@ Adds settings surface for rarely changed vendor list; deferred to env/code updat
 
 ## References
 
-- [internal/engine/snapshot_classify.go](../../internal/engine/snapshot_classify.go)
-- [internal/plugins/snapshot/backup_labels.go](../../internal/plugins/snapshot/backup_labels.go)
+- [internal/engine/snapshot_classify.go](../../internal/engine/snapshot/snapshot_classify.go)
+- `internal/plugins/snapshot/backup_labels.go`

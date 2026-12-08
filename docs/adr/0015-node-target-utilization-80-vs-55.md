@@ -26,4 +26,4 @@ Clear cost/performance trade-off for infrastructure teams. Different node counts
 
 ## References
 
-- [internal/engine/recommend_nodes.go](internal/engine/recommend_nodes.go)
+- [internal/engine/recommend_nodes.go](../../internal/engine/node/recommend.go)

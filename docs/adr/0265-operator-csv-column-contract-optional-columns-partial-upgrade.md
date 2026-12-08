@@ -50,5 +50,5 @@ Breaks existing operator tar.gz pipeline.
 
 ## References
 
-- [internal/services/csv_contract_test.go](../../internal/services/csv_contract_test.go)
-- [internal/services/csv_parser.go](../../internal/services/csv_parser.go)
+- [internal/services/csv_contract_test.go](../../internal/ingestion/csv_contract_test.go)
+- [internal/services/csv_parser.go](../../internal/ingestion/csvparser.go)

@@ -1780,7 +1780,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that stay (SQL, persistence, `Apply*`, analytics) from what moved. The
   reference rot the audit actually found there (157 of 1,717 ADR file
   references resolve to nothing, 111 ADRs) is a mechanical sweep with its own
-  gate and is tracked in
+  gate, fixed in
   [#1141](https://github.com/pgarciaq/ros-ocp-backend/issues/1141).
 
   Two `docs/archive/` pages get `Historical archive` banners, and their
@@ -1788,6 +1788,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `CSV_STREAM_INTERVAL` and `RECORD_LIMIT_CSV` are not "never used" (both are
   read at head), and `ROS_USE_NATIVE_ENGINE` does not exist (engine selection is
   `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS`).
+
+- **ADR References locate the code again, and a gate keeps them locating it
+  ([#1141](https://github.com/pgarciaq/ros-ocp-backend/issues/1141)):** 157 of
+  1,717 markdown file references in `docs/adr/` resolved to no file, across 111
+  ADRs — an engineer verifying an accepted decision from the ADR's own
+  References section hit a nonexistent path. The librobne extraction (ADR-0303)
+  relocated the engine without a gate over earlier ADRs, so the links rotted in
+  place; renames added more (`internal/bhschedule/pending.go` →
+  `pending_marker.go`, `internal/cost/http_provider.go` →
+  `internal/costdata/provider.go`). The sweep recovers 128 references: 68 follow
+  the file's own rename history one hop at a time (`recommend_nodes.go` →
+  `internal/engine/node/recommend.go`, `gpu_recommender.go` →
+  `internal/engine/gpu/recommender.go`, `boxplot.go` →
+  `internal/model/percentile_bands.go`) and 60 resolve through a hand-verified
+  mapping for paths that never existed in this tree (`registry.go` →
+  `internal/plugin/registry.go`, `handlers_list.go` →
+  `internal/api/handlers_pagination.go`, the `csv_parser.go`/
+  `testutil/migrate.go` moves into `internal/ingestion/` and
+  `internal/testutil/`). Where no successor exists — removed features such as
+  the partition pre-creation package, the quota `classify.go`, the deferred
+  boxplot handler — the 29 remaining references keep the historical path as
+  literal text instead of a dead link; ADR prose, decisions and code snippets
+  are untouched, and the link label keeps the path the ADR was written against.
+  `scripts/check-docs-lint.sh` now fails on any ADR link whose target exists
+  neither relative to `docs/adr/` nor to the repo root, reports it as
+  `dead ADR file references: N`, and skips fenced blocks because snippets are
+  quoted artifacts; `docs/adr` stays excluded from `check-internal-links.sh`'s
+  anchor/prose pass, which guards record integrity rather than pointer
+  existence. Two tests in `scripts/check_docs_lint_adr_test.go` pin the gate —
+  both dead spellings count and are named, live targets and fenced snippets do
+  not — and fail only when the gate is removed (count `0` instead of `2`).
 
 - **A design proposal stops reading like shipped configuration
   ([#1117](https://github.com/pgarciaq/ros-ocp-backend/issues/1117)):**

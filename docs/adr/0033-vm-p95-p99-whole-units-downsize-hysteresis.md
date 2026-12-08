@@ -18,4 +18,4 @@ VM recommendations in whole units. Hysteresis prevents flapping. More conservati
 
 ## References
 
-- [internal/engine/vm_recommender.go](internal/engine/vm_recommender.go)
+- [internal/engine/vm_recommender.go](../../internal/engine/vm/vm_recommender.go)

@@ -42,5 +42,5 @@ Breaks with filters or future term count changes.
 
 ## References
 
-- [internal/model/list_query.go](../../internal/model/list_query.go)
-- [internal/api/handlers_list.go](../../internal/api/handlers_list.go)
+- [internal/model/list_query.go](../../internal/model/list_response.go)
+- `internal/api/handlers_list.go`

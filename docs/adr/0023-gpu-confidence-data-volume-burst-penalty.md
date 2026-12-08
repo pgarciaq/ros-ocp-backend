@@ -27,4 +27,4 @@ Users see confidence on GPU recommendations. Sparse data gets low confidence. Bu
 ## References
 
 - [docs/architecture/gpu-classification.md](docs/architecture/gpu-classification.md)
-- [internal/engine/gpu_recommender.go](internal/engine/gpu_recommender.go)
+- [internal/engine/gpu_recommender.go](../../internal/engine/gpu/recommender.go)

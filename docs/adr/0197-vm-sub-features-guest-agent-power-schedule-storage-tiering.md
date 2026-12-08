@@ -51,6 +51,6 @@ Requires pricing model not yet available. Deferred.
 
 ## References
 
-- [internal/engine/vm_recommender.go](../../internal/engine/vm_recommender.go)
-- [internal/engine/vm_power_schedule.go](../../internal/engine/vm_power_schedule.go)
-- [internal/engine/vm_storage_tiering.go](../../internal/engine/vm_storage_tiering.go)
+- [internal/engine/vm_recommender.go](../../internal/engine/vm/vm_recommender.go)
+- [internal/engine/vm_power_schedule.go](../../internal/engine/vm/vm_power_schedule.go)
+- [internal/engine/vm_storage_tiering.go](../../librobne/vm/vm_storage_tiering.go)

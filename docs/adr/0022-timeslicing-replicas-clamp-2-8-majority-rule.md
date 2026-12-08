@@ -18,4 +18,4 @@ Conservative but reliable time-slicing recommendations. Won't over-subscribe spa
 
 ## References
 
-- [internal/engine/gpu_timeslicing.go](internal/engine/gpu_timeslicing.go)
+- [internal/engine/gpu_timeslicing.go](../../internal/engine/gpu/timeslicing.go)

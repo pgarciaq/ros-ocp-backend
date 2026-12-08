@@ -101,10 +101,10 @@ gap. The guard is the loud half; both halves were the issue's recommendation.
 
 ## References
 
-- [scripts/robne-release-state.sh](../scripts/robne-release-state.sh)
-- [scripts/robne-release-notes.sh](../scripts/robne-release-notes.sh)
-- [scripts/robne-release-guard.sh](../scripts/robne-release-guard.sh)
-- [.github/workflows/release-robne.yml](../.github/workflows/release-robne.yml)
-- [scripts/robne_release_notes_test.go](../scripts/robne_release_notes_test.go)
+- [scripts/robne-release-state.sh](../../scripts/robne-release-state.sh)
+- [scripts/robne-release-notes.sh](../../scripts/robne-release-notes.sh)
+- [scripts/robne-release-guard.sh](../../scripts/robne-release-guard.sh)
+- [.github/workflows/release-robne.yml](../../.github/workflows/release-robne.yml)
+- [scripts/robne_release_notes_test.go](../../scripts/robne_release_notes_test.go)
 - Issue #910 (the "This release carries" shape), #1098 (darwin cross-compile,
   which removed the 2026-12-02 failure cause but not the class)

@@ -18,4 +18,4 @@ Avoids false trends. Short-window recommendations lack trend signals.
 
 ## References
 
-- [internal/engine/trend.go](internal/engine/trend.go)
+- [internal/engine/trend.go](../../librobne/types/trend.go)

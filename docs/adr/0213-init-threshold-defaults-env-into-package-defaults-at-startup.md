@@ -37,4 +37,4 @@ Major refactor of settings resolution across handlers and engine.
 
 ## References
 
-- [internal/engine/threshold_defaults.go](../../internal/engine/threshold_defaults.go)
+- [internal/engine/threshold_defaults.go](../../internal/engine/threshold_settings.go)

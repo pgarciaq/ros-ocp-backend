@@ -45,4 +45,4 @@ Adds build complexity and migration ordering constraints.
 ## References
 
 - [internal/notifications/mapping.go](../../internal/notifications/mapping.go)
-- [internal/notifications/contract_test.go](../../internal/notifications/contract_test.go)
+- [internal/notifications/contract_test.go](../../internal/notifications/catalog_test.go)

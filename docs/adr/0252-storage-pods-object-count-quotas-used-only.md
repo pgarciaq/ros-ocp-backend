@@ -44,5 +44,5 @@ Semantically wrong for non-container-scoped limits.
 
 ## References
 
-- [internal/plugins/quota/produce.go](../../internal/plugins/quota/produce.go)
-- [internal/plugins/quota/classify.go](../../internal/plugins/quota/classify.go)
+- [internal/plugins/quota/produce.go](../../internal/plugins/quota/plugin.go)
+- [internal/plugins/quota/classify.go](../../librobne/snapshot/classify.go)

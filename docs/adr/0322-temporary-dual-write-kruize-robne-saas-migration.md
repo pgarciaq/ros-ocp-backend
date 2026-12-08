@@ -237,7 +237,7 @@ No clear UX for mixed results. Rejected in ADR-0262 and still not viable.
 - [internal/plugin/registry.go](../../internal/plugin/registry.go) — exclusivity gates
 - [internal/services/report_processor.go](../../internal/services/report_processor.go) — ingest fork point
 - [internal/services/parallel_ingest.go](../../internal/services/parallel_ingest.go) — Kruize legacy path (`processLegacyFile`)
-- [internal/featureflags/flags.go](../../internal/featureflags/flags.go) — Unleash flag evaluation
+- internal/featureflags/flags.go — Unleash flag evaluation
 - `internal/config` — **no** `DUAL_WRITE_ENABLED` / `KRUIZE_WORKER_CONCURRENCY`
   binding exists at head; the operator page and runbook section were removed in
   [#1057](https://github.com/pgarciaq/ros-ocp-backend/issues/1057).

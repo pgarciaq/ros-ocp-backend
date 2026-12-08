@@ -54,5 +54,5 @@ Masks connection leaks; risks PostgreSQL `max_connections` exhaustion.
 ## References
 
 - [internal/config/config.go](../../internal/config/config.go)
-- [internal/db/pool.go](../../internal/db/pool.go)
+- [internal/db/pool.go](../../internal/db/db.go)
 - [docs/operations/configuration.md](../operations/configuration.md)

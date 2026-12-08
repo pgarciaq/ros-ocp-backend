@@ -131,7 +131,7 @@ Rejected. The industry overwhelmingly uses single primary classification. The de
 - [#360](https://github.com/pgarciaq/ros-ocp-backend/issues/360): Container phase
 - [#361](https://github.com/pgarciaq/ros-ocp-backend/issues/361): Namespace phase
 - [#362](https://github.com/pgarciaq/ros-ocp-backend/issues/362): Node phase
-- [internal/engine/core/types.go](../../internal/engine/core/types.go) — ContainerRec struct
+- [internal/engine/core/types.go](../../librobne/types/types.go) — ContainerRec struct
 - [internal/engine/node/types.go](../../internal/engine/node/types.go) — Node Rec struct
 - [internal/api/handlers.go](../../internal/api/handlers.go) — Container filter handling
 - [internal/api/handlers_node_utilization.go](../../internal/api/handlers_node_utilization.go) — Node filter handling

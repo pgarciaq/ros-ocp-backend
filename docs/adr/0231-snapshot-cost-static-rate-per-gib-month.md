@@ -45,5 +45,5 @@ Incomplete FinOps picture; operators cannot prioritize delete candidates without
 
 ## References
 
-- [internal/engine/snapshot_settings.go](../../internal/engine/snapshot_settings.go)
-- [internal/plugins/snapshot/produce.go](../../internal/plugins/snapshot/produce.go)
+- [internal/engine/snapshot_settings.go](../../internal/engine/snapshot/snapshot_settings.go)
+- [internal/plugins/snapshot/produce.go](../../internal/plugins/snapshot/plugin.go)

@@ -44,5 +44,5 @@ Leaves one plugin silently disabled — hard to diagnose.
 
 ## References
 
-- [internal/plugins/registry.go](../../internal/plugins/registry.go)
-- [internal/plugins/validate.go](../../internal/plugins/validate.go)
+- [internal/plugins/registry.go](../../internal/plugin/registry.go)
+- `internal/plugins/validate.go`

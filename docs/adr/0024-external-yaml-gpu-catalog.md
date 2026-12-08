@@ -29,5 +29,5 @@ Catalog updates don't need code review. Must validate YAML at startup. Embedded 
 
 ## References
 
-- [internal/engine/gpu_catalog.yaml](internal/engine/gpu_catalog.yaml)
+- [internal/engine/gpu_catalog.yaml](../../librobne/gpu/gpu_catalog.yaml)
 - [docs/architecture/gpu-catalogs.md](docs/architecture/gpu-catalogs.md)

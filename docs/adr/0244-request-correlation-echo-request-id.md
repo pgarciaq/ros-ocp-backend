@@ -50,5 +50,5 @@ Leaks internal correlation to clients unnecessarily; logs sufficient.
 
 ## References
 
-- [internal/logging/context.go](../../internal/logging/context.go)
+- [internal/logging/context.go](../../internal/logging/logging.go)
 - [internal/api/server.go](../../internal/api/server.go)

@@ -45,5 +45,5 @@ Queue + polling UX; over-engineering for unvalidated demand.
 
 ## References
 
-- [docs/archive/phase1/requirements.md](../../docs/archive/phase1/requirements.md)
-- [internal/engine/produce.go](../../internal/engine/produce.go)
+- [docs/archive/phase1/requirements.md](../../docs/archive/requirements.md)
+- `internal/engine/produce.go`

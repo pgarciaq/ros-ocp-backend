@@ -45,4 +45,4 @@ Cannot compute authoritative classification without minimum observation days; wo
 
 - [internal/engine/recommend_all.go](../../internal/engine/recommend_all.go)
 - [internal/engine/idle_classification.go](../../internal/engine/idle_classification.go)
-- [internal/engine/decay.go](../../internal/engine/decay.go)
+- [internal/engine/decay.go](../../librobne/types/decay.go)

@@ -18,4 +18,4 @@ SQL injection proof for boxplots. Limited to predefined granularities. Threat mo
 
 ## References
 
-- [internal/model/boxplot.go](internal/model/boxplot.go)
+- [internal/model/boxplot.go](../../internal/model/percentile_bands.go)

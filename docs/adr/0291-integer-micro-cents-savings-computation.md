@@ -32,7 +32,8 @@ for fleet savings ([ADR-0280](0280-fixed-point-savings-migration-float-to-intege
 
 The native engine performance audit (P1-1 / M3) identified this as the remaining
 float64 hot path in the recommendation produce phase, after margin computation
-moved to integer basis points ([`MarginScale = 10000`](../engine/margin_scaled.go)).
+moved to integer basis points (`MarginScale = 10000`, see
+[`librobne/types/margin_scaled.go`](../../librobne/types/margin_scaled.go))).
 
 ## Decision
 
@@ -102,6 +103,6 @@ Correct but slower and unnecessary given the overflow headroom of `int64`.
 
 ## References
 
-- [`internal/engine/savings_int.go`](../../internal/engine/savings_int.go)
+- [`internal/engine/savings_int.go`](../../librobne/types/savings_int.go)
 - [`internal/engine/savings_int_test.go`](../../internal/engine/savings_int_test.go)
 - [`docs/performance/native-engine-audit-2026-06.md`](../performance/native-engine-audit-2026-06.md) (P1-1)

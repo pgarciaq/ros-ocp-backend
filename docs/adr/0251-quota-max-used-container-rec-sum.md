@@ -50,5 +50,5 @@ Over-aggressive; medium_term is the quota engine aggregate per [ADR-0028](0028-q
 
 ## References
 
-- [internal/plugins/quota/produce.go](../../internal/plugins/quota/produce.go)
+- [internal/plugins/quota/produce.go](../../internal/plugins/quota/plugin.go)
 - [docs/features/quota-recommendations.md](../features/quota-recommendations.md)

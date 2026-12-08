@@ -51,5 +51,5 @@ Requires workload behavior modeling beyond current scope.
 
 ## References
 
-- [docs/features/vpa-hpa-integration.md](../../docs/features/vpa-hpa-integration.md)
-- [internal/engine/container.go](../../internal/engine/container.go)
+- [docs/features/vpa-hpa-integration.md](../../docs/architecture/hpa-vpa-deployment-modes.md)
+- `internal/engine/container.go`

@@ -43,4 +43,4 @@ Digests persist across uploads, but initial window still limited by operator loo
 ## References
 
 - [koku-metrics-operator: internal/collector/collector.go](https://github.com/project-koku/koku-metrics-operator)
-- [internal/engine/confidence.go](../../internal/engine/confidence.go)
+- [internal/engine/confidence.go](../../librobne/types/confidence.go)

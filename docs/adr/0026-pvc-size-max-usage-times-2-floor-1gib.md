@@ -18,4 +18,4 @@ Generous headroom. Won't recommend tiny PVCs. May over-provision stable storage.
 
 ## References
 
-- [internal/engine/pvc_recommend.go](internal/engine/pvc_recommend.go)
+- [internal/engine/pvc_recommend.go](../../internal/engine/pvc/pvc_recommend.go)

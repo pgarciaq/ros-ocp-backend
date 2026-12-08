@@ -45,4 +45,4 @@ Eventual consistency challenges between central and edge.
 ## References
 
 - [docs/features/local-mode.md](../../docs/features/local-mode.md)
-- [cmd/rosocp/main.go](../../cmd/rosocp/main.go)
+- [cmd/rosocp/main.go](../../rosocp.go)

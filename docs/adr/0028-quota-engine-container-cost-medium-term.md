@@ -18,4 +18,4 @@ Quota reflects optimized demand. Depends on container recs existing first (order
 
 ## References
 
-- [internal/engine/recommend_quota.go](internal/engine/recommend_quota.go)
+- [internal/engine/recommend_quota.go](../../internal/engine/quota/recommend_quota.go)

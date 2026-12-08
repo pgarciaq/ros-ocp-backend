@@ -42,5 +42,5 @@ Unbounded table growth.
 
 ## References
 
-- [internal/plugins/snapshot/inventory.go](../../internal/plugins/snapshot/inventory.go)
-- [internal/plugins/snapshot/classify.go](../../internal/plugins/snapshot/classify.go)
+- `internal/plugins/snapshot/inventory.go`
+- [internal/plugins/snapshot/classify.go](../../librobne/snapshot/classify.go)

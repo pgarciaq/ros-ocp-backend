@@ -42,5 +42,5 @@ Conflates BH reship state with cluster metadata.
 
 ## References
 
-- [internal/bhschedule/pending.go](../../internal/bhschedule/pending.go)
-- [internal/bhschedule/load.go](../../internal/bhschedule/load.go)
+- [internal/bhschedule/pending.go](../../internal/bhschedule/pending_marker.go)
+- [internal/bhschedule/load.go](../../internal/bhschedule/store.go)

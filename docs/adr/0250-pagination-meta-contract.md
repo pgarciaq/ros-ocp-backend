@@ -54,5 +54,5 @@ Rejected for deep pages ([ADR-0066](0066-keyset-after-cursor-pagination.md)).
 
 ## References
 
-- [internal/api/pagination.go](../../internal/api/pagination.go)
-- [internal/api/meta.go](../../internal/api/meta.go)
+- [internal/api/pagination.go](../../internal/api/handlers_pagination.go)
+- [internal/api/meta.go](../../internal/api/handlers_pagination.go)

@@ -43,5 +43,5 @@ Doesn't prevent PK rebuild deadlock. Rejected.
 
 ## References
 
-- [internal/engine/recommend_nodes.go](../../internal/engine/recommend_nodes.go)
+- [internal/engine/recommend_nodes.go](../../internal/engine/node/recommend.go)
 - [internal/engine/savings_recalculate.go](../../internal/engine/savings_recalculate.go)

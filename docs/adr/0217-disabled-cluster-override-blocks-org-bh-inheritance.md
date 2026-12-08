@@ -39,4 +39,4 @@ Too granular for operators managing cluster-level policy.
 
 ## References
 
-- [internal/bhschedule/digest_production.go](../../internal/bhschedule/digest_production.go)
+- `internal/bhschedule/digest_production.go`

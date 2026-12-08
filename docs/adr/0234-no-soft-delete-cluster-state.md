@@ -47,5 +47,5 @@ Would drop reship/recovery paths when cluster temporarily stops reporting.
 
 ## References
 
-- [internal/housekeeper/sources_destroy.go](../../internal/housekeeper/sources_destroy.go)
+- [internal/housekeeper/sources_destroy.go](../../internal/services/housekeeper/sourcesCleaner.go)
 - [internal/model/cluster.go](../../internal/model/cluster.go)

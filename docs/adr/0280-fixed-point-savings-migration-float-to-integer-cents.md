@@ -45,5 +45,5 @@ Risky for large partitioned tables.
 
 ## References
 
-- [migrations/000062_savings_cents.up.sql](../../migrations/000062_savings_cents.up.sql)
-- [internal/cost/savings.go](../../internal/cost/savings.go)
+- [migrations/000062_savings_cents.up.sql](../../migrations/000074_savings_usd_to_cents.up.sql)
+- [internal/cost/savings.go](../../internal/engine/savings.go)

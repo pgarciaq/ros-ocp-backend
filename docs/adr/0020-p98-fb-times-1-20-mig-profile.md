@@ -18,4 +18,4 @@ Avoids OOM in MIG partitions. May slightly over-provision memory-light workloads
 
 ## References
 
-- [internal/engine/gpu_recommender.go](internal/engine/gpu_recommender.go)
+- [internal/engine/gpu_recommender.go](../../internal/engine/gpu/recommender.go)

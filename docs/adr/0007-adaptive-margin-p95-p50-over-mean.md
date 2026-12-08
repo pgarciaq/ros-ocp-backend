@@ -26,4 +26,4 @@ Bursty workloads get more headroom automatically. Stable workloads tighter. Adds
 
 ## References
 
-- [internal/engine/margin.go](internal/engine/margin.go)
+- [internal/engine/margin.go](../../librobne/types/margin.go)

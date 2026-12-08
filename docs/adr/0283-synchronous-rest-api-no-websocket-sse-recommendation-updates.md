@@ -49,5 +49,5 @@ Requires client-side server infrastructure.
 
 ## References
 
-- [internal/api/handlers_recalc.go](../../internal/api/handlers_recalc.go)
-- [openapi/openapi.yaml](../../openapi/openapi.yaml)
+- [internal/api/handlers_recalc.go](../../internal/api/handlers_savings_recalculate.go)
+- [openapi/openapi.yaml](../../openapi.json)

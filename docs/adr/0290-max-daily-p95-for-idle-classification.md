@@ -65,5 +65,5 @@ aggregated utilization.
 ## References
 
 - [internal/engine/idle_classification.go](../../internal/engine/idle_classification.go)
-- [internal/engine/gpu_idle_classification.go](../../internal/engine/gpu_idle_classification.go)
+- [internal/engine/gpu_idle_classification.go](../../internal/engine/gpu/idle_classification.go)
 - [docs/performance/native-engine-audit-2026-06.md](../performance/native-engine-audit-2026-06.md) (Q4)

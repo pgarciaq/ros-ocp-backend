@@ -30,6 +30,10 @@
 #   docs/plans, docs/superpowers are point-in-time records: their links describe
 #   the tree as it stood when the record was written. Rewriting them would
 #   falsify the record, and new records would reintroduce breaks forever.
+#   File existence in docs/adr is the exception: an ADR's References section is
+#   the only pointer back to the code its decision governs, so
+#   check-docs-lint.sh gates those targets (#1141) while this script keeps
+#   ignoring the same tree for anchors and prose.
 #   CHANGELOG.md is generated history and is rewritten to GitHub blob URLs for
 #   the published changelog.
 #

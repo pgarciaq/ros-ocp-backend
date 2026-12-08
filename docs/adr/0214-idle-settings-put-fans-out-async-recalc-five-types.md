@@ -39,4 +39,4 @@ Over-engineering for infrequent settings changes.
 ## References
 
 - [internal/api/handlers_idle_detection_settings.go](../../internal/api/handlers_idle_detection_settings.go)
-- [internal/engine/threshold_recalc.go](../../internal/engine/threshold_recalc.go)
+- [internal/engine/threshold_recalc.go](../../internal/engine/threshold_recalculate.go)

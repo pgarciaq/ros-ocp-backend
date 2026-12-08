@@ -44,5 +44,5 @@ Users cannot assess recommendation reliability or filter low-quality results.
 ## References
 
 - [internal/engine/recommend_all.go](../../internal/engine/recommend_all.go)
-- [internal/engine/gpu_recommender.go](../../internal/engine/gpu_recommender.go)
-- [internal/engine/vm_recommender.go](../../internal/engine/vm_recommender.go)
+- [internal/engine/gpu_recommender.go](../../internal/engine/gpu/recommender.go)
+- [internal/engine/vm_recommender.go](../../internal/engine/vm/vm_recommender.go)

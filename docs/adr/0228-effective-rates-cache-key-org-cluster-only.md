@@ -43,4 +43,4 @@ Staler rates after cost model changes.
 
 ## References
 
-- [internal/cost/http_provider.go](../../internal/cost/http_provider.go)
+- [internal/cost/http_provider.go](../../internal/costdata/provider.go)

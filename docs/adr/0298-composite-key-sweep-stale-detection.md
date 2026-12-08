@@ -50,7 +50,7 @@ and transaction commit delays during large reconcile batches.
 **Wiring:**
 
 - Kafka ingestion path: called at the end of
-  [`ProcessReport`](../../internal/processor/report_processor.go) after all
+  [`ProcessReport`](../../internal/services/report_processor.go) after all
   containers for a cluster payload are upserted.
 - Threshold recalculation path: called at the end of
   [`RecalculateThresholds`](../../internal/engine/threshold_recalculate.go)
@@ -127,6 +127,6 @@ consistency.
 ## References
 
 - [internal/engine/recommend_all.go](../../internal/engine/recommend_all.go) — `MarkUnreportedContainersStale()`
-- [internal/processor/report_processor.go](../../internal/processor/report_processor.go) — Kafka ingestion wiring
+- [internal/processor/report_processor.go](../../internal/services/report_processor.go) — Kafka ingestion wiring
 - [internal/engine/threshold_recalculate.go](../../internal/engine/threshold_recalculate.go) — Threshold recalc wiring
 - [docs/operations/stale-detection.md](../operations/stale-detection.md) — Operational documentation

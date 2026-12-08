@@ -26,4 +26,4 @@ Memory-bounded. Consistent page sizes. More complex SQL.
 
 ## References
 
-- [internal/engine/node_gpu_triples.go](internal/engine/node_gpu_triples.go)
+- [internal/engine/node_gpu_triples.go](../../internal/engine/gpu/node_gpu_triples.go)

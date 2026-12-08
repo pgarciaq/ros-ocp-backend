@@ -50,5 +50,5 @@ Designed but explicitly rejected ([ADR-0262](0262-shadow-mode-native-engine-expl
 
 ## References
 
-- [internal/processor/ingest.go](../../internal/processor/ingest.go)
-- [internal/engine/produce.go](../../internal/engine/produce.go)
+- [internal/processor/ingest.go](../../internal/ingestion/pipeline.go)
+- `internal/engine/produce.go`

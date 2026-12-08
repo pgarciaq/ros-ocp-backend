@@ -50,4 +50,4 @@ Not supported for compile-time plugins; env change requires process restart.
 ## References
 
 - [internal/config/config.go](../../internal/config/config.go)
-- [internal/plugins/registry.go](../../internal/plugins/registry.go)
+- [internal/plugins/registry.go](../../internal/plugin/registry.go)

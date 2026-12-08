@@ -71,4 +71,4 @@ Misses architectural and design-level gaps (contract drift, multi-tenant assumpt
 - [docs/operations/runbooks.md](../operations/runbooks.md)
 - [docs/audits/adversarial-review.md](../audits/adversarial-review.md)
 - [docs/operations/adversarial-review/](../operations/adversarial-review/)
-- [.cursor/skills/adversarial-review/SKILL.md](../../.cursor/skills/adversarial-review/SKILL.md)
+- `.cursor/skills/adversarial-review/SKILL.md`

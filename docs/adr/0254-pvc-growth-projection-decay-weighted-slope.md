@@ -50,5 +50,5 @@ Operators only see "% full" without timeline.
 
 ## References
 
-- [internal/plugins/pvc/trend.go](../../internal/plugins/pvc/trend.go)
-- [internal/engine/decay.go](../../internal/engine/decay.go)
+- [internal/plugins/pvc/trend.go](../../librobne/types/trend.go)
+- [internal/engine/decay.go](../../librobne/types/decay.go)

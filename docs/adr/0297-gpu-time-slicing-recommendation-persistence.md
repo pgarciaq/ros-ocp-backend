@@ -13,9 +13,9 @@ Accepted
 Node-level GPU time-slicing recommendations identify underutilized physical GPUs
 that can be shared across containers via `nvidia.com/gpu.replicas` (NVIDIA
 device-plugin time-slicing). The native engine computes these recommendations in
-[`ComputeNodeTimeslicingRecWithSettings()`](../../internal/engine/gpu_timeslicing.go)
+[`ComputeNodeTimeslicingRecWithSettings()`](../../internal/engine/gpu/timeslicing.go)
 from `gpu_container_digests` and per-container `GPURec` values produced by
-[`RecommendGPUWithSettings()`](../../internal/engine/gpu_recommender.go).
+[`RecommendGPUWithSettings()`](../../internal/engine/gpu/recommender.go).
 
 Today the full node-level recommendation — replica count, confidence, candidate
 and impacted container lists, notification code 36, and dollar savings — is
@@ -71,7 +71,7 @@ Two additional pressures reinforce this shift:
 
 The docs reference `node_recommendations` with `recommendation_type = gpu_time_slicing`,
 but that table holds only node CPU/memory utilization rows
-([`PersistNodeRecommendations()`](../../internal/engine/recommend_nodes.go)). GPU
+([`PersistNodeRecommendations()`](../../internal/engine/node/recommend.go)). GPU
 time-slicing uses a separate API response type (`NodeGPURecommendation`) with no
 backing recommendation table.
 
@@ -184,6 +184,6 @@ while recalc refreshes rates.
 - [ADR-0115](0115-gpu-mig-idle-persist-timeslicing-read-time.md) — prior read-time decision (time-slicing portion superseded)
 - [ADR-0296](0296-recommendation-explanation-factors-typed-columns.md) — explanation prerequisite
 - [docs/plans/gpu-time-slicing-persistence.md](../plans/gpu-time-slicing-persistence.md) — implementation plan
-- [internal/engine/gpu_timeslicing.go](../../internal/engine/gpu_timeslicing.go)
+- [internal/engine/gpu_timeslicing.go](../../internal/engine/gpu/timeslicing.go)
 - [internal/api/handlers_node_recs.go](../../internal/api/handlers_node_recs.go)
 - [internal/api/gpu_enrichment.go](../../internal/api/gpu_enrichment.go)

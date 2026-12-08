@@ -43,5 +43,5 @@ Slightly less accurate than 730 for typical billing periods.
 ## References
 
 - [internal/engine/savings.go](../../internal/engine/savings.go)
-- [internal/engine/node_savings.go](../../internal/engine/node_savings.go)
-- [internal/engine/vm_savings.go](../../internal/engine/vm_savings.go)
+- [internal/engine/node_savings.go](../../internal/engine/node/savings.go)
+- [internal/engine/vm_savings.go](../../internal/engine/vm/vm_savings.go)

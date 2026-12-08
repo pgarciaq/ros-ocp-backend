@@ -29,5 +29,5 @@ Accurate LLM/training workload classification. More complex classification logic
 
 ## References
 
-- [internal/engine/gpu_recommender.go](internal/engine/gpu_recommender.go)
+- [internal/engine/gpu_recommender.go](../../internal/engine/gpu/recommender.go)
 - [docs/architecture/gpu-classification.md](docs/architecture/gpu-classification.md)

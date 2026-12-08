@@ -62,5 +62,5 @@ Confusing nomenclature; engines and profiles are different concepts.
 
 ## References
 
-- [migrations/000026_recommendation_profiles.up.sql](../../migrations/000026_recommendation_profiles.up.sql)
+- [migrations/000026_recommendation_profiles.up.sql](../../migrations/000026_create_recommendation_config_tables.up.sql)
 - [internal/api/handlers_threshold_settings.go](../../internal/api/handlers_threshold_settings.go)

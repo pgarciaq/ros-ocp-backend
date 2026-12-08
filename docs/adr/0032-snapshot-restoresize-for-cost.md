@@ -19,4 +19,4 @@ Approximate cost. Portable across CSI drivers. May under/over-estimate actual bi
 ## References
 
 - [docs/architecture/cost-integration.md](docs/architecture/cost-integration.md)
-- [internal/engine/snapshot_settings.go](internal/engine/snapshot_settings.go)
+- [internal/engine/snapshot_settings.go](../../internal/engine/snapshot/snapshot_settings.go)

@@ -41,4 +41,4 @@ Poor UX for single-field changes.
 
 ## References
 
-- [internal/api/threshold_settings_validation.go](../../internal/api/threshold_settings_validation.go)
+- [internal/api/threshold_settings_validation.go](../../internal/engine/threshold_settings_validation.go)

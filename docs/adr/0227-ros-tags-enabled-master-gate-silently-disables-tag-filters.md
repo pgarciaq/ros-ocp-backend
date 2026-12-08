@@ -36,5 +36,5 @@ Adds complexity to response envelope; deferred.
 
 ## References
 
-- [internal/tags/filters.go](../../internal/tags/filters.go)
+- [internal/tags/filters.go](../../internal/model/tag_filters.go)
 - [internal/config/config.go](../../internal/config/config.go)

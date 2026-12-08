@@ -52,5 +52,5 @@ Defeats modular extraction goal ([ADR-0144](0144-colocated-domain-tests.md)).
 
 ## References
 
-- [internal/plugins/registry.go](../../internal/plugins/registry.go)
-- [cmd/processor/main.go](../../cmd/processor/main.go)
+- [internal/plugins/registry.go](../../internal/plugin/registry.go)
+- [cmd/processor/main.go](../../rosocp.go)

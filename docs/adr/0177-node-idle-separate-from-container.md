@@ -43,5 +43,5 @@ Misses resource-consuming nodes that have lost user workloads but retain system 
 
 ## References
 
-- [internal/engine/node_idle_classification.go](../../internal/engine/node_idle_classification.go)
+- [internal/engine/node_idle_classification.go](../../librobne/node/idle_classification.go)
 - [migrations/000111_add_node_idle_state.up.sql](../../migrations/000111_add_node_idle_state.up.sql)

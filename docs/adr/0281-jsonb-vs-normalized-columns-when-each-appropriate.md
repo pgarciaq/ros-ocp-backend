@@ -45,4 +45,4 @@ Worst of both worlds — complex queries, no type safety.
 ## References
 
 - [internal/model/org_container_keys.go](../../internal/model/org_container_keys.go)
-- [docs/architecture/schema-design.md](../../docs/architecture/schema-design.md)
+- `docs/architecture/schema-design.md`

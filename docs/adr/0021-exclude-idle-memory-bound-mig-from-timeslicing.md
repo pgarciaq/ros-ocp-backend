@@ -31,4 +31,4 @@ Only compute-bound, active, whole-GPU workloads considered. Fewer but higher-qua
 
 ## References
 
-- [internal/engine/gpu_timeslicing.go](internal/engine/gpu_timeslicing.go)
+- [internal/engine/gpu_timeslicing.go](../../internal/engine/gpu/timeslicing.go)

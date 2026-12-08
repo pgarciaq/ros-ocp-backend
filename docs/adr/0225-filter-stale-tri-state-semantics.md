@@ -41,4 +41,4 @@ Duplication of list logic and pagination.
 
 ## References
 
-- [internal/api/filters_stale.go](../../internal/api/filters_stale.go)
+- `internal/api/filters_stale.go`

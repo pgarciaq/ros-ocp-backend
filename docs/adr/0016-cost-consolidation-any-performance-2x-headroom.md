@@ -26,4 +26,4 @@ Fewer false-positive consolidation alerts in performance mode. Cost mode more ag
 
 ## References
 
-- [internal/engine/recommend_nodes.go](internal/engine/recommend_nodes.go)
+- [internal/engine/recommend_nodes.go](../../internal/engine/node/recommend.go)
