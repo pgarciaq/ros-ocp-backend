@@ -1,6 +1,6 @@
 # Validating the Native Engine
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-08
 
 This guide is for senior QE engineers (and developers) validating the **entire ROS-OCP native recommendation engine** (Go) on **x86-64 or aarch64** hardware (check your cluster's node architecture before building images — SNO does not imply either; the reference lab cluster is aarch64). The native engine is a **complete rewrite** of recommendation logic previously handled by **Kruize** (Java / Autotune). Validation must cover **all plugins**, **cross-cutting platform features**, **legacy-compatible API shapes** (99% — plot endpoints return percentile bands instead of boxplots per [ADR-0292](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/adr/0292-digest-based-plot-percentile-bands.md); all other shapes unchanged, so **koku-ui** needs no other changes), **performance**, and **regression vs legacy**—not only OpenShift Virtualization (VM) recommendations.
 
@@ -1770,10 +1770,25 @@ flowchart TD
 
     nativeRecs --> compare["Comparison Generator"]
     kruizeRecs --> compare
+
+    nativeEngine --> serverMIG["Server MIG writer<br/>(PersistGPUMIGRecommendationSets)"]
+    rosCSV --> cliMIG["CLI MIG writer<br/>(robne GPU path on the same CSV)"]
+    serverMIG --> gpuTable["gpu_mig_recommendation_sets"]
+    cliMIG --> gpuTable
+    gpuTable --> compare
     compare --> spreadsheet["comparison.csv"]
 ```
 
 Both engines receive the same input data but run in fully isolated containers. Total runtime is about **2 minutes** (dominated by Kruize Java startup and metric upload).
+
+**GPU/MIG is a server-vs-CLI check, not native-vs-Kruize.** Kruize has no MIG
+model, so the harness compares the two native writers that exist: the server path
+(`PersistGPUMIGRecommendationSets`, which re-queries the ingested GPU digests) and
+the CLI path (`robne`'s in-memory `librobne/csv` + `librobne/gpu` flow writing
+through `pgrec.WriteGPURecs`). The CLI side is written under a separate cluster
+UUID so both sides are readable in one run. Any row that does not pair on
+`(namespace, workload, workload_type, container, term)`, or pairs with different
+MIG fields, is reported and makes the CLI exit non-zero.
 
 #### Prerequisites
 
@@ -1868,6 +1883,14 @@ selects a subset of columns from the nise CSV and passes them through unchanged
 `memory_rss_usage_container_avg`, `oom_count`, plus GPU and replica columns supported
 by the native parser.
 
+**GPU columns** are passed through when the source carries them, using the operator
+names the native parser indexes: `node`, `gpu_uuid`, `accelerator_model_name`,
+`accelerator_profile_name`, `accelerator_frame_buffer_usage_{min,max,avg}`,
+`tensor_pipe_active_{min,max,avg}`, `dram_active_{min,max,avg}` and
+`sm_active_{min,max,avg}`. A source without them prints
+`No GPU columns in source CSV (accelerator_*)` and skips the MIG comparison instead
+of reporting "no MIG rows" as a recommendation defect.
+
 CPU values are fractional cores; memory values are bytes. The native engine converts
 internally to millicores and KiB via `CoreToMillicores` and `BytesToKiB`.
 
@@ -1891,9 +1914,20 @@ One row per (container, term, engine) combination:
 | `kruize_mem_limit_kib` | Kruize memory limit (KiB) |
 | `cpu_request_diff_pct` | `(native - kruize) / kruize * 100` |
 | `mem_request_diff_pct` | `(native - kruize) / kruize * 100` |
+| `row_kind` | `container` (native vs Kruize) or `gpu_mig` (server vs CLI) |
+| `server_gpu_model`, `server_recommended_profile`, `server_current_profile`, `server_classification`, `server_confidence`, `server_workload_type` | Server-side MIG row (`gpu_mig` rows only) |
+| `cli_gpu_model`, `cli_recommended_profile`, `cli_current_profile`, `cli_classification`, `cli_confidence`, `cli_workload_type` | CLI-side MIG row (`gpu_mig` rows only) |
+| `mig_match` | `match`, `profile_mismatch`, `server_only`, or `cli_only` |
 
 Term names are normalized before joining: native uses `short`/`medium`/`long`; Kruize uses `short_term`/`medium_term`/`long_term`.
 Rows are joined on namespace, workload, workload type, container, term and engine — the kind is part of the workload identity, so a Deployment and a StatefulSet that share a namespace and name are compared separately.
+
+`gpu_mig` rows leave the container sizing columns empty (a `0` would read as a
+recommendation) and carry the two MIG sides instead. Any `gpu_mig` row whose
+`mig_match` is not `match` makes the CLI exit non-zero after writing
+`comparison.csv`, so the mismatched row stays inspectable. Savings, idle state and
+notification codes are cost/settings-dependent and are deliberately not part of
+the MIG comparison.
 
 #### Example results
 
@@ -1919,6 +1953,8 @@ From a test run with 5 containers and 21 days of 15-minute data (10,080 rows):
 | `no partition found` | Data dates outside partition range | Tool creates partitions for ±6/+3 months; check nise date range |
 | Native engine produces 0 recs | Insufficient data (< 1 day) | Generate at least 2+ days of 15-minute interval data |
 | Kruize produces 0 recs | Insufficient intervals | Generate 15+ days of data |
+| `GPU/MIG: GPU columns present but no MIG recommendation produced` | GPU rows exist but the model is not MIG-capable, or no term has `MinDataDays` of GPU history | Check `accelerator_model_name` against `librobne/gpu/gpu_catalog.yaml`; add days of data |
+| `GPU/MIG comparison found N mismatched row(s)` | The server and CLI writers diverged on the same CSV | Inspect the `gpu_mig` rows in `comparison.csv`; a lost `workload_type` shows as `server_only` + `cli_only` |
 
 #### Key files
 

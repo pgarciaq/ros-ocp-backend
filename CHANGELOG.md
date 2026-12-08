@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The parity harness now compares GPU/MIG recommendations
+  ([#1130](https://github.com/pgarciaq/ros-ocp-backend/issues/1130)):**
+  `cmd/compare` selected only CPU/memory columns from the nise CSV, so
+  `accelerator_model_name`, the frame-buffer and SM/DRAM/tensor-pipe metrics and
+  `gpu_uuid` never reached the native parser, `gpu_container_digests` stayed
+  empty, and the harness compared container sizing only — a GPU regression could
+  not fail it. The transform now passes the operator GPU columns through,
+  reports when a source carries none instead of leaving "no MIG rows" to be read
+  as a defect, and runs both MIG writers on the same input: the server path
+  (`PersistGPUMIGRecommendationSets`, now anchored at the data's end date via
+  `PersistGPUMIGRecommendationSetsAt` so historical payloads are not outside the
+  lookback) and the CLI path (`librobne/csv` + `librobne/gpu` +
+  `pgrec.WriteGPURecs`, under a separate cluster UUID). `comparison.csv` gains
+  `row_kind=gpu_mig` rows with both sides' model, profile, classification,
+  confidence and workload type, plus `mig_match` (`match`, `profile_mismatch`,
+  `server_only`, `cli_only`); any non-match exits non-zero. Kruize has no MIG
+  model, so this is a server-vs-CLI check, and the new integration test runs the
+  real CSV end to end against testcontainers.
+
 - **Container quality summary for the dashboard header
   ([#1039](https://github.com/pgarciaq/ros-ocp-backend/issues/1039)):**
   `GET /recommendations/openshift/quality/summary` returns

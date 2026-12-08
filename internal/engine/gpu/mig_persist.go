@@ -23,9 +23,24 @@ func PersistGPUMIGRecommendationSets(
 	terms []core.TermConfig,
 	costData *costdata.ClusterCostData,
 ) error {
+	return PersistGPUMIGRecommendationSetsAt(ctx, pool, orgID, clusterUUID, terms, costData, time.Now().UTC())
+}
+
+// PersistGPUMIGRecommendationSetsAt is PersistGPUMIGRecommendationSets with the
+// window anchored at `end` instead of wall clock. The compare harness runs
+// historical nise payloads, where "now" would place every digest outside the
+// lookback and silently write zero rows (#1130).
+func PersistGPUMIGRecommendationSetsAt(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID, clusterUUID string,
+	terms []core.TermConfig,
+	costData *costdata.ClusterCostData,
+	end time.Time,
+) error {
 	log := logging.GetLogger()
 
-	now := time.Now().UTC()
+	now := end.UTC()
 	start := now.AddDate(0, 0, -core.MaxWindowDays(terms, 30))
 
 	gpuRecs, nodeMap, kindMap, _, err := queryGPURecommendationsDetailed(ctx, pool, orgID, clusterUUID, start, now, terms, nil, nil)
