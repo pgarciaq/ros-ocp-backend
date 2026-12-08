@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Container quality summary for the dashboard header
+  ([#1039](https://github.com/pgarciaq/ros-ocp-backend/issues/1039)):**
+  `GET /recommendations/openshift/quality/summary` returns
+  `recommendation_count`, `stability_pct`, `adoption_pct`, `oom_events_total`
+  and one `buckets[]` entry per UTC day, aggregated over the **whole filtered
+  population** the quality list pages through. The dashboard's three KPI cards
+  and its trend lines were computed from the current page of at most 50 rows, so
+  they changed value on every page and every re-sort. The endpoint reads no
+  pagination, ordering or `format` argument, applies the same filters, `cost`
+  engine default and RBAC scope as `/quality/containers`, and weights the mean
+  stability by row count (a mean of daily means would over-weight quiet days).
+  An empty population returns count 0 with `null` rates instead of a fake 0.0%.
+
 - **robne releases gain a preflight verdict and a publish verifier
   ([#1143](https://github.com/pgarciaq/ros-ocp-backend/issues/1143)):** the
   unattended release procedure lived only in an OpenChamber scheduled task's

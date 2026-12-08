@@ -1980,6 +1980,127 @@
         }
       }
     },
+    "/recommendations/openshift/quality/summary": {
+      "get": {
+        "tags": [
+          "Quality Metrics"
+        ],
+        "summary": "Get fleet-wide container quality summary",
+        "description": "Returns the aggregate stability, adoption rate and OOM-event total for the whole filtered container-quality population, plus one bucket per UTC day. The numbers do not depend on pagination: they are the population the /quality/containers list pages through, not one page of it. Only available when the native engine is enabled.",
+        "operationId": "getRecommendationQualitySummary",
+        "parameters": [
+          {
+            "name": "start_date",
+            "in": "query",
+            "description": "Start of date range filter on measured_at (inclusive). Defaults to first day of current month.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2026-04-01"
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "description": "End of date range filter on measured_at (inclusive). Defaults to today.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2026-04-28"
+          },
+          {
+            "name": "filter[cluster]",
+            "in": "query",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "description": "Filter by namespace (exact match, repeatable)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[workload]",
+            "in": "query",
+            "description": "Filter by workload name (exact match, repeatable)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[container]",
+            "in": "query",
+            "description": "Filter by container name (exact match, repeatable)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "description": "Recommendation engine for quality metrics (`cost` or `performance`). Defaults to `cost` when omitted.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fleet-wide quality aggregates and daily buckets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualitySummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenEntitlement"
+          },
+          "503": {
+            "description": "Service unavailable due to a database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/recommendations/openshift/quality/pvcs": {
       "get": {
         "tags": [
@@ -13695,6 +13816,82 @@
             "items": {
               "$ref": "#/components/schemas/NotificationCodeDefinition"
             }
+          }
+        }
+      },
+      "QualitySummary": {
+        "type": "object",
+        "description": "Fleet/period aggregate of container recommendation quality. Every field describes the filtered population, not one page of it. Recommendations with no stability score are excluded from stability_pct but still counted by recommendation_count and adoption_pct.",
+        "properties": {
+          "recommendation_count": {
+            "type": "integer",
+            "description": "Quality rows in the filtered population; the denominator of adoption_pct."
+          },
+          "stability_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Mean stability over rows that carry a score, on the 0.0-1.0 scale used by the row field. Null when no row in the population has a score.",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "adoption_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Share of the population with adoption_detected true, on the 0.0-1.0 scale. Null when the population is empty.",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "oom_events_total": {
+            "type": "integer",
+            "description": "Sum of oom_events_after_rec over the population (0 when no row carries a count)."
+          },
+          "buckets": {
+            "type": "array",
+            "description": "One entry per UTC day in the populated range, ascending. Each bucket aggregates the same population as the top-level fields; daily means are not comparable to stability_pct, which is weighted by row count.",
+            "items": {
+              "$ref": "#/components/schemas/QualityDayBucket"
+            }
+          }
+        }
+      },
+      "QualityDayBucket": {
+        "type": "object",
+        "description": "One UTC day of a QualitySummary population.",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "UTC calendar day (YYYY-MM-DD)."
+          },
+          "recommendation_count": {
+            "type": "integer",
+            "description": "Quality rows measured on this day."
+          },
+          "stability_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Mean stability on this day, 0.0-1.0. Null when no row has a score.",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "adoption_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Share of this day's rows with adoption_detected true, 0.0-1.0.",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "oom_events_total": {
+            "type": "integer",
+            "description": "Sum of oom_events_after_rec for this day."
           }
         }
       },

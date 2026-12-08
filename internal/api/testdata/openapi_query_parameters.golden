@@ -32,6 +32,7 @@ GET /recommendations/openshift/quality/containers | end_date, filter[cluster], f
 GET /recommendations/openshift/quality/gpu | end_date, filter[cluster], filter[container_name], filter[engine], filter[project], filter[workload], format, limit, offset, order_by, order_how, start_date
 GET /recommendations/openshift/quality/pvcs | end_date, filter[cluster], filter[engine], filter[project], filter[pvc_name], format, limit, offset, order_by, order_how, start_date
 GET /recommendations/openshift/quality/snapshots | end_date, filter[cluster], filter[snapshot_name], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/quality/summary | end_date, filter[cluster], filter[container], filter[engine], filter[project], filter[workload], start_date
 GET /recommendations/openshift/quality/vms | end_date, filter[cluster], filter[engine], filter[project], filter[vm_name], format, limit, offset, order_by, order_how, start_date
 GET /recommendations/openshift/quota | exclude[cluster], filter[cluster], filter[exact:cluster], filter[tag:environment]
 GET /recommendations/openshift/quota/detail | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster], namespace, quota_name

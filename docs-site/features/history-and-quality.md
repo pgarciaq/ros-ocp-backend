@@ -1,6 +1,6 @@
 # Recommendation History & Quality
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-08
 
 !!! info "Quick Facts"
     **History API:** `GET /api/cost-management/v1/recommendations/openshift/history`  
@@ -252,6 +252,46 @@ The `/quality` path is a backward-compatible alias for `/quality/containers`.
 
 Sort by `measured_at`, `stability`, `adoption`, `oom_events`, or
 `recommendation_age`.
+
+#### Container quality summary
+
+```http
+GET /api/cost-management/v1/recommendations/openshift/quality/summary
+GET /api/cost-management/v1/recommendations/openshift/quality/summary?start_date=2026-04-01&end_date=2026-04-30
+GET /api/cost-management/v1/recommendations/openshift/quality/summary?filter[project]=payments
+```
+
+Fleet/period aggregates for the dashboard header. The response describes the
+**whole filtered population** the container quality list pages through — never
+one page of it — so the numbers do not change when the caller pages, re-sorts or
+changes `limit`. Pagination, ordering and `format` are not read; filters, the
+`cost` engine default and RBAC scope match `/quality/containers`.
+
+| Field | Meaning | Scale |
+|-------|---------|-------|
+| `recommendation_count` | Quality rows in the population; the adoption denominator | integer |
+| `stability_pct` | Mean stability over rows that carry a score; `null` when none do | **0.0–1.0** |
+| `adoption_pct` | Adopted rows / all rows; `null` when the population is empty | **0.0–1.0** |
+| `oom_events_total` | Sum of `oom_events_after_rec` over the population | integer |
+| `buckets[]` | One entry per UTC day (`date`, `recommendation_count`, `stability_pct`, `adoption_pct`, `oom_events_total`) | mixed |
+
+`stability_pct` and `adoption_pct` use the same 0.0–1.0 scale as the row fields.
+The fleet value is weighted by row count, so it is not the mean of the daily
+`buckets[]` values; the daily buckets are what the dashboard trend lines plot,
+and they describe the same population as the totals.
+
+```json
+{
+  "recommendation_count": 5000,
+  "stability_pct": 0.82,
+  "adoption_pct": 0.41,
+  "oom_events_total": 37,
+  "buckets": [
+    { "date": "2026-04-01", "recommendation_count": 120, "stability_pct": 0.79, "adoption_pct": 0.38, "oom_events_total": 4 }
+  ]
+}
+```
+
 
 #### PVC quality
 

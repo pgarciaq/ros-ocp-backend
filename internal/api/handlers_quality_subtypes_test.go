@@ -171,6 +171,7 @@ func TestQualitySubtypes_Smoke(t *testing.T) {
 func ensureQualityPartitions(t *testing.T, ctx context.Context, pool *pgxpool.Pool, times ...time.Time) {
 	t.Helper()
 	tables := []string{
+		"recommendation_quality",
 		"pvc_recommendation_quality",
 		"vm_recommendation_quality",
 		"gpu_mig_recommendation_quality",

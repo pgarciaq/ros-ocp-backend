@@ -143,6 +143,12 @@ var Routes = map[string]Rule{
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container", "engine", "project", "term", "workload"},
 	},
+	// Fleet/period aggregate for the dashboard header (#1039). It reads the same
+	// filters as the containers list but no pagination, ordering or format.
+	"GET /api/cost-management/v1/recommendations/openshift/quality/summary": {
+		Params:  []string{"end_date", "start_date"},
+		Filters: []string{"cluster", "container", "engine", "project", "workload"},
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/pvcs": {
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "engine", "project", "pvc_name", "term"},

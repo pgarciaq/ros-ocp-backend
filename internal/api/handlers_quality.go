@@ -139,6 +139,46 @@ func GetRecommendationQuality(c echo.Context) error {
 	}
 }
 
+// GetRecommendationQualitySummary handles GET /recommendations/openshift/quality/summary.
+//
+// The dashboard's KPI cards and trend lines describe the whole filtered period,
+// so this endpoint aggregates the same population the list endpoint pages
+// through (#1039). Pagination, ordering and format are not read: a page of rows
+// is exactly what must not define the numbers. Filters, the engine default and
+// RBAC scope match GetRecommendationQuality.
+func GetRecommendationQualitySummary(c echo.Context) error {
+	xrhid, err := requireXRHID(c)
+	if err != nil {
+		return err
+	}
+	orgID := xrhid.Identity.OrgID
+	userPerms := get_user_permissions(c)
+	hlog := requestLogger(c, orgID)
+
+	queryParams, err := MapQualityQueryParameters(c)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
+	}
+
+	engineFilter, err := resolveQualityEngineFilter(c)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
+	}
+	queryParams["q.engine = ?"] = engineFilter
+
+	summary, queryErr := model.GetRecommendationQualitySummary(orgID, queryParams, userPerms)
+	if queryErr != nil {
+		hlog.Errorf("unable to fetch recommendation quality summary: %v", queryErr)
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
+			"status":  "error",
+			"message": "unable to fetch records from database",
+		})
+	}
+
+	c.Response().Header().Set("Cache-Control", "private, max-age=300")
+	return c.JSON(http.StatusOK, summary)
+}
+
 var qualityCSVHeader = []string{
 	"measured_at", "cluster_uuid", "cluster_alias",
 	"namespace", "workload", "container_name", "engine",
