@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -260,6 +261,52 @@ func TestPutTermSettings_CustomTerms(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec2.Body.Bytes(), &resp2))
 	assert.Equal(t, 3, resp2.Terms[0].WindowDays)
 	assert.False(t, resp2.Terms[0].IsDefault)
+}
+
+func TestPutTermSettings_PVCWindowDaysUpTo365(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	app, identity := setupTermsApp(t)
+
+	// #1146: the PVC plugin's bound is 365, so 180 and 365 must store. Before
+	// 000235 the table's type-agnostic CHECK (window_days BETWEEN 1 AND 90)
+	// rejected them after validation had passed, and PutTermSettings mapped the
+	// resulting DB error to 503 "database error".
+	for _, days := range []int{180, 365} {
+		body := fmt.Sprintf(`{"terms":[{"name":"long","window_days":%d}]}`, days)
+		req := httptest.NewRequest(http.MethodPut,
+			"/api/cost-management/v1/recommendations/openshift/settings/terms?recommendation_type=pvc",
+			strings.NewReader(body))
+		req.Header.Set("X-Rh-Identity", identity)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		require.Equalf(t, http.StatusOK, rec.Code,
+			"window_days %d is inside the PVC plugin's 1..365 bound and must store, "+
+				"not answer a DB error: body: %s", days, rec.Body.String())
+
+		var resp termsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.Len(t, resp.Terms, 3, "the response carries the full term set with the override applied")
+		long := resp.Terms[2]
+		assert.Equal(t, "long", long.Name)
+		assert.Equal(t, days, long.WindowDays, "the stored window must round-trip")
+		assert.Equal(t, days/2, long.MinDataDays)
+		assert.False(t, long.IsDefault)
+	}
+
+	// The handler's per-plugin bound still answers 400 above 365 — the DB
+	// widening must not become the new contract.
+	req := httptest.NewRequest(http.MethodPut,
+		"/api/cost-management/v1/recommendations/openshift/settings/terms?recommendation_type=pvc",
+		strings.NewReader(`{"terms":[{"name":"long","window_days":366}]}`))
+	req.Header.Set("X-Rh-Identity", identity)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "1 and 365 for pvc")
 }
 
 func TestDeleteTermSettings_RestoresDefaults(t *testing.T) {

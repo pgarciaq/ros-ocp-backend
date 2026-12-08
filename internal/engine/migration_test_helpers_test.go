@@ -22,7 +22,7 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-const latestMigrationVersion uint = 234
+const latestMigrationVersion uint = 235
 
 // openDedicatedTestGORM gives migration tests a GORM handle bound to their
 // private container pool. OpenTestGORM is intentionally process-singleton and
@@ -84,6 +84,19 @@ func migrateTo(t *testing.T, connStr string, version uint) error {
 	require.NoError(t, srcErr)
 	require.NoError(t, dbErr)
 	return migErr
+}
+
+// forceMigrationVersion clears golang-migrate's dirty flag after a migration
+// script raised an exception (golang-migrate marks the target version dirty
+// even though the failed script's transaction rolled back).
+func forceMigrationVersion(t *testing.T, connStr string, version int) {
+	t.Helper()
+	m, err := migrate.New("file://"+testutil.MigrationsPath(), connStr)
+	require.NoError(t, err)
+	require.NoError(t, m.Force(version))
+	srcErr, dbErr := m.Close()
+	require.NoError(t, srcErr)
+	require.NoError(t, dbErr)
 }
 
 func runMigrationsUp(t *testing.T, connStr string) {

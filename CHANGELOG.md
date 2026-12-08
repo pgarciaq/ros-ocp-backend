@@ -162,6 +162,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **PVC term windows above 90 days store instead of answering `503`
+  ([#1146](https://github.com/pgarciaq/ros-ocp-backend/issues/1146)):** the
+  PVC plugin declares `MaxWindowDays() = 365` and the terms route validates
+  against it, but the table was created in `000026` with a type-agnostic
+  `CHECK (window_days BETWEEN 1 AND 90)` that no later migration relaxed. A
+  `PUT /settings/terms?recommendation_type=pvc` of 91–365 days passed
+  validation and then failed the `INSERT`, which the handler maps to `503
+  {"message":"database error"}` — a 5xx for input the API had just promised was
+  valid. Migration `000235` widens the CHECK to the global plugin maximum
+  (365); the handler remains the per-type authority and still answers `400`
+  naming the plugin's real bound above it. The down migration refuses to
+  restore the 90 cap over rows the widening made legal rather than clamping or
+  deleting tenant configuration.
+
 - **A term-settings PUT no longer deletes the locked term's stored row
   ([#1145](https://github.com/pgarciaq/ros-ocp-backend/issues/1145)):** both
   term PUTs (`/settings/terms` and `/settings/vm/terms`) began with a `DELETE`
