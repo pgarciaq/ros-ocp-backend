@@ -893,3 +893,59 @@ image: **12 passed, 5 skipped**. Image, `ROS_IDLE_*` env and lock state were
 restored byte-identically afterwards, and the failing run left no residue
 either.
 
+## The PVC quality pin compares short to short — storage stability needs a seeded previous row (#1031)
+
+`test_pvc_quality.py` pins the #1031 defect live: `BuildPVCQualityRows` keeps
+the **short**-term recommendation, but `ReadClusterOldPVCRecommendations` read
+`term = 'medium'`, so every served `stability_pct` and
+`recommendation_age_hours` compared two different windows.
+
+The row cannot be produced through the API and the lab's own data cannot show
+the bug: `pvc_recommendation_quality` is written by the engine, and each
+recalculation overwrites the previous short row, leaving nothing to compare
+against. So the leg seeds a private cluster (`pvc_quality_support.py`) with
+
+- seven daily `daily_pvc_digests` rows per PVC (100 GiB capacity, 8 GiB peak —
+  a usage ratio far below `oversized_threshold`, so the term classifies
+  `oversized` and `recommended_bytes = peak × multiplier`), and
+- the previous `pvc_recommendation_sets` rows for **both** terms, deliberately
+  different in size and age: `pvc-stable` 20 GiB short / 40 GiB medium,
+  `pvc-drift` 10 GiB short / 5 GiB medium, aged 30 h and 300 h;
+
+then PUTs one PVC threshold to run the same org recalculation an operator's
+settings change runs, polls `pvc_recommendation_quality` for the cluster, and
+asserts the served row through `GET …/quality/pvcs?filter[project]=<namespace>`.
+At the compiled 2× multiplier the two terms serve 0.80 / 0.40 (short) and
+0.40 / 0.00 (medium), and the ages 30 h / 300 h name the row even if a tuned
+multiplier makes the sizes coincide.
+
+Prerequisites beyond the DSN in the #949 path:
+
+- `ROS_THRESHOLD_RECALCULATION_ENABLED=true` — the PUT is the only entry point
+  that runs the recalculation on demand;
+- `days_to_full_alert` unlocked on `settings/pvc` — it is the trigger field
+  (a value the PUT can change without moving the classification or the size);
+  a locked field skips the leg;
+- the `IQE_ROS_DB_DSN` role needs `CREATE` on schema `public` — the seed
+  creates the `daily_pvc_digests` month partition the digests land in, unless
+  ingestion already created it for that month. A role without it skips with the
+  partition named.
+
+**Skip vs fail.** Unset/unreachable DSN, a missing driver, a locked trigger
+field, a `401`/`403` on the settings PUT, or a seed the schema no longer
+accepts ⇒ SKIP. A recalculation that writes no quality row inside 300 s, or a
+served age/stability that matches the medium row, ⇒ FAIL naming `term='medium'`.
+Teardown drops the seeded cluster **before** the settings `DELETE`, because
+`DELETE` fires its own recalculation (#1066) and must not find the cluster.
+
+Validated 2026-12-08 against the local API target (no cluster):
+
+- clean `bin/rosocp` at `c9e42a13`: served `stability_pct` 0.80 / 0.40 at
+  `recommendation_age_hours` 30 for both PVCs — the short-vs-short comparison;
+- the same binary with `pvcQualityTerm = "medium"` (#1031's pre-fix read):
+  served 0.40 / 0.00 at 300 h, and the leg failed on the age assertion naming
+  `term='medium'`;
+- teardown left no `clusters`, `daily_pvc_digests`, `pvc_recommendation_sets`
+  or `pvc_recommendation_quality` rows, and the `DELETE`-triggered
+  recalculation wrote none afterwards.
+
