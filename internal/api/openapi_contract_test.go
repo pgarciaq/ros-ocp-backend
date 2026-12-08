@@ -4061,3 +4061,125 @@ func TestOpenAPI_ErrorAnswersAreTheStatusesTheRoutesServe(t *testing.T) {
 	}
 
 }
+
+// pluginGetOperations lists the documented GET paths that name a plugin, so a
+// gating test can enumerate them instead of hard-coding a sample.
+func pluginGetOperations(t *testing.T, name string) []string {
+	t.Helper()
+	spec := loadOpenAPISpec(t)
+	var out []string
+	for path, raw := range spec.Paths {
+		var item openAPIPathItem
+		require.NoError(t, json.Unmarshal(raw, &item), path)
+		if item.Get != nil && item.Get.XPluginRequired == name {
+			out = append(out, path)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// concreteSpecPath substitutes a value for each path parameter so a documented
+// template can be requested as written.
+func concreteSpecPath(path string) string {
+	replacer := strings.NewReplacer(
+		"{recommendation-id}", "00000000-0000-0000-0000-000000000000",
+		"{cluster_id}", "cluster-1",
+		"{namespace}", "ns-1",
+		"{id}", "node-1",
+		"{node}", "node-1",
+		"{node-id}", "node-1",
+		"{quota-id}", "quota-1",
+		"{vm_name}", "vm-1",
+	)
+	return replacer.Replace(path)
+}
+
+// disablePlugin turns a registry plugin off for the current test.
+func disablePlugin(name string) func(t *testing.T) {
+	return func(t *testing.T) {
+		t.Helper()
+		t.Setenv("ROS_DISABLED_PLUGINS", name)
+		config.ResetForTest()
+		_ = config.GetConfig()
+	}
+}
+
+// enabledChecker reports the registry's current verdict for a plugin.
+func enabledChecker(name string) func() bool {
+	return func() bool { return plugin.EnabledFor(name) }
+}
+
+// TestOpenAPI_DisabledPluginRoutesAnswerTheDocumented404 fails when a documented
+// plugin-gated GET path answers something other than its declared 404 while the
+// plugin is disabled.
+//
+// The guards are prefix-based, so a sub-path one of them does not cover falls
+// through to /:recommendation-id and answers 400 "bad recommendation_id" on a
+// healthy stack. Eleven documented paths did exactly that until the guards were
+// widened (#1139); this census enumerates the paths from the spec's
+// x-plugin-required markers rather than sampling them, so a new plugin route is
+// covered the day it is documented.
+func TestOpenAPI_DisabledPluginRoutesAnswerTheDocumented404(t *testing.T) {
+	enableAllPluginsForContractTest(t)
+	spec := loadOpenAPISpec(t)
+
+	// plugin disabled: every documented GET that names a plugin must answer the
+	// 404 it declares. The guard covers URL prefixes, so a sub-path the guard
+	// forgets falls through to /:recommendation-id and answers 400
+	// "bad recommendation_id" instead — which is what the vm, pvc, snapshot,
+	// quota, cluster-quota and node prefixes all did until this test (#1137).
+	t.Run("plugin disabled answers the declared 404", func(t *testing.T) {
+		// business-hours is a feature flag rather than a registry plugin, but the
+		// spec marks its routes with the same x-plugin-required mechanism, so the
+		// census below must see it too.
+		gates := []struct {
+			name    string
+			disable func(t *testing.T)
+			check   func() bool
+		}{
+			{name: "gpu", disable: disablePlugin("gpu"), check: enabledChecker("gpu")},
+			{name: "hcp", disable: disablePlugin("hcp"), check: enabledChecker("hcp")},
+			{name: "namespace", disable: disablePlugin("namespace"), check: enabledChecker("namespace")},
+			{name: "node", disable: disablePlugin("node"), check: enabledChecker("node")},
+			{name: "pvc", disable: disablePlugin("pvc"), check: enabledChecker("pvc")},
+			{name: "quota", disable: disablePlugin("quota"), check: enabledChecker("quota")},
+			{name: "cluster-quota", disable: disablePlugin("cluster-quota"), check: enabledChecker("cluster-quota")},
+			{name: "snapshot", disable: disablePlugin("snapshot"), check: enabledChecker("snapshot")},
+			{name: "vm", disable: disablePlugin("vm"), check: enabledChecker("vm")},
+			{name: "business-hours", disable: func(t *testing.T) {
+				t.Helper()
+				t.Setenv("ROS_BUSINESS_HOURS_ENABLED", "false")
+				config.ResetForTest()
+				_ = config.GetConfig()
+			}, check: func() bool { return config.BusinessHoursFeatureEnabled() }},
+		}
+		for _, gate := range gates {
+			t.Run(gate.name, func(t *testing.T) {
+				gate.disable(t)
+				t.Cleanup(func() { enableAllPluginsForContractTest(t) })
+				require.False(t, gate.check(),
+					"disabling %s did not take effect; the environment is not reaching the registry", gate.name)
+
+				disabledEcho := echo.New()
+				disabledEcho.Use(contractTestIdentityMiddleware("org-openapi-error-answers"))
+				registerContractTestRoutes(disabledEcho)
+
+				paths := pluginGetOperations(t, gate.name)
+				require.NotEmpty(t, paths, "no documented GET operation names plugin %q; the census checks nothing", gate.name)
+				for _, specPath := range paths {
+					rec := makeContractRequest(t, disabledEcho, apiV1Prefix+concreteSpecPath(specPath))
+					// assert, not require: one fall-through must not hide the
+					// rest behind it, or the census reports one path per run.
+					if !assert.Equal(t, http.StatusNotFound, rec.Code,
+						"GET %s answered %d with %s disabled; a plugin-gated route must answer the documented 404, not a fall-through (body: %s)",
+						specPath, rec.Code, gate.name, rec.Body.String()) {
+						continue
+					}
+					assert.True(t, declaresStatus(getOperation(t, spec, specPath), http.StatusNotFound),
+						"GET %s answers 404 with %s disabled but does not declare it (#1137)", specPath, gate.name)
+				}
+			})
+		}
+	})
+}

@@ -42,6 +42,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sends. Forcing those statuses also found a disabled-plugin `404` drift, fixed
   separately in [#1139](https://github.com/pgarciaq/ros-ocp-backend/issues/1139).
 
+- **A disabled plugin answers the documented `404` on every sub-path, not a
+  misleading `400` ([#1139](https://github.com/pgarciaq/ros-ocp-backend/issues/1139)):**
+  the guards covered plugin prefixes (`/gpu/*`, `/nodes/*`, …) but not every
+  sub-path the plugins register, so eleven documented GET paths fell through to
+  `/recommendations/openshift/:recommendation-id` and answered
+  `400 bad recommendation_id` while their plugin was off: `/quota/{quota-id}/trend`,
+  `/quota/detail`, `/cluster-quota/detail`, `/pvcs/detail`,
+  `/snapshots/{summary,cost-by-type,age-distribution}`, `/vms/{vm_name}/history`,
+  `/node/{id}/hourly-utilization`, `/machinesets` and
+  `/settings/business-hours/effective`. The guards now cover `vms/*`, `quota/*`,
+  `cluster-quota/*`, `pvcs/*`, `snapshots/*`, `node/*`, `machinesets` and
+  `settings/business-hours/*`, so the disabled state answers the JSON
+  `plugin '<name>' is not enabled` contract the spec, ADR-0168 and the API
+  cheatsheet already described. A census test enumerates every documented GET
+  carrying an `x-plugin-required` marker (including the business-hours feature
+  flag) and requires the documented 404 while it is off; it fails with the
+  fall-through named when a new plugin route has no guard.
+
 - **`openapi.json` describes what the router serves, so a
   spec-validating client stops getting refused
   ([#1059](https://github.com/pgarciaq/ros-ocp-backend/issues/1059)):** the

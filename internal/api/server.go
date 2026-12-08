@@ -84,12 +84,20 @@ func registerDisabledPluginRouteGuards(v1 *echo.Group) {
 	if !pluginRecommendationRoutesActive("node") {
 		v1.GET("/recommendations/openshift/nodes", disabledPluginRoute404("node"))
 		v1.GET("/recommendations/openshift/nodes/*", disabledPluginRoute404("node"))
+		// machinesets is a single segment, and hourly-utilization sits under the
+		// singular /node prefix; without guards both fell through to
+		// /:recommendation-id and answered 400 "bad recommendation_id" instead of
+		// the documented 404 (#1137).
+		v1.GET("/recommendations/openshift/node/*", disabledPluginRoute404("node"))
+		v1.GET("/recommendations/openshift/machinesets", disabledPluginRoute404("node"))
 	}
 	if !pluginRecommendationRoutesActive("pvc") {
 		v1.GET("/recommendations/openshift/pvcs", disabledPluginRoute404("pvc"))
+		v1.GET("/recommendations/openshift/pvcs/*", disabledPluginRoute404("pvc"))
 	}
 	if !pluginRecommendationRoutesActive("snapshot") {
 		v1.GET("/recommendations/openshift/snapshots", disabledPluginRoute404("snapshot"))
+		v1.GET("/recommendations/openshift/snapshots/*", disabledPluginRoute404("snapshot"))
 		v1.GET("/recommendations/openshift/settings/snapshot", disabledPluginRoute404("snapshot"))
 		v1.PUT("/recommendations/openshift/settings/snapshot", disabledPluginRoute404("snapshot"))
 		v1.DELETE("/recommendations/openshift/settings/snapshot", disabledPluginRoute404("snapshot"))
@@ -97,12 +105,14 @@ func registerDisabledPluginRouteGuards(v1 *echo.Group) {
 	}
 	if !pluginRecommendationRoutesActive("quota") {
 		v1.GET("/recommendations/openshift/quota", disabledPluginRoute404("quota"))
+		v1.GET("/recommendations/openshift/quota/*", disabledPluginRoute404("quota"))
 		v1.GET("/recommendations/openshift/settings/quota", disabledPluginRoute404("quota"))
 		v1.PUT("/recommendations/openshift/settings/quota", disabledPluginRoute404("quota"))
 		v1.DELETE("/recommendations/openshift/settings/quota", disabledPluginRoute404("quota"))
 	}
 	if !pluginRecommendationRoutesActive("cluster-quota") {
 		v1.GET("/recommendations/openshift/cluster-quota", disabledPluginRoute404("cluster-quota"))
+		v1.GET("/recommendations/openshift/cluster-quota/*", disabledPluginRoute404("cluster-quota"))
 		v1.GET("/recommendations/openshift/settings/cluster-quota", disabledPluginRoute404("cluster-quota"))
 		v1.PUT("/recommendations/openshift/settings/cluster-quota", disabledPluginRoute404("cluster-quota"))
 		v1.DELETE("/recommendations/openshift/settings/cluster-quota", disabledPluginRoute404("cluster-quota"))
@@ -110,6 +120,8 @@ func registerDisabledPluginRouteGuards(v1 *echo.Group) {
 	if !pluginRecommendationRoutesActive("vm") {
 		v1.GET("/recommendations/openshift/vm", disabledPluginRoute404("vm"))
 		v1.GET("/recommendations/openshift/vm/*", disabledPluginRoute404("vm"))
+		v1.GET("/recommendations/openshift/vms", disabledPluginRoute404("vm"))
+		v1.GET("/recommendations/openshift/vms/*", disabledPluginRoute404("vm"))
 		v1.GET("/recommendations/openshift/instance-types", disabledPluginRoute404("vm"))
 		v1.GET("/recommendations/openshift/settings/vm", disabledPluginRoute404("vm"))
 		v1.PUT("/recommendations/openshift/settings/vm", disabledPluginRoute404("vm"))
@@ -151,6 +163,11 @@ func registerBusinessHoursRouteGuards(v1 *echo.Group) {
 	v1.GET("/recommendations/openshift/settings/business-hours", bh404)
 	v1.PUT("/recommendations/openshift/settings/business-hours", bh404)
 	v1.DELETE("/recommendations/openshift/settings/business-hours", bh404)
+	// The wildcard covers the documented sub-paths this list does not spell out
+	// (/effective today). Without it, the request fell through to
+	// /:recommendation-id and answered 400 "bad recommendation_id" instead of
+	// the documented 404 (#1137).
+	v1.GET("/recommendations/openshift/settings/business-hours/*", bh404)
 	v1.GET("/recommendations/openshift/settings/business-hours/clusters/:cluster_id", bh404)
 	v1.PUT("/recommendations/openshift/settings/business-hours/clusters/:cluster_id", bh404)
 	v1.DELETE("/recommendations/openshift/settings/business-hours/clusters/:cluster_id", bh404)
