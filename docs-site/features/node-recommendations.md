@@ -1,11 +1,12 @@
 # Node Consolidation & Right-Sizing
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-08
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/nodes`  
     **Configurable:** Yes  
-    **Engines:** cost, performance (filter with `?engine=cost` or `?engine=performance`)  
+    **Engines:** cost, performance (filter with `filter[engine]=cost` or `filter[engine]=performance`;
+    the flat `?engine=` alias still works)  
     **Savings:** Yes — `estimated_monthly_savings` (`value` + `units`) per engine row
 
 ## Overview
@@ -32,7 +33,7 @@ and their status across all tiers.
 | `filter[category]`, `filter[instance_type]`, `filter[machineset_name]` | Done |
 | `suggested_instance_type` / `instance_type_reason` (in-cluster ratio hints) | Done |
 | `POST .../internal/recalculate-savings` after cost model changes | Done |
-| Savings summary `?term=` alignment | Done |
+| Savings summary `filter[term]` alignment | Done |
 | Dedicated `GET .../nodes/{node}` path | Done |
 | Node recommendation history time series | **Future** (Tier 2) |
 | Cloud instance catalog (AWS/Azure/GCP specs + pricing) | **Future** (Tier 2) |
@@ -135,7 +136,8 @@ on the actual API and supported topology.
 | Consolidation | Fleet-aware by `instance_type` when operator provides it | Same headroom guard; may assign `node_count_reduction = 0` when group cannot consolidate |
 | Savings | More aggressive consolidation | Conservative; preserves headroom |
 
-Filter list results: `?engine=cost` (default for sorting) or `?engine=performance`.
+Filter list results: `filter[engine]=cost` (default for sorting) or
+`filter[engine]=performance`; the flat `?engine=` alias still works.
 
 ## Sizing output
 

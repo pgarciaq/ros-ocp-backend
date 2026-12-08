@@ -1,0 +1,50 @@
+DELETE /recommendations/openshift/settings/terms | recommendation_type
+DELETE /recommendations/openshift/settings/thresholds | recommendation_type
+GET /openshift/namespace/recommendations | filter[tag:environment]
+GET /recommendations/openshift | after, cpu-unit, end_date, exclude[cluster], exclude[container], exclude[project], exclude[workload], exclude[workload_type], filter[category], filter[cluster], filter[container], filter[engine], filter[exact:cluster], filter[exact:container], filter[exact:project], filter[exact:workload], filter[exact:workload_type], filter[gpu_classification], filter[gpu_model], filter[has_gpu], filter[namespace], filter[project], filter[stale], filter[tag:environment], filter[term], filter[workload], filter[workload_type], format, limit, memory-unit, offset, order_by, order_how, start_date, true-units
+GET /recommendations/openshift/cluster-quota | exclude[cluster], filter[cluster], filter[exact:cluster], filter[tag:environment]
+GET /recommendations/openshift/cluster-quota/detail | cluster_quota_name, cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster]
+GET /recommendations/openshift/container | cpu-unit, end_date, exclude[cluster], exclude[container], exclude[project], exclude[workload], exclude[workload_type], filter[cluster], filter[container], filter[engine], filter[exact:cluster], filter[exact:container], filter[exact:project], filter[exact:workload], filter[exact:workload_type], filter[namespace], filter[project], filter[stale], filter[term], filter[workload], filter[workload_type], format, limit, memory-unit, offset, order_by, order_how, start_date, true-units
+GET /recommendations/openshift/container/{recommendation-id} | cpu-unit, memory-unit, true-units
+GET /recommendations/openshift/fleet-heatmap | exclude[cluster], filter[cluster], filter[engine], filter[exact:cluster], filter[term], metric
+GET /recommendations/openshift/gpu/mig | exclude[cluster], filter[cluster], filter[exact:cluster], filter[tag:environment], limit, offset, order_by, order_how
+GET /recommendations/openshift/gpu/timeslicing | exclude[cluster], filter[cluster], filter[exact:cluster], filter[gpu_model], filter[node], filter[tag:environment], filter[term], limit, offset, order_by, order_how
+GET /recommendations/openshift/gpu/timeslicing/history | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster], gpu_model, node_name, term
+GET /recommendations/openshift/gpu/timeslicing/{node} | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster], filter[gpu_model], filter[term], include
+GET /recommendations/openshift/hcp | cpu-unit, end_date, exclude[cluster], exclude[container], exclude[project], exclude[workload], exclude[workload_type], filter[cluster], filter[container], filter[engine], filter[exact:cluster], filter[exact:container], filter[exact:project], filter[exact:workload], filter[exact:workload_type], filter[hosted_cluster_id], filter[namespace], filter[project], filter[scope], filter[stale], filter[term], filter[workload], filter[workload_type], format, group_by[hosted_cluster_id], limit, memory-unit, offset, order_by, order_how, start_date, true-units
+GET /recommendations/openshift/hcp/fleet-capacity | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster]
+GET /recommendations/openshift/hcp/fleet-capacity/history | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster], limit, offset
+GET /recommendations/openshift/hcp/{recommendation-id} | cpu-unit, filter[engine], filter[scope], filter[term], include, memory-unit, true-units
+GET /recommendations/openshift/history | end_date, filter[cluster], filter[container], filter[engine], filter[project], filter[tag:environment], filter[term], filter[workload], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/machinesets | exclude[cluster], filter[cluster], filter[exact:cluster]
+GET /recommendations/openshift/namespace | filter[stale], filter[tag:environment]
+GET /recommendations/openshift/namespaces | after, cpu-unit, end_date, exclude[cluster], exclude[project], filter[category], filter[cluster], filter[engine], filter[exact:cluster], filter[exact:project], filter[idle_state], filter[namespace], filter[project], filter[stale], filter[tag:environment], filter[term], format, limit, memory-unit, offset, order_by, order_how, start_date, true-units
+GET /recommendations/openshift/namespaces/{recommendation-id} | cpu-unit, memory-unit, true-units
+GET /recommendations/openshift/node/{node-id}/hourly-utilization | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster]
+GET /recommendations/openshift/nodes | exclude[cluster], filter[category], filter[cluster], filter[exact:cluster], filter[node], filter[tag:environment], filter[term], limit, offset
+GET /recommendations/openshift/nodes/utilization | filter[category], filter[cluster], filter[node], filter[term], limit, offset
+GET /recommendations/openshift/nodes/{node} | cluster_uuid, end_date, exclude[cluster], filter[cluster], filter[engine], filter[exact:cluster], filter[term], include, start_date
+GET /recommendations/openshift/notification-codes | filter[plugin]
+GET /recommendations/openshift/pvcs | exclude[cluster], filter[cluster], filter[exact:cluster], filter[project], filter[recommendation_type], filter[storageclass], filter[tag:environment], filter[term], limit, offset, order_by, order_how
+GET /recommendations/openshift/pvcs/detail | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster], namespace, persistentvolumeclaim
+GET /recommendations/openshift/quality | end_date, filter[cluster], filter[container], filter[engine], filter[project], filter[workload], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/quality/containers | end_date, filter[cluster], filter[container], filter[engine], filter[project], filter[workload], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/quality/gpu | end_date, filter[cluster], filter[container_name], filter[engine], filter[project], filter[workload], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/quality/pvcs | end_date, filter[cluster], filter[engine], filter[project], filter[pvc_name], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/quality/snapshots | end_date, filter[cluster], filter[snapshot_name], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/quality/vms | end_date, filter[cluster], filter[engine], filter[project], filter[vm_name], format, limit, offset, order_by, order_how, start_date
+GET /recommendations/openshift/quota | exclude[cluster], filter[cluster], filter[exact:cluster], filter[tag:environment]
+GET /recommendations/openshift/quota/detail | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster], namespace, quota_name
+GET /recommendations/openshift/savings-summary | exclude[cluster], filter[cluster], filter[exact:cluster], group_by[tag:environment]
+GET /recommendations/openshift/settings/business-hours/effective | cluster_id, namespace
+GET /recommendations/openshift/settings/terms | recommendation_type
+GET /recommendations/openshift/settings/thresholds | recommendation_type
+GET /recommendations/openshift/snapshots | exclude[cluster], filter[cluster], filter[exact:cluster], filter[project], filter[recommendation_type], limit, offset
+GET /recommendations/openshift/snapshots/summary | exclude[cluster], filter[cluster], filter[exact:cluster]
+GET /recommendations/openshift/vm | after, exclude[cluster], filter[category], filter[cluster], filter[confidence], filter[engine], filter[exact:cluster], filter[gpu_classification], filter[guest_agent_detected], filter[guest_os], filter[has_gpu], filter[is_abandoned], filter[is_idle], filter[is_network_bound], filter[is_oversized], filter[is_power_off_candidate], filter[node], filter[project], filter[tag:environment], filter[term], filter[vm_name], format, limit, offset, order_by, order_how
+GET /recommendations/openshift/vm/detail | cluster_uuid, exclude[cluster], filter[cluster], filter[exact:cluster], namespace, vm_name
+GET /recommendations/openshift/vm/hourly-activity | cluster_uuid, days, exclude[cluster], filter[cluster], filter[exact:cluster], namespace, vm_name
+GET /recommendations/openshift/vms/{vm_name}/history | cluster_uuid, engine, exclude[cluster], filter[cluster], filter[exact:cluster], filter[term], namespace
+GET /recommendations/openshift/{recommendation-id} | cpu-unit, filter[engine], filter[term], include, memory-unit, true-units
+PUT /recommendations/openshift/settings/terms | recommendation_type
+PUT /recommendations/openshift/settings/thresholds | recommendation_type

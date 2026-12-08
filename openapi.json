@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "ROS OCP Backend API",
-    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /openapi.json` omits it, so a generated client never calls a dead plugin path. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker and this copy still lists them. Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.",
+    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /openapi.json` omits it, so a generated client never calls a dead plugin path. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker and this copy still lists them. Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.\n\n**Query parameters.** Filters are taught by their bracket spelling only (`filter[cluster]`, `filter[term]`); the flat aliases the API still answers (`cluster`, `cluster_uuid`, `namespace`, `term`) are compatibility forms and are not listed. Parameters a route reads as a top-level value rather than a filter — pagination, ordering, units, `format`, and the object coordinate a detail route requires — stay flat.",
     "version": "v1",
     "license": {
       "name": "GPLv3",
@@ -91,15 +91,6 @@
             }
           },
           {
-            "name": "cluster",
-            "in": "query",
-            "description": "Partial match on cluster alias, exact match on cluster UUID",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "exclude[cluster]",
             "in": "query",
             "description": "Exclude cluster by alias or UUID",
@@ -118,7 +109,7 @@
             }
           },
           {
-            "name": "workload_type",
+            "name": "filter[workload_type]",
             "in": "query",
             "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
@@ -148,7 +139,7 @@
             }
           },
           {
-            "name": "workload",
+            "name": "filter[workload]",
             "in": "query",
             "description": "Partial match on workload name",
             "required": false,
@@ -175,15 +166,6 @@
             }
           },
           {
-            "name": "container",
-            "in": "query",
-            "description": "Partial match on container name",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "exclude[container]",
             "in": "query",
             "description": "Exclude by container name",
@@ -196,15 +178,6 @@
             "name": "filter[exact:container]",
             "in": "query",
             "description": "Exact match on container name",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "query",
-            "description": "Partial match on project name",
             "required": false,
             "schema": {
               "type": "string"
@@ -354,23 +327,6 @@
             }
           },
           {
-            "name": "term",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[term]`. Limits nested `recommendation_terms` in each list item to the selected term window.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "short",
-                "medium",
-                "long",
-                "short_term",
-                "medium_term",
-                "long_term"
-              ]
-            }
-          },
-          {
             "name": "filter[term]",
             "in": "query",
             "description": "Filter nested recommendation terms in list responses. Accepts `short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`. When omitted, all terms are returned.",
@@ -384,19 +340,6 @@
                 "short_term",
                 "medium_term",
                 "long_term"
-              ]
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[engine]`. Include only this engine in `recommendation_engines`. When omitted, both cost and performance are returned.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "cost",
-                "performance"
               ]
             }
           },
@@ -489,22 +432,7 @@
             }
           },
           {
-            "name": "has_gpu",
-            "in": "query",
-            "description": "Filter by GPU presence. 'true' or '1' returns only containers with GPU data; 'false' or '0' returns only containers without GPU data.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false",
-                "1",
-                "0"
-              ]
-            }
-          },
-          {
-            "name": "gpu_model",
+            "name": "filter[gpu_model]",
             "in": "query",
             "description": "Filter by GPU model name (case-insensitive substring match, e.g. 'A100', 'T4'). Repeatable for OR logic.",
             "required": false,
@@ -513,7 +441,7 @@
             }
           },
           {
-            "name": "gpu_classification",
+            "name": "filter[gpu_classification]",
             "in": "query",
             "description": "Filter by GPU workload classification (case-insensitive substring match). Repeatable for OR logic. Values: idle, underutilized, compute_bound_underutil, memory_bound, well_utilized, no_profiling.",
             "required": false,
@@ -665,6 +593,24 @@
               ],
               "default": "cores"
             }
+          },
+          {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Folds the detail to the selected term's percentile bands (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`). An exclude form never selects a term."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Folds the detail to the selected engine (`cost` or `performance`)."
           }
         ],
         "summary": "Get recommendation for container",
@@ -1443,16 +1389,16 @@
             "example": "2026-04-28"
           },
           {
-            "name": "cluster",
+            "name": "filter[cluster]",
             "in": "query",
-            "description": "Filter by cluster alias (exact match, repeatable)",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "project",
+            "name": "filter[project]",
             "in": "query",
             "description": "Filter by namespace (exact match, repeatable)",
             "required": false,
@@ -1461,7 +1407,7 @@
             }
           },
           {
-            "name": "workload",
+            "name": "filter[workload]",
             "in": "query",
             "description": "Filter by workload name (exact match, repeatable)",
             "required": false,
@@ -1470,7 +1416,7 @@
             }
           },
           {
-            "name": "container",
+            "name": "filter[container]",
             "in": "query",
             "description": "Filter by container name (exact match, repeatable)",
             "required": false,
@@ -1479,7 +1425,7 @@
             }
           },
           {
-            "name": "term",
+            "name": "filter[term]",
             "in": "query",
             "description": "Filter by recommendation term",
             "required": false,
@@ -1493,7 +1439,7 @@
             }
           },
           {
-            "name": "engine",
+            "name": "filter[engine]",
             "in": "query",
             "description": "Filter by recommendation engine",
             "required": false,
@@ -1666,16 +1612,16 @@
             "example": "2026-04-28"
           },
           {
-            "name": "cluster",
+            "name": "filter[cluster]",
             "in": "query",
-            "description": "Filter by cluster alias (exact match, repeatable)",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "project",
+            "name": "filter[project]",
             "in": "query",
             "description": "Filter by namespace (exact match, repeatable)",
             "required": false,
@@ -1684,7 +1630,7 @@
             }
           },
           {
-            "name": "workload",
+            "name": "filter[workload]",
             "in": "query",
             "description": "Filter by workload name (exact match, repeatable)",
             "required": false,
@@ -1693,25 +1639,12 @@
             }
           },
           {
-            "name": "container",
+            "name": "filter[container]",
             "in": "query",
             "description": "Filter by container name (exact match, repeatable)",
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[engine]`. Quality metrics engine perspective. Defaults to `cost` when omitted.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "cost",
-                "performance"
-              ]
             }
           },
           {
@@ -1881,16 +1814,16 @@
             "example": "2026-04-28"
           },
           {
-            "name": "cluster",
+            "name": "filter[cluster]",
             "in": "query",
-            "description": "Filter by cluster alias (exact match, repeatable)",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "project",
+            "name": "filter[project]",
             "in": "query",
             "description": "Filter by namespace (exact match, repeatable)",
             "required": false,
@@ -1899,7 +1832,7 @@
             }
           },
           {
-            "name": "workload",
+            "name": "filter[workload]",
             "in": "query",
             "description": "Filter by workload name (exact match, repeatable)",
             "required": false,
@@ -1908,25 +1841,12 @@
             }
           },
           {
-            "name": "container",
+            "name": "filter[container]",
             "in": "query",
             "description": "Filter by container name (exact match, repeatable)",
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[engine]`. Defaults to `cost` when omitted.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "cost",
-                "performance"
-              ]
             }
           },
           {
@@ -2092,16 +2012,16 @@
             "example": "2026-04-28"
           },
           {
-            "name": "cluster",
+            "name": "filter[cluster]",
             "in": "query",
-            "description": "Filter by cluster alias (exact match, repeatable)",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "project",
+            "name": "filter[project]",
             "in": "query",
             "description": "Filter by namespace (exact match, repeatable)",
             "required": false,
@@ -2110,25 +2030,12 @@
             }
           },
           {
-            "name": "pvc_name",
+            "name": "filter[pvc_name]",
             "in": "query",
             "description": "Filter by PVC name (exact match, repeatable)",
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[engine]`. Defaults to `cost` when omitted.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "cost",
-                "performance"
-              ]
             }
           },
           {
@@ -2293,16 +2200,16 @@
             "example": "2026-04-28"
           },
           {
-            "name": "cluster",
+            "name": "filter[cluster]",
             "in": "query",
-            "description": "Filter by cluster alias (exact match, repeatable)",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "project",
+            "name": "filter[project]",
             "in": "query",
             "description": "Filter by namespace (exact match, repeatable)",
             "required": false,
@@ -2311,25 +2218,12 @@
             }
           },
           {
-            "name": "vm_name",
+            "name": "filter[vm_name]",
             "in": "query",
             "description": "Filter by VM name (exact match, repeatable)",
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[engine]`. Defaults to `cost` when omitted.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "cost",
-                "performance"
-              ]
             }
           },
           {
@@ -2494,16 +2388,16 @@
             "example": "2026-04-28"
           },
           {
-            "name": "cluster",
+            "name": "filter[cluster]",
             "in": "query",
-            "description": "Filter by cluster alias (exact match, repeatable)",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "project",
+            "name": "filter[project]",
             "in": "query",
             "description": "Filter by namespace (exact match, repeatable)",
             "required": false,
@@ -2512,7 +2406,7 @@
             }
           },
           {
-            "name": "workload",
+            "name": "filter[workload]",
             "in": "query",
             "description": "Filter by workload name (exact match, repeatable)",
             "required": false,
@@ -2521,25 +2415,12 @@
             }
           },
           {
-            "name": "container_name",
+            "name": "filter[container_name]",
             "in": "query",
             "description": "Filter by container name (exact match, repeatable)",
             "required": false,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[engine]`. Defaults to `cost` when omitted.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "cost",
-                "performance"
-              ]
             }
           },
           {
@@ -2705,16 +2586,16 @@
             "example": "2026-04-28"
           },
           {
-            "name": "cluster",
+            "name": "filter[cluster]",
             "in": "query",
-            "description": "Filter by cluster alias (exact match, repeatable)",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "snapshot_name",
+            "name": "filter[snapshot_name]",
             "in": "query",
             "description": "Filter by snapshot name (exact match, repeatable)",
             "required": false,
@@ -2900,7 +2781,7 @@
         "x-plugin-required": "gpu",
         "parameters": [
           {
-            "name": "node_name",
+            "name": "filter[node]",
             "in": "query",
             "description": "Filter by node name (case-insensitive exact match)",
             "required": false,
@@ -2909,7 +2790,7 @@
             }
           },
           {
-            "name": "gpu_model",
+            "name": "filter[gpu_model]",
             "in": "query",
             "description": "Filter by GPU model name (case-insensitive substring match)",
             "required": false,
@@ -2918,7 +2799,7 @@
             }
           },
           {
-            "name": "term",
+            "name": "filter[term]",
             "in": "query",
             "description": "Filter by recommendation term window (e.g., `short_term`, `medium_term`, `long_term`). When omitted, the handler may use an optimized query path.",
             "required": false,
@@ -3696,7 +3577,7 @@
             "$ref": "#/components/parameters/exclude[cluster]"
           },
           {
-            "name": "term",
+            "name": "filter[term]",
             "in": "query",
             "required": false,
             "description": "Recommendation term; defaults to `short_term`.",
@@ -3996,22 +3877,16 @@
         "x-plugin-required": "node",
         "parameters": [
           {
-            "name": "cluster_uuid",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "node",
+            "description": "Filter by node name (case-insensitive exact match)",
+            "name": "filter[node]",
             "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "term",
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
+            "name": "filter[term]",
             "in": "query",
             "schema": {
               "type": "string"
@@ -4137,7 +4012,8 @@
         "operationId": "getNodeUtilizationRecommendationsDeprecated",
         "parameters": [
           {
-            "name": "cluster_uuid",
+            "description": "Cluster UUID (exact) or an org-scoped, case-insensitive substring of the cluster alias. Every matching cluster is included (union), and a repeated value is OR'd. The flat aliases `cluster` and `cluster_uuid` are accepted.",
+            "name": "filter[cluster]",
             "in": "query",
             "schema": {
               "type": "string",
@@ -4145,14 +4021,16 @@
             }
           },
           {
-            "name": "node",
+            "description": "Filter by node name (case-insensitive exact match)",
+            "name": "filter[node]",
             "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "term",
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
+            "name": "filter[term]",
             "in": "query",
             "schema": {
               "type": "string"
@@ -4520,24 +4398,15 @@
         "operationId": "getPVCRecommendations",
         "parameters": [
           {
-            "name": "cluster_uuid",
+            "name": "filter[project]",
             "in": "query",
-            "description": "Filter by cluster UUID",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "namespace",
-            "in": "query",
-            "description": "Filter by namespace",
+            "description": "Filter by project (namespace) name",
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "recommendation_type",
+            "name": "filter[recommendation_type]",
             "in": "query",
             "description": "Filter by recommendation type",
             "schema": {
@@ -4698,24 +4567,15 @@
         "operationId": "getSnapshotRecommendations",
         "parameters": [
           {
-            "name": "cluster_uuid",
+            "name": "filter[project]",
             "in": "query",
-            "description": "Filter by cluster UUID",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "namespace",
-            "in": "query",
-            "description": "Filter by namespace",
+            "description": "Filter by project (namespace) name",
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "recommendation_type",
+            "name": "filter[recommendation_type]",
             "in": "query",
             "description": "Filter by recommendation type",
             "schema": {
@@ -5207,15 +5067,6 @@
             "example": "YYYY-MM-DD"
           },
           {
-            "name": "cluster",
-            "in": "query",
-            "description": "Partial match on cluster alias, exact match on cluster UUID",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "exclude[cluster]",
             "in": "query",
             "description": "Exclude cluster by alias or UUID",
@@ -5228,15 +5079,6 @@
             "name": "filter[exact:cluster]",
             "in": "query",
             "description": "Exact match on cluster alias or UUID",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "query",
-            "description": "Partial match on project by name",
             "required": false,
             "schema": {
               "type": "string"
@@ -7101,7 +6943,8 @@
             }
           },
           {
-            "name": "term",
+            "name": "filter[term]",
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
             "in": "query",
             "required": false,
             "schema": {
@@ -7109,7 +6952,8 @@
             }
           },
           {
-            "name": "gpu_model",
+            "name": "filter[gpu_model]",
+            "description": "Filter by GPU model name (case-insensitive substring match)",
             "in": "query",
             "required": false,
             "schema": {
@@ -7841,9 +7685,9 @@
             "$ref": "#/components/parameters/exclude[cluster]"
           },
           {
-            "name": "term",
+            "name": "filter[term]",
             "in": "query",
-            "description": "Legacy flat alias for `filter[term]`. Restricts the returned `recommendation_terms` to one window. Accepts `short`, `medium`, `long` and their `_term` spellings, case-insensitively; any other value is a 400. When the node has no row for the selected window the answer is 404.",
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
             "required": false,
             "schema": {
               "type": "string",
@@ -7982,15 +7826,6 @@
             }
           },
           {
-            "name": "cluster",
-            "in": "query",
-            "description": "Partial match on cluster alias, exact match on cluster UUID",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "exclude[cluster]",
             "in": "query",
             "description": "Exclude cluster by alias or UUID",
@@ -8009,7 +7844,7 @@
             }
           },
           {
-            "name": "workload_type",
+            "name": "filter[workload_type]",
             "in": "query",
             "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
             "required": false,
@@ -8039,7 +7874,7 @@
             }
           },
           {
-            "name": "workload",
+            "name": "filter[workload]",
             "in": "query",
             "description": "Partial match on workload name",
             "required": false,
@@ -8066,15 +7901,6 @@
             }
           },
           {
-            "name": "container",
-            "in": "query",
-            "description": "Partial match on container name",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "exclude[container]",
             "in": "query",
             "description": "Exclude by container name",
@@ -8087,15 +7913,6 @@
             "name": "filter[exact:container]",
             "in": "query",
             "description": "Exact match on container name",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "project",
-            "in": "query",
-            "description": "Partial match on project name",
             "required": false,
             "schema": {
               "type": "string"
@@ -8205,23 +8022,6 @@
             }
           },
           {
-            "name": "term",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[term]`. Limits nested `recommendation_terms` in each list item to the selected term window.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "short",
-                "medium",
-                "long",
-                "short_term",
-                "medium_term",
-                "long_term"
-              ]
-            }
-          },
-          {
             "name": "filter[term]",
             "in": "query",
             "description": "Filter nested recommendation terms in list responses. Accepts `short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`. When omitted, all terms are returned.",
@@ -8235,19 +8035,6 @@
                 "short_term",
                 "medium_term",
                 "long_term"
-              ]
-            }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Legacy flat alias for `filter[engine]`. Include only this engine in `recommendation_engines`. When omitted, both cost and performance are returned.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "cost",
-                "performance"
               ]
             }
           },
@@ -8711,15 +8498,6 @@
                 }
             },
             {
-                "name": "cluster",
-                "in": "query",
-                "description": "Partial match on cluster alias, exact match on cluster UUID",
-                "required": false,
-                "schema": {
-                    "type": "string"
-                }
-            },
-            {
                 "name": "exclude[cluster]",
                 "in": "query",
                 "description": "Exclude cluster by alias or UUID",
@@ -8738,7 +8516,7 @@
                 }
             },
             {
-                "name": "workload_type",
+                "name": "filter[workload_type]",
                 "in": "query",
                 "description": "Exact match on workload type. Any lowercase Kubernetes workload kind is accepted; the server does not restrict the set, so `GET /recommendations/openshift/workload-types` is the right source of values for a filter UI. An empty value, `<none>`, more than 63 characters, or an embedded space is a 400.",
                 "required": false,
@@ -8768,7 +8546,7 @@
                 }
             },
             {
-                "name": "workload",
+                "name": "filter[workload]",
                 "in": "query",
                 "description": "Partial match on workload name",
                 "required": false,
@@ -8795,15 +8573,6 @@
                 }
             },
             {
-                "name": "container",
-                "in": "query",
-                "description": "Partial match on container name",
-                "required": false,
-                "schema": {
-                    "type": "string"
-                }
-            },
-            {
                 "name": "exclude[container]",
                 "in": "query",
                 "description": "Exclude by container name",
@@ -8816,15 +8585,6 @@
                 "name": "filter[exact:container]",
                 "in": "query",
                 "description": "Exact match on container name",
-                "required": false,
-                "schema": {
-                    "type": "string"
-                }
-            },
-            {
-                "name": "project",
-                "in": "query",
-                "description": "Partial match on project name",
                 "required": false,
                 "schema": {
                     "type": "string"
@@ -8934,23 +8694,6 @@
                 }
             },
             {
-                "name": "term",
-                "in": "query",
-                "description": "Legacy flat alias for `filter[term]`. Limits nested `recommendation_terms` in each list item to the selected term window.",
-                "required": false,
-                "schema": {
-                    "type": "string",
-                    "enum": [
-                        "short",
-                        "medium",
-                        "long",
-                        "short_term",
-                        "medium_term",
-                        "long_term"
-                    ]
-                }
-            },
-            {
                 "name": "filter[term]",
                 "in": "query",
                 "description": "Filter nested recommendation terms in list responses. Accepts `short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`. When omitted, all terms are returned.",
@@ -8964,19 +8707,6 @@
                         "short_term",
                         "medium_term",
                         "long_term"
-                    ]
-                }
-            },
-            {
-                "name": "engine",
-                "in": "query",
-                "description": "Legacy flat alias for `filter[engine]`. Include only this engine in `recommendation_engines`. When omitted, both cost and performance are returned.",
-                "required": false,
-                "schema": {
-                    "type": "string",
-                    "enum": [
-                        "cost",
-                        "performance"
                     ]
                 }
             },

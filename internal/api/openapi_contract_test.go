@@ -3578,7 +3578,14 @@ func TestOpenAPI_WorkloadTypeIsOpenEnded(t *testing.T) {
 				continue
 			}
 			for _, param := range op.Parameters {
-				if !strings.HasSuffix(param.Name, "workload_type") {
+				// The spelling may be the flat legacy form or the bracket
+				// canonical form (#1136); the claim under test is the domain, not
+				// the spelling.
+				field := param.Name
+				if i := strings.Index(field, "["); i >= 0 {
+					field = strings.TrimSuffix(field[i+1:], "]")
+				}
+				if strings.TrimPrefix(field, "exact:") != "workload_type" {
 					continue
 				}
 				documented[method+" "+path+" "+param.Name] = true
@@ -3795,11 +3802,13 @@ func TestOpenAPI_NodeDetailDocumentsQueryParameters(t *testing.T) {
 			queryParams[param.Name] = param
 		}
 	}
-	for _, name := range []string{"term", "filter[engine]", "include", "start_date", "end_date"} {
+	for _, name := range []string{"filter[term]", "filter[engine]", "include", "start_date", "end_date"} {
 		assert.Contains(t, queryParams, name,
 			"%s does not document %q, which GetNodeUtilizationDetail reads (#1059)", path, name)
 	}
-	if term, ok := queryParams["term"]; ok {
+	// The term filter is taught in bracket form (#1136); the runtime still
+	// answers the flat spelling, which the request checks below prove.
+	if term, ok := queryParams["filter[term]"]; ok {
 		assert.ElementsMatch(t, []string{"short", "medium", "long", "short_term", "medium_term", "long_term"}, term.Schema.Enum,
 			"term must document the spellings NormalizeRecommendationTermFilter accepts")
 	}

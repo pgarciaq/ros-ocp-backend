@@ -454,7 +454,8 @@ Highlight these rows for potential decommissioning. Show full savings estimate w
 - Display as **Card** grids or a **Table** grouped by cluster.
 - Show current quota vs recommended quota for CPU and memory (requests and limits where applicable).
 - Highlight namespaces with memory growth trends using a trend arrow icon when notification code 9 is present.
-- Link each namespace row to a filtered container list (`?project=`) for container-level drill-down.
+- Link each namespace row to a filtered container list (`filter[project]=`) for container-level
+  drill-down; the flat `?project=` alias still works.
 - Use the same engine/term defaults as the container view for consistency.
 - Show `recommendations.estimated_monthly_savings` (and tags/state columns using the same shared
   components as container lists) when cost data is present; use `estimated_monthly_waste` for
@@ -746,7 +747,8 @@ Link from container GPU data: `time_slicing_node` and `time_slicing_replicas` on
 - Add `filter[category]=idle` tab for decommissioning workflows; show
   `classification.category` with badges.
 - Include per-node `estimated_monthly_savings` and cluster-level consolidation summary in a **Card** header.
-- Provide engine toggle (`?engine=cost|performance`) and term selector; values update from nested `recommendation_engines`.
+- Provide engine toggle (`filter[engine]=cost|performance`; flat `?engine=` also works) and term
+  selector; values update from nested `recommendation_engines`.
 - Use **Badge** for classification: underutilized (info), overcommitted (warning), stranded_cpu/stranded_memory (info + tooltip).
 - Show notification codes 11–13 inline with accessible text labels matching badge colors.
 - On **node detail**, when `recommendation_engines.{cost|performance}.business_hours` is present, show a second sizing perspective (cores / GiB). Render nested notification **79** as a warning: business-hours node sizing is not peak-safe. Do not merge 79 into list badges or parent engine notifications. Omit the block on list rows.
@@ -1049,7 +1051,8 @@ See [Section 15 — Fleet Summary](#15-fleet-summary) for idle/abandoned contain
 - Show a dashboard **Card** hero metric: "Estimated monthly savings: {amount}" using `estimated_monthly_savings.value` and `estimated_monthly_savings.units` (or top-level `currency`) from the response.
 - Break down savings by plugin in a pie chart or bar chart using `by_plugin` (container, node, pvc, snapshot).
 - Display per-cluster savings in a **Table** within the fleet view using `by_cluster` rows.
-- Wire engine toggle to `?engine=cost|performance`; all totals and breakdowns update on fetch.
+- Wire engine toggle to `filter[engine]=cost|performance` (flat `?engine=` also works); all totals
+  and breakdowns update on fetch.
 - When `has_cost_data` is false for a cluster, show "Cost model not configured" instead of `$0.00`.
 - Handle negative aggregate savings as "Additional investment needed: {amount}" with info styling (blue), not green savings styling.
 - Never hardcode `$`; format currency using the `currency` field and user locale.

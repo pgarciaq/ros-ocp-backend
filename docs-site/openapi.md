@@ -25,7 +25,7 @@ You can view it interactively using:
 | History & quality | `/recommendations/openshift/history` | GET | Container recommendation history — filters: `filter[engine]`, `filter[term]`, `filter[cluster]`, `filter[namespace]`, `filter[workload]`, `filter[container]`, `filter[tag:<key>]` |
 | History & quality | `/recommendations/openshift/quality` | GET | Container recommendation quality metrics — filters: `filter[engine]`, `filter[cluster]`, `filter[namespace]`, `filter[workload]`, `filter[container]`. Per-plugin variants also exist: `/quality/containers`, `/quality/pvcs`, `/quality/vms`, `/quality/gpu`, `/quality/snapshots`. |
 | History & quality | `/recommendations/openshift/namespaces/{id}/history` | GET | Namespace recommendation history — filters: `filter[term]`, `filter[engine]` |
-| History & quality | `/recommendations/openshift/vms/{vm_name}/history` | GET | VM recommendation history — requires `cluster_uuid` (or `cluster_id`), `namespace`; optional `term`, `engine` |
+| History & quality | `/recommendations/openshift/vms/{vm_name}/history` | GET | VM recommendation history — requires `cluster_uuid` (or `cluster_id`), `namespace`; optional `filter[term]`, `engine` |
 | GPU | `/recommendations/openshift/gpu` | GET | GPU utilization summary |
 | GPU | `/recommendations/openshift/gpu/timeslicing` | GET | Time-slicing recommendations (list, all-hours) |
 | GPU | `/recommendations/openshift/gpu/timeslicing/{node}` | GET | Time-slicing detail (may nest `business_hours`) |
@@ -38,7 +38,8 @@ You can view it interactively using:
 | PVCs | `/recommendations/openshift/notification-codes` | GET | Notification code catalog — `filter[plugin]=container|namespace|node|gpu|pvc|snapshot|vm|quota|cluster-quota` |
 | Fleet | `/recommendations/openshift/fleet-summary` | GET | Fleet-wide recommendation counts and health summary |
 | Fleet | `/recommendations/openshift/fleet-heatmap` | GET | Cluster × metric heatmap for fleet overview |
-| Fleet | `/recommendations/openshift/savings-summary` | GET | Fleet savings rollup — `by_plugin.pvc` honors `term` only (engine-agnostic); `by_plugin.snapshot` is term-independent (sums all snapshot rows); container, node, and VM honor `engine` (default `cost`) and `term` (default `medium`). **Note:** `term` is a flat query param (`?term=short`) while `engine` uses bracket notation (`?filter[engine]=performance`). |
+| Fleet | `/recommendations/openshift/savings-summary` | GET | Fleet savings rollup — `by_plugin.pvc` honors `term` only (engine-agnostic); `by_plugin.snapshot` is term-independent (sums all snapshot rows); container, node, and VM honor `engine` (default `cost`) and `term` (default `medium`). **Note:** both are filters, so the canonical spelling is `filter[term]` / `filter[engine]`; the
+  flat `term` / `engine` aliases are accepted compatibility forms. |
 | Quota | `/recommendations/openshift/quota` | GET | Namespace ResourceQuota right-sizing (`quota` plugin) |
 | Quota | `/recommendations/openshift/quota/detail` | GET | ResourceQuota detail |
 | Quota | `/recommendations/openshift/cluster-quota` | GET | ClusterResourceQuota right-sizing (`cluster-quota` plugin) |

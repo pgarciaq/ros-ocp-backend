@@ -46,6 +46,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   overrides. `DELETE /settings/snapshot` remains the full reset, and both
   trigger the snapshot recalculation.
 
+### Changed
+
+- **The OpenAPI document teaches one spelling per filter
+  ([#1136](https://github.com/pgarciaq/ros-ocp-backend/issues/1136)):** the
+  served spec listed a filter twice — 23 operations carried a flat alias beside
+  the bracket spelling they already documented (`cluster`, `container`,
+  `project`, `term`, `engine`, `has_gpu`; `/quality*` described some of them as
+  "Legacy flat alias for `filter[term]`"), and 49 other entries taught only the
+  flat form. A client could not tell which spelling was contract and which was
+  compatibility. The answer is **canonical-only**: every filter is documented
+  once, as `filter[<field>]`, and the flat spellings keep answering at runtime
+  as compatibility forms without appearing in the document. Two consequential
+  fixes rode along: `/recommendations/openshift/{recommendation-id}` now
+  documents `filter[term]` and `filter[engine]`, which its handler has always
+  read (`listResponseOptions` folds the detail by them, exactly as the HCP
+  detail route already documented), and `/pvcs`, `/snapshots`, `/nodes` and
+  `/nodes/utilization` no longer list a second `filter[cluster]` entry beside
+  the shared component. `info.description` now states the rule. Three guards
+  hold it: a vocabulary-derived check that refuses a documented flat filter, a
+  pinned per-operation spelling set
+  (`internal/api/testdata/openapi_query_parameters.golden`) that turns any
+  spelling change into a reviewed diff, and a detail-route consistency check.
+  The flat compatibility forms stay documented for clients that already send
+  them in
+  [costmgmt-api-cheatsheet](https://github.com/pgarciaq/costmgmt-api-cheatsheet).
+
 ### Fixed
 
 - **The OpenAPI presence model can no longer void a declared `required` field

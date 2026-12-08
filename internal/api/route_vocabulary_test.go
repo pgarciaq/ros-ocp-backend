@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/labstack/echo/v4"
@@ -193,7 +194,7 @@ func TestOpenAPISpecOnlyAdvertisesAcceptedParameters(t *testing.T) {
 			default:
 				continue
 			}
-			rule, ok := queryvocab.Lookup(methodUpper(method), routeShape("/api/cost-management/v1"+specPath))
+			rule, ok := vocabRuleByShape(methodUpper(method), specPath)
 			if !ok {
 				outside++
 				continue
@@ -218,8 +219,11 @@ func TestOpenAPISpecOnlyAdvertisesAcceptedParameters(t *testing.T) {
 		}
 	}
 
-	if outside == 0 || checked == 0 {
-		t.Fatalf("spec/vocabulary join matched nothing (checked=%d outside=%d); "+
+	// With the shape-normalized join every documented operation resolves, so
+	// `outside` is informational; a collapsed join shows up as `checked`
+	// falling to zero.
+	if checked < 100 {
+		t.Fatalf("the spec/vocabulary join matched only %d documented operations (outside=%d); "+
 			"path shapes or the v1 prefix changed", checked, outside)
 	}
 	sort.Strings(violations)
@@ -297,6 +301,34 @@ func routeShape(path string) string {
 	}
 	return strings.Join(segments, "/")
 }
+
+// vocabRuleByShape resolves a documented operation to its queryvocab.Rule.
+//
+// queryvocab.Lookup is an exact key match and the table writes router patterns
+// (`/nodes/:node`) while openapi.json writes its own names (`/nodes/{node}`), so
+// a Lookup on the raw spec path silently misses every parameterized route. The
+// index below normalizes both sides first; without it the detail routes were
+// never checked, which is how four flat filter spellings survived the first pass
+// of #1136.
+func vocabRuleByShape(method, specPath string) (queryvocab.Rule, bool) {
+	vocabByShapeOnce.Do(func() {
+		vocabByShape = make(map[string]queryvocab.Rule, len(queryvocab.Routes))
+		for key, rule := range queryvocab.Routes {
+			keyMethod, keyPath, ok := strings.Cut(key, " ")
+			if !ok {
+				continue
+			}
+			vocabByShape[keyMethod+" "+routeShape(keyPath)] = rule
+		}
+	})
+	rule, ok := vocabByShape[methodUpper(method)+" "+routeShape("/api/cost-management/v1"+specPath)]
+	return rule, ok
+}
+
+var (
+	vocabByShapeOnce sync.Once
+	vocabByShape     map[string]queryvocab.Rule
+)
 
 func methodUpper(method string) string { return strings.ToUpper(method) }
 

@@ -1,9 +1,10 @@
 # Dual Engine (Cost vs Performance)
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-12-08
 
 !!! info "Quick Facts"
-    **Query param:** `?engine=cost` or `?engine=performance` (where supported)  
+    **Query param:** `filter[engine]=cost` or `filter[engine]=performance` (where supported;
+    the flat `?engine=` alias is still accepted)  
     **Default:** cost engine for savings aggregation and node list sorting  
     **Applies to:** container, namespace, node, VM, HCP recommendations  
     **Configurable:** Percentiles and targets are tenant-tunable
@@ -225,7 +226,7 @@ History stay all-hours. See [Business Hours](business-hours.md#persist-history-a
 | Container/namespace UI | Display one engine tab; use `filter[engine]` when loading a single perspective |
 | Node list | `filter[engine]=cost` or `filter[engine]=performance` |
 | History / quality | `filter[engine]=cost` or `filter[engine]=performance` (quality defaults to cost) |
-| Fleet savings | `GET .../savings-summary?engine=cost` (default) |
+| Fleet savings | `GET .../savings-summary?filter[engine]=cost` (default; flat `?engine=` still accepted) |
 | CSV export | One row per term × engine |
 
 ## Configuration
