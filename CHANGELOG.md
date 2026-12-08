@@ -162,6 +162,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A term-settings PUT no longer deletes the locked term's stored row
+  ([#1145](https://github.com/pgarciaq/ros-ocp-backend/issues/1145)):** both
+  term PUTs (`/settings/terms` and `/settings/vm/terms`) began with a `DELETE`
+  of every row for the org and recommendation type. A payload may not name an
+  administrator-locked term (that is the `422`), so the only save a client could
+  make omitted it — and the delete removed the omitted term's row. While the
+  lock was in force the loss was invisible, because the env override wins on
+  read; it surfaced when the env var was removed and the tenant's window,
+  `min_data_days` and decay had become plugin defaults. PUT now upserts only the
+  submitted terms; `DELETE` remains the reset verb and still clears every row
+  for the type. Both routes behave the same. A regression test locks one term,
+  saves the others, and asserts the locked row keeps its seeded values and is
+  served again once the lock is removed.
+
 - **The notification catalog names every code the engine emits
   ([#1142](https://github.com/pgarciaq/ros-ocp-backend/issues/1142)):**
   `GET .../notification-codes` and its `filter[plugin]` are derived from two

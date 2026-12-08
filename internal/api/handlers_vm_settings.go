@@ -353,16 +353,10 @@ func PutVMTermSettings(c echo.Context) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if _, err := tx.Exec(ctx,
-		"DELETE FROM org_recommendation_terms WHERE org_id = $1 AND recommendation_type = $2",
-		orgID, vmRecommendationType); err != nil {
-		hlog.Errorf("failed to delete old VM term settings: %v", err)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "database error",
-		})
-	}
-
+	// #1145: upsert only, mirroring the generic terms route. An omitted term
+	// keeps its row, so omitting an administrator-locked term (the only term a
+	// payload may not name) no longer deletes the tenant's stored values.
+	// DELETE /settings/vm/terms is the reset verb.
 	for _, t := range req.Terms {
 		engineName, _ := vmTermNameToEngine(t.Name)
 		ord := termNameToOrd[engineName]

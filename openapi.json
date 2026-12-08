@@ -703,7 +703,7 @@
           "Settings"
         ],
         "summary": "Update recommendation term settings",
-        "description": "Replace the recommendation term configuration for the caller's org and recommendation type. Maximum window_days varies by plugin (90 for container/namespace/node/gpu, 365 for pvc). If min_data_days is omitted, it is auto-computed as half of window_days. Terms locked by administrator environment variables cannot be modified (returns 422).",
+        "description": "Create or update the named recommendation terms for the caller's org and recommendation type. Terms omitted from the body keep their stored values; DELETE /settings/terms resets all terms for the type to plugin defaults. Maximum window_days varies by plugin (90 for container/namespace/node/gpu, 365 for pvc). If min_data_days is omitted, it is auto-computed as half of window_days. A payload that names a term locked by administrator environment variables is rejected (returns 422); omitting the locked term preserves its stored row.",
         "operationId": "putTermSettings",
         "parameters": [
           {
@@ -6755,6 +6755,7 @@
           "Settings"
         ],
         "summary": "Update VM term settings",
+        "description": "Create or update the named VM recommendation terms. Terms omitted from the body keep their stored values; DELETE /settings/vm/terms resets all terms to plugin defaults. A payload that names a term locked by administrator environment variables is rejected (returns 422); omitting the locked term preserves its stored row.",
         "x-plugin-required": "vm",
         "responses": {
           "403": {

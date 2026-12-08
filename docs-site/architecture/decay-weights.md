@@ -1,6 +1,6 @@
 # Decay Weights
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-08
 
 > **Date:** 2026-06-12
 
@@ -163,6 +163,12 @@ PUT /api/cost-management/v1/recommendations/openshift/settings/terms?recommendat
 
 `decay_halflife_hours` accepts `0` (no decay) through `8760` (one year). Negative
 values and values above 8760 are rejected with `422 Unprocessable Entity`.
+
+PUT creates or updates only the terms named in the body; a term omitted from the
+body keeps its stored row (see
+[Configurability Reference](configurability.md#term-settings-put-is-an-upsert)).
+Use `DELETE` on the same route to reset every term for the type to its plugin
+defaults.
 
 VM terms use `PUT /settings/vm/terms` with the same field.
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -575,4 +576,100 @@ func TestPutTermSettings_VMAcceptsDisplayNames(t *testing.T) {
 	assert.Equal(t, "short_term", resp.Terms[0].Name)
 	assert.Equal(t, 9, resp.Terms[0].WindowDays)
 	assert.False(t, resp.Terms[0].IsDefault)
+}
+
+// TestPutTermSettings_LockedTermRowSurvivesOtherTermWrites (#1145): the PUT
+// used to delete every row for the org and type before inserting the payload,
+// so the only term a caller may not name — an administrator-locked one — was
+// removed by every save of the others. The lock hid the loss until its env var
+// was gone, at which point the tenant's values had been replaced by defaults.
+//
+// This test seeds all three custom terms, locks "long", saves only the terms a
+// client can send, and asserts the locked row still carries its seeded window,
+// min_data_days and decay; then it removes the lock and asserts the GET serves
+// those seeded values. Reinstating the delete-all fails the DB assertions with
+// the row missing or reset, not on an incidental property.
+func TestPutTermSettings_LockedTermRowSurvivesOtherTermWrites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	app, identity := setupTermsApp(t)
+	// The resolver cache is process-wide and survives the per-test DB truncate;
+	// clear it so this test seeds from the DB and leaves nothing behind.
+	engine.InvalidateTermCache(testutil.TestOrgID, "container")
+	t.Cleanup(func() { engine.InvalidateTermCache(testutil.TestOrgID, "container") })
+
+	put := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut,
+			"/api/cost-management/v1/recommendations/openshift/settings/terms?recommendation_type=container",
+			strings.NewReader(body))
+		req.Header.Set("X-Rh-Identity", identity)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := put(`{"terms":[
+		{"name":"short","window_days":10,"min_data_days":5,"decay_halflife_hours":0},
+		{"name":"medium","window_days":20,"min_data_days":9,"decay_halflife_hours":100},
+		{"name":"long","window_days":40,"min_data_days":17,"decay_halflife_hours":300}
+	]}`)
+	require.Equal(t, http.StatusOK, rec.Code, "seed body: %s", rec.Body.String())
+
+	lockKey := "ROS_TERMS_CONTAINER_LONG_WINDOW_DAYS"
+	t.Setenv(lockKey, "45")
+	require.True(t, engine.IsTermLocked("container", "long"),
+		"the fixture must actually lock the long term for this test to mean anything")
+
+	// What a client can send while "long" is locked: the other two only. Naming
+	// the locked term is a 422 by contract (and TestPutTermSettings_LockedTermReturns422).
+	rec = put(`{"terms":[
+		{"name":"short","window_days":11,"min_data_days":6},
+		{"name":"medium","window_days":21,"min_data_days":10}
+	]}`)
+	require.Equal(t, http.StatusOK, rec.Code, "save body: %s", rec.Body.String())
+
+	var windowDays, minDataDays int
+	var decay *float64
+	err := database.Pool.QueryRow(context.Background(), `
+		SELECT window_days, min_data_days, decay_halflife_hours
+		FROM org_recommendation_terms
+		WHERE org_id = $1 AND recommendation_type = 'container' AND term_ord = 3`,
+		testutil.TestOrgID).Scan(&windowDays, &minDataDays, &decay)
+	require.NoErrorf(t, err,
+		"the locked term's stored row must survive a PUT of the other terms (#1145): the delete-all removed it")
+	assert.Equal(t, 40, windowDays,
+		"the locked term's stored window must survive a PUT of the other terms (#1145)")
+	assert.Equal(t, 17, minDataDays,
+		"the locked term's stored min_data_days must survive a PUT of the other terms (#1145)")
+	require.NotNil(t, decay, "the locked term's stored decay must survive a PUT of the other terms (#1145)")
+	assert.Equal(t, 300.0, *decay)
+
+	// Removing the lock must restore the tenant's pre-lock values, not defaults.
+	require.NoError(t, os.Unsetenv(lockKey))
+	require.False(t, engine.IsTermLocked("container", "long"),
+		"the lock must be gone before asserting the restored values")
+	engine.InvalidateTermCache(testutil.TestOrgID, "container")
+
+	getReq := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/settings/terms?recommendation_type=container", nil)
+	getReq.Header.Set("X-Rh-Identity", identity)
+	getRec := httptest.NewRecorder()
+	app.ServeHTTP(getRec, getReq)
+	require.Equal(t, http.StatusOK, getRec.Code, "get body: %s", getRec.Body.String())
+
+	var resp termsResponse
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &resp))
+	require.Len(t, resp.Terms, 3)
+	assert.Equal(t, 11, resp.Terms[0].WindowDays, "the submitted short term must be saved")
+	assert.Equal(t, 21, resp.Terms[1].WindowDays, "the submitted medium term must be saved")
+	assert.Equal(t, 40, resp.Terms[2].WindowDays,
+		"unlocking must restore the tenant's stored long window, not the plugin default")
+	assert.Equal(t, 17, resp.Terms[2].MinDataDays,
+		"unlocking must restore the tenant's stored min_data_days, not the plugin default")
+	assert.Equal(t, 300.0, resp.Terms[2].DecayHalfLifeHours,
+		"unlocking must restore the tenant's stored decay, not the plugin default")
+	assert.False(t, resp.Terms[2].IsDefault, "the restored long term must not read as a default")
 }

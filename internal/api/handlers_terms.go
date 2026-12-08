@@ -224,16 +224,12 @@ func PutTermSettings(c echo.Context) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if _, err := tx.Exec(ctx,
-		"DELETE FROM org_recommendation_terms WHERE org_id = $1 AND recommendation_type = $2",
-		orgID, rt); err != nil {
-		hlog.Errorf("failed to delete old term settings: %v", err)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "database error",
-		})
-	}
-
+	// #1145: PUT upserts the submitted terms; it does not replace the org's
+	// whole set. The delete-all read every omitted term as "remove it", so a
+	// term the caller cannot send — an administrator-locked one, rejected with
+	// 422 when named — silently lost its stored row, and the tenant's pre-lock
+	// values were gone once the env var was removed. DELETE is the reset verb:
+	// it clears every row for the type (DeleteTermSettings below).
 	for _, t := range req.Terms {
 		ord := termNameToOrd[t.Name]
 		var minData int

@@ -1,6 +1,6 @@
 # Configurability Reference
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-08
 
 Complete environment variable reference for ROS-OCP Backend recommendation engines,
 classification thresholds, retention, and platform settings.
@@ -102,6 +102,16 @@ Base path: `/api/cost-management/v1/recommendations/openshift/settings/`
 | `/settings/hcp-correlation` | GET, PUT, DELETE | **Existing** | HCP correlator policy: hosted-latency/management-stress thresholds, windows, skew, freshness/expiry. PUT replaces the whole domain (all fields required); takes effect on the next hourly correlator run (no async recalc). |
 | `/settings/idle-detection` | GET, PUT, DELETE | **Existing** | Idle/zombie classification thresholds. |
 | `/settings/capabilities` | GET | **Existing** | Read-only feature discovery: enabled plugins, term support, business-hours gate (see below). |
+
+### Term settings PUT is an upsert
+
+`PUT /settings/terms` (and `/settings/vm/terms`) creates or updates the terms
+named in the body; a term omitted from the body keeps its stored row. The
+subset matters when a term is administrator-locked: naming it is a `422`, so a
+client saves the other terms and the locked term's stored value survives. When
+the lock is removed, the tenant's pre-lock values are served again. `DELETE` is
+the reset verb — it clears every stored term row for the org and type,
+including a locked term's row.
 
 ### Reference table columns
 
