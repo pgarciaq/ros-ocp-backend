@@ -20,6 +20,9 @@ on:
       - 'internal/**'
       - 'librobne/**'
       - 'migrations/**'
+      - '!**/*_test.go'
+      - '!internal/testutil/**'
+      - '!**/testdata/**'
   push:
     branches: [main, 'pgarciaq-rosocp-superpowers-*']
     paths:
@@ -35,6 +38,9 @@ on:
       - 'internal/**'
       - 'librobne/**'
       - 'migrations/**'
+      - '!**/*_test.go'
+      - '!internal/testutil/**'
+      - '!**/testdata/**'
   workflow_dispatch:
 
 permissions:

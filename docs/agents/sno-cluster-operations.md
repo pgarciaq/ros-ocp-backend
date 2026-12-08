@@ -159,8 +159,12 @@ Pipeline phases: `download`, `parse_digest`, `write_digests`, `recommend`,
 ## Image Build & Deploy
 
 Images are published by CI to `quay.io/pgarciaq/ros-ocp-backend` on every
-non-docs phase-branch commit plus manual dispatch (`.github/workflows/publish-quay.yml`,
-#568). Tags are immutable `<branch>-<UTC date>-<short-sha>` — never `latest`
+phase-branch commit that can change the image, plus manual dispatch
+(`.github/workflows/publish-quay.yml`, #568). "Can change the image" is the
+`.dockerignore` allowlist — test files, `internal/testutil/` and `testdata/` are
+excluded, so a test-only commit publishes nothing (#1138). Use
+`workflow_dispatch` when you need an image from such a commit. Tags are
+immutable `<branch>-<UTC date>-<short-sha>` — never `latest`
 (`imagePullPolicy: IfNotPresent` serves stale binaries off reused tags).
 Quay images are **amd64-only**; an arm64 cluster must still build locally
 (see the mismatch escape hatch below) and reopens the arch question (#568).

@@ -5,8 +5,10 @@ package scripts_test
 // describe. These tests are that comparison.
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,4 +134,241 @@ func TestDocsLintHeaderMatchesWorkflow(t *testing.T) {
 		"the header claims soft is the CI default while the workflow runs the hard mode (#1082)")
 	assert.Contains(t, doc, "Hard mode (CI",
 		"the header must name the mode CI actually runs (#1082)")
+}
+
+// #1138: the image workflows decided "did this commit change the image?" from
+// hand-kept lists that disagreed with each other and with what the build
+// actually consumes, so an `internal/api/*_test.go`-only push built and pushed a
+// fresh multi-arch (amd64+arm64 via QEMU) image — 14m08s for a commit that
+// provably cannot alter the binary.
+//
+// The list is now derived from the thing that defines it: `.dockerignore`
+// decides the build context and `go build rosocp.go` is the only compile step.
+// These tests are that derivation, so a new build input cannot be added without
+// a trigger, and an exclusion cannot quietly become a lie.
+
+const (
+	publishWorkflow = "../.github/workflows/publish-quay.yml"
+	smokeWorkflow   = "../.github/workflows/image-smoke.yml"
+	dockerIgnore    = "../.dockerignore"
+)
+
+type workflowPaths struct {
+	// ordered holds the `paths` entries exactly as written, negations included.
+	ordered  []string
+	positive []string
+	negative []string
+}
+
+// workflowTriggerPaths returns the `paths` filter for one event of one workflow.
+func workflowTriggerPaths(t *testing.T, path, event string) workflowPaths {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(path))
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &doc), "parse %s", path)
+
+	on, ok := doc["on"].(map[string]any)
+	require.True(t, ok, "%s must declare triggers under `on`", path)
+	trigger, ok := on[event].(map[string]any)
+	require.True(t, ok, "%s must declare an `%s` trigger", path, event)
+	require.NotContains(t, trigger, "paths-ignore",
+		"%s: `paths` and `paths-ignore` cannot be combined on one event, and an ignore list "+
+			"cannot express \"this path cannot change the image\" (#1138)", path)
+
+	entries, ok := trigger["paths"].([]any)
+	require.True(t, ok, "%s must filter `%s` by `paths`", path, event)
+
+	var got workflowPaths
+	for _, entry := range entries {
+		pattern, ok := entry.(string)
+		require.True(t, ok, "%s: non-string paths entry %v", path, entry)
+		got.ordered = append(got.ordered, pattern)
+		if strings.HasPrefix(pattern, "!") {
+			got.negative = append(got.negative, strings.TrimPrefix(pattern, "!"))
+			continue
+		}
+		got.positive = append(got.positive, pattern)
+	}
+	require.NotEmpty(t, got.positive, "%s: an empty paths list would never trigger", path)
+	return got
+}
+
+// dockerBuildInputs returns the top-level paths the image build consumes,
+// derived from `.dockerignore`'s allowlist. That file starts from "ignore
+// everything" and re-allows each input, so its `!/...` lines ARE the answer —
+// plus the two files the build reads to decide the context at all.
+func dockerBuildInputs(t *testing.T) (dirs, files []string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(dockerIgnore))
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "\n*\n",
+		"%s must still start from \"ignore everything\"; this derivation assumes the allowlist "+
+			"is the complete input set (#1138)", dockerIgnore)
+
+	entries, err := os.ReadDir("..")
+	require.NoError(t, err)
+	top := make(map[string]fs.DirEntry, len(entries))
+	for _, entry := range entries {
+		top[entry.Name()] = entry
+	}
+
+	files = []string{"Dockerfile", ".dockerignore"}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "!/") {
+			continue
+		}
+		entry := strings.TrimPrefix(line, "!/")
+		require.NotContains(t, entry, "*",
+			"wildcards in the %s allowlist are not derivable, got %q", dockerIgnore, entry)
+		found, ok := top[entry]
+		require.True(t, ok, "%s allows %q, which is not a top-level path in the repository",
+			dockerIgnore, entry)
+		if found.IsDir() {
+			dirs = append(dirs, entry)
+		} else {
+			files = append(files, entry)
+		}
+	}
+	require.NotEmpty(t, dirs, "%s must allow at least one directory", dockerIgnore)
+	return dirs, files
+}
+
+// A build input with no trigger ships a stale image: the change lands, no
+// workflow runs, and every cluster keeps pulling the previous binary. That is
+// the failure direction that matters, so the test asserts coverage rather than
+// equality with a copy of the list.
+func TestImageWorkflowsWatchEveryDockerBuildInput(t *testing.T) {
+	dirs, files := dockerBuildInputs(t)
+
+	for _, target := range []struct {
+		name     string
+		workflow string
+		events   []string
+	}{
+		{"publish", publishWorkflow, []string{"push"}},
+		{"smoke", smokeWorkflow, []string{"push", "pull_request"}},
+	} {
+		for _, event := range target.events {
+			paths := workflowTriggerPaths(t, target.workflow, event)
+			watched := make(map[string]struct{}, len(paths.positive))
+			for _, pattern := range paths.positive {
+				watched[pattern] = struct{}{}
+			}
+			for _, dir := range dirs {
+				_, ok := watched[dir+"/**"]
+				assert.True(t, ok,
+					"%s does not trigger on `%s/**` for %s, but the image build consumes `%s` (%s) — "+
+						"a change there would ship a stale image (#1138)",
+					target.workflow, dir, event, dir, dockerIgnore)
+			}
+			for _, file := range files {
+				_, ok := watched[file]
+				assert.True(t, ok,
+					"%s does not trigger on `%s` for %s, but that file decides the image content (#1138)",
+					target.workflow, file, event)
+			}
+		}
+	}
+}
+
+// The other direction: a trigger on a path that cannot change the image buys a
+// multi-arch QEMU build for nothing. The exclusions must be the same everywhere,
+// must come after every positive (GitHub applies them in order), and must be
+// exactly the set the language guarantees is safe.
+func TestImageWorkflowsExcludePathsThatCannotChangeTheImage(t *testing.T) {
+	want := []string{"**/*_test.go", "internal/testutil/**", "**/testdata/**"}
+
+	for _, target := range []struct{ workflow, event string }{
+		{publishWorkflow, "push"},
+		{smokeWorkflow, "push"},
+		{smokeWorkflow, "pull_request"},
+	} {
+		paths := workflowTriggerPaths(t, target.workflow, target.event)
+		assert.ElementsMatch(t, want, paths.negative,
+			"%s (%s) exclusions drifted; the safe set is %v — `_test.go` is never compiled, "+
+				"`testdata/` is read by tests only, and `internal/testutil` has no production "+
+				"importer (see TestInternalTestutilHasNoProductionImporter) (#1138)",
+			target.workflow, target.event, want)
+
+		lastPositive := -1
+		for i, pattern := range paths.ordered {
+			if !strings.HasPrefix(pattern, "!") {
+				lastPositive = i
+			}
+		}
+		firstNegative := slices.IndexFunc(paths.ordered, func(p string) bool {
+			return strings.HasPrefix(p, "!")
+		})
+		if firstNegative >= 0 {
+			assert.Greater(t, firstNegative, lastPositive,
+				"%s (%s): a negation appears before a positive pattern, so GitHub applies it in the "+
+					"wrong order and the allow can never win (#1138)", target.workflow, target.event)
+		}
+	}
+}
+
+// Both workflows answer the same question ("does this commit change the image?")
+// and must not answer it differently. Each names itself, which is the only
+// legitimate difference; anything else means one was fixed and the other was not.
+func TestImageWorkflowsAgreeOnWhatChangesTheImage(t *testing.T) {
+	normalize := func(positive []string, self string) []string {
+		out := make([]string, 0, len(positive))
+		for _, pattern := range positive {
+			if pattern == ".github/workflows/"+self {
+				continue
+			}
+			out = append(out, pattern)
+		}
+		return out
+	}
+
+	publishPush := workflowTriggerPaths(t, publishWorkflow, "push")
+	smokePush := workflowTriggerPaths(t, smokeWorkflow, "push")
+	smokePR := workflowTriggerPaths(t, smokeWorkflow, "pull_request")
+
+	assert.ElementsMatch(t, normalize(publishPush.positive, "publish-quay.yml"),
+		normalize(smokePush.positive, "image-smoke.yml"),
+		"the publish and smoke workflows trigger on different paths (#1138)")
+	assert.ElementsMatch(t, smokePush.ordered, smokePR.ordered,
+		"the smoke workflow triggers on different paths for push and pull_request (#1138)")
+}
+
+// `!internal/testutil/**` is only safe while nothing the binary compiles imports
+// it. If a production file ever does, the exclusion becomes a stale-image bug, so
+// the exclusion's own precondition is asserted instead of assumed.
+func TestInternalTestutilHasNoProductionImporter(t *testing.T) {
+	const needle = "ros-ocp-backend/internal/testutil"
+
+	// Rooted at the repository so the walk cannot reach outside it.
+	root := os.DirFS("..")
+	var offenders []string
+	err := fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch path {
+			case "vendor", ".git", "internal/testutil":
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		body, readErr := fs.ReadFile(root, path)
+		if readErr != nil {
+			return readErr
+		}
+		if strings.Contains(string(body), needle) {
+			offenders = append(offenders, path)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Empty(t, offenders,
+		"these non-test files import %s, so `!internal/testutil/**` no longer means "+
+			"\"cannot change the image\": %v (#1138)", needle, offenders)
 }

@@ -24,6 +24,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The image workflows stop republishing for commits that cannot change the
+  image
+  ([#1138](https://github.com/pgarciaq/ros-ocp-backend/issues/1138)):**
+  `publish-quay.yml` triggered on anything outside `docs/`, `*.md` and
+  `mkdocs.yml`, and `image-smoke.yml` on a hand-kept include list that contained
+  `internal/**`; neither could distinguish a commit that alters the image from
+  one that cannot, so an `internal/api/*_test.go`-only push built and pushed a
+  multi-arch (amd64+arm64 via QEMU) image — 14m08s measured for one such commit
+  (run 47908041896). Both workflows now trigger on the `.dockerignore` allowlist,
+  which is what the build actually consumes: `Dockerfile` decides the context,
+  `go build rosocp.go` is the only compile step, and the runtime stage copies
+  `migrations/`, `openapi.json` and `resource_optimization_openshift.json`. That
+  is why "skip docs and spec changes" was the wrong fix — those two JSON files
+  *are* image content (`Dockerfile:27-28`, and `openapi_handler.go` reads
+  `openapi.json` from disk per request), so excluding them would serve a stale
+  spec. `!**/*_test.go`, `!internal/testutil/**` and `!**/testdata/**` are
+  excluded instead, each backed by a guarantee rather than a hope: test files are
+  never compiled, `testdata/` is read by tests only, and
+  `go list -deps .` shows no production importer of `internal/testutil`.
+  `scripts/ci_scaffolding_test.go` derives the input set from `.dockerignore` and
+  fails when a workflow misses an input (stale image), when the two workflows
+  disagree, when a negation is written before the positive it must narrow, or
+  when a production file imports `internal/testutil` and so voids its own
+  exclusion.
+
 - **No operation in `openapi.json` presents itself as unable to fail
   ([#1137](https://github.com/pgarciaq/ros-ocp-backend/issues/1137)):** fifteen
   GET operations declared only `200` — the OOM timeline, instance types,

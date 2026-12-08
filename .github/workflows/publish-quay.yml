@@ -10,12 +10,31 @@ name: Publish processor image to quay.io
 on:
   push:
     branches: ['pgarciaq-rosocp-superpowers-*']
-    paths-ignore:
-      - 'docs/**'
-      - 'docs-site/**'
-      - '*.md'
-      - '**/*.md'
-      - 'mkdocs.yml'
+    # Exactly what the build consumes: `.dockerignore` decides the context and
+    # `go build rosocp.go` is the only compile step. Paths that provably cannot
+    # change the binary are excluded (#1138): `_test.go` is never compiled,
+    # internal/testutil has no non-test importer (`go list -deps .`), and
+    # testdata is read by tests only. openapi.json and
+    # resource_optimization_openshift.json ARE image content (Dockerfile:27-28,
+    # openapi.json is read from disk per request) — dropping them would ship a
+    # stale served spec. scripts/ci_scaffolding_test.go fails if this list and
+    # .dockerignore disagree, or if the two image workflows drift apart.
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/publish-quay.yml'
+      - 'go.mod'
+      - 'go.sum'
+      - 'rosocp.go'
+      - 'openapi.json'
+      - 'resource_optimization_openshift.json'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'librobne/**'
+      - 'migrations/**'
+      - '!**/*_test.go'
+      - '!internal/testutil/**'
+      - '!**/testdata/**'
   workflow_dispatch:
 
 permissions:
