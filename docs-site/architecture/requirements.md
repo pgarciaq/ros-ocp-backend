@@ -3096,9 +3096,9 @@ All thresholds, percentile targets, safety margins, and half-life values must be
 > **Status: planned, not implemented.** Nothing in this section is read by the
 > service. Connection sizing is the single live knob `ROS_DB_MAX_CONNS`
 > (`DB_POOL_SIZE` is its deprecated alias), there is no read-replica code path,
-> and `grep -rn 'ROS_DB_POOL_|ROS_DB_REPLICA_DSN|ROS_DB_CONN_MAX_LIFETIME'
-> --include=*.go internal cmd librobne` returns nothing. The five names below are
-> a design proposal kept for the record: setting them changes nothing.
+> and no production file mentions any of the five names below — only this section
+> and the guard that keeps it honest. They are a design proposal kept for the
+> record: setting them changes nothing.
 > `internal/config/docs_unbound_proposals_test.go` fails if this marker is
 > removed while the names remain unread, and fails the other way if one becomes
 > a bound setting without the marker being dropped.
