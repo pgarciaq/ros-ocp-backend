@@ -87,6 +87,14 @@ A boolean invites clients to treat BH as an alternate 24/7 size. A WARNING notif
 
 GPU, VM, and PVC stay out of product BH except GPU container-detail nested sizing (#485), GPU timeslicing detail nested sizing (#491), and VM detail nested sizing (#486). **CLI JSON siblings (#487) are full DTOs** and are not the product nest. Node and VM list/API savings stay all-hours. Operators who open VM detail with a namespace schedule see a second vCPU/GiB perspective labeled as using the namespace office window (thin nest; overnight batch excluded). PVC remains excluded.
 
+## Correction (#1142)
+
+The #484 and #485 amendments above say "Code 78 is not added to Definitions/DB". That recorded the
+state at the time and was read as a decision, but the GPU plugin already appended 78 for multi-GPU
+recommendations. [#1142](https://github.com/pgarciaq/ros-ocp-backend/issues/1142) added the catalog
+row (migration `000234`) so the API can name and grade a code it emits. No business-hours behaviour
+changes.
+
 ## References
 
 - [docs/features-business-hours.md](../features-business-hours.md)

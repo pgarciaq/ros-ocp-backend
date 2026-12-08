@@ -38,7 +38,7 @@ func TestBuildCatalog_PluginFilterVM_IncludesOfficeWindow(t *testing.T) {
 	assert.NotContains(t, codes, int16(79), "code 79 is node BH, not VM")
 	assert.NotContains(t, codes, int16(80), "code 80 is GPU container BH, not VM")
 	assert.NotContains(t, codes, int16(81), "code 81 is GPU timeslicing BH, not VM")
-	assert.NotContains(t, codes, int16(78), "code 78 is not in Definitions")
+	assert.NotContains(t, codes, int16(78), "code 78 is GPU multi-device, not VM")
 }
 
 func TestBuildCatalog_PluginFilterGPU_IncludesOfficeWindow(t *testing.T) {
@@ -47,11 +47,10 @@ func TestBuildCatalog_PluginFilterGPU_IncludesOfficeWindow(t *testing.T) {
 	for i, e := range resp.Data {
 		codes[i] = e.Code
 	}
-	for _, want := range []int16{10, 26, 27, 28, 36, 80, 81} {
+	for _, want := range []int16{10, 26, 27, 28, 36, 78, 80, 81} {
 		assert.Contains(t, codes, want, "gpu plugin catalog missing code %d", want)
 	}
 	assert.NotContains(t, codes, int16(79), "code 79 is node BH, not GPU")
-	assert.NotContains(t, codes, int16(78), "code 78 is not in Definitions")
 }
 
 func TestBuildCatalog_PluginFilterNode_EmittedAndReserved(t *testing.T) {
@@ -60,7 +59,7 @@ func TestBuildCatalog_PluginFilterNode_EmittedAndReserved(t *testing.T) {
 	for i, e := range resp.Data {
 		codes[i] = e.Code
 	}
-	for _, want := range []int16{11, 12, 13, 15, 25, 74, 76, 77, 79, 84, 85, 87, 88, 91} {
+	for _, want := range []int16{11, 12, 13, 15, 25, 74, 76, 77, 79, 83, 84, 85, 87, 88, 91} {
 		assert.Contains(t, codes, want, "node plugin catalog missing code %d", want)
 	}
 	assert.NotContains(t, codes, int16(36), "code 36 is emitted by gpu/timeslicing (filter[plugin]=gpu), not CPU/memory node utilization")

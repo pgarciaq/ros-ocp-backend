@@ -1,9 +1,7 @@
 # Notification codes reference (developer)
 
 Canonical catalog of all `notification_code_definitions` codes used by the native ROS-OCP engine.
-The catalog defines the notification codes used by the native ROS-OCP engine, currently spanning codes 1–91 (including **SPARSE_DATA**, code 77, **NODE_BH_NOT_PEAK_SAFE**, code 79, **GPU_BH_OFFICE_WINDOW**, code 80, **GPU_TS_BH_CLUSTER_WINDOW**, code 81, **VM_BH_OFFICE_WINDOW**, code 82, **NODE_HOSTED_SCOPE**, code 83, **UNSTABLE_CONTAINER**, code 86, **NODE_PRESSURE**, code 87, **NODE_USAGE_OVER_CAPACITY**, code 88, and **NODE_CONSOLIDATION_BLOCKED**, code 91). Codes **78**, **89** and **90** are not in Definitions — **78** is still appended by the GPU
-plugin for multi-GPU workloads without a catalog row (API serves no name or severity;
-[#1142](https://github.com/pgarciaq/ros-ocp-backend/issues/1142)), and 89/90 are the planned
+The catalog defines the notification codes used by the native ROS-OCP engine, currently spanning codes 1–91 (including **SPARSE_DATA**, code 77, **NODE_BH_NOT_PEAK_SAFE**, code 79, **GPU_BH_OFFICE_WINDOW**, code 80, **GPU_TS_BH_CLUSTER_WINDOW**, code 81, **VM_BH_OFFICE_WINDOW**, code 82, **NODE_HOSTED_SCOPE**, code 83, **UNSTABLE_CONTAINER**, code 86, **NODE_PRESSURE**, code 87, **NODE_USAGE_OVER_CAPACITY**, code 88, **NODE_CONSOLIDATION_BLOCKED**, code 91, and **GPU_MULTI_DEVICE**, code 78). Codes **89** and **90** are not in Definitions: they are the planned
 Tier 2 MachineSet notifications.
 For operator-facing explanations and remediation steps, see
 [`docs-site/architecture/notification-codes.md`](../../docs-site/architecture/notification-codes.md)
@@ -150,6 +148,7 @@ VM JSONB uses lowercase equivalents.
 | 75 | `AUTOSCALER_MIN_REPLICAS_RESERVED` | INFO | Node (reserved) | **No** |
 | 76 | `NODE_FLEET_CONSOLIDATION` | INFO | Node | Yes |
 | 77 | `SPARSE_DATA` | INFO | Container, Namespace, Node, PVC | Yes |
+| 78 | `GPU_MULTI_DEVICE` | INFO | GPU | Yes |
 | 79 | `NODE_BH_NOT_PEAK_SAFE` | WARNING | Node (detail `business_hours` or robne BH sibling) | Yes |
 | 80 | `GPU_BH_OFFICE_WINDOW` | WARNING | GPU (container detail `gpu.{term}.business_hours` or robne BH sibling) | Yes |
 | 81 | `GPU_TS_BH_CLUSTER_WINDOW` | WARNING | GPU (timeslicing detail `business_hours` or robne BH sibling) | Yes |
@@ -228,7 +227,7 @@ Emitter: [`classifyNode`](../../librobne/node/recommend.go) and [`applyNodeIdleC
 | 26 | `NotifGPUIdle` | Classification `idle` |
 | 27 | `NotifGPUMemBound` | Classification `memory_bound` |
 | 28 | `NotifGPUNoProfilingData` | No DCGM profiling metrics in digests |
-| 78 | `NotifGPUMultiDevice` | `gpu_count > 1` — appended alongside the classification code. **Not in Definitions**, so the API serves no name or severity for it; see [#1142](https://github.com/pgarciaq/ros-ocp-backend/issues/1142) |
+| 78 | `NotifGPUMultiDevice` | `gpu_count > 1` — appended alongside the classification code on multi-GPU recommendations, list and detail |
 | 36 | `NotifGPUTimeSharingCandidate` | Node passes time-slicing heuristics ([`ComputeNodeTimeslicingRec`](../../librobne/gpu/timeslicing.go)); appended to candidate containers |
 | 80 | `NotifGPUBHOfficeWindow` | Nested `business_hours` sizing on container **detail** `gpu.{term}` — overnight training and off-hours bursts are excluded. Not on list, MIG list, timeslicing, or parent GPU maps. Reason-only insufficient-data blocks omit 80. Optimizations UI ([#493](https://github.com/pgarciaq/ros-ocp-backend/issues/493)): MIG breakdown extra-fetches container detail; **80** is nest `message` once (not merged into parent GPU maps) |
 | 81 | `NotifGPUTSBHClusterWindow` | Nested `business_hours` replica sizing on **GET .../gpu/timeslicing/{node}** — overnight training and off-hours bursts are excluded. Not on list, history, summary, or parent `notification_codes`. Reason-only insufficient-data blocks omit 81. Heterogeneous windows omit the nested object. Optimizations UI ([#493](https://github.com/pgarciaq/ros-ocp-backend/issues/493)): nest `message` on the Peak hours card |

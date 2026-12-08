@@ -24,7 +24,7 @@ Example: `GET /api/cost-management/v1/recommendations/openshift/notification-cod
 ```json
 {
   "meta": {
-    "count": 7
+    "count": 8
   },
   "data": [
     {
@@ -56,6 +56,12 @@ Example: `GET /api/cost-management/v1/recommendations/openshift/notification-cod
       "name": "GPU_TIMESLICING_CANDIDATE",
       "severity": "INFO",
       "description": "GPU time-slicing candidate — workload may benefit from shared GPU scheduling"
+    },
+    {
+      "code": 78,
+      "name": "GPU_MULTI_DEVICE",
+      "severity": "INFO",
+      "description": "Workload requests more than one GPU — MIG and profile recommendations are per device; review GPU count and per-device utilization"
     },
     {
       "code": 80,

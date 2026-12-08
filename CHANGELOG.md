@@ -74,6 +74,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The notification catalog names every code the engine emits
+  ([#1142](https://github.com/pgarciaq/ros-ocp-backend/issues/1142)):**
+  `GET .../notification-codes` and its `filter[plugin]` are derived from two
+  hand-kept tables, and both had drifted from the emitters. Code **83**
+  `NODE_HOSTED_SCOPE` is appended by the node plugin under hosted topology but
+  was missing from `pluginCatalogCodes["node"]`, so `filter[plugin]=node` never
+  returned it. Code **78** is appended by the GPU plugin for multi-GPU
+  recommendations but had no `Definitions`/`CodeNames` row and no
+  `notification_code_definitions` seed, so the API served a code with no name or
+  severity and `filter[plugin]=gpu` could not return it at all. 83 is now in the
+  node set and 78 is `GPU_MULTI_DEVICE` (INFO) in Go and in the seed data
+  (migration `000234`). A source-reading guard resolves every `Notif*` constant
+  in the module and fails when a plugin package references a code its catalog
+  filter omits, or when a code has no definition — the number-only catalog table
+  cannot catch either.
+
 - **The OpenAPI presence model can no longer void a declared `required` field
   ([#1135](https://github.com/pgarciaq/ros-ocp-backend/issues/1135)):**
   `specViolations` subtracted the 53-name optional-field allowlist from every

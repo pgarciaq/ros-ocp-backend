@@ -181,6 +181,8 @@ codes:
     what: "Review `node_count_reduction` and scale down MachineSet manually"
   77:
     what: "Treat as early signal; accuracy improves with more days"
+  78:
+    what: "MIG/profile advice is per device; review GPU count and per-device utilization on multi-GPU pods"
   79:
     area: "Node (detail `business_hours` or robne BH sibling)"
     what: "Do not treat BH cores/GiB as 24/7 capacity; overnight spikes are excluded"
@@ -194,9 +196,6 @@ codes:
     area: "VM (detail `business_hours` or robne BH sibling)"
     what: "Overnight batch and off-hours bursts are excluded; thin nest (vCPU/GiB only); do not merge into the parent VM notifications array"
   83:
-    # pluginCatalogCodes omits 83, so filter[plugin]=node does not return it even
-    # though librobne/node emits NODE_HOSTED_SCOPE; the area is hand-set until
-    # that filter gap is fixed (#1142).
     area: "Node"
     what: "Worker MachineSets are the rightsizing surface; hosted control planes size separately (HCP capacity surface)"
   84:

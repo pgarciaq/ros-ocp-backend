@@ -139,6 +139,7 @@ or the overlay, never the rows. -->
 | 75 | INFO | Node (reserved) | MachineAutoscaler at minReplicas sustained — consider decreasing | *Not emitted today* |
 | 76 | INFO | Node | Fleet consolidation recommended for this MachineSet | Review `node_count_reduction` and scale down MachineSet manually |
 | 77 | INFO | Container, Namespace, Node, PVC | Recommendation based on limited data; accuracy improves with more observation time | Treat as early signal; accuracy improves with more days |
+| 78 | INFO | GPU | Workload requests more than one GPU — MIG and profile recommendations are per device; review GPU count and per-device utilization | MIG/profile advice is per device; review GPU count and per-device utilization on multi-GPU pods |
 | 79 | WARNING | Node (detail `business_hours` or robne BH sibling) | Business-hours node sizing is not peak-safe — overnight spikes outside the cluster schedule are excluded | Do not treat BH cores/GiB as 24/7 capacity; overnight spikes are excluded |
 | 80 | WARNING | GPU (container detail `gpu.{term}.business_hours` or robne BH sibling) | Business-hours GPU sizing uses the namespace office window — overnight training and off-hours bursts are excluded | Overnight training and off-hours bursts are excluded; do not merge into list badges |
 | 81 | WARNING | GPU (timeslicing detail `business_hours` or robne BH sibling) | Business-hours GPU time-slicing uses the cluster office window — overnight training and off-hours bursts are excluded | Overnight training and off-hours bursts are excluded; do not merge into list badges |
@@ -204,11 +205,11 @@ ResourceQuota codes **70–72** are documented under the [quota plugin](../plugi
 
 ### Nodes
 
-<!-- docsgen:begin feature-codes:nodes -->Emitted: **1**, **11–13**, **15**, **25**, **74**, **76–77**, **79**, **84–85**, **87–88**, **91**. Reserved (not emitted today): **4**, **14**, **16–17**, **23–24**, **75**.<!-- docsgen:end feature-codes:nodes --> Code **79** is only on the nested node-detail `business_hours` object and robne `business_hours_node_recommendations` rows. See [Node consolidation](../features/node-recommendations.md).
+<!-- docsgen:begin feature-codes:nodes -->Emitted: **1**, **11–13**, **15**, **25**, **74**, **76–77**, **79**, **83–85**, **87–88**, **91**. Reserved (not emitted today): **4**, **14**, **16–17**, **23–24**, **75**.<!-- docsgen:end feature-codes:nodes --> Code **79** is only on the nested node-detail `business_hours` object and robne `business_hours_node_recommendations` rows. See [Node consolidation](../features/node-recommendations.md).
 
 ### GPU (containers) and time-slicing
 
-<!-- docsgen:begin feature-codes:gpu -->Emitted: **10**, **26–28**, **36**, **80–81**.<!-- docsgen:end feature-codes:gpu --> Code **80** is only on the nested container-detail `gpu.{term}.business_hours` and robne `business_hours_gpu_recommendations`; **81** only on the nested timeslicing-detail `business_hours` and robne `business_hours_gpu_timeslicing_recommendations`. See [GPU MIG](../features/gpu-mig.md) and [GPU time-slicing](../features/gpu-time-slicing.md). Timeslicing **list** stays all-hours.
+<!-- docsgen:begin feature-codes:gpu -->Emitted: **10**, **26–28**, **36**, **78**, **80–81**.<!-- docsgen:end feature-codes:gpu --> Code **80** is only on the nested container-detail `gpu.{term}.business_hours` and robne `business_hours_gpu_recommendations`; **81** only on the nested timeslicing-detail `business_hours` and robne `business_hours_gpu_timeslicing_recommendations`. See [GPU MIG](../features/gpu-mig.md) and [GPU time-slicing](../features/gpu-time-slicing.md). Timeslicing **list** stays all-hours.
 
 ### PVCs
 

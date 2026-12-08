@@ -98,6 +98,7 @@ var NotificationsToShow = map[string]string{
 	"75": "INFO",
 	"76": "INFO",
 	"77": "INFO",
+	"78": "INFO",
 	"79": "WARNING",
 	"80": "WARNING",
 	"81": "WARNING",

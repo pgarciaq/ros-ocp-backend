@@ -97,6 +97,7 @@ var Definitions = map[int16]notifDef{
 	75: {"INFO", "MachineAutoscaler at minReplicas sustained — consider decreasing"},
 	76: {"INFO", "Fleet consolidation recommended for this MachineSet"},
 	77: {"INFO", "Recommendation based on limited data; accuracy improves with more observation time"},
+	78: {"INFO", "Workload requests more than one GPU — MIG and profile recommendations are per device; review GPU count and per-device utilization"},
 	79: {"WARNING", "Business-hours node sizing is not peak-safe — overnight spikes outside the cluster schedule are excluded"},
 	80: {"WARNING", "Business-hours GPU sizing uses the namespace office window — overnight training and off-hours bursts are excluded"},
 	81: {"WARNING", "Business-hours GPU time-slicing uses the cluster office window — overnight training and off-hours bursts are excluded"},
