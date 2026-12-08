@@ -27,6 +27,10 @@ const (
 	DefaultNsRecsDBColumn        = "clusters.last_reported_at"
 	DefaultNodeRecsOrderBy       = "node_name"
 	DefaultGpuMigOrderBy         = "cluster_uuid"
+	// DefaultClustersOrderBy is the alias sort (#978). The cluster keys are
+	// sort identifiers resolved in Go, not SQL columns: the aggregate is a
+	// per-cluster GROUP BY whose sort value is computed there.
+	DefaultClustersOrderBy = "cluster"
 )
 
 type ListOptions struct {
@@ -50,6 +54,13 @@ type ListOptions struct {
 	AfterContainerClusterUUID string
 	AfterContainerSortPresent bool        // true when cursor includes primary sort key (new cursors)
 	AfterContainerSortValue   interface{} // decoded sort key; only valid when AfterContainerSortPresent
+
+	// Cluster list keyset state (#978). Sort values are Go-side (the cluster
+	// aggregate is sorted in memory), so only the decoded value and the
+	// tiebreak UUID are carried here.
+	AfterClusterUUID        string
+	AfterClusterSortPresent bool        // true when cursor includes primary sort key
+	AfterClusterSortValue   interface{} // decoded sort key; only valid when AfterClusterSortPresent
 }
 
 // OrderByMap maps allowed JSON keys to DB columns.
@@ -149,6 +160,20 @@ var NsAllowedOrderBy = OrderByMap{
 	"idle_duration_days":                  "namespace_recommendation_sets.idle_duration_days",
 	"estimated_monthly_waste":             "namespace_recommendation_sets.estimated_waste_cents",
 	"category":                            "namespace_recommendation_sets.category",
+}
+
+// ClustersAllowedOrderBy defines the sort keys of GET .../clusters (#978).
+// The values are sort identifiers, not SQL columns: the cluster aggregate is
+// grouped per cluster and sorted in Go, so the map only has to reject
+// unknown keys and resolve the default. Never interpolated into SQL.
+var ClustersAllowedOrderBy = OrderByMap{
+	"cluster":                   "cluster",
+	"estimated_monthly_savings": "estimated_monthly_savings",
+	"stale":                     "stale",
+	"idle_state":                "idle_state",
+	"category":                  "category",
+	"no_cost":                   "no_cost",
+	"last_reported":             "last_reported",
 }
 
 func parseOffset(val string, maxOffset int) (int, error) {

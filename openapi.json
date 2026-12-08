@@ -7528,6 +7528,394 @@
         }
       }
     },
+      "/recommendations/openshift/clusters": {
+        "get": {
+          "tags": [
+            "Recommendations"
+          ],
+          "summary": "Get per-cluster recommendation summary",
+          "description": "One row per cluster the caller can read: recommendation counts, stale and no-cost counts, rolled-up namespace idle_state and category, last report time and estimated monthly savings in the caller's display currency. Savings use the same five persisted cost columns as the fleet savings rollup, so a row's value equals its by_cluster entry for the same engine and term. CSV (`format=csv`) streams the whole set instead of the JSON page.",
+          "operationId": "getClusterList",
+          "parameters": [
+            {
+              "name": "after",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Keyset pagination cursor from `meta.next_cursor`. A cursor issued under another `order_by` restarts at page 1; an undecodable cursor is a 400."
+            },
+            {
+              "name": "format",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "json",
+                  "csv"
+                ],
+                "default": "json"
+              },
+              "description": "Response format. CSV streams the whole set, one row per cluster."
+            },
+            {
+              "name": "limit",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "description": "Page size; capped at 1000."
+            },
+            {
+              "name": "offset",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "description": "Rows to skip. Ignored under `after`."
+            },
+            {
+              "name": "order_by",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "cluster",
+                  "estimated_monthly_savings",
+                  "stale",
+                  "idle_state",
+                  "category",
+                  "no_cost",
+                  "last_reported"
+                ],
+                "default": "cluster"
+              },
+              "description": "Sort key. Defaults to `cluster` ascending; ties always resolve cluster_uuid ascending."
+            },
+            {
+              "name": "order_how",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "ASC",
+                  "DESC"
+                ],
+                "default": "ASC"
+              },
+              "description": "Sort direction."
+            },
+            {
+              "name": "filter[category]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Narrow to clusters whose rolled-up category matches."
+            },
+            {
+              "name": "filter[cluster]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Narrow to clusters by UUID (exact) or alias (partial)."
+            },
+            {
+              "name": "filter[engine]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "cost",
+                  "performance"
+                ],
+                "default": "cost"
+              },
+              "description": "Engine projection; the cluster savings must agree with the fleet rollup for the same engine and term."
+            },
+            {
+              "name": "filter[idle_state]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Narrow to clusters whose rolled-up idle_state matches (active, idle, zombie)."
+            },
+            {
+              "name": "filter[stale]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false",
+                  "only"
+                ],
+                "default": "false"
+              },
+              "description": "false excludes stale recommendations, true includes them, only keeps stale rows."
+            },
+            {
+              "name": "filter[term]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "short",
+                  "medium",
+                  "long"
+                ],
+                "default": "medium"
+              },
+              "description": "Term projection; single-valued, matching the fleet savings rollup."
+            },
+            {
+              "name": "filter[tag:environment]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Filter by tag key:value (example: filter[tag:environment]=production)."
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ClusterListResponse"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "Invalid filter, order_by, engine, term, limit, or cursor",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "User is not authorized",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "Service unavailable due to a database error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/recommendations/openshift/clusters/{cluster}": {
+        "get": {
+          "tags": [
+            "Recommendations"
+          ],
+          "summary": "Get one cluster's recommendation detail",
+          "description": "The cluster list row plus per-plugin savings, status counts and the cluster's top namespaces by estimated monthly savings. The path coordinate accepts a cluster UUID or alias and resolves exactly like `filter[cluster]`: zero matches is a 404, more than one is a 400. Deep namespace paging stays on GET /recommendations/openshift/namespaces?filter[cluster]=<uuid>; this payload has no second cursor.",
+          "operationId": "getClusterDetail",
+          "parameters": [
+            {
+              "name": "cluster",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Cluster UUID or alias."
+            },
+            {
+              "name": "format",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "json",
+                  "csv"
+                ],
+                "default": "json"
+              },
+              "description": "Response format. CSV streams the whole set, one row per cluster."
+            },
+            {
+              "name": "namespaces_limit",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 10
+              },
+              "description": "Size of the namespaces[] slice, capped at 1000."
+            },
+            {
+              "name": "filter[project]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Narrow the namespaces[] slice by project name (partial match). filter[namespace] is an alias."
+            },
+            {
+              "name": "filter[category]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Narrow to clusters whose rolled-up category matches."
+            },
+            {
+              "name": "filter[engine]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "cost",
+                  "performance"
+                ],
+                "default": "cost"
+              },
+              "description": "Engine projection; the cluster savings must agree with the fleet rollup for the same engine and term."
+            },
+            {
+              "name": "filter[idle_state]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Narrow to clusters whose rolled-up idle_state matches (active, idle, zombie)."
+            },
+            {
+              "name": "filter[stale]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "true",
+                  "false",
+                  "only"
+                ],
+                "default": "false"
+              },
+              "description": "false excludes stale recommendations, true includes them, only keeps stale rows."
+            },
+            {
+              "name": "filter[term]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "short",
+                  "medium",
+                  "long"
+                ],
+                "default": "medium"
+              },
+              "description": "Term projection; single-valued, matching the fleet savings rollup."
+            },
+            {
+              "name": "filter[tag:environment]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Filter by tag key:value (example: filter[tag:environment]=production)."
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ClusterDetail"
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "Ambiguous cluster coordinate, or an invalid filter, engine, term or limit",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "No readable cluster matches the coordinate",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "User is not authorized",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "Service unavailable due to a database error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ErrorResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
     "/recommendations/openshift/savings-summary": {
       "get": {
         "tags": [
@@ -13945,6 +14333,305 @@
           }
         }
       },
+        "ClusterSummary": {
+          "type": "object",
+          "description": "One cluster's recommendation roll-up (#978).",
+          "properties": {
+            "cluster_uuid": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Cluster UUID (the row's unconditional tiebreak and cursor key)."
+            },
+            "cluster_alias": {
+              "type": "string",
+              "description": "Cluster alias when `clusters` knows the UUID; otherwise the UUID itself."
+            },
+            "last_reported": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true,
+              "description": "Most recent report for the cluster; null when the cluster has no `clusters` row."
+            },
+            "recommendation_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Recommendations in the active engine/term projection, after `filter[stale]`."
+            },
+            "stale_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Stale container recommendations, counted regardless of `filter[stale]` so the row can show the stale share."
+            },
+            "idle_state": {
+              "type": "string",
+              "enum": [
+                "active",
+                "idle",
+                "zombie"
+              ],
+              "description": "Dominant namespace idle state by count; ties resolve zombie > idle > active. No namespaces reads `active`."
+            },
+            "category": {
+              "type": "string",
+              "description": "Dominant namespace sizing category by count; ties resolve zombie > idle > undersized > oversized > optimized. Empty when no namespace is categorized."
+            },
+            "no_cost_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Container, node and PVC recommendations carrying notification code 3 (no cost data)."
+            },
+            "has_cost_data": {
+              "type": "boolean",
+              "description": "True when at least one container, node or PVC recommendation has cost data."
+            },
+            "estimated_monthly_savings": {
+              "$ref": "#/components/schemas/MoneyAmount"
+            }
+          },
+          "required": [
+            "cluster_uuid",
+            "cluster_alias",
+            "last_reported",
+            "recommendation_count",
+            "stale_count",
+            "idle_state",
+            "category",
+            "no_cost_count",
+            "has_cost_data",
+            "estimated_monthly_savings"
+          ]
+        },
+        "ClusterListResponse": {
+          "type": "object",
+          "description": "Paginated per-cluster recommendation summary (#978). One row per cluster.",
+          "properties": {
+            "data": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ClusterSummary"
+              }
+            },
+            "meta": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "offset": {
+                  "type": "integer",
+                  "description": "Rows skipped. Reported as 0 under a keyset cursor."
+                },
+                "has_next": {
+                  "type": "boolean"
+                },
+                "next_cursor": {
+                  "type": "string",
+                  "description": "Opaque `after` cursor for the next page."
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "min_data_days": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "count",
+                "limit",
+                "has_next",
+                "currency",
+                "min_data_days"
+              ]
+            },
+            "links": {
+              "$ref": "#/components/schemas/PaginationLinks"
+            }
+          },
+          "required": [
+            "data",
+            "meta",
+            "links"
+          ]
+        },
+        "ClusterDetail": {
+          "type": "object",
+          "description": "One cluster's recommendation detail (#978): the list row plus per-plugin savings, status counts and its top namespaces.",
+          "properties": {
+            "cluster_uuid": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Cluster UUID (the row's unconditional tiebreak and cursor key)."
+            },
+            "cluster_alias": {
+              "type": "string",
+              "description": "Cluster alias when `clusters` knows the UUID; otherwise the UUID itself."
+            },
+            "last_reported": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true,
+              "description": "Most recent report for the cluster; null when the cluster has no `clusters` row."
+            },
+            "recommendation_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Recommendations in the active engine/term projection, after `filter[stale]`."
+            },
+            "stale_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Stale container recommendations, counted regardless of `filter[stale]` so the row can show the stale share."
+            },
+            "idle_state": {
+              "type": "string",
+              "enum": [
+                "active",
+                "idle",
+                "zombie"
+              ],
+              "description": "Dominant namespace idle state by count; ties resolve zombie > idle > active. No namespaces reads `active`."
+            },
+            "category": {
+              "type": "string",
+              "description": "Dominant namespace sizing category by count; ties resolve zombie > idle > undersized > oversized > optimized. Empty when no namespace is categorized."
+            },
+            "no_cost_count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Container, node and PVC recommendations carrying notification code 3 (no cost data)."
+            },
+            "has_cost_data": {
+              "type": "boolean",
+              "description": "True when at least one container, node or PVC recommendation has cost data."
+            },
+            "estimated_monthly_savings": {
+              "$ref": "#/components/schemas/MoneyAmount"
+            },
+            "by_plugin": {
+              "type": "object",
+              "description": "Persisted monthly savings by contributing plugin. GPU savings are computed at read time and therefore zero here; see gpu_savings_note.",
+              "properties": {
+                "container": {
+                  "$ref": "#/components/schemas/MoneyAmount"
+                },
+                "gpu": {
+                  "$ref": "#/components/schemas/MoneyAmount"
+                },
+                "node": {
+                  "$ref": "#/components/schemas/MoneyAmount"
+                },
+                "pvc": {
+                  "$ref": "#/components/schemas/MoneyAmount"
+                },
+                "snapshot": {
+                  "$ref": "#/components/schemas/MoneyAmount"
+                },
+                "vm": {
+                  "$ref": "#/components/schemas/MoneyAmount"
+                }
+              },
+              "required": [
+                "container",
+                "gpu",
+                "node",
+                "pvc",
+                "snapshot",
+                "vm"
+              ]
+            },
+            "by_status": {
+              "type": "object",
+              "properties": {
+                "namespaces": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "idle": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "zombie": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "active",
+                    "idle",
+                    "zombie"
+                  ]
+                },
+                "recommendations": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "stale": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "no_cost": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "stale",
+                    "no_cost"
+                  ]
+                }
+              },
+              "required": [
+                "namespaces",
+                "recommendations"
+              ]
+            },
+            "namespaces": {
+              "type": "array",
+              "description": "Top namespaces by estimated monthly savings (default 10, bounded by namespaces_limit). Deep paging uses GET /recommendations/openshift/namespaces?filter[cluster]=<uuid>.",
+              "items": {
+                "$ref": "#/components/schemas/NamespaceRecommendation"
+              }
+            },
+            "namespaces_total": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Number of namespaces on the cluster before the top-N slice."
+            },
+            "gpu_savings_note": {
+              "type": "string",
+              "description": "Explains why GPU savings are zero in by_plugin."
+            }
+          },
+          "required": [
+            "cluster_uuid",
+            "cluster_alias",
+            "last_reported",
+            "recommendation_count",
+            "stale_count",
+            "idle_state",
+            "category",
+            "no_cost_count",
+            "has_cost_data",
+            "estimated_monthly_savings",
+            "by_plugin",
+            "by_status",
+            "namespaces",
+            "namespaces_total",
+            "gpu_savings_note"
+          ]
+        },
       "SavingsSummary": {
         "type": "object",
         "description": "Fleet savings summary aggregated per plugin.",

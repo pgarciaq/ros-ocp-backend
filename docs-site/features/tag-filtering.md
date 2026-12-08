@@ -1,6 +1,6 @@
 # Tag filtering
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-08
 
 !!! info "Quick Facts"
     **Filter syntax:** `filter[tag:key]=value` to include, `exclude[tag:key]=value` to exclude (bracket notation, preferred); `?tag=key:value` for the legacy flat include form  
@@ -70,6 +70,8 @@ Tag filters apply to these list APIs (and container **history**). **Snapshot** l
 | GPU time-slicing | `GET .../recommendations/openshift/gpu/timeslicing` |
 | Resource quota | `GET .../recommendations/openshift/quota` |
 | Cluster resource quota | `GET .../recommendations/openshift/cluster-quota` |
+| Clusters | `GET .../recommendations/openshift/clusters` |
+| Cluster detail | `GET .../recommendations/openshift/clusters/{cluster}` — narrows `namespaces[]` only |
 
 **Fleet history vs per-resource detail:** `filter[tag:key]` works on **fleet history**
 (`GET .../recommendations/openshift/history`). It does **not** apply to per-resource detail or

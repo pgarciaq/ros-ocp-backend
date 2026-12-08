@@ -5,6 +5,7 @@
 !!! info "Quick Facts"
     **Fleet savings API:** `GET /api/cost-management/v1/recommendations/openshift/savings-summary`  
     **Fleet counts API:** `GET /api/cost-management/v1/recommendations/openshift/fleet-summary`  
+    **Per-cluster API:** `GET /api/cost-management/v1/recommendations/openshift/clusters` (list) and `.../clusters/{cluster}` (detail)  
     **Per-rec field:** `estimated_monthly_savings` (`MoneyAmount`: `{"value": "12.34", "units": "USD"}`)  
     **Plugins with fleet rollup:** container, node, PVC, snapshot, VM (GPU excluded; quota/cluster-quota excluded to avoid double-count)  
     **Kill-switch:** `ROS_SAVINGS_ESTIMATES_ENABLED` (default `true`)
@@ -175,6 +176,97 @@ for overview dashboards alongside the plugin breakdown above.
   "currency": "USD"
 }
 ```
+
+### Cluster list and detail
+
+`GET .../recommendations/openshift/clusters` returns one row per readable
+cluster: the same savings number `by_cluster[]` carries, plus the counts the
+cluster dimension needs.
+
+```http
+GET /api/cost-management/v1/recommendations/openshift/clusters?order_by[estimated_monthly_savings]=desc&limit=50
+```
+
+```json
+{
+  "data": [
+    {
+      "cluster_uuid": "02059694-68ab-4d58-8809-de1e91f1d0e5",
+      "cluster_alias": "prod-east",
+      "last_reported": "2026-11-29T09:12:00Z",
+      "recommendation_count": 42,
+      "stale_count": 3,
+      "idle_state": "idle",
+      "category": "undersized",
+      "no_cost_count": 5,
+      "has_cost_data": true,
+      "estimated_monthly_savings": { "value": "8200.50", "units": "USD" }
+    }
+  ],
+  "meta": { "count": 1, "limit": 50, "offset": 0, "has_next": false, "currency": "USD", "min_data_days": 0 },
+  "links": { "first": "...", "last": "..." }
+}
+```
+
+- **Savings agreement:** `estimated_monthly_savings` sums the same five stored
+  plugin costs as `by_cluster[]` (`container`, `node`, `pvc`, `snapshot`, `vm`),
+  so a cluster's row equals its `savings-summary` entry for the same `engine`,
+  `term` and `filter[stale]`. Engine and term are single-valued here; GPU stays
+  out, matching the fleet rollup.
+- **`recommendation_count`** counts container, node, PVC, snapshot and VM rows
+  after `filter[stale]`. **`stale_count`** always counts stale container rows
+  (only that table carries staleness), so a row still shows the stale share.
+  **`no_cost_count`** / **`has_cost_data`** read notification code 25 over
+  container, node and PVC.
+- **`idle_state` / `category`** roll up the cluster's namespaces: the value
+  most namespaces carry, ties broken `zombie > idle > active` and
+  `zombie > idle > undersized > oversized > optimized`. A cluster with no
+  namespace rows reads `active` and `""`.
+- **Filters:** `filter[engine]`, `filter[term]`, `filter[stale]`
+  (`false` / `true` / `only`), `filter[idle_state]`, `filter[category]`,
+  `filter[tag:key]`, and every cluster spelling (`filter[cluster]`,
+  `filter[exact:cluster]`, `exclude[cluster]`, repeats). Tag filters match a
+  cluster when any of its containers carries the tag.
+- **Ordering:** `order_by` accepts `cluster` (alias, the default `asc`),
+  `estimated_monthly_savings`, `stale`, `idle_state`, `category`, `no_cost` and
+  `last_reported`; ties break on `cluster_uuid` ascending.
+- **Paging:** `limit` (default 100, cap 1000), `offset`, or the opaque `after`
+  cursor from `meta.next_cursor`; `format=csv` streams one row per cluster.
+
+`GET .../recommendations/openshift/clusters/{cluster}` takes a UUID or alias
+and returns the list row plus per-plugin savings and the cluster's namespaces:
+
+```json
+{
+  "cluster_uuid": "02059694-68ab-4d58-8809-de1e91f1d0e5",
+  "cluster_alias": "prod-east",
+  "by_plugin": {
+    "container": { "value": "5000.00", "units": "USD" },
+    "node": { "value": "3000.00", "units": "USD" },
+    "pvc": { "value": "1500.00", "units": "USD" },
+    "snapshot": { "value": "500.00", "units": "USD" },
+    "vm": { "value": "200.00", "units": "USD" },
+    "gpu": { "value": "0.00", "units": "USD" }
+  },
+  "by_status": {
+    "namespaces": { "active": 12, "idle": 3, "zombie": 1 },
+    "recommendations": { "total": 42, "stale": 3, "no_cost": 5 }
+  },
+  "namespaces": [ /* top namespaces by estimated monthly savings */ ],
+  "namespaces_total": 16,
+  "gpu_savings_note": "..."
+}
+```
+
+`namespaces[]` is the same row `GET .../namespaces?filter[cluster]=<uuid>`
+serves, ordered by estimated monthly savings, capped by `namespaces_limit`
+(default 10, bounded by the 1000 cap). `namespaces_total` is the cluster's
+whole filtered namespace count. Deep paging stays on the namespace list; the
+detail body has no second cursor. Namespace-scoped filters — `filter[project]`,
+`filter[idle_state]`, `filter[category]`, tag filters — narrow `namespaces[]`
+and `namespaces_total` only; the cluster scalars stay the projection under
+`engine`, `term` and `filter[stale]`. An unknown coordinate is `404`; an alias
+matching more than one cluster is a `400` naming the count.
 
 ## RBAC grain
 

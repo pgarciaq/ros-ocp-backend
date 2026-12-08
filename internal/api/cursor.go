@@ -26,6 +26,17 @@ type NamespaceCursor struct {
 	OrderHow    string          `json:"oh,omitempty"`
 }
 
+// ClusterCursor is the decoded keyset position for cluster list pagination
+// (#978). ClusterUUID is the unconditional final tiebreak; SortValue is the
+// active order_by key's value, so a cursor under one sort cannot be mistaken
+// for another.
+type ClusterCursor struct {
+	ClusterUUID string          `json:"cu"`
+	SortValue   json.RawMessage `json:"sv,omitempty"`
+	OrderBy     string          `json:"ob,omitempty"`
+	OrderHow    string          `json:"oh,omitempty"`
+}
+
 // EncodeContainerCursor returns an opaque base64url cursor for the next page.
 func EncodeContainerCursor(c ContainerCursor) string {
 	b, _ := json.Marshal(c)
@@ -63,6 +74,12 @@ func DecodeNamespaceCursor(s string) (NamespaceCursor, error) {
 	}
 	return c, nil
 }
+
+// EncodeClusterCursor returns an opaque base64url cursor for the next cluster page (#978).
+func EncodeClusterCursor(c ClusterCursor) string { return encodeCursor(c) }
+
+// DecodeClusterCursor decodes an opaque cluster list cursor.
+func DecodeClusterCursor(s string) (ClusterCursor, error) { return decodeCursor[ClusterCursor](s) }
 
 // PVCCursor is the decoded keyset position for PVC list pagination.
 type PVCCursor struct {

@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-08
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -121,7 +121,8 @@ thing on every surface that accepts it:
 (`/gpu/timeslicing/{node}`), the per-VM hourly series
 (`/vm/hourly-activity`), the HCP per-cluster history
 (`/hcp/fleet-capacity/history`), the cluster instance-types catalog
-(`/instance-types`) and the single-object detail routes
+(`/instance-types`), the cluster detail (`/clusters/{cluster}`) and the
+single-object detail routes
 (`/vm/detail`,
 `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`) place one object — or
 one series whose rows carry no cluster column — in the response. An alias that
@@ -158,8 +159,8 @@ single-object and history: container,
 namespace, node, PVC, snapshot, snapshot summary, quota, cluster quota,
 machine-set, VM, VM instance types, GPU MIG, GPU time-slicing, fleet heatmap,
 savings summary
-(grouped by idle state or tag), HCP fleet-capacity and its per-cluster
-history, history and quality. Before #970, twelve of
+(grouped by idle state or tag), the cluster list and detail, HCP
+fleet-capacity and its per-cluster history, history and quality. Before #970, twelve of
 those routes — node, PVC, snapshot, snapshot summary, quota, cluster quota,
 machine-set, VM, GPU MIG, the GPU time-slicing list, the fleet heatmap and the
 grouped savings summary — read only the first plain `filter[cluster]` value: an
@@ -177,6 +178,14 @@ term, with no cluster dimension. The payload is still per-cluster:
 is the scoped answer. The grouped shapes (`group_by[idle_state]`,
 `group_by[tag:key]`) apply the rule above.
 
+The cluster list and detail read the same three modes. On the detail route the
+three cluster filters are part of the identity resolution, so the path
+coordinate and a filter must name the same one cluster; naming a second one is
+the shared ambiguous `400`. Namespace-scoped filters on the detail route
+(`filter[project]`, `filter[idle_state]`, `filter[category]`, tag filters)
+narrow `namespaces[]` and `namespaces_total` only — the cluster scalars stay the
+`engine`/`term`/`filter[stale]` projection.
+
 The **single-object and per-cluster history** routes read the same three modes
 and compose them identically:
 
@@ -189,6 +198,7 @@ and compose them identically:
 | `/vms/{vm_name}/history` | required | `200` with an empty page |
 | `/hcp/fleet-capacity/history` | required | `200` with an empty page |
 | `/gpu/timeslicing/history` | required | `200` with an empty page |
+| `/clusters/{cluster}` | required (path) | `404 cluster not found` |
 | `/instance-types` | required | `200` with no instance types |
 | `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`, `/vm/detail` | required | the route's `404` |
 
@@ -420,6 +430,8 @@ is flattened into columns. Savings use `*_value` and `*_units` column pairs. Lis
 | `GET .../recommendations/openshift/cluster-quota` | `cluster-quota-recommendations-` | Flattened CRQ metrics and `namespaces` list |
 | `GET .../recommendations/openshift/vm` | `vm-recommendations-` | VM sizing, metadata, GPU, disk projection, savings |
 | `GET .../recommendations/openshift/machinesets` | `machineset-recommendations-` | Aggregated MachineSet rows for the active `term` filter |
+| `GET .../recommendations/openshift/clusters` | `clusters-` | One row per cluster: counts, rolled-up idle state/category, last report, savings |
+| `GET .../recommendations/openshift/clusters/{cluster}` | `clusters-` | The single cluster's list row |
 
 CSV exports use `RecordLimitCSV` (see [Configuration](../configuration.md)) instead of the
 default JSON page size. Nested recommendation maps (all three terms) are expanded into

@@ -179,6 +179,20 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "engine", "project", "term"},
 		GroupBy: []string{"idle_state", "tag:*"},
 	},
+	"GET /api/cost-management/v1/recommendations/openshift/clusters": {
+		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters: []string{"category", "cluster", "cluster_uuid", "engine", "idle_state", "stale", "term"},
+		Tags:    true,
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/clusters/:cluster": {
+		// No limit/offset/order_by: the row is one object and namespaces[] is a
+		// fixed savings-desc slice sized by namespaces_limit. Declaring paging
+		// keys here would accept them and ignore them.
+		Params:  []string{"end_date", "format", "namespaces_limit", "start_date"},
+		Filters: []string{"category", "cluster", "cluster_uuid", "engine", "idle_state", "project", "stale", "term"},
+		Tags:    true,
+		Note:    "filter[cluster] resolves the path identity (include), so a second, different cluster is an ambiguous request (400); the namespaces[] slice narrows by the same namespace filters as /namespaces",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/fleet-heatmap": {
 		Params:  []string{"metric"},
 		Filters: []string{"cluster", "engine", "term"},

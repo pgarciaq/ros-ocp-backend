@@ -8,6 +8,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Per-cluster views: `GET /clusters` and `GET /clusters/{cluster}
+  ([#978](https://github.com/pgarciaq/ros-ocp-backend/issues/978)):** the
+  cluster dimension could only be assembled client-side from the container,
+  node, PVC, snapshot and VM lists plus the one-row fleet rollup, which carried
+  savings per cluster but no counts, status, alias ordering or paging. The two
+  routes put the cluster where the namespace already was. The list returns one
+  row per readable cluster — recommendation, stale and no-cost counts, the
+  rolled-up namespace `idle_state` and `category`, last report time, and
+  `estimated_monthly_savings` summed from the same five persisted plugin
+  columns as `savings-summary.by_cluster`, so the two agree for the same
+  engine, term and stale filter. The detail route adds `by_plugin`, `by_status`
+  and the cluster's top namespaces (the same rows
+  `~/namespaces?filter[cluster]=<uuid>` serves, plus `namespaces_total`; deep
+  paging stays on that route). Both honour the three cluster-filter modes, RBAC
+  grants (a partial or absent grant stays a non-disclosing `200` empty page),
+  tag filters, `filter[stale|idle_state|category|engine|term]`, the seven-key
+  `order_by` allowlist with `cluster_uuid` as the final tiebreak, offset and
+  keyset paging (`meta.next_cursor`) and `format=csv`. `openapi.json`, the
+  query-parameter and savings pages, and the CSV/tag tables document them. The
+  cluster rollup is dominant-by-count with the severity orders
+  `zombie > idle > active` and
+  `zombie > idle > undersized > oversized > optimized`; a cluster without
+  namespaces reads `active`/`""`.
+
 - **`/instance-types` accepts the cluster alias and the three cluster-filter
   modes ([#979](https://github.com/pgarciaq/ros-ocp-backend/issues/979)):** the
   catalog route read only a flat canonical `cluster_uuid`, so the alias every

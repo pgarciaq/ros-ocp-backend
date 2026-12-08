@@ -131,6 +131,11 @@ func RegisterV1Routes(v1 *echo.Group, bhTrigger reship.Triggerer) {
 	if nativeRecommendationRoutes {
 		v1.GET("/recommendations/openshift/fleet-summary", GetFleetSummary)
 		v1.GET("/recommendations/openshift/savings-summary", GetFleetSavingsSummary)
+		// Cluster list and detail (#978). Both are static segments under
+		// `/openshift/`, so they must be registered before the parameterized
+		// `/:recommendation-id` route below; Echo prefers the static match.
+		v1.GET("/recommendations/openshift/clusters", GetClusterList)
+		v1.GET("/recommendations/openshift/clusters/:cluster", GetClusterDetail)
 	}
 
 	// Fleet heatmap (native engine + visual insights).

@@ -26,6 +26,7 @@ func TestCSVExportsUseRecordLimitCSV(t *testing.T) {
 		{"GetPVCRecommendations", "handlers_pvc.go"},
 		{"GetClusterQuotaRecommendations", "handlers_cluster_quota_recs.go"},
 		{"GetSnapshotRecommendations", "handlers_snapshot.go"},
+		{"GetClusterList", "handlers_clusters.go"},
 	}
 
 	funcs := parsePackageFuncs(t)
@@ -116,19 +117,27 @@ func csvPageWindowAssignments(fn *ast.FuncDecl) csvPageWindow {
 				return true
 			}
 			for i, lhs := range assign.Lhs {
-				ident, isIdent := lhs.(*ast.Ident)
-				if !isIdent || i >= len(assign.Rhs) {
+				if i >= len(assign.Rhs) {
 					continue
 				}
-				switch ident.Name {
-				case "limit":
+				// The window may be a local (limit/offset) or a struct field
+				// (opts.Limit/opts.Offset); both raise the page window.
+				name := ""
+				switch l := lhs.(type) {
+				case *ast.Ident:
+					name = l.Name
+				case *ast.SelectorExpr:
+					name = l.Sel.Name
+				}
+				switch name {
+				case "limit", "Limit":
 					if nodeMentions(assign.Rhs[i], "RecordLimitCSV") {
 						w.limitRaised = true
 						if !w.windowPos.IsValid() {
 							w.windowPos = assign.Pos()
 						}
 					}
-				case "offset":
+				case "offset", "Offset":
 					if lit, isLit := assign.Rhs[i].(*ast.BasicLit); isLit && lit.Value == "0" {
 						w.offsetReset = true
 						if !w.windowPos.IsValid() {
@@ -144,11 +153,15 @@ func csvPageWindowAssignments(fn *ast.FuncDecl) csvPageWindow {
 	return w
 }
 
-// isRowFetch reports whether call fetches list rows: a pool query or the VM
-// engine's list accessor.
+// isRowFetch reports whether call fetches list rows: a pool query, the VM
+// engine's list accessor, or the cluster list's aggregate helper (which owns
+// its own pool.Query behind the heavy-statement-timeout wrapper).
 func isRowFetch(call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
+		if ident, isIdent := call.Fun.(*ast.Ident); isIdent && ident.Name == "runClusterAggregate" {
+			return true
+		}
 		return false
 	}
 	switch sel.Sel.Name {
