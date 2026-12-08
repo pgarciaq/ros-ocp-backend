@@ -3083,15 +3083,25 @@ All thresholds, percentile targets, safety margins, and half-life values must be
 | `ROS_INSTANCE_CATALOG_REFRESH_HOURS` | 24 | Cloud instance type catalog refresh interval |
 | ~~`ROS_INGEST_TOKEN`~~ | ~~(empty)~~ | ~~Removed — on-prem uses same Kafka + S3 path as SaaS (see NFR-9)~~ |
 | ~~`ROS_INGEST_MTLS_ENABLED`~~ | ~~false~~ | ~~Removed — no custom `/ingest` endpoint exists (see NFR-9)~~ |
-| `ROS_DB_POOL_INGESTION_MAX` | 5 | Max connections for COPY FROM ingestion on primary (NFR-6) |
-| `ROS_DB_POOL_COMPUTE_MAX` | 3 | Max connections for Go recommendation batch runs on primary (NFR-6) |
-| `ROS_DB_POOL_API_MAX` | 10 | Max connections for API queries on read replica (NFR-6) |
-| `ROS_DB_REPLICA_DSN` | (empty) | Read replica connection string; if unset, API queries use primary (NFR-6) |
-| `ROS_DB_CONN_MAX_LIFETIME` | 1800 | Connection max lifetime in seconds (NFR-6) |
+| `ROS_DB_POOL_INGESTION_MAX` | 5 | Max connections for COPY FROM ingestion on primary (NFR-6) — **(planned, not implemented)** |
+| `ROS_DB_POOL_COMPUTE_MAX` | 3 | Max connections for Go recommendation batch runs on primary (NFR-6) — **(planned, not implemented)** |
+| `ROS_DB_POOL_API_MAX` | 10 | Max connections for API queries on read replica (NFR-6) — **(planned, not implemented)** |
+| `ROS_DB_REPLICA_DSN` | (empty) | Read replica connection string; if unset, API queries use primary (NFR-6) — **(planned, not implemented)** |
+| `ROS_DB_CONN_MAX_LIFETIME` | 1800 | Connection max lifetime in seconds (NFR-6) — **(planned, not implemented)** |
 
 **Per-capability feature flags:** Each flag above controls a specific capability independently for fine-grained rollback. If OOM feedback causes issues in production, disable `ROS_USE_OOM_FEEDBACK` without touching CPU recommendations. The recommendation orchestrator checks each flag before invoking the corresponding engine.
 
 ### NFR-6: Database Connection Pooling
+
+> **Status: planned, not implemented.** Nothing in this section is read by the
+> service. Connection sizing is the single live knob `ROS_DB_MAX_CONNS`
+> (`DB_POOL_SIZE` is its deprecated alias), there is no read-replica code path,
+> and `grep -rn 'ROS_DB_POOL_|ROS_DB_REPLICA_DSN|ROS_DB_CONN_MAX_LIFETIME'
+> --include=*.go internal cmd librobne` returns nothing. The five names below are
+> a design proposal kept for the record: setting them changes nothing.
+> `internal/config/docs_unbound_proposals_test.go` fails if this marker is
+> removed while the names remain unread, and fails the other way if one becomes
+> a bound setting without the marker being dropped.
 
 The Go binary manages three distinct connection workloads against two PostgreSQL endpoints:
 
@@ -3117,11 +3127,11 @@ The Go binary manages three distinct connection workloads against two PostgreSQL
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ROS_DB_POOL_INGESTION_MAX` | 5 | Max connections for COPY FROM ingestion (primary) |
-| `ROS_DB_POOL_COMPUTE_MAX` | 3 | Max connections for Go recommendation batch runs (primary) |
-| `ROS_DB_POOL_API_MAX` | 10 | Max connections for API queries (read replica) |
-| `ROS_DB_REPLICA_DSN` | (empty) | Read replica connection string; if unset, API queries use primary |
-| `ROS_DB_CONN_MAX_LIFETIME` | 1800 | Connection max lifetime (seconds) |
+| `ROS_DB_POOL_INGESTION_MAX` | 5 | Max connections for COPY FROM ingestion (primary) — **(planned, not implemented)** |
+| `ROS_DB_POOL_COMPUTE_MAX` | 3 | Max connections for Go recommendation batch runs (primary) — **(planned, not implemented)** |
+| `ROS_DB_POOL_API_MAX` | 10 | Max connections for API queries (read replica) — **(planned, not implemented)** |
+| `ROS_DB_REPLICA_DSN` | (empty) | Read replica connection string; if unset, API queries use primary — **(planned, not implemented)** |
+| `ROS_DB_CONN_MAX_LIFETIME` | 1800 | Connection max lifetime (seconds) — **(planned, not implemented)** |
 
 ### NFR-7: Backup and Disaster Recovery
 

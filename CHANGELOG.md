@@ -1585,6 +1585,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **A design proposal stops reading like shipped configuration
+  ([#1117](https://github.com/pgarciaq/ros-ocp-backend/issues/1117)):**
+  `docs-site/architecture/requirements.md` §NFR-6 published five connection-pool
+  settings — `ROS_DB_POOL_INGESTION_MAX`, `ROS_DB_POOL_COMPUTE_MAX`,
+  `ROS_DB_POOL_API_MAX`, `ROS_DB_REPLICA_DSN`, `ROS_DB_CONN_MAX_LIFETIME` — with
+  defaults and fallback semantics, in the same `| name | default | purpose |`
+  shape and the same table as settings that do ship. None is read by the
+  service: connection sizing is the single knob `ROS_DB_MAX_CONNS`, and there is
+  no read-replica code path at all, so an operator who set one of them changed
+  nothing. All ten rows (the config table and the section's own table) now carry
+  a `(planned, not implemented)` qualifier, and the section opens with a status
+  banner naming the live knob and the grep that proves the rest is unbound.
+  `internal/config/docs_unbound_proposals_test.go` holds the marking in both
+  directions: removing a qualifier while the name is still unread fails, and so
+  does implementing one of the names without dropping the marker — otherwise the
+  page would claim a shipped setting is a proposal. The page's own
+  `Historical` banner was not enough: it describes the whole document, while the
+  table mixes both kinds of row, which is what the issue was about.
+
 - **The served-spec endpoint is documented with a URL that resolves
   ([#1140](https://github.com/pgarciaq/ros-ocp-backend/issues/1140)):** both
   sides of the business-hours pair pointed at a spec URL missing the
