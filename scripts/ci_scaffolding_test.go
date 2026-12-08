@@ -372,3 +372,35 @@ func TestInternalTestutilHasNoProductionImporter(t *testing.T) {
 		"these non-test files import %s, so `!internal/testutil/**` no longer means "+
 			"\"cannot change the image\": %v (#1138)", needle, offenders)
 }
+
+// A pattern that matches nothing is the same defect as a missing pattern, only
+// quieter: the trigger looks healthy and can never fire. The ADR reminder
+// watched `internal/db/migrations/**` for months while migrations lived
+// elsewhere (#1082), so every positive here must resolve against the tree.
+func TestImageWorkflowPathsMatchSomething(t *testing.T) {
+	root := os.DirFS("..")
+
+	for _, target := range []struct{ workflow, event string }{
+		{publishWorkflow, "push"},
+		{smokeWorkflow, "push"},
+		{smokeWorkflow, "pull_request"},
+	} {
+		paths := workflowTriggerPaths(t, target.workflow, target.event)
+		for _, pattern := range paths.positive {
+			probe, isTree := strings.CutSuffix(pattern, "/**")
+			info, err := fs.Stat(root, probe)
+			require.NoError(t, err,
+				"%s (%s) watches %q, which does not exist — the pattern can never fire (#1138)",
+				target.workflow, target.event, pattern)
+			if isTree {
+				assert.True(t, info.IsDir(),
+					"%s (%s) watches %q as a directory tree, but %q is a file (#1138)",
+					target.workflow, target.event, pattern, probe)
+				continue
+			}
+			assert.False(t, info.IsDir(),
+				"%s (%s) watches the file %q, but it is a directory (#1138)",
+				target.workflow, target.event, pattern)
+		}
+	}
+}
