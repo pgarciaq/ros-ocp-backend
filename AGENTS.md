@@ -145,6 +145,7 @@ When the task matches, **read the file before acting**.
 | List SQL / indexes | [.cursor/skills/query-performance-review/SKILL.md](.cursor/skills/query-performance-review/SKILL.md) |
 | Cluster-scale benchmarks | [.cursor/skills/scale-benchmark/SKILL.md](.cursor/skills/scale-benchmark/SKILL.md) |
 | Server vs robne CLI parity validation | [.cursor/skills/server-robne-parity/SKILL.md](.cursor/skills/server-robne-parity/SKILL.md) |
+| Cut, verify, or inspect a robne release | [.opencode/skills/cut-robne-cli-release/SKILL.md](.opencode/skills/cut-robne-cli-release/SKILL.md) — `make robne-release-preflight` prints the verdict (`cut` / `skip` / `stop`); `make robne-release-verify TAG=…` proves the tag published |
 | Humans / DCO / Last verified / phase bump | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Cluster E2E pytest (until the chart harness is replaced) | [docs-site/testing/validating-native-engine.md](docs-site/testing/validating-native-engine.md) |
 | Local IQE test setup without Nexus | [docs/testing/iqe-local-without-nexus.md](docs/testing/iqe-local-without-nexus.md) |

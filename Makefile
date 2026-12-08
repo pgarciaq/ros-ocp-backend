@@ -102,6 +102,21 @@ robne-release: ## Tag HEAD with the robne release version and push the tag (#877
 		git push $(ROBNE_RELEASE_REMOTE) "robne-$$v" && \
 		echo "robne-release: pushed robne-$$v; release-robne.yml builds and publishes it"
 
+# The nightly release used to encode its decisions in a scheduled prompt, where
+# no test could reach them. The preflight prints one verdict and the exit code
+# says what it means: 0 cut, 10 skip (nothing to do), 2 stop (needs a human).
+# See .opencode/skills/cut-robne-cli-release/SKILL.md for the procedure.
+.PHONY: robne-release-preflight
+robne-release-preflight: ## Verdict for an unattended robne release: cut / skip / stop (#1143)
+	@./scripts/robne-release-check.sh
+
+# "Tag pushed" is not "release published"; this waits for release-robne.yml and
+# then asserts the release object and the assets SHA256SUMS promises.
+.PHONY: robne-release-verify
+robne-release-verify: ## Wait for a robne tag's publish run, then verify the release (#1143)
+	@test -n "$(TAG)" || { echo "robne-release-verify: TAG=<robne-0.x.y-z-sha7> is required"; exit 2; }
+	@./scripts/robne-release-verify.sh "$(TAG)"
+
 .PHONY: man
 man: ## Generate robne manpages + markdown docs into docs/man (#703; commit the result)
 	go run ./cmd/robne man --out docs/man/man1 --markdown-out docs/man/markdown

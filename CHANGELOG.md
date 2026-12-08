@@ -8,6 +8,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **robne releases gain a preflight verdict and a publish verifier
+  ([#1143](https://github.com/pgarciaq/ros-ocp-backend/issues/1143)):** the
+  unattended release procedure lived only in an OpenChamber scheduled task's
+  prompt — seven inline steps, still telling the runner to stop "while #877 is
+  not implemented" long after `make robne-release` existed, and contradicting
+  itself on whether to fast-forward from the fork or stop when it is newer. The
+  rules it encoded were untestable prose. `make robne-release-preflight`
+  (`scripts/robne-release-check.sh`) now prints one verdict line and exits with
+  its meaning: `cut: <tag>` / `0`, `skip: <reason>` / `10` (documentation-only
+  changes since the last tag, nothing committed, HEAD already released) and
+  `stop: <reason>` / `2` (dirty tree, non-phase branch, detached HEAD, branch
+  missing from the fork, or a checkout ahead of or diverged from it). It adopts
+  `robne-release-version.sh`'s verdict instead of re-deriving the branch shape
+  and clean-tree rule, so the preflight and the cut cannot disagree, and it
+  fast-forwards only when the checkout is strictly behind the fork.
+  `make robne-release-verify TAG=…` (`scripts/robne-release-verify.sh`) waits
+  for `release-robne.yml` and then asserts the release object is published and
+  carries exactly the archives `SHA256SUMS` lists — a pushed tag is not a
+  published release, which is the failure mode #1107 documents. The procedure
+  itself is `.opencode/skills/cut-robne-cli-release/SKILL.md`, discovered by
+  OpenCode and read by path from `AGENTS.md`; a test pins that every `make`
+  target and script it names exists and that it does not restate the rules the
+  scripts own.
+
 - **Snapshot settings gain a narrow cost-rate clear
   ([#1092](https://github.com/pgarciaq/ros-ocp-backend/issues/1092)):** `DELETE
   /recommendations/openshift/settings/snapshot/cost-rate` removes only the org's
