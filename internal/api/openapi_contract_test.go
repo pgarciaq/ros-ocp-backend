@@ -261,6 +261,16 @@ func (spec openAPISpecDoc) componentSchema(name string) map[string]interface{} {
 	return spec.resolveSchema(raw)
 }
 
+// openAPIOptionalPropertyFields lists property names that may be absent from a
+// response even though the schema declares them.
+//
+// It is consulted only for schemas that declare no "required" array — schemas
+// that cannot say which properties they need (#1135). A schema that declares
+// "required" has said so explicitly, and its declaration always wins: a name on
+// this list that a component lists in "required" is still checked. Before
+// #1135 the list was subtracted everywhere, which silently voided 41 required
+// entries across 28 components (`count` in `QuotaListMeta`, `locked_fields` in
+// `ThresholdSettings`, `id` in `Recommendations`, …).
 func openAPIOptionalPropertyFields() map[string]struct{} {
 	return map[string]struct{}{
 		"warnings":                     {},
@@ -330,8 +340,11 @@ func openAPIOptionalPropertyFields() map[string]struct{} {
 // properties must be present and the remaining documented ones are optional.
 // When it declares none, every documented property must be present — the
 // contract a schema without an optionality marker implies today. The global
-// openAPIOptionalPropertyFields allowlist is subtracted either way; a test
-// pins its exact membership so it cannot grow into a silent escape hatch.
+// openAPIOptionalPropertyFields allowlist is subtracted only in the second
+// case: an explicit "required" always wins (#1135), because a required entry
+// the suite then ignores is a contract the spec claims and nothing checks.
+// A test pins the allowlist's exact membership so it cannot grow into a silent
+// escape hatch.
 //
 // The second rule is what makes the suite fail when a handler starts serving a
 // field nobody documented. Without it, a schema can only ever be too strict.
@@ -350,7 +363,13 @@ func specViolations(obj map[string]interface{}, schema map[string]interface{}, l
 	}
 
 	mustBePresent := declared
-	if required, ok := schema["required"].([]interface{}); ok && len(required) > 0 {
+	// required names the properties the schema needs. A present key is
+	// authoritative even when the array is empty: that is how a component says
+	// "everything here is optional", which is the per-component escape hatch
+	// the bare-name allowlist stands in for elsewhere.
+	explicitRequired := false
+	if required, ok := schema["required"].([]interface{}); ok {
+		explicitRequired = true
 		mustBePresent = make([]string, 0, len(required))
 		for _, raw := range required {
 			name, ok := raw.(string)
@@ -362,7 +381,10 @@ func specViolations(obj map[string]interface{}, schema map[string]interface{}, l
 		sort.Strings(mustBePresent)
 	}
 
-	optional := openAPIOptionalPropertyFields()
+	optional := map[string]struct{}(nil)
+	if !explicitRequired {
+		optional = openAPIOptionalPropertyFields()
+	}
 	var out []string
 	for _, name := range mustBePresent {
 		if _, skip := optional[name]; skip {
@@ -425,6 +447,26 @@ func TestSpecViolations(t *testing.T) {
 		"type":       "object",
 		"properties": map[string]interface{}{"a": map[string]interface{}{}, "warnings": map[string]interface{}{}},
 	}
+	// An allowlisted name a component lists in `required`: the explicit
+	// declaration wins, so its absence is a violation (#1135).
+	requiredAllowlisted := map[string]interface{}{
+		"type":       "object",
+		"properties": map[string]interface{}{"a": map[string]interface{}{}, "warnings": map[string]interface{}{}},
+		"required":   []interface{}{"a", "warnings"},
+	}
+	// An allowlisted name the component leaves out of `required` stays
+	// optional; the declaration only narrows, it does not widen.
+	optionalAllowlisted := map[string]interface{}{
+		"type":       "object",
+		"properties": map[string]interface{}{"a": map[string]interface{}{}, "warnings": map[string]interface{}{}},
+		"required":   []interface{}{"a"},
+	}
+	// A present but empty `required` is a component saying nothing is needed.
+	explicitlyNothingRequired := map[string]interface{}{
+		"type":       "object",
+		"properties": map[string]interface{}{"a": map[string]interface{}{}, "b": map[string]interface{}{}},
+		"required":   []interface{}{},
+	}
 
 	cases := []struct {
 		name   string
@@ -444,6 +486,10 @@ func TestSpecViolations(t *testing.T) {
 			want: []string{`response missing spec-defined property "b"`}},
 		{name: "bare object schema documents nothing", obj: map[string]interface{}{"anything": 1}, schema: bare},
 		{name: "allowlisted property may be absent", obj: map[string]interface{}{"a": 1}, schema: withAllowlisted},
+		{name: "allowlisted property named in required must be present", obj: map[string]interface{}{"a": 1}, schema: requiredAllowlisted,
+			want: []string{`response missing spec-defined property "warnings"`}},
+		{name: "allowlisted property outside required stays optional", obj: map[string]interface{}{"a": 1}, schema: optionalAllowlisted},
+		{name: "empty required declares nothing required", obj: map[string]interface{}{}, schema: explicitlyNothingRequired},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -452,12 +498,13 @@ func TestSpecViolations(t *testing.T) {
 	}
 }
 
-// TestOpenAPIOptionalPropertyFields_Pinned holds the allowlist that both
-// presence helpers subtract. It is keyed by property name alone, so a name
-// added here stops that property being required in *every* schema that
-// declares it — the cheapest way to make a new assertion pass and the fastest
-// way to rebuild a suite that cannot fail (#1052). Adding a name is a
-// deliberate change: update this list and say why.
+// TestOpenAPIOptionalPropertyFields_Pinned holds the allowlist the presence
+// model consults for schemas that declare no `required` array. It is keyed by
+// property name alone, so a name added here stops that property being required
+// in *every* such schema — the cheapest way to make a new assertion pass and
+// the fastest way to rebuild a suite that cannot fail (#1052). It can no longer
+// void an explicit `required` entry (#1135). Adding a name is a deliberate
+// change: update this list and say why.
 func TestOpenAPIOptionalPropertyFields_Pinned(t *testing.T) {
 	pinned := []string{
 		"analytics_incomplete", "analytics_incomplete_at", "capacity_freed", "category",
@@ -480,7 +527,88 @@ func TestOpenAPIOptionalPropertyFields_Pinned(t *testing.T) {
 		got = append(got, name)
 	}
 	sort.Strings(got)
-	assert.Equal(t, pinned, got, "the optional-field allowlist weakened or grew; a name here exempts that property from every schema that declares it")
+	assert.Equal(t, pinned, got, "the optional-field allowlist weakened or grew; a name here exempts that property from every schema that declares no required array")
+}
+
+// TestOpenAPIOptionalPropertyFields_NeverVoidsRequired is the #1135 regression.
+// It walks every component in openapi.json and proves that each name in its
+// `required` array is actually checked: build a body carrying every other
+// required name, omit one, and the presence model must report it. A required
+// entry the model skips is a contract the spec claims and nothing verifies —
+// before #1135 the bare-name allowlist did exactly that to 41 entries across 28
+// components.
+func TestOpenAPIOptionalPropertyFields_NeverVoidsRequired(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+
+	components := make([]string, 0, len(spec.Components.Schemas))
+	for name := range spec.Components.Schemas {
+		components = append(components, name)
+	}
+	sort.Strings(components)
+
+	checked := 0
+	for _, name := range components {
+		schema := spec.componentSchema(name)
+		required, _ := schema["required"].([]interface{})
+		for index, raw := range required {
+			field, ok := raw.(string)
+			if !ok {
+				continue
+			}
+
+			// Every other required property present, this one omitted. Values
+			// are irrelevant: the presence model compares keys only.
+			body := make(map[string]interface{}, len(required))
+			for otherIndex, otherRaw := range required {
+				if otherIndex == index {
+					continue
+				}
+				other, ok := otherRaw.(string)
+				if !ok {
+					continue
+				}
+				body[other] = nil
+			}
+
+			violations := specViolations(body, schema, name)
+			assert.Contains(t, violations,
+				fmt.Sprintf("%s missing spec-defined property %q", name, field),
+				"component %q lists %q in required, but the presence model did not check it; "+
+					"a required entry the suite ignores is a fake contract (#1135)", name, field)
+			checked++
+		}
+	}
+
+	// Guard the guard: if the spec walk stops finding required entries, this
+	// test would pass vacuously.
+	assert.Greater(t, checked, 200, "the spec walk found too few required entries to be meaningful")
+}
+
+// assertListMetaHasSpecProperties validates a list response's nested meta
+// object against the meta schema the list component documents. Validating only
+// the envelope left meta unchecked, and meta is where 11 required entries sat
+// behind the bare-name allowlist (#1135).
+func assertListMetaHasSpecProperties(t *testing.T, spec openAPISpecDoc, body []byte, listSchema map[string]interface{}, label string) {
+	t.Helper()
+	require.NotNil(t, listSchema, "%s list schema must be resolved from openapi.json", label)
+
+	listProps, ok := listSchema["properties"].(map[string]interface{})
+	require.True(t, ok, "%s list schema must document properties", label)
+	metaRaw, ok := listProps["meta"]
+	require.True(t, ok, "%s list schema must document a meta object", label)
+
+	raw, err := json.Marshal(metaRaw)
+	require.NoError(t, err)
+	metaSchema := spec.resolveSchema(raw)
+	require.NotNil(t, metaSchema, "%s meta schema must resolve", label)
+
+	var resp struct {
+		Meta map[string]interface{} `json:"meta"`
+	}
+	require.NoError(t, json.Unmarshal(body, &resp))
+	require.NotNil(t, resp.Meta, "%s response must carry meta", label)
+
+	assertObjectHasSpecProperties(t, resp.Meta, metaSchema, label+" meta")
 }
 
 func assertResponseDataItemsHaveSpecProperties(t *testing.T, body []byte, itemSchema map[string]interface{}) {
@@ -1231,6 +1359,7 @@ func TestOpenAPI_GPUTimeslicingHistory_ResponseFields(t *testing.T) {
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/gpu/timeslicing/history")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("NodeGPUTimeslicingHistoryRow"))
+	assertListMetaHasSpecProperties(t, spec, rec.Body.Bytes(), listSchema, "gpu timeslicing history")
 }
 
 func TestOpenAPI_NodeHourlyUtilization_ResponseFields(t *testing.T) {
@@ -1250,6 +1379,7 @@ func TestOpenAPI_NodeHourlyUtilization_ResponseFields(t *testing.T) {
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/node/{node-id}/hourly-utilization")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("NodeHourlyUtilizationRow"))
+	assertListMetaHasSpecProperties(t, spec, rec.Body.Bytes(), listSchema, "node hourly utilization")
 }
 
 func seedOpenAPINodeHourlyDigests(t *testing.T, pool *pgxpool.Pool, orgID string) (clusterUUID, nodeName string) {
@@ -1355,6 +1485,7 @@ func TestOpenAPI_VMRecommendationHistory_ResponseFields(t *testing.T) {
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/vms/{vm_name}/history")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("VMRecommendationHistoryRow"))
+	assertListMetaHasSpecProperties(t, spec, rec.Body.Bytes(), listSchema, "vm history")
 }
 
 func TestOpenAPI_VMSettings_ResponseFields(t *testing.T) {
@@ -1844,6 +1975,7 @@ func TestOpenAPI_NamespaceRecommendations_History_ResponseFields(t *testing.T) {
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/namespaces/{recommendation-id}/history")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("NamespaceRecommendationHistoryRow"))
+	assertListMetaHasSpecProperties(t, spec, rec.Body.Bytes(), listSchema, "namespace history")
 }
 
 func TestOpenAPI_NamespaceSettings_ResponseFields(t *testing.T) {
@@ -2129,6 +2261,7 @@ func TestOpenAPI_QuotaList_ResponseFields(t *testing.T) {
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	rowSchema := spec.componentSchema("QuotaRecommendation")
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), rowSchema)
+	assertListMetaHasSpecProperties(t, spec, rec.Body.Bytes(), listSchema, "quota list")
 
 	// Every row, not only data[0]: the seed carries one tighten row (no
 	// category) and one oversized row (category), so one shape alone would leave
@@ -2178,6 +2311,7 @@ func TestOpenAPI_QuotaTrend_ResponseFields(t *testing.T) {
 	trendSchema := getResponseSchema(spec, "/recommendations/openshift/quota/{quota-id}/trend")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), trendSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("QuotaTrendEntry"))
+	assertListMetaHasSpecProperties(t, spec, rec.Body.Bytes(), trendSchema, "quota trend")
 }
 
 func TestOpenAPI_QuotaDetail_ResponseFields(t *testing.T) {
@@ -2258,6 +2392,7 @@ func TestOpenAPI_ClusterQuotaList_ResponseFields(t *testing.T) {
 	listSchema := getResponseSchema(spec, "/recommendations/openshift/cluster-quota")
 	assertResponseHasSpecProperties(t, rec.Body.Bytes(), listSchema)
 	assertResponseDataItemsHaveSpecProperties(t, rec.Body.Bytes(), spec.componentSchema("ClusterQuotaRecommendation"))
+	assertListMetaHasSpecProperties(t, spec, rec.Body.Bytes(), listSchema, "cluster quota list")
 }
 
 func TestOpenAPI_ClusterQuotaDetail_ResponseFields(t *testing.T) {

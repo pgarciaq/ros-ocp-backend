@@ -48,6 +48,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The OpenAPI presence model can no longer void a declared `required` field
+  ([#1135](https://github.com/pgarciaq/ros-ocp-backend/issues/1135)):**
+  `specViolations` subtracted the 53-name optional-field allowlist from every
+  schema, so an allowlisted name a component listed in `required` was never
+  checked — 41 entries across 28 components, including `count` on
+  `QuotaListMeta`, `locked_fields` on `ThresholdSettings`, `id` on
+  `Recommendations` and `machineset_name` on `MachineSetRecommendation`. The
+  allowlist now applies only where it is needed: to schemas that declare no
+  `required` array and so cannot express optionality. An explicit `required`
+  always wins, and a present-but-empty `required` array now means "nothing here
+  is required" instead of silently falling back to "every declared property is
+  required". `TestOpenAPIOptionalPropertyFields_NeverVoidsRequired` walks every
+  component and proves each `required` name is reported when missing; the
+  nested `meta` objects of the quota, cluster-quota, quota-trend, node-hourly,
+  GPU-timeslicing-history, VM-history and namespace-history lists are validated
+  too, so 40 of the 41 entries have a live test behind them
+  (`TermSettingsRequest.terms` is a request body; request validation stays out
+  of scope per #1052). Test-only: no handler or wire change.
+
 - **Pool construction can no longer hang forever on a stalled database peer
   ([#1122](https://github.com/pgarciaq/ros-ocp-backend/issues/1122)):** a
   `go test ./internal/services/` run leaked one goroutine through the
