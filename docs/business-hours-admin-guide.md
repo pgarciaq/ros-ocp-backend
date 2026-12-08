@@ -151,7 +151,9 @@ Capabilities: `GET .../settings/capabilities` → `{ "business_hours": true }`.
 
 `reship_status` values: `complete`, `pending`, `forward_only`.
 
-OpenAPI: `/api/cost-management/v1/openapi.json` (when feature enabled).
+OpenAPI: `GET /api/cost-management/v1/recommendations/openshift/openapi.json`
+(the served spec; business-hours paths carry `x-plugin-required: business-hours`
+and are filtered out while `ROS_BUSINESS_HOURS_ENABLED` is false).
 
 ## Deployment
 

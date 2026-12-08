@@ -1421,15 +1421,8 @@ func TestOpenAPI_AllSpecPathsHaveRoutes(t *testing.T) {
 	registered := collectRegisteredRoutePatterns(e)
 	specRoutes := collectOpenAPIRoutePatterns(spec)
 
-	skipPaths := map[string]struct{}{
-		"GET /recommendations/openshift/openapi.json": {},
-	}
-
 	var missing []string
 	for key := range specRoutes {
-		if _, skip := skipPaths[key]; skip {
-			continue
-		}
 		if _, ok := registered[key]; !ok {
 			missing = append(missing, key)
 		}
@@ -1451,6 +1444,12 @@ func TestOpenAPI_AllRoutesHaveSpecPaths(t *testing.T) {
 		"GET /status":  {},
 		"GET /healthz": {},
 		"GET /readyz":  {},
+		// The served spec is deliberately absent from itself (#1140): a
+		// generated client would gain a spec-fetch method nothing calls, and the
+		// served copy is filtered per deployment, so a client bootstrapped from
+		// its own output would differ with ROS_ENABLED_PLUGINS (#605). The
+		// route-existence half of this contract does not whitelist it — it is
+		// registered, so it needs no exemption there.
 		"GET /recommendations/openshift/openapi.json": {},
 		// Internal platform endpoints (no identity middleware, registered by
 		// RegisterInternalRoutes): intentionally absent from the public spec.

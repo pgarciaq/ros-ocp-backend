@@ -1,6 +1,6 @@
 # Business Hours Recommendations
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-12-08
 
 !!! info "Quick Facts"
     **What it does:** Adds a second **detail-only** sizing perspective (Peak hours) from in-window usage; lists, fleet savings, and History stay 24/7 **all_hours**  
@@ -247,7 +247,9 @@ Overnight wrap is half-open `[start_time, end_time)` on the **local wall clock**
 
 When no schedule applies at any level, `enabled` is `false` and `resolved_from` is `none`.
 
-OpenAPI: `/api/cost-management/v1/openapi.json` (when feature enabled).
+OpenAPI: `GET /api/cost-management/v1/recommendations/openshift/openapi.json` —
+the served spec, which omits these paths while `ROS_BUSINESS_HOURS_ENABLED` is
+false (`x-plugin-required: business-hours`). See [API Specification](../openapi.md).
 
 ### Recommendation response
 

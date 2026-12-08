@@ -1560,6 +1560,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **The served-spec endpoint is documented with a URL that resolves
+  ([#1140](https://github.com/pgarciaq/ros-ocp-backend/issues/1140)):** both
+  sides of the business-hours pair pointed at a spec URL missing the
+  `/recommendations/openshift` segment, which matches no route — the handler is
+  mounted there by `RegisterPreAuthRoutes`, so a reader following either page
+  got a 404 while `docs-site/openapi.md` stated the right one. That page's
+  non-OpenAPI table now carries the served-spec endpoint and
+  `/internal/cost-groups/sync`, and its Authentication section no longer claims
+  every endpoint needs `x-rh-identity`: the spec and `notification-codes` are
+  mounted before the identity middleware, the probes answer without it, and
+  `/internal/*` authenticates the service account with a TokenReview bearer
+  token. Why the document stays out of itself is now recorded where the
+  exemption lives, and the spec→routes contract test lost an entry for a path
+  the spec has never contained. `internal/api/docs_routes_test.go` fails on any
+  maintained page that spells the served-spec URL any other way.
+
 - **The published spec stops advertising filter keys two list routes never
   read, and every route's accepted keys are now checked in
   ([#961](https://github.com/pgarciaq/ros-ocp-backend/issues/961)):**

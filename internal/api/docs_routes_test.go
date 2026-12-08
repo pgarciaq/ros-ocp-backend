@@ -168,3 +168,83 @@ func documentedAPIShape(rawURL string) (string, bool) {
 		return "", false
 	}
 }
+
+// docsServedSpecURL matches a maintained page's full URL for the served API
+// document. It anchors on the v1 prefix and the filename, so the route census
+// decides whether what a page names exists.
+var docsServedSpecURL = regexp.MustCompile("/api/cost-management/v1/[^\\s`\"'<>)]*openapi\\.json")
+
+// TestDocsServedSpecURLsResolveToARegisteredRoute is the #1140 guard. Both sides
+// of the business-hours pair pointed at /api/cost-management/v1/openapi.json,
+// which matches no route: the handler is mounted at
+// /recommendations/openshift/openapi.json by RegisterPreAuthRoutes. A reader
+// following either page got a 404, while docs-site/openapi.md stated the right
+// URL, so the site contradicted itself.
+//
+// The #1048 guard covers docs-site/operations/ only, which is why this survived.
+// This one audits one URL, wherever the maintained docs spell it in full.
+func TestDocsServedSpecURLsResolveToARegisteredRoute(t *testing.T) {
+	var servedSpec string
+	for _, r := range routeCensus(t).Routes() {
+		if strings.HasSuffix(r.Path, "/openapi.json") {
+			servedSpec = r.Method + " " + r.Path
+			break
+		}
+	}
+	if servedSpec == "" {
+		t.Fatalf("the route census registers no /openapi.json route; this guard audits the served spec and must follow it")
+	}
+
+	root := filepath.Join("..", "..")
+	var checked int
+	var violations []string
+	for _, dir := range []string{"docs-site", "docs"} {
+		err := filepath.Walk(filepath.Join(root, dir), func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() || filepath.Ext(path) != ".md" {
+				return nil
+			}
+			rel, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				return relErr
+			}
+			// The changelog is a record of what was said when it was written; an
+			// entry may quote a URL that has since been corrected.
+			if rel == filepath.Join("docs-site", "changelog.md") {
+				return nil
+			}
+			raw, readErr := os.ReadFile(path) //nolint:gosec // G304: fixed docs trees inside the repo
+			if readErr != nil {
+				return readErr
+			}
+			for i, line := range strings.Split(string(raw), "\n") {
+				for _, url := range docsServedSpecURL.FindAllString(line, -1) {
+					checked++
+					if servedSpec == "GET "+url {
+						continue
+					}
+					violations = append(violations, fmt.Sprintf(
+						"%s:%d  %s\n      matches no registered route; the document is served at %s",
+						filepath.ToSlash(rel), i+1, url, servedSpec))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", dir, err)
+		}
+	}
+	if checked == 0 {
+		t.Fatalf("no maintained page states the served-spec URL; docs-site/openapi.md is where a client looks for it")
+	}
+	if len(violations) > 0 {
+		sort.Strings(violations)
+		t.Fatalf("%d documented served-spec URL(s) do not resolve:\n  %s\n\n"+
+			"Use the path RegisterPreAuthRoutes mounts (%s); a URL missing the "+
+			"/recommendations/openshift segment matches nothing and answers 404.",
+			len(violations), strings.Join(violations, "\n  "), servedSpec)
+	}
+	t.Logf("checked %d documented served-spec URL(s) against the route census", checked)
+}

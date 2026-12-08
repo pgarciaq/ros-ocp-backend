@@ -1,6 +1,6 @@
 # API Specification
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-08
 
 The ROS-OCP Backend API is documented using the OpenAPI 3.0 specification.
 
@@ -70,17 +70,23 @@ You can view it interactively using:
 
 ## Non-OpenAPI routes
 
-These operational endpoints are served by the ROS API and processor binaries but are **not** part of `openapi.json`:
+These endpoints are served by the ROS API and processor binaries but are deliberately **not** part of `openapi.json`:
 
 | Path | Method | Description |
 |------|--------|-------------|
 | `/status` | GET | Trivial liveness — always 200 when process is up |
 | `/healthz` | GET | Deep liveness — goroutine count, GC pause thresholds |
 | `/readyz` | GET | Readiness — PostgreSQL ping; optional Kafka/S3 when `ROS_READINESS_CHECK_*` enabled |
+| `/recommendations/openshift/openapi.json` | GET | The served spec, with disabled-plugin paths already removed; no identity required, so a client can read the contract before it authenticates |
 | `/internal/tags/sync` | POST | Koku tag push sync (full-replace per org) |
 | `/internal/tags/status` | GET | Tag sync freshness (`synced_at`, enabled key catalog) |
+| `/internal/cost-groups/sync` | POST | Koku cost-group push sync (full-replace per org) |
 | `/internal/recalculate-savings` | POST | Trigger savings recalculation after cost model updates |
 | `/internal/backfill-gpu-timeslicing` | POST | Backfill GPU time-slicing recommendations from existing digest data |
+
+The served spec does not describe its own endpoint: a generated client would gain a spec-fetch
+method nothing calls, and because the copy is filtered per deployment, a client bootstrapped from
+its own output would differ with `ROS_ENABLED_PLUGINS`.
 
 See [Monitoring](monitoring.md) for probe configuration and [Configuration — Tag Sync](configuration.md#tag-sync) for internal tag routes.
 
@@ -92,7 +98,7 @@ Container and namespace **detail** responses and **list** responses (when busine
 
 ## Authentication
 
-All endpoints require the `x-rh-identity` header (base64-encoded JSON identity).
+Every `/recommendations/openshift/*` endpoint requires the `x-rh-identity` header (base64-encoded JSON identity), except the two pre-auth routes: the served spec and `notification-codes`. The probes (`/status`, `/healthz`, `/readyz`) answer without identity, and the `/internal/*` routes authenticate the calling service account with a TokenReview bearer token instead.
 See the [API Versioning](architecture/api-versioning.md) doc for compatibility policy.
 
 Query parameters use Koku bracket notation (`filter[project]`, `order_by[field]`); see
