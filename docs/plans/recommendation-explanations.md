@@ -2,7 +2,7 @@
 
 **ADR:** [ADR-0296](../adr/0296-recommendation-explanation-factors-typed-columns.md)  
 **Branch:** `pgarciaq-rosocp-superpowers-phase14`  
-**Status:** Planned
+**Status:** Shipped — `migrations/000146_recommendation_explanation_columns.up.sql` (this plan was written against 000145, which is the node GPU time-slicing migration)
 
 ## Goal
 
@@ -131,7 +131,7 @@ opt-in pattern at their respective nesting level.
 
 ### Migration
 
-Single migration **`migrations/000145_recommendation_explanation_columns.up.sql`**
+Single migration **`migrations/000146_recommendation_explanation_columns.up.sql`**
 (adds all columns to live **and history** tables, all nullable, no backfill in
 migration). Down migration drops columns.
 
@@ -424,7 +424,7 @@ table exists.
 
 ### Phase 1 — Schema and types (1 PR, ~1 day)
 
-1. Add `migrations/000145_recommendation_explanation_columns.{up,down}.sql`
+1. Add `migrations/000146_recommendation_explanation_columns.{up,down}.sql`
    (live tables **and** history tables: `recommendation_history`,
    `vm_recommendation_history`, `quota_recommendation_history`, etc.)
 2. Extend engine rec structs (`CPURec`, `MemoryRec`, `NodeRec`, `GPURec`, etc.)
@@ -717,7 +717,7 @@ ships. Phase 5b/5c follow incrementally after Phase 5a.
 
 ### Migration test
 
-- `tests/migrations/` or manual: `migrate up 000145`, verify `\d recommendation_sets`
+- `tests/migrations/` or manual: `migrate up 000146`, verify `\d recommendation_sets`
   and `\d recommendation_history` show new columns, `migrate down` drops cleanly
 
 ### Backfill tests
@@ -894,7 +894,7 @@ second query path to maintain.
 
 | Area | Files to touch |
 |------|----------------|
-| Migration | `migrations/000145_recommendation_explanation_columns.{up,down}.sql` (live + history tables) |
+| Migration | `migrations/000146_recommendation_explanation_columns.{up,down}.sql` (live + history tables) |
 | Phase 0 | New migration for `node_gpu_timeslicing_recommendations`, node GPU TS persist + handler |
 | Engine types | `internal/engine/types.go` (extend `CPURec`, `MemoryRec`, `NodeRec`, `GPURec`, etc.) |
 | Engine logic | `recommend_cpu_and_memory.go`, `recommend_all.go`, `recommend_namespace.go`, `recommend_nodes.go`, `pvc_recommend.go`, `gpu_recommender.go`, `gpu_query.go`, `vm_recommender.go`, `vm_db.go`, `recommend_quota.go`, `recommend_cluster_quota.go`, `snapshot_classify.go` |

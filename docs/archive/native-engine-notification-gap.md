@@ -1,6 +1,10 @@
+> **Historical archive** — frozen design note (as of 2026-06-11), not maintained
+> as current guidance. Claims overtaken by code are corrected inline with a date
+> and issue; the rest describes the code as it stood when written.
+
 # Native Engine: Notification Compatibility Gap
 
-> **Scope:** The **native Go engine is now the default** (`ROS_USE_NATIVE_ENGINE=true`). This document describes how legacy **Kruize-shaped** notification objects in API responses are **derived from native engine state** so existing UI (`koku-ui-ros`) continues to work without the Kruize runtime on the primary path.
+> **Scope:** The **native Go engine is now the default** (`ROS_USE_NATIVE_ENGINE=true`). *Corrected 2026-12-08 (#1060): there is no `ROS_USE_NATIVE_ENGINE` variable and no Go file references it; the native engine is the path the service runs, and engine/plugin selection is `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS`.* This document describes how legacy **Kruize-shaped** notification objects in API responses are **derived from native engine state** so existing UI (`koku-ui-ros`) continues to work without the Kruize runtime on the primary path.
 
 ## Background
 

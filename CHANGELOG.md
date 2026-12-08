@@ -1585,6 +1585,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **Plans and ADRs stop describing state that head contradicts
+  ([#1060](https://github.com/pgarciaq/ros-ocp-backend/issues/1060)):** the
+  internal record instructed its readers into defects. Two plans said
+  `Status: Planned` for work that had shipped — `recommendation-explanations.md`
+  (migration `000146`, and its body cited `000145`, which is the node GPU
+  time-slicing migration) and `gpu-time-slicing-persistence.md` (migration
+  `000145`) — so a worker following them duplicated schema changes. Two more
+  prescribed creating `internal/api/cluster_filter_predicate.go` and a
+  `clusterFilterPredicate` helper that #970 had already replaced with
+  `resolveClusterFilterScope` in `cluster_filter_scope.go`. A never-implemented
+  draft prescribed migrations 000216/000217, which at head are
+  `hcp_snapshot_tier` and `container_samples_staging`. All are corrected at the
+  header: `Shipped (<migration>)` where the work landed, `Shipped, then
+  superseded` with the current symbol where it moved, and renumbered
+  (000234/000235) for the draft. `check-docs-drift.sh` now fails when an
+  unshipped plan cites a migration file that exists or a migration number that
+  is already taken, with a vacuity guard for the status spelling — the manual
+  miss is the same class as the two that were found by hand.
+
+  The ADRs are amended rather than backfilled. **ADR-0063** claimed every file
+  in `migrations/` carries a `-- plugin: <name>` header; 7 of 233 do, all from
+  `000201` onward, and nothing enforces it, so the amendment states the actual
+  convention (encouraged, `-- plugin: none (<why>)` for store-only changes) and
+  why the other 226 are not defects. **ADR-0285** named
+  `scripts/renumber-migrations.sh`, which has never existed; the amendment
+  records the manual renumbering steps and why no script. **ADR-0303**'s "P4+
+  completed those moves" is true for compute — every entity's `Recommend*`
+  delegates to `librobne/` — and the amendment says so, separating the wrappers
+  that stay (SQL, persistence, `Apply*`, analytics) from what moved. The
+  reference rot the audit actually found there (157 of 1,717 ADR file
+  references resolve to nothing, 111 ADRs) is a mechanical sweep with its own
+  gate and is tracked in
+  [#1141](https://github.com/pgarciaq/ros-ocp-backend/issues/1141).
+
+  Two `docs/archive/` pages get `Historical archive` banners, and their
+  code-false claims are corrected inline with a date and this issue:
+  `CSV_STREAM_INTERVAL` and `RECORD_LIMIT_CSV` are not "never used" (both are
+  read at head), and `ROS_USE_NATIVE_ENGINE` does not exist (engine selection is
+  `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS`).
+
 - **A design proposal stops reading like shipped configuration
   ([#1117](https://github.com/pgarciaq/ros-ocp-backend/issues/1117)):**
   `docs-site/architecture/requirements.md` §NFR-6 published five connection-pool

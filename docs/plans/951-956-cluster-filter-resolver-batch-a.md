@@ -2,6 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status:** Shipped — #951, #953, #954a and #956 are at head: `canonicalClusterUUID`,
+`containsPattern` (now a `sqlutil.ContainsPattern` wrapper), and `resolveClusterFilterUUIDs`
+returning `([]string, error)`. The `file:line` references below predate #970's move of the
+predicate to `internal/api/cluster_filter_scope.go`, so `cluster_filter_predicate.go:49/64/119`
+and `utils.go:343/399/624/663` no longer point at the code they describe. The contracts in
+Global Constraints still hold; use them, and find the sites by symbol rather than line.
+
 **Goal:** Make `filter[cluster]` resolve identically and safely everywhere it is resolved: a UUID filter is canonicalized before any string comparison, an alias value is matched literally (no ILIKE metacharacters), a row-scope lookup failure answers 503 instead of an empty list, and the display-currency first match is deterministic.
 
 **Architecture:** Four defects in one function family (`clusterFilterPredicate`, `resolveClusterFilterUUIDs`, `resolveClusterFilterUUID`, `filterClustersByRBAC`) plus their two row-scope callers. One shared escape constructor replaces five ad-hoc `"%" + value + "%"` sites; one canonicalizer replaces four `uuid.Parse` call sites; the plural resolver gains an error return that the two union surfaces render as 503; the singular resolver gains `ORDER BY` and keeps its best-effort contract.

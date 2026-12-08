@@ -126,3 +126,27 @@ Do **not** create `librobne/` before P4. Do **not** start P1a until P0.5 artifac
 - [librobne scalability (planned)](../../docs-site/planned-features/librobne-scalability.md)
 - How to call it (not this ADR): [Integrating librobne](../../docs-site/architecture/librobne.md) — public site https://pgarciaq.github.io/ros-ocp-backend/architecture/librobne/ ; HTML API browse https://pgarciaq.github.io/ros-ocp-backend/pkg/
 - Baseline artifacts: `docs/performance/librobne-baseline-841639f3/`
+
+## Amendment (2026-12-08, #1060)
+
+The Consequences line "P4 did not move all nine entities. P4+ completed those
+moves" is accurate for **compute**, and easy to misread as "`internal/engine` no
+longer mentions these entities" — the #1060 audit read it that way and filed it
+as a contradiction. What moved is the recommendation computation:
+
+- `librobne/{node,vm,gpu,pvc,quota,namespace,snapshot}` hold the `Recommend*` /
+  `Classify*` entry points.
+- The `internal/engine/<entity>` packages that remain are wrappers: they load
+  rows with SQL, delegate, and persist through `librobne/pgrec`.
+- What deliberately stays in the product is what this ADR already keeps there:
+  SQL access, `pgrec` persistence, `Apply*` savings (the Negative bullet above),
+  and analytics/quality accounting (adoption marking, MIG stability, history).
+
+So a reviewer looking for recommendation math in `internal/engine` is looking in
+the wrong half, and a wrapper file there is not a missed extraction.
+
+The defect the audit did find in this ADR's neighbourhood is reference rot, not
+compute: at head **157 of 1,717** file references in `docs/adr/*.md` resolve to
+no file (111 ADRs), because the extraction moved paths with no gate over earlier
+ADRs' References sections. That sweep and its lint gate are tracked in #1141;
+this amendment does not change the Decision.

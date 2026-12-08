@@ -13,6 +13,10 @@
 **Issue:** [#708](https://github.com/pgarciaq/ros-ocp-backend/issues/708)
 
 **Status:** Draft for review. No implementation, commit, or push is authorized by this plan.
+Migration numbers renumbered 2026-12-08 (#1060): this plan was written against migrations 216 and
+217, which at head are `000216_hcp_snapshot_tier` and `000217_container_samples_staging`. The
+bodies below use the first free pair when this was renumbered (000234/000235); take the next free
+pair again if those are used before this is implemented.
 
 ## Global Constraints
 
@@ -69,8 +73,8 @@ These are plan recommendations, not previously approved product requirements:
 ### Task 1: Add the durable recommendation-job schema and store
 
 **Files:**
-- Create: `migrations/000216_native_recommendation_jobs.up.sql`
-- Create: `migrations/000216_native_recommendation_jobs.down.sql`
+- Create: `migrations/000234_native_recommendation_jobs.up.sql`
+- Create: `migrations/000234_native_recommendation_jobs.down.sql`
 - Create: `internal/model/native_recommendation_job.go`
 - Create: `internal/model/native_recommendation_job_test.go`
 - Modify: `scripts/lint_migrations_test.go` only if the existing sequence/lint contract requires a fixture update
@@ -91,9 +95,9 @@ These are plan recommendations, not previously approved product requirements:
 
   Expected: FAIL because the job model/store and table do not exist. For behavioral regressions, keep the failure tied to duplicate/claim/lease semantics, not fixture ordering.
 
-- [ ] **Step 3: Add migration 000216 and its reverse**
+- [ ] **Step 3: Add migration 000234 and its reverse**
 
-  Create `native_recommendation_jobs` with a surrogate key; `org_id`, `cluster_uuid`, `manifest_id`; constrained `pending|running|completed|failed` state; `available_at`; `generation` and `claimed_generation`; `attempt_count`; `lease_owner`/`lease_until`; `created_at`, `updated_at`, `completed_at`; and bounded `last_error`. Add a unique natural key on `(org_id, cluster_uuid, manifest_id)`, a partial ready-job index, a partial unique index on `(org_id, cluster_uuid)` where `status='running'`, and a terminal-retention index. Add reverse migration that removes only objects introduced by 000216.
+  Create `native_recommendation_jobs` with a surrogate key; `org_id`, `cluster_uuid`, `manifest_id`; constrained `pending|running|completed|failed` state; `available_at`; `generation` and `claimed_generation`; `attempt_count`; `lease_owner`/`lease_until`; `created_at`, `updated_at`, `completed_at`; and bounded `last_error`. Add a unique natural key on `(org_id, cluster_uuid, manifest_id)`, a partial ready-job index, a partial unique index on `(org_id, cluster_uuid)` where `status='running'`, and a terminal-retention index. Add reverse migration that removes only objects introduced by 000234.
 
 - [ ] **Step 4: Implement the store transitions**
 
@@ -114,7 +118,7 @@ These are plan recommendations, not previously approved product requirements:
 - Modify/test: `internal/engine/quota/quota_rec_history.go`, `internal/engine/quota/cluster_quota_rec_history.go`
 - Modify/test: `librobne/pgrec/gpu_timeslicing.go`, `internal/engine/gpu_timeslicing_history_test.go`
 - Sync: `vendor/github.com/redhatinsights/ros-ocp-backend/librobne/pgrec/vm.go` and `vendor/github.com/redhatinsights/ros-ocp-backend/librobne/pgrec/gpu_timeslicing.go`
-- Create: `migrations/000217_native_recommendation_history_job_id.up.sql` and `.down.sql`
+- Create: `migrations/000235_native_recommendation_history_job_id.up.sql` and `.down.sql`
 - Modify/test as needed: `internal/services/manifest_recommendations.go`, `internal/engine/vm/vm_runner.go`, `internal/engine/quota_run.go`, `internal/engine/cluster_quota_run.go`, and `internal/engine/gpu/timeslicing_persist.go`
 
 **Interfaces:**
@@ -133,7 +137,7 @@ These are plan recommendations, not previously approved product requirements:
 
 - [ ] **Step 3: Add idempotency keys to append-only history writes**
 
-  Container `recommendation_history` already upserts on its stable daily identity; preserve that. In migration 000217 add nullable `recommendation_job_id BIGINT` to `vm_recommendation_history`, `quota_recommendation_history`, `cluster_quota_recommendation_history`, and `node_gpu_timeslicing_recommendation_history`. Add partial unique indexes for non-NULL job IDs using each table's natural entity key: VM `(job_id, org_id, cluster_id, vm_name, namespace, term, engine)`; quota `(job_id, org_id, cluster_uuid, namespace, quota_name, resource)`; cluster quota `(job_id, org_id, cluster_uuid, cluster_quota_name, resource)`; time-slicing `(job_id, org_id, cluster_uuid, node_name, gpu_model, term)`. Pass job identity to worker-only writer entrypoints and make same-job conflicts update the existing snapshot. Keep existing exported pgrec APIs as non-job wrappers for `cmd/robne`/other callers; do not add a foreign key from retained history to expiring job metadata. After local librobne changes, run `go mod vendor` and inspect the generated vendor diff; do not edit generated copies manually. Scan the full manifest dispatch tree before finalizing migration 000217 so no other append-only side effect is missed.
+  Container `recommendation_history` already upserts on its stable daily identity; preserve that. In migration 000235 add nullable `recommendation_job_id BIGINT` to `vm_recommendation_history`, `quota_recommendation_history`, `cluster_quota_recommendation_history`, and `node_gpu_timeslicing_recommendation_history`. Add partial unique indexes for non-NULL job IDs using each table's natural entity key: VM `(job_id, org_id, cluster_id, vm_name, namespace, term, engine)`; quota `(job_id, org_id, cluster_uuid, namespace, quota_name, resource)`; cluster quota `(job_id, org_id, cluster_uuid, cluster_quota_name, resource)`; time-slicing `(job_id, org_id, cluster_uuid, node_name, gpu_model, term)`. Pass job identity to worker-only writer entrypoints and make same-job conflicts update the existing snapshot. Keep existing exported pgrec APIs as non-job wrappers for `cmd/robne`/other callers; do not add a foreign key from retained history to expiring job metadata. After local librobne changes, run `go mod vendor` and inspect the generated vendor diff; do not edit generated copies manually. Scan the full manifest dispatch tree before finalizing migration 000235 so no other append-only side effect is missed.
 
 - [ ] **Step 4: Re-run replay tests and mutation-check the regression**
 

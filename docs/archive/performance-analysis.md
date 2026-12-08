@@ -1,3 +1,7 @@
+> **Historical archive** — frozen performance analysis (as of 2026-06-26), not
+> maintained as current guidance. Claims overtaken by code are corrected inline
+> with a date and issue; the rest describes the code as it stood when written.
+
 # ROS OCP Metrics Pipeline — Architecture & Performance Analysis
 
 > **⚠️ Staleness notice (2026-05-21):** This document was written during the design/early implementation phase. Some hotspots and issues referenced here have been resolved in subsequent development (P0/P1/P2 audit batches, streaming pipeline, GPU filter push-to-SQL, etc.). For current performance characteristics, see [`native-engine-performance.md`](../native-engine-performance.md). For the full issue resolution status, see [`490-issues.md`](490-issues.md).
@@ -1250,7 +1254,7 @@ The issues below target the **legacy** pipeline where ros-ocp-backend proxied me
 
 `ReadCSVFromUrl` (`internal/utils/utils.go` ~72-87) uses `csv.Reader.ReadAll()`, buffering the **entire** HTTP response as `[][]string`. Then `ProcessReport` loads that 2D slice into a gota `DataFrame` (additional allocations for column-oriented storage). Peak memory is proportional to file size, doubled by the dataframe materialization.
 
-Config knobs `CSV_STREAM_INTERVAL` and `RECORD_LIMIT_CSV` exist in `internal/config/config.go` but are **never used** in any Go code — the streaming idea was designed but not implemented.
+Config knobs `CSV_STREAM_INTERVAL` and `RECORD_LIMIT_CSV` exist in `internal/config/config.go` but are **never used** in any Go code — the streaming idea was designed but not implemented. *Corrected 2026-12-08 (#1060): both are read at head — `CSVStreamInterval` flushes every N rows in `internal/api/utils.go`, and `RecordLimitCSV` is the list-handler cap in `handlers_history.go` and its siblings.*
 
 ### 15.2 Critical: Sequential Kruize Pipeline — `Remote only`
 

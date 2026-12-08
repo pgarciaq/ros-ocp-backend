@@ -1261,6 +1261,12 @@ When you change Class A facts, bump the date on that page. Optional CI drift che
 [`scripts/check-docs-drift.sh`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/scripts/check-docs-drift.sh)
 (see `.github/workflows/docs-drift.yml`).
 
+Plan pages (`docs/plans/`, `docs/superpowers/plans/`) that are not implemented carry a
+`**Status:** Planned` or `**Status:** Draft` line. `make docs-drift` fails when such a plan cites a
+migration file that already exists (mark it `Shipped (<migration>)`) or a migration number that is
+taken by a different file (take the next free number), so a plan cannot send the next worker into a
+duplicate schema change (#1060).
+
 ### Docs link lint (`make docs-lint`)
 
 [`scripts/check-docs-lint.sh`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/scripts/check-docs-lint.sh)

@@ -2,6 +2,15 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status:** Shipped, then superseded — the #790 contract (unknown alias → 200 + empty) holds at
+head, but the mechanism moved. #970 replaced the `clusterFilterPredicate` helper this plan
+describes with `resolveClusterFilterScope` / `clusterFilterScopeSQL` in
+`internal/api/cluster_filter_scope.go`, so Task 1's `Create: internal/api/cluster_filter_predicate.go`
+and `cluster_filter_predicate_test.go` no longer match the tree (that file exists but holds the
+resolvers, and #970 removed the test file; coverage now lives in `cluster_filter_scope`,
+`cluster_filter_signature` and `cluster_filter_modes_matrix` tests). Read the scope resolver,
+not Task 1, before changing cluster filtering.
+
 **Goal:** `filter[cluster]=<alias>` and `filter[cluster]=<uuid>` both return 200 with correctly-scoped rows on nodes, pvcs, snapshots, quota, and cluster-quota — with unknown aliases yielding 200+empty, Koku's contract.
 
 **Architecture:** One shared predicate helper — UUID value binds exactly against the table's `cluster_uuid` column; alias value resolves through the same `clusters`-table subquery the seven working endpoints use (`parseClusterParams`, `utils.go:337`). Applied at the five raw-SQL sites, composing with the #752 server-scope clauses already in place.

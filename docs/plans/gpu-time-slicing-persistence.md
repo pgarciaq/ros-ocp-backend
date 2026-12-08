@@ -2,7 +2,7 @@
 
 **ADR:** [ADR-0297](../adr/0297-gpu-time-slicing-recommendation-persistence.md)  
 **Branch:** `pgarciaq-rosocp-superpowers-phase14`  
-**Status:** Planned
+**Status:** Shipped — `migrations/000145_node_gpu_timeslicing_recommendations.up.sql` (the body below keeps its `000NNN` placeholder, which is how it was written)
 
 ## Overview
 

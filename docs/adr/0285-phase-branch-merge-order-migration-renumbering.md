@@ -46,5 +46,32 @@ Breaks golang-migrate ordering guarantees.
 
 ## References
 
-- [scripts/renumber-migrations.sh](../../scripts/renumber-migrations.sh)
+- [migrations/README.md](../../migrations/README.md) — numbering and merge-order rules ([ADR-0063](0063-centralized-migrations-with-plugin-headers.md))
 - [migrations/](../../migrations/)
+
+## Amendment (2026-12-08, #1060)
+
+The Decision names "Tooling: `scripts/renumber-migrations.sh`", and that script
+does not exist — it never has (`git ls-files | grep -i renumber` returns this ADR
+and nothing else). An accepted decision that describes a recurring procedure must
+say how the procedure is actually done, so this records it.
+
+**Renumbering at merge time is manual.** The steps, which are the ones the merge
+itself has always used:
+
+1. Take the next free number on the target branch:
+   `ls migrations/*.up.sql | tail -1` and add one, keeping six digits.
+2. Rename the pair together — the `.up.sql` and `.down.sql` must stay on the same
+   number or golang-migrate refuses the directory.
+3. Update every reference to the old number: the ADR or plan that introduced it,
+   `CHANGELOG.md`, and any comment in the SQL that names its own file.
+4. Re-run `make lint` and the migration tests
+   (`internal/engine/migration_*_test.go`), which catch ordering and duplicate
+   numbers.
+
+**Why no script.** Renumbering happens a few times per phase cycle, on branches
+whose migration count is small; a script would need to rewrite cross-references in
+Markdown and SQL to be worth invoking, and getting that wrong is worse than the
+manual edit. If merge-time renumbering becomes routine again, a script plus a
+fixture-tree test is the right shape — that is a new decision, not a
+reinterpretation of this one.
