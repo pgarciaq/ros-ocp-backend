@@ -544,6 +544,8 @@ github.com/redhatinsights/ros-ocp-backend/librobne/pgrec
 github.com/redhatinsights/ros-ocp-backend/librobne/pvc
 github.com/redhatinsights/ros-ocp-backend/librobne/quota
 github.com/redhatinsights/ros-ocp-backend/librobne/snapshot
+github.com/redhatinsights/ros-ocp-backend/librobne/tags
+github.com/redhatinsights/ros-ocp-backend/librobne/tags/tagstest
 github.com/redhatinsights/ros-ocp-backend/librobne/topology
 github.com/redhatinsights/ros-ocp-backend/librobne/types
 github.com/redhatinsights/ros-ocp-backend/librobne/vm

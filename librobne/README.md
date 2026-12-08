@@ -39,6 +39,7 @@ convert loops.**
 | `pvc` | `RecommendPVCs` / `ComputePVCRecommendation` |
 | `quota` | Namespace and cluster quota `Recommend*` / `Compute*` |
 | `fixedpoint` | Basis-point helpers |
+| `tags` | Tag-filter parse/merge/match (`ParseLegacy`, `ParseQueryParams`, `Merge`, `SplitDirections`, `Match`); parity fixtures in `tags/tagstest` |
 | `bhschedule` | Window evaluation (CLI; SQL/cache stay in `internal/bhschedule`) |
 | `csv` | ROS container, namespace, storage, VM, and cluster-quota CSV parse plus in-memory node/GPU daily aggregation, namespace ResourceQuota snapshots, and ClusterResourceQuota snapshots (CLI; operator must not import) |
 | `pgrec` | Native container rec upsert + schema helpers (CLI + processor; operator must not import) |

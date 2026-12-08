@@ -1,6 +1,6 @@
 # Integrating librobne
 
-> **Last verified:** 2026-08-31
+> **Last verified:** 2026-12-08
 
 librobne is the in-process, statically linked recommendation engine shared by
 ros-ocp-backend, the [robne CLI](../features/robne-cli.md), and the planned
@@ -122,6 +122,7 @@ The weighted path takes a `WeightFunc`; do not import `bhschedule` from `csv`
 | Package | Backend processor | robne CLI | robne-operator |
 |---------|-------------------|-----------|----------------|
 | Core (`types`, `engine`, `digest`, `container`, entity `Recommend*`) | Yes | Yes | Yes |
+| `tags` (parse + match; no SQL) | Yes (`internal/model` delegates the parse/merge rules) | Yes | Yes |
 | `bhschedule` (window evaluation only) | Prefer `internal/bhschedule` | Yes | Evaluation only; no SQL |
 | `csv` | Yes (container `ForEachRow` / `ParseRows`; namespace `ForEachNamespace` / `ParseNamespaceRows`; PVC `ForEachPVC` / `ParsePVCRows`; VM usage `ForEachVM` / `ParseVMRows`; VM-PVC `ForEachVMPVC` / `ParseVMPVCRows`; VM-GPU `ForEachVMGPU` / `ParseVMGPURows`; snapshot `ForEachSnapshot` / `ParseSnapshotRows`; cluster-quota `ForEachClusterQuota` / `ParseClusterQuotaRows`) | Yes | **Never** |
 | `pgrec` | Yes | Yes | **Never** |
@@ -216,6 +217,7 @@ HTML: [https://pgarciaq.github.io/ros-ocp-backend/pkg/](https://pgarciaq.github.
 | `quota` | `RecommendQuotas`, `ComputeQuotaRecommendation`, `RecommendClusterQuotas` |
 | `snapshot` | `ClassifySnapshotInventory` |
 | `fixedpoint` | Basis-point helpers |
+| `tags` | Tag-filter parse (`ParseLegacy`, `ParseQueryParams`), combine (`Merge`, `SplitDirections`), match (`Match`); parity fixtures in `tags/tagstest` |
 | `bhschedule` | Window evaluation (not SQL) |
 | `csv` | ROS CSV parse + in-memory daily aggregation (CLI; operator must not import) |
 | `pgrec` | Rec upsert (CLI + processor; operator must not import) |

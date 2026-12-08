@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Tag-filter semantics are single-sourced in `librobne/tags`
+  ([#975](https://github.com/pgarciaq/ros-ocp-backend/issues/975)):** the rules
+  for tag filtering (key existence via `?`, the both-shapes scalar-or-array
+  value match from #814 D2, any-of within a key, AND across keys, exact
+  case-sensitive comparison, and exclude keeping rows that never carried the
+  key) existed only as JSONB operators inside `internal/model`, plus two
+  server-flavoured parsers. A CLI or operator that wanted tag filtering would
+  have grown a second and third reading of those rules with no way to notice
+  divergence. `librobne/tags` now holds `TagFilter`, `ParseLegacy`,
+  `ParseQueryParams`, `Merge`, `SplitDirections` and `Match` with no database,
+  config or `internal/` import (enforced by an import guard), and
+  `internal/model` delegates its parsers and merge/direction helpers to it.
+  A shared fixture matrix (`librobne/tags/tagstest`) runs against both the Go
+  predicate and the SQL predicate the server pushes down, so drift fails a
+  test. CLI `--tag` flags remain out of scope until #807 supplies the label
+  column.
+
 - **The parity harness now compares GPU/MIG recommendations
   ([#1130](https://github.com/pgarciaq/ros-ocp-backend/issues/1130)):**
   `cmd/compare` selected only CPU/memory columns from the nise CSV, so

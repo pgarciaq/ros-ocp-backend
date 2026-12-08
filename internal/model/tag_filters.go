@@ -10,22 +10,17 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/tags"
+	tagfilter "github.com/redhatinsights/ros-ocp-backend/librobne/tags"
 	"gorm.io/gorm"
 )
 
 // TagFiltersQueryKey stores parsed tag filters in the native list queryParams map.
 const TagFiltersQueryKey = "__tag_filters__"
 
-// TagFilter represents one tag key predicate. Multiple values use OR; multiple filters use AND.
-// Exclude flips the predicate: rows carrying one of the values are dropped, while rows without
-// the key at all are kept (koku's `exclude[tag:key]` contract).
-type TagFilter struct {
-	Key    string
-	Values []string
-	// Exclude marks an `exclude[tag:key]` predicate. Wildcard values are not
-	// excludable (koku skips them), so an excluded "*" is a no-op.
-	Exclude bool
-}
+// TagFilter is the shared predicate type; the rules (wildcard, both storage
+// shapes, any-of/AND, exclude) live in librobne/tags so the CLI and operator can
+// use one implementation (see librobne/tags/tagstest for the parity matrix).
+type TagFilter = tagfilter.TagFilter
 
 // labelSummaryWindow returns the ADR-0353 month-snapped report-period window:
 // periods whose report_period_start falls in [last_month_start,
@@ -161,160 +156,35 @@ func (b *tagFragmentBuilder) labelSummaryTagMatch(schema, clusterRef, nsRef stri
 }
 
 // ParseTagFilters parses repeated legacy ?tag= query values (key:value, key:*).
+// The syntax lives in librobne/tags (ParseLegacy) so the server and the CLI
+// cannot parse it differently.
 func ParseTagFilters(raw []string) ([]TagFilter, error) {
-	filters := make([]TagFilter, 0, len(raw))
-	for _, item := range raw {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		key, value, ok := parseLegacyTagFilter(item)
-		if !ok {
-			return nil, fmt.Errorf("invalid tag filter %q: expected key:value", item)
-		}
-		filters = append(filters, TagFilter{Key: key, Values: []string{value}})
-	}
-	return filters, nil
-}
-
-// tagFilterKeyForms lists the key spellings the query gate accepts (ADR-0227
-// keeps the gate lenient about tag keys and their spellings) with the
-// direction each carries. `exact:` does not change tag semantics — tag values
-// are matched exactly already — so it folds into its base direction; only the
-// `exclude[` family turns the predicate subtractive.
-var tagFilterKeyForms = []struct {
-	prefix  string
-	exclude bool
-}{
-	{"filter[tag:", false},
-	{"filter[exact:tag:", false},
-	{"exclude[tag:", true},
-	{"exclude[exact:tag:", true},
-}
-
-// splitTagFilterKey resolves one query key to its direction and tag key.
-// ok is false for keys outside every accepted spelling.
-func splitTagFilterKey(key string) (exclude bool, tagKey string, ok bool) {
-	if !strings.HasSuffix(key, "]") {
-		return false, "", false
-	}
-	inner := key[:len(key)-1]
-	for _, form := range tagFilterKeyForms {
-		if strings.HasPrefix(inner, form.prefix) {
-			return form.exclude, strings.TrimSpace(inner[len(form.prefix):]), true
-		}
-	}
-	return false, "", false
+	return tagfilter.ParseLegacy(raw)
 }
 
 // ParseKokuTagFilterParams parses the tag family in every spelling the gate
 // accepts: ?filter[tag:key]=value1,value2 (include), ?filter[exact:tag:key]=…
 // (same, equality is the tag matcher's only mode), and their ?exclude[
 // counterparts. Reading only `filter[tag:` made exclude and exact parameters
-// pass the gate and filter nothing (#1120) — the #1030 failure mode.
+// pass the gate and filter nothing (#1120) — the #1030 failure mode. The
+// spellings live in librobne/tags (ParseQueryParams) as one implementation.
 func ParseKokuTagFilterParams(queryParams map[string][]string) ([]TagFilter, error) {
-	filters := make([]TagFilter, 0)
-	for key, values := range queryParams {
-		exclude, tagKey, ok := splitTagFilterKey(key)
-		if !ok {
-			continue
-		}
-		if tagKey == "" {
-			return nil, fmt.Errorf("invalid tag filter key %q", key)
-		}
-		var tagValues []string
-		for _, rawValue := range values {
-			for _, part := range strings.Split(rawValue, ",") {
-				part = strings.TrimSpace(part)
-				if part != "" {
-					tagValues = append(tagValues, part)
-				}
-			}
-		}
-		if len(tagValues) == 0 {
-			return nil, fmt.Errorf("tag filter %q requires at least one value", key)
-		}
-		filters = append(filters, TagFilter{Key: tagKey, Values: tagValues, Exclude: exclude})
-	}
-	return filters, nil
+	return tagfilter.ParseQueryParams(queryParams)
 }
 
 // MergeTagFilters combines filters with the same key and direction by
 // unioning values. An exclude never merges into an include: the two carry
-// opposite predicates.
+// opposite predicates. Implementation: librobne/tags.Merge.
 func MergeTagFilters(filters []TagFilter) []TagFilter {
-	if len(filters) == 0 {
-		return nil
-	}
-	type mergeKey struct {
-		key     string
-		exclude bool
-	}
-	merged := make(map[mergeKey][]string, len(filters))
-	order := make([]mergeKey, 0, len(filters))
-	for _, filter := range filters {
-		if filter.Key == "" || len(filter.Values) == 0 {
-			continue
-		}
-		mk := mergeKey{key: filter.Key, exclude: filter.Exclude}
-		if _, ok := merged[mk]; !ok {
-			order = append(order, mk)
-		}
-		merged[mk] = appendUnique(merged[mk], filter.Values...)
-	}
-	out := make([]TagFilter, 0, len(order))
-	for _, mk := range order {
-		out = append(out, TagFilter{Key: mk.key, Values: merged[mk], Exclude: mk.exclude})
-	}
-	return out
+	return tagfilter.Merge(filters)
 }
 
 // splitTagFilterDirections separates the two predicate polarities every apply
 // site needs. Wildcard excludes are dropped: koku skips them, because "exclude
-// every row carrying the key" has no defined meaning there.
+// every row carrying the key" has no defined meaning there. Implementation:
+// librobne/tags.SplitDirections.
 func splitTagFilterDirections(filters []TagFilter) (include, exclude []TagFilter) {
-	for _, f := range filters {
-		if f.Key == "" || len(f.Values) == 0 {
-			continue
-		}
-		if !f.Exclude {
-			include = append(include, f)
-			continue
-		}
-		if len(f.Values) == 1 && f.Values[0] == "*" {
-			continue
-		}
-		exclude = append(exclude, f)
-	}
-	return include, exclude
-}
-
-func appendUnique(existing []string, values ...string) []string {
-	seen := make(map[string]struct{}, len(existing))
-	for _, value := range existing {
-		seen[value] = struct{}{}
-	}
-	for _, value := range values {
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		existing = append(existing, value)
-	}
-	return existing
-}
-
-func parseLegacyTagFilter(raw string) (key, value string, ok bool) {
-	idx := strings.Index(raw, ":")
-	if idx <= 0 {
-		return "", "", false
-	}
-	key = strings.TrimSpace(raw[:idx])
-	value = strings.TrimSpace(raw[idx+1:])
-	if key == "" {
-		return "", "", false
-	}
-	return key, value, true
+	return tagfilter.SplitDirections(filters)
 }
 
 // TagFiltersFromParams returns tag filters when the feature is enabled; otherwise nil.
