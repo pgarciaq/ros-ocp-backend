@@ -94,6 +94,12 @@ AND **zero** memory usage across all digest rows. Abandoned implies idle.
 
 Priority: `abandoned > idle` — a container cannot have both notifications.
 
+> **Correction (2026-12-08, #1116):** code **8** was later retired and is not
+> emitted at head — a `NotifAbandonedWorkload` constant no longer exists. Zero-usage
+> containers classify as `idle_state='zombie'` and emit code **5**; abandoned VMs
+> emit code **43**. The paragraph above and the `abandoned_containers` field
+> definition below describe the F26 behavior as it shipped.
+
 ### Savings Calculation
 
 For idle/abandoned containers, savings = 100% of current resource requests

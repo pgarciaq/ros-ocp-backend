@@ -1,0 +1,239 @@
+# Curated guidance for the generated notification-code tables (#1116).
+#
+# The row set, names, severities and API messages come from
+# internal/notifications (Definitions, CodeNames, pluginCatalogCodes) and are
+# rendered by cmd/docsgen into marker blocks. This file holds only what the
+# code cannot say:
+#
+#   codes    per notification code — the scope nuance for codes that surface in
+#            a nested object, whether the code is reserved (no emitter today),
+#            and the operator remediation shown in the public catalog.
+#   plugins  per plugin and code — when that plugin emits the code, which the
+#            catalog message cannot state because one code fires for different
+#            reasons in different plugins.
+#
+# Keys must exist in the code catalog, and a plugins entry must name a code its
+# filter[plugin] set returns: an entry that no longer renders fails generation,
+# so a deletion cannot leave stale guidance behind.
+codes:
+  1:
+    what: "Wait for more data or treat recommendation as tentative"
+  2:
+    what: "Fix operator upload; verify cluster connectivity"
+  3:
+    what: "Increase memory request/limit or fix app memory leak"
+  4:
+    reserved: true
+    intent: "MachineSet / PDB — see `docs-site/known-issues.md`"
+  5:
+    what: "Right-size down, scale to zero, or decommission"
+  6:
+    what: "Confirm change; no action if intentional"
+  7:
+    what: "Wait before acting; rec may shift"
+  8:
+    reserved: true
+    what: "*Not emitted — zero-usage containers are classified `idle_state='zombie'` and emit code 5*"
+    intent: "Container abandoned — retired in favour of `idle_state='zombie'` (code 5); the code and name stay defined"
+  9:
+    what: "Plan capacity; watch for OOM"
+  10:
+    what: "Consider MIG, smaller profile, or remove GPU"
+  11:
+    what: "Consider consolidation / fewer nodes"
+  12:
+    what: "Reduce requests or add capacity"
+  13:
+    what: "Consider different instance family / balance workloads"
+  14:
+    reserved: true
+    intent: "MachineAutoscaler — Tier 3 autoscaler advice (not node idle)"
+  15:
+    what: "Review idle detection; consider consolidation or decommission"
+  16:
+    reserved: true
+    intent: "MachineAutoscaler — Tier 3 autoscaler advice (flapping)"
+  17:
+    reserved: true
+    intent: "MachineAutoscaler — Tier 3 autoscaler advice (no autoscaler on variable load)"
+  18:
+    what: "Power off, delete, or resize down"
+  19:
+    what: "Reduce vCPU/memory (may need restart)"
+  20:
+    what: "Delete PVC if truly unused"
+  21:
+    reserved: true
+    intent: "HPA — replica display exists, scaling advice does not"
+  22:
+    reserved: true
+    intent: "HPA — managed-workload notice; replica advice suppressed"
+  23:
+    reserved: true
+    intent: "Cloud instance catalog — MachineSet tier 2"
+  24:
+    reserved: true
+    intent: "Cloud instance catalog — MachineSet tier 2"
+  25:
+    what: "Configure cost model; savings N/A"
+  26:
+    what: "Remove GPU request or reclaim GPU"
+  27:
+    what: "Larger MIG profile / more HBM"
+  28:
+    what: "Install DCGM; classification limited"
+  29:
+    what: "Shrink via new PVC + migration (cannot shrink in place)"
+  30:
+    what: "Expand PVC or investigate growth"
+  31:
+    what: "Delete orphan snapshot"
+  32:
+    what: "Review retention; candidate for deletion"
+  33:
+    what: "Delete redundant older snapshot"
+  34:
+    what: "Apply retention policy"
+  35:
+    what: "Review backup retention for cost"
+  36:
+    what: "Enable sharing / replicas on node — see [GPU time-slicing](../features/gpu-time-slicing.md)"
+  37:
+    what: "Plan expansion; install qemu-guest-agent"
+  38:
+    what: "Install qemu-guest-agent for better sizing"
+  39:
+    what: "Faster storage class or storage-optimized type"
+  40:
+    what: "Expand disk/filesystem soon"
+  41:
+    what: "Consider matching instance type CR"
+  42:
+    what: "Expand immediately"
+  43:
+    what: "Delete or power off VM"
+  44:
+    what: "Stabilize agent; rec uses hypervisor metrics"
+  45:
+    what: "Wait for ≥1 full day of samples"
+  46:
+    what: "Install guest agent; Linux defaults used"
+  47:
+    what: "P95 sizing accounts for spikes; optional ignore"
+  48:
+    what: "Investigate crash loop / instability"
+  49:
+    what: "Usage not stable enough to downsize yet"
+  50:
+    what: "Remove GPU assignment"
+  51:
+    what: "Smaller MIG/vGPU or time-slicing"
+  52:
+    what: "Larger GPU or more frame buffer"
+  53:
+    what: "More powerful GPU"
+  54:
+    what: "Reduce GPU count on VM"
+  55:
+    what: "Consider **n1** network-optimized instance type"
+  56:
+    what: "Apply `recommended_vgpu_profile` on guest"
+  57:
+    what: "Do not time-slice; resize GPU or reduce FB pressure"
+  58:
+    what: "Consider storage optimized for throughput"
+  59:
+    what: "Consider storage optimized for IOPS"
+  60:
+    what: "Set `metadata.is_redundant_placement`; spread HA peers with anti-affinity or topology spread"
+  61:
+    what: "Rebalance profile/prefix groups across nodes (skew ratio)"
+  62:
+    what: "Review coupled workloads; `metadata.has_shared_storage` (profile proxy until PVC on ROS CSV)"
+  63:
+    what: "Reduce memory or use hosts with larger NUMA nodes (`metadata.numa_oversized`)"
+  64:
+    what: "Schedule power-off during inactive periods; see `is_power_off_candidate`"
+  65:
+    what: "High throughput or packet drops on network-bound VM"
+  66:
+    what: "High PPS with small packets on network-bound VM"
+  67:
+    what: "Consider lower-cost storage tier"
+  68:
+    what: "IOPS-optimized storage recommended"
+  69:
+    what: "Throughput-optimized storage recommended"
+  70:
+    what: "Raise the hard limit or reduce namespace usage before admission fails"
+  71:
+    what: "Tighten the hard limit to the recommended value; reclaim the excess capacity"
+  72:
+    what: "Resources sit at the hard limit — new pods may fail admission; raise it now"
+  73:
+    what: "Raise the cluster quota or rebalance namespaces across it"
+  74:
+    what: "Limited headroom for additional pods — review before consolidation"
+  75:
+    reserved: true
+    intent: "MachineAutoscaler — min-replicas reservation advice"
+  76:
+    what: "Review `node_count_reduction` and scale down MachineSet manually"
+  77:
+    what: "Treat as early signal; accuracy improves with more days"
+  79:
+    area: "Node (detail `business_hours` or robne BH sibling)"
+    what: "Do not treat BH cores/GiB as 24/7 capacity; overnight spikes are excluded"
+  80:
+    area: "GPU (container detail `gpu.{term}.business_hours` or robne BH sibling)"
+    what: "Overnight training and off-hours bursts are excluded; do not merge into list badges"
+  81:
+    area: "GPU (timeslicing detail `business_hours` or robne BH sibling)"
+    what: "Overnight training and off-hours bursts are excluded; do not merge into list badges"
+  82:
+    area: "VM (detail `business_hours` or robne BH sibling)"
+    what: "Overnight batch and off-hours bursts are excluded; thin nest (vCPU/GiB only); do not merge into the parent VM notifications array"
+  83:
+    # pluginCatalogCodes omits 83, so filter[plugin]=node does not return it even
+    # though librobne/node emits NODE_HOSTED_SCOPE; the area is hand-set until
+    # that filter gap is fixed (#1142).
+    area: "Node"
+    what: "Worker MachineSets are the rightsizing surface; hosted control planes size separately (HCP capacity surface)"
+  84:
+    what: "Keep N+1, drain in order; smaller instances, never fewer subscriptions"
+  85:
+    what: "Never below install minimums; quorum protected by mechanism"
+  86:
+    what: "Investigate crash loop; cost downsize withheld while churning"
+  87:
+    what: "Investigate Memory/Disk/PID pressure; consolidation withheld while pressured"
+  88:
+    what: "The reported usage cannot be real; check the producer for double-counting or misattributed pods. Sizing on the node is unreliable until the data is corrected. The code clears by itself once corrected data replaces the window"
+  91:
+    what: "`node_count_reduction` stays `0` for this node because the surviving nodes' free CPU/memory requests or pod slots are below the candidate's daily peak. The node's right-sizing values are unaffected. Adding capacity, lowering requests, or spreading pods may make the removal provable"
+
+plugins:
+  # pvc: code 1 is a confidence threshold here, not the container data-days
+  # message; the table renders this text instead of the catalog message.
+  pvc:
+    1: "Low confidence (`confidence_level` below threshold, `data_days` > 0)"
+    20: "Orphaned (no pod mount or zero usage detected)"
+    25: "No cost data available for savings (Masu storage rates unavailable)"
+    29: "Oversized (capacity exceeds usage beyond threshold)"
+    30: "Near full (projected to exhaust within the alert window)"
+    77: "Sparse data (`data_days` at or below `sparse_data_threshold`, default 2)"
+  snapshot:
+    31: "Source PVC deleted, age > orphan threshold"
+    32: "Age > never-restored threshold, never restored"
+    33: "Older snapshot when newer ones exist for the same PVC"
+    34: "Age > stale threshold, never restored"
+    35: "Backup-tool annotation (Velero/OADP, etc.)"
+  quota:
+    70: "`risk_level` is `high`"
+    71: "`recommendation_type` is `tighten`"
+    72: "Any resource at or above the hard limit"
+  cluster-quota:
+    70: "CRQ at high utilization risk"
+    71: "CRQ tighten recommendation generated"
+    72: "CRQ resource blocking (used >= hard)"
+    73: "CRQ at capacity alert"

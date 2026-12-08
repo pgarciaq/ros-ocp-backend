@@ -1,6 +1,6 @@
 # container
 
-> **Last verified:** 2026-09-14
+> **Last verified:** 2026-12-08
 
 Package: [`internal/plugins/container`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/container)
 
@@ -125,22 +125,25 @@ See [Business hours](business-hours.md) and [Business Hours feature](../features
 
 ## Notification codes
 
-`filter[plugin]=container` returns codes **1, 2, 3, 5, 6, 7, 8, 9, 21, 22, 25, 77**.
+<!-- docsgen:begin plugin-notification-codes:container -->
+`filter[plugin]=container` returns codes **1, 2, 3, 5, 6, 7, 8, 9, 21, 22, 25, 77, 86**.
 
 | Code | Name | Severity | Meaning |
 |------|------|----------|---------|
 | 1 | `LOW_CONFIDENCE` | WARNING | Less than 4 days of data available for this workload |
-| 2 | `STALE_DATA` | WARNING | Cluster not reporting within staleness window |
-| 3 | `OOM_DETECTED` | CRITICAL | OOM events detected in term window |
+| 2 | `STALE_DATA` | WARNING | No new metrics data received for more than 48 hours |
+| 3 | `OOM_DETECTED` | CRITICAL | OOM kill events detected within the analysis window |
 | 5 | `IDLE_WORKLOAD` | INFO | Workload uses less than 1% of requested resources |
-| 6 | `RECOMMENDATION_APPLIED` | INFO | Current requests match prior recommendation |
+| 6 | `RECOMMENDATION_APPLIED` | INFO | Resource change detected matching a previous recommendation |
 | 7 | `NEW_WORKLOAD` | INFO | Less than 24 hours of data — recommendation may be unstable |
-| 8 | `ABANDONED_WORKLOAD` | WARNING | Workload has zero usage for more than 72 hours |
+| 8 | `ABANDONED_WORKLOAD` | WARNING | *Reserved — not emitted today.* Workload has zero usage for more than 72 hours |
 | 9 | `MEMORY_TRENDING_UP` | WARNING | Memory usage trend suggests capacity risk within 30 days |
-| 21 | `HPA_SATURATED` | WARNING | Reserved — not currently emitted |
-| 22 | `HPA_ACTIVE` | INFO | Reserved — not currently emitted |
+| 21 | `HPA_SATURATED` | WARNING | *Reserved — not emitted today.* HPA at maxReplicas sustained — scaling is bottlenecked |
+| 22 | `HPA_ACTIVE` | INFO | *Reserved — not emitted today.* Workload is managed by an HPA — replica count recommendations suppressed |
 | 25 | `NO_COST_DATA` | INFO | No cost data available — savings estimate not computed |
 | 77 | `SPARSE_DATA` | INFO | Recommendation based on limited data; accuracy improves with more observation time |
+| 86 | `UNSTABLE_CONTAINER` | WARNING | Container restarted repeatedly in the observation window — possible crash loop; downsize withheld |
+<!-- docsgen:end plugin-notification-codes:container -->
 
 Filter: `GET /recommendations/openshift/notification-codes?filter[plugin]=container`.
 

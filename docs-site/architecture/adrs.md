@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-08
 
 Architecture Decision Records (ADRs) document significant design choices in
 ros-ocp-backend: the problem context, the decision made, and its consequences.
@@ -8,7 +8,7 @@ They preserve the reasoning behind the native recommendation engine, plugin
 architecture, ingestion pipeline, API contracts, and operational policies so
 future contributors can understand *why* the system works the way it does.
 
-The project maintains **352 ADRs** in the repository under `docs/adr/`. Each
+The project maintains **<!-- docsgen:begin adr-count -->352<!-- docsgen:end adr-count --> ADRs** in the repository under `docs/adr/`. Each
 record follows [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).
 Numbers are never reused: nine numbers in the range are retired rather than
 missing (see the index note), and the absorbing record names the former number.

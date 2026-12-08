@@ -48,6 +48,19 @@ GATED_PAGES=(
     "docs-site/contributing.md"
     "docs-site/development.md"
     "docs-site/changelog.md"
+    # Generated marker blocks (#1116): docsgen rewrites only the marked regions,
+    # and a rewrite here means the committed block was stale.
+    "docs-site/architecture/notification-codes.md"
+    "docs-site/api-reference/notification-codes.md"
+    "docs-site/plugin-reference/container.md"
+    "docs-site/plugin-reference/namespace.md"
+    "docs-site/plugin-reference/pvc.md"
+    "docs-site/plugin-reference/snapshot.md"
+    "docs-site/plugin-reference/quota.md"
+    "docs-site/plugin-reference/cluster-quota.md"
+    "docs-site/plugin-reference/index.md"
+    "docs-site/architecture/adrs.md"
+    "docs/architecture/notification-codes.md"
 )
 
 fail=0

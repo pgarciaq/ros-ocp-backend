@@ -39,6 +39,19 @@ var pluginCatalogCodes = map[string][]int16{
 	"cluster-quota": {70, 71, 72, 73},
 }
 
+// PluginCatalogCodes returns a copy of the per-plugin code sets that
+// filter[plugin] selects from, keyed by plugin name. A code appears under every
+// plugin that can emit it (reserved codes included), which is what the
+// generated documentation tables render (#1116). Callers must not mutate the
+// returned slices.
+func PluginCatalogCodes() map[string][]int16 {
+	out := make(map[string][]int16, len(pluginCatalogCodes))
+	for name, codes := range pluginCatalogCodes {
+		out[name] = slices.Clone(codes)
+	}
+	return out
+}
+
 // BuildCatalog returns notification catalog entries sorted by code ascending.
 // pluginFilter, when non-empty, limits results to codes associated with that plugin name.
 func BuildCatalog(pluginFilter string) CatalogResponse {

@@ -1,6 +1,6 @@
 # ROS UI Integration Guide
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-08
 
 Practical API reference for **koku-ui** developers building OpenShift Resource Optimization
 (ROS) pages against the native Go engine in `ros-ocp-backend`.
@@ -437,7 +437,7 @@ Highlight these rows for potential decommissioning. Show full savings estimate w
 - Show a sortable PatternFly **Table** with columns: container, namespace, cluster, tags, CPU request/limit (current vs recommended), memory request/limit (current vs recommended), state, and potential savings.
 - Render **Tags** with a count + popover (`RecommendationTagsLink`); show **State** with `OptimizationStateCell` (Active badge for healthy rows; idle/zombie and data-quality badges when set).
 - Default sort to `last_reported` descending; expose `order_by` for savings and variation columns (`cpu_variation_medium_cost`, etc.).
-- Color-code rows with **Badge** plus text labels (never color alone): red for abandoned (code 8), orange for idle (code 5), yellow for over-provisioned (negative variation), green for well-sized.
+- Color-code rows with **Badge** plus text labels (never color alone): red for zombie containers (`idle_state: "zombie"`, code 5) and abandoned VMs (code 43), orange for idle rows (code 5), yellow for over-provisioned (negative variation), green for well-sized.
 - Link each row to the detail view (`GET /recommendations/openshift/{id}`) for usage plots (digest percentiles), term selection, and notification details.
 - Default to **cost** engine and **medium_term**; provide toggles for engine and term on list and detail views.
 - Show **confidence_level** as a badge or **Progress** bar; warn when below 0.5 or notification codes 1/7 are present.
@@ -1650,7 +1650,7 @@ Complements `GET /recommendations/openshift/savings-summary` (Section 6) with wo
 ### UI Integration Recommendations
 
 - Show fleet summary as dashboard **Card** tiles: total containers, active, idle, abandoned.
-- Use **Badge** counts for idle (code 5) and abandoned (code 8) with links to filtered recommendation lists.
+- Use **Badge** counts for idle (code 5) and abandoned — VM code **43**; containers are `idle_state: "zombie"` with code **5**, since code 8 is not emitted — with links to filtered recommendation lists.
 - Display `total_monthly_savings` alongside savings-summary for a complete fleet overview.
 - Show `cluster_count` and `currency` in the dashboard header.
 - Wire idle/abandoned tile clicks to container list with appropriate notification code filters.

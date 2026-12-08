@@ -204,15 +204,17 @@ Gating: same Visual Insights gate as age-distribution (default on). See
 
 ## Notification codes
 
-Filter the catalog: `GET /recommendations/openshift/notification-codes?filter[plugin]=snapshot`.
+<!-- docsgen:begin plugin-notification-codes:snapshot -->
+`filter[plugin]=snapshot` returns codes **31, 32, 33, 34, 35**.
 
-| Code | Name | When |
-|------|------|------|
-| **31** | `NotifSnapshotOrphaned` | Source PVC deleted, age > orphan threshold |
-| **32** | `NotifSnapshotNeverUsed` | Age > never-restored threshold, never restored |
-| **33** | `NotifSnapshotRedundant` | Older snapshot when newer ones exist for same PVC |
-| **34** | `NotifSnapshotStale` | Age > stale threshold, never restored |
-| **35** | `NotifSnapshotManaged` | Backup-tool annotation (Velero/OADP, etc.) |
+| Code | Name | Severity | Meaning |
+|------|------|----------|---------|
+| 31 | `SNAPSHOT_ORPHANED` | WARNING | Source PVC deleted, age > orphan threshold |
+| 32 | `SNAPSHOT_NEVER_RESTORED` | INFO | Age > never-restored threshold, never restored |
+| 33 | `SNAPSHOT_REDUNDANT` | INFO | Older snapshot when newer ones exist for the same PVC |
+| 34 | `SNAPSHOT_STALE` | INFO | Age > stale threshold, never restored |
+| 35 | `SNAPSHOT_MANAGED` | INFO | Backup-tool annotation (Velero/OADP, etc.) |
+<!-- docsgen:end plugin-notification-codes:snapshot -->
 
 `active` classifications emit no snapshot notification code.
 

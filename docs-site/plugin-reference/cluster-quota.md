@@ -165,15 +165,16 @@ Engine: [`ResolveClusterQuotaSettings`](https://github.com/pgarciaq/ros-ocp-back
 
 ### Notification codes
 
-CRQ rows may emit codes **70–73**. Filter the catalog with
-`GET .../notification-codes/?filter[plugin]=cluster-quota`.
+<!-- docsgen:begin plugin-notification-codes:cluster-quota -->
+`filter[plugin]=cluster-quota` returns codes **70, 71, 72, 73**.
 
-| Code | Name | Description |
-|------|------|-------------|
-| **70** | `QUOTA_NEAR_CAPACITY` | CRQ at high utilization risk |
-| **71** | `QUOTA_OVERSIZED` | CRQ tighten recommendation generated |
-| **72** | `QUOTA_BLOCKING` | CRQ resource blocking (used >= hard) |
-| **73** | `CLUSTER_QUOTA_AT_CAPACITY` | CRQ at capacity alert |
+| Code | Name | Severity | Meaning |
+|------|------|----------|---------|
+| 70 | `QUOTA_NEAR_CAPACITY` | WARNING | CRQ at high utilization risk |
+| 71 | `QUOTA_OVERSIZED` | INFO | CRQ tighten recommendation generated |
+| 72 | `QUOTA_BLOCKING` | CRITICAL | CRQ resource blocking (used >= hard) |
+| 73 | `CLUSTER_QUOTA_AT_CAPACITY` | WARNING | CRQ at capacity alert |
+<!-- docsgen:end plugin-notification-codes:cluster-quota -->
 
 Object-count resources (`count/deployments.apps`, `count/secrets`, etc.) contribute to
 **risk_level** and **blocking notifications** (code 72) only. They are not exposed in API

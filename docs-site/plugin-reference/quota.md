@@ -112,13 +112,15 @@ range guard live here: [Quota Trend](../api-reference/quota-trend.md). Get a rea
 
 ### Notification codes
 
-Namespace ResourceQuota rows may emit codes **70–72**:
+<!-- docsgen:begin plugin-notification-codes:quota -->
+`filter[plugin]=quota` returns codes **70, 71, 72**.
 
-| Code | Name | When |
-|------|------|------|
-| **70** | `NotifQuotaNearCapacity` | `risk_level` is `high` |
-| **71** | `NotifQuotaOversized` | `recommendation_type` is `tighten` |
-| **72** | `NotifQuotaBlocking` | Any resource at or above hard limit |
+| Code | Name | Severity | Meaning |
+|------|------|----------|---------|
+| 70 | `QUOTA_NEAR_CAPACITY` | WARNING | `risk_level` is `high` |
+| 71 | `QUOTA_OVERSIZED` | INFO | `recommendation_type` is `tighten` |
+| 72 | `QUOTA_BLOCKING` | CRITICAL | Any resource at or above the hard limit |
+<!-- docsgen:end plugin-notification-codes:quota -->
 
 Filter the catalog: `GET /recommendations/openshift/notification-codes?filter[plugin]=quota`.
 Code **73** applies to the `cluster-quota` plugin only.

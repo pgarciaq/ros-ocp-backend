@@ -153,16 +153,18 @@ See [Recommendation History & Quality](../features/history-and-quality.md#qualit
 
 ## Notification codes
 
-PVC rows may emit sizing and risk codes; code **25** (`NotifNoCostData`) when Masu storage rates are unavailable.
+<!-- docsgen:begin plugin-notification-codes:pvc -->
+`filter[plugin]=pvc` returns codes **1, 20, 25, 29, 30, 77**.
 
-| Code | Trigger |
-|------|---------|
-| 1 | Low confidence (`confidence_level` below threshold, `data_days > 0`) |
-| 20 | Orphaned (no pod mount / zero usage detected) |
-| 25 | No cost data available for savings |
-| 29 | Oversized (capacity exceeds usage beyond threshold) |
-| 30 | Near full (projected to exhaust within alert window) |
-| 77 | Sparse data (`data_days` at or below `sparse_data_threshold`, default 2) |
+| Code | Name | Severity | Meaning |
+|------|------|----------|---------|
+| 1 | `LOW_CONFIDENCE` | WARNING | Low confidence (`confidence_level` below threshold, `data_days` > 0) |
+| 20 | `PVC_ORPHANED` | WARNING | Orphaned (no pod mount or zero usage detected) |
+| 25 | `NO_COST_DATA` | INFO | No cost data available for savings (Masu storage rates unavailable) |
+| 29 | `PVC_OVERSIZED` | INFO | Oversized (capacity exceeds usage beyond threshold) |
+| 30 | `PVC_NEAR_FULL` | WARNING | Near full (projected to exhaust within the alert window) |
+| 77 | `SPARSE_DATA` | INFO | Sparse data (`data_days` at or below `sparse_data_threshold`, default 2) |
+<!-- docsgen:end plugin-notification-codes:pvc -->
 
 Filter: `GET /recommendations/openshift/notification-codes?filter[plugin]=pvc`.
 

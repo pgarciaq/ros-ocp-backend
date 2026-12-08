@@ -1,13 +1,17 @@
 # Plugin Reference
 
-> **Last verified:** 2026-10-05
+> **Last verified:** 2026-12-08
 
 This section documents each recommendation plugin: endpoints, settings, savings behavior,
 and links to feature docs.
 
 **All pages under `plugin-reference/` are hand-maintained** in `docs-site/plugin-reference/`
 and committed to git. Edit them directly — do **not** expect `make docs-build` or CI to
-regenerate them from Go source.
+regenerate them from Go source. The exception is a marked `docsgen` region — the
+[trait matrix](#trait-matrix) below and each plugin page's notification-code table — which
+`cmd/docsgen` renders from the plugin registry and the notification catalog
+(`make docs-generate`). A plugin added to `internal/plugins/plugins.go` appears in both
+without a hand edit; a code added to a plugin's `filter[plugin]` set appears in its table.
 
 For product behavior (capabilities, algorithms, configuration), prefer:
 
@@ -32,6 +36,7 @@ signatures and design notes: [Plugin Architecture §4](../architecture/plugin-ar
 | Edit a plugin page | Change `docs-site/plugin-reference/<name>.md` and commit |
 | Preview the site | `make docs-serve` (does **not** overwrite plugin-ref) |
 | Assemble `contributing.md` / `changelog.md` copies | `make docs-generate` (CI runs this before Pages build) |
+| Regenerate the marked reference blocks (trait matrix, catalog tables, ADR count) | `make docs-generate` (runs `cmd/docsgen`) |
 | Verify the committed copies were not overwritten | `make docs-check-generated` (CI runs this before Pages build) |
 | Optional gomarkdoc dump (maintainers only) | `DOC_GENERATE_GOMARKDOC=1 make docs-generate` — **overwrites** curated `plugin.md`, `kruize.md`, and `example.md`; review the diff carefully |
 
@@ -64,20 +69,22 @@ internal/plugins/
 See also the author-facing [Plugin Traits](../architecture/plugin-traits.md) catalog for explanations of each
 interface.
 
+<!-- docsgen:begin plugin-trait-matrix -->
 | Plugin | CSVIngestor | IngestHook | APIProvider | APIEnricher | RetentionProvider | TermProvider |
 |--------|:-----------:|:----------:|:-----------:|:-----------:|:-----------------:|:------------:|
-| container | ✓ | | | | ✓ | ✓ (max 90d) |
-| gpu | | ✓ | ✓ | ✓ | ✓ | ✓ (max 90d) |
-| node | | ✓ | ✓ | | ✓ | ✓ (max 90d) |
-| pvc | ✓ | | ✓ | | ✓ | ✓ (max 365d) |
-| quota | | | ✓ | | ✓ | |
-| cluster-quota | ✓ | | ✓ | | ✓ | |
-| namespace | ✓ | | ✓ | | ✓ | ✓ (max 90d) |
-| snapshot | ✓ | | ✓ | | | |
-| slo | ✓ | | | | ✓ | |
-| hcp | ✓ | ✓ | ✓ | | | ✓ (max 90d) |
-| vm | ✓ | | ✓ | | ✓ | ✓ (max 90d) |
-| kruize | | | | | | |
+| cluster-quota | ✓ |  | ✓ |  | ✓ |  |
+| container | ✓ |  |  |  | ✓ | ✓ (max 90d) |
+| gpu |  | ✓ | ✓ | ✓ | ✓ | ✓ (max 90d) |
+| hcp | ✓ | ✓ | ✓ |  |  |  |
+| kruize |  |  |  |  |  |  |
+| namespace | ✓ |  | ✓ |  | ✓ | ✓ (max 90d) |
+| node |  | ✓ | ✓ |  | ✓ | ✓ (max 90d) |
+| pvc | ✓ |  | ✓ |  | ✓ | ✓ (max 365d) |
+| quota |  |  | ✓ |  | ✓ |  |
+| slo | ✓ |  |  |  | ✓ |  |
+| snapshot | ✓ |  | ✓ |  |  |  |
+| vm | ✓ |  | ✓ |  | ✓ | ✓ (max 90d) |
+<!-- docsgen:end plugin-trait-matrix -->
 
 ## Plugin dependencies
 

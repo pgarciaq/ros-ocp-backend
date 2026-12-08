@@ -1585,6 +1585,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **Reference tables are generated from the code that owns them
+  ([#1116](https://github.com/pgarciaq/ros-ocp-backend/issues/1116)):** the
+  notification-code tables, the plugin trait matrix and the ADR count were
+  second copies of lists the code owns, and nothing regenerated or counted them.
+  They had drifted in both directions: the public catalog presented code **8**
+  as a container signal (no engine path emits it — zero-usage containers are
+  `idle_state='zombie'` with code **5**), the API page showed `"count": 82` for
+  a catalog of **88**, the container page's `filter[plugin]=container` list
+  omitted **86** `UNSTABLE_CONTAINER`, and both master tables omitted codes (the
+  internal one lacked 64–69, 70–73, 75, 84 and 85). The PVC, snapshot and quota
+  pages still named codes by retired constants (`NotifNoCostData`,
+  `NotifSnapshotNeverUsed`, `NotifQuotaNearCapacity`) rather than the
+  `CodeNames` the API serves; the plugin matrix showed `hcp` as a
+  `TermProvider` when it is not one (the same hcp drift #1058 recorded); the
+  Quotas section said the ResourceQuota plugins emit no codes while **70–73**
+  exist; and the Nodes sentence omitted **84**, **85**, **88** and **91**.
+  `cmd/docsgen` now renders the marked regions of eleven committed pages — the
+  two catalog tables, the API example and `filter[plugin]` enum, six per-plugin
+  code tables, the internal reserved-code table (which had already dropped 8 and
+  75), the public page's by-feature `Emitted:`/`Reserved:` sentences, the trait
+  matrix and the ADR count — from `internal/notifications` (`Definitions`,
+  `CodeNames`, `pluginCatalogCodes`) and `internal/plugin.All()`;
+  `make docs-generate` runs it and `make docs-check-generated` fails when a
+  committed block is stale, so removing a code, adding a plugin or adding an ADR
+  cannot leave the page behind. The rows are the code's: names, severities and
+  messages come from the catalog, and the plugin matrix uses the traits each
+  plugin's type actually implements. What the code cannot say stays curated in
+  `docs/docsgen/notification-guidance.yaml` (remediation, the nested-BH scope
+  for 79–82, which codes are reserved and why, and each plugin's own trigger
+  text for a code it shares with another plugin); a guidance entry for a code
+  the catalog no longer defines, or for a code its plugin's filter does not
+  return, fails generation instead of lingering as a phantom row. A test also
+  fails when a plugin page next to a `filter[plugin]` claim lists codes without
+  a generated block, so a new hand copy cannot appear. Generating the tables
+  surfaced two codes the engine emits but the catalog or filter does not cover
+  (node **83**, GPU **78**), recorded in
+  [#1142](https://github.com/pgarciaq/ros-ocp-backend/issues/1142) because
+  changing the catalog is out of scope here. The per-plugin `TermProvider` rows
+  stay hand-written because their "No" reasons are prose, so a test now compares
+  each one against the registry's terms and `MaxWindowDays` instead.
+  `docs/operations/stale-detection.md`, `docs-site/ui-integration-guide.md` and
+  the F26 feature note lose the retired code-8 claim, and the ADR page's literal
+  352 becomes the directory count.
+
 - **Plans and ADRs stop describing state that head contradicts
   ([#1060](https://github.com/pgarciaq/ros-ocp-backend/issues/1060)):** the
   internal record instructed its readers into defects. Two plans said

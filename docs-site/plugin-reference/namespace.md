@@ -82,15 +82,17 @@ See [Business hours](business-hours.md) and [Business Hours feature](../features
 
 ## Notification codes
 
-Namespace rows may emit:
+<!-- docsgen:begin plugin-notification-codes:namespace -->
+`filter[plugin]=namespace` returns codes **1, 2, 7, 9, 77**.
 
-| Code | Name | Severity | Message |
+| Code | Name | Severity | Meaning |
 |------|------|----------|---------|
-| **1** | `LOW_CONFIDENCE` | WARNING | Less than 4 days of data available for this workload |
-| **2** | `STALE_DATA` | WARNING | No new metrics data received for more than 48 hours |
-| **7** | `NEW_WORKLOAD` | INFO | Less than 24 hours of data — recommendation may be unstable |
-| **9** | `MEMORY_TRENDING_UP` | WARNING | Memory usage trend suggests capacity risk within 30 days |
-| **77** | `SPARSE_DATA` | INFO | Recommendation based on limited data; accuracy improves with more observation time |
+| 1 | `LOW_CONFIDENCE` | WARNING | Less than 4 days of data available for this workload |
+| 2 | `STALE_DATA` | WARNING | No new metrics data received for more than 48 hours |
+| 7 | `NEW_WORKLOAD` | INFO | Less than 24 hours of data — recommendation may be unstable |
+| 9 | `MEMORY_TRENDING_UP` | WARNING | Memory usage trend suggests capacity risk within 30 days |
+| 77 | `SPARSE_DATA` | INFO | Recommendation based on limited data; accuracy improves with more observation time |
+<!-- docsgen:end plugin-notification-codes:namespace -->
 
 Catalog: `GET /recommendations/openshift/notification-codes?filter[plugin]=namespace`.
 

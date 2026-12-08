@@ -127,8 +127,10 @@ Fresh reporting clears `stale` and removes code 2 on the next recommendation run
 
 - **Idle vs stale:** Idle workloads (low CPU/memory) still report metrics; they
   get idle notifications, not staleness.
-- **Abandoned vs stale:** Zero usage for 72+ hours is code 8 (abandoned), not
-  staleness.
+- **Abandoned vs stale:** A container with no measurable usage is classified
+  `idle_state='zombie'` and emits code **5**, not code **8** (which no engine path
+  emits) and not staleness. There is no 72-hour zero-usage rule; zombie is a
+  window-shape classification, not an age threshold.
 - **Delayed uploads:** As long as ingestion updates `last_reported_at` within
   the threshold, recommendations stay non-stale even if digest dates lag.
 - **Workload type change:** When a container's deployment type changes (e.g.,

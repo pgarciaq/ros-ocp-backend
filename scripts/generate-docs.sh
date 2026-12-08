@@ -12,6 +12,11 @@ set -euo pipefail
 #       CONTRIBUTING.md       → docs-site/contributing.md  (with path rewrites)
 #       CHANGELOG.md          → docs-site/changelog.md     (repo links → GitHub blob)
 #       docs-site/development.md stub when missing
+#   - cmd/docsgen rewrites only the text between <!-- docsgen:begin <slug> -->
+#     and <!-- docsgen:end <slug> --> markers inside the curated pages (the
+#     public, internal and per-plugin notification catalog tables, the internal
+#     reserved-code table, the plugin trait matrix, the ADR count). It never
+#     touches a page without a marker (#1116).
 #
 # docs/known-issues.md is an internal stub; docs-site/known-issues.md is the
 # canonical page and is hand-maintained. Never copy one over the other (#777).
@@ -76,6 +81,16 @@ else
 fi
 
 echo "Assembling site content (contributing, changelog)..."
+
+# Generated reference blocks inside curated pages (#1116). Requires the Go
+# toolchain; the docs-pdf workflow has none, so it renders the committed blocks
+# and the docs workflow's check-generated step is what verifies them.
+if command -v go >/dev/null 2>&1; then
+    echo "Rendering generated reference blocks (cmd/docsgen)..."
+    (cd "$ROOT_DIR" && go run ./cmd/docsgen -root "$ROOT_DIR")
+else
+    echo "Skipping cmd/docsgen (no go toolchain) — 'make docs-check-generated' verifies the blocks"
+fi
 
 # Do not copy docs/architecture or docs/operations over docs-site/ — those trees
 # are curated and committed under docs-site/ (see #415–#417).
