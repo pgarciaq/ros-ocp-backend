@@ -32,6 +32,30 @@ type clusterInstanceTypesResponse struct {
 	Preferences   clusterPreferencesSummary `json:"preferences"`
 }
 
+// emptyClusterInstanceTypes is the route's empty outcome: the catalog exists per
+// cluster, so a request that resolves to no readable cluster reads the shape
+// with nothing in it rather than an error (#1119, #979).
+func emptyClusterInstanceTypes(clusterUUID string) clusterInstanceTypesResponse {
+	return clusterInstanceTypesResponse{
+		ClusterUUID:   clusterUUID,
+		InstanceTypes: []clusterInstanceTypeItem{},
+		Preferences:   clusterPreferencesSummary{},
+	}
+}
+
+// requestedClusterUUIDSQLForm returns the request's cluster identity in its
+// canonical UUID spelling, or "" when it is not a UUID. It is what the empty
+// shape echoes: an alias that resolved to nothing has no canonical UUID to
+// report, and echoing the raw alias in a `cluster_uuid` field would be a lie
+// about its type.
+func requestedClusterUUIDSQLForm(identity string) string {
+	parsed, err := uuid.Parse(identity)
+	if err != nil {
+		return ""
+	}
+	return parsed.String()
+}
+
 // GetClusterInstanceTypes handles GET /recommendations/openshift/instance-types/.
 func GetClusterInstanceTypes(c echo.Context) error {
 	xrhid, err := requireXRHID(c)
@@ -39,40 +63,59 @@ func GetClusterInstanceTypes(c echo.Context) error {
 		return err
 	}
 	orgID := xrhid.Identity.OrgID
-	clusterUUIDStr := c.QueryParam("cluster_uuid")
-	if clusterUUIDStr == "" {
+	userPerms := get_user_permissions(c)
+	hlog := requestLogger(c, orgID)
+
+	identity := clusterIdentityValue(c)
+	if !clusterNamed(c, identity) {
 		return c.JSON(http.StatusBadRequest, echo.Map{
 			"error":   "bad_request",
 			"message": "cluster_uuid query parameter is required",
 		})
 	}
-	clusterUUID, err := uuid.Parse(clusterUUIDStr)
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, echo.Map{
-			"error":   "bad_request",
-			"message": "invalid cluster_uuid",
+
+	pool := db.GetPool()
+	if pool == nil {
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
+			"error":   "service_unavailable",
+			"message": "database connection unavailable",
 		})
 	}
 
-	// #1119: node-only holds no cluster-grain grant; the instance-types catalog
-	// is cluster-grain, so a node-only caller reads the empty shape.
-	if workloadGrainDenied(get_user_permissions(c)) {
-		return c.JSON(http.StatusOK, clusterInstanceTypesResponse{
-			ClusterUUID:   clusterUUID.String(),
-			InstanceTypes: []clusterInstanceTypeItem{},
-			Preferences:   clusterPreferencesSummary{},
+	ctx := c.Request().Context()
+
+	// #979: the catalog is cluster-grain, so the route is a one-cluster surface
+	// of the /vm/hourly-activity kind. It used to read only the flat
+	// `cluster_uuid`, so an alias — the value every list surface returns — was a
+	// `400 invalid cluster_uuid`, and `filter[cluster]`,
+	// `filter[exact:cluster]` and `exclude[cluster]` were rejected by the query
+	// gate even though the contract page promises the three modes wherever a
+	// cluster filter is accepted. Resolve the identity and the three modes
+	// together, then apply the one-cluster rule: several matches is the shared
+	// ambiguity 400, no readable match is the empty shape.
+	detailScope, scopeErr := detailScopeForRequest(ctx, pool, orgID, userPerms, c)
+	if scopeErr != nil {
+		hlog.Errorf("GetClusterInstanceTypes: resolve clusters: %v", scopeErr)
+		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
+	}
+	if len(detailScope.Clusters) > 1 {
+		return c.JSON(http.StatusBadRequest, echo.Map{
+			"status":  "error",
+			"message": clusterFilterAmbiguousMessage(detailScope.Label, len(detailScope.Clusters)),
 		})
 	}
-	// #753 review: this route previously bypassed every RBAC data helper —
-	// the requested cluster must be within the caller's scope.
-	if fleetSummaryNeedsClusterFilter(get_user_permissions(c)) {
-		if allowed := filterClustersByRBAC([]string{clusterUUID.String()}, get_user_permissions(c)); len(allowed) == 0 {
-			return c.JSON(http.StatusOK, clusterInstanceTypesResponse{
-				ClusterUUID:   clusterUUID.String(),
-				InstanceTypes: []clusterInstanceTypeItem{},
-				Preferences:   clusterPreferencesSummary{},
-			})
-		}
+	if len(detailScope.Clusters) == 0 {
+		// #1119: a node-only identity holds no cluster-grain grant, so the
+		// catalog is out of scope and the caller reads the empty shape.
+		return c.JSON(http.StatusOK, emptyClusterInstanceTypes(requestedClusterUUIDSQLForm(identity)))
+	}
+	clusterUUID, parseErr := uuid.Parse(detailScope.Clusters[0])
+	if parseErr != nil {
+		hlog.Errorf("GetClusterInstanceTypes: resolved cluster %q is not a UUID: %v", detailScope.Clusters[0], parseErr)
+		return c.JSON(http.StatusInternalServerError, echo.Map{
+			"error":   "internal_error",
+			"message": "unable to resolve cluster identity",
+		})
 	}
 
 	rows, collectedAt, err := vm.ListClusterInstanceTypes(c.Request().Context(), db.GetPool(), orgID, clusterUUID)

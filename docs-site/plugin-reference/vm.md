@@ -60,7 +60,7 @@ GET /api/cost-management/v1/recommendations/openshift/vm/detail
   ?cluster_uuid={uuid}&namespace={ns}&vm_name={name}&term=medium_term&engine=cost
 GET /api/cost-management/v1/recommendations/openshift/vms/{vm_name}/history
   ?cluster_uuid={uuid}&namespace={ns}&term=medium_term&engine=cost
-GET /api/cost-management/v1/recommendations/openshift/instance-types?cluster_uuid={uuid}
+GET /api/cost-management/v1/recommendations/openshift/instance-types?cluster_uuid={uuid-or-alias}
 ```
 
 | Endpoint | Purpose |
@@ -68,7 +68,7 @@ GET /api/cost-management/v1/recommendations/openshift/instance-types?cluster_uui
 | `GET .../vm` | VM list (rightsizing, idle, GPU, network-bound filters); `?format=csv` or `Accept: text/csv` for export |
 | `GET .../vm/detail` | Single VM with `daily_digests[]` and optional sibling `daily_digests_business_hours[]`; may nest thin `business_hours` (vCPU/GiB + code 82) |
 | `GET .../vms/{vm_name}/history` | Append-only recommendation history (plural `vms` + path param); `?format=csv` supported |
-| `GET .../instance-types` | Cluster instancetypes, preferences, and matching metadata (`cluster_uuid` required) |
+| `GET .../instance-types` | Cluster instancetypes, preferences, and matching metadata (`cluster_uuid` required — a UUID or a flat alias; `filter[cluster]`, `filter[exact:cluster]` and `exclude[cluster]` compose with it, and the catalog is cluster-grain so several matches answer `400`) |
 | `GET .../quality/vms` | VM recommendation quality metrics (stability, adoption, saturation days); `?format=csv` supported — see [Recommendation History & Quality](../features/history-and-quality.md#quality) |
 
 List filters include `filter[cluster]`, `filter[project]` / `filter[namespace]`, `filter[vm_name]`, `filter[engine]`, `filter[term]`, `filter[is_idle]`, `filter[is_abandoned]`,

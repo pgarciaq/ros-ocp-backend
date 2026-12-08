@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`/instance-types` accepts the cluster alias and the three cluster-filter
+  modes ([#979](https://github.com/pgarciaq/ros-ocp-backend/issues/979)):** the
+  catalog route read only a flat canonical `cluster_uuid`, so the alias every
+  list surface returns was a `400 invalid cluster_uuid`, and the query gate
+  rejected `filter[cluster]`, `filter[exact:cluster]` and `exclude[cluster]` —
+  while the cluster-filter contract page promises those modes on every surface
+  that accepts a cluster filter, and the validation guide told testers to send
+  `filter[cluster]`. The route now resolves the identity and the three modes
+  through the shared resolver and applies the one-cluster rule: an alias that
+  matches exactly one readable cluster is served, several matches are the shared
+  `400` naming the count and the way out, and a request that resolves to nothing
+  readable keeps the route's `200` empty shape (also the node-only identity of
+  #1119). `openapi.json` documents the three parameters, and the flat alias,
+  `cluster` spelling, `filter[cluster_uuid]` and the bracket forms all compose.
+
 - **Tag-filter semantics are single-sourced in `librobne/tags`
   ([#975](https://github.com/pgarciaq/ros-ocp-backend/issues/975)):** the rules
   for tag filtering (key existence via `?`, the both-shapes scalar-or-array

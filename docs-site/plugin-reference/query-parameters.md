@@ -120,7 +120,8 @@ thing on every surface that accepts it:
 (`/node/{node}/hourly-utilization`), the GPU time-slicing detail
 (`/gpu/timeslicing/{node}`), the per-VM hourly series
 (`/vm/hourly-activity`), the HCP per-cluster history
-(`/hcp/fleet-capacity/history`) and the single-object detail routes
+(`/hcp/fleet-capacity/history`), the cluster instance-types catalog
+(`/instance-types`) and the single-object detail routes
 (`/vm/detail`,
 `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`) place one object — or
 one series whose rows carry no cluster column — in the response. An alias that
@@ -155,7 +156,8 @@ exclude that matches nothing subtracts nothing.
 This is one rule for **every cluster surface** — list, aggregate,
 single-object and history: container,
 namespace, node, PVC, snapshot, snapshot summary, quota, cluster quota,
-machine-set, VM, GPU MIG, GPU time-slicing, fleet heatmap, savings summary
+machine-set, VM, VM instance types, GPU MIG, GPU time-slicing, fleet heatmap,
+savings summary
 (grouped by idle state or tag), HCP fleet-capacity and its per-cluster
 history, history and quality. Before #970, twelve of
 those routes — node, PVC, snapshot, snapshot summary, quota, cluster quota,
@@ -187,6 +189,7 @@ and compose them identically:
 | `/vms/{vm_name}/history` | required | `200` with an empty page |
 | `/hcp/fleet-capacity/history` | required | `200` with an empty page |
 | `/gpu/timeslicing/history` | required | `200` with an empty page |
+| `/instance-types` | required | `200` with no instance types |
 | `/pvcs/detail`, `/quota/detail`, `/cluster-quota/detail`, `/vm/detail` | required | the route's `404` |
 
 The object coordinate itself — flat `cluster_uuid` / `cluster`, or the bracket
@@ -201,7 +204,13 @@ value: an `exact`-only or `exclude`-only request either answered `400` naming
 the missing `cluster_uuid` (where one is mandatory) or fell through to the
 unfiltered lookup (where it is optional), and a repeated value kept the first.
 Tracked as
-[#977](https://github.com/pgarciaq/ros-ocp-backend/issues/977).
+[#977](https://github.com/pgarciaq/ros-ocp-backend/issues/977). The cluster
+instance-types catalog (`/instance-types`) joined the same contract in
+[#979](https://github.com/pgarciaq/ros-ocp-backend/issues/979): it read only the
+flat `cluster_uuid`, so an alias was a `400 invalid cluster_uuid` and the three
+modes were rejected by the query gate. It is cluster-grain, so it takes the
+one-cluster rule above and answers `200` with no instance types when the request
+resolves to nothing.
 
 The two HCP fleet-capacity routes joined the same contract in
 [#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965): the list

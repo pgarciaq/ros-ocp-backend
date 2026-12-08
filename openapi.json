@@ -3933,6 +3933,26 @@
         ],
         "summary": "List cluster VirtualMachineClusterInstancetype definitions",
         "x-plugin-required": "vm",
+        "parameters": [
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": true,
+            "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this catalog is cluster-grain, so several matching clusters answer 400 and `exclude[cluster]` subtracts the identity. See the cluster filter contract.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/filter[exact:cluster]"
+          },
+          {
+            "$ref": "#/components/parameters/exclude[cluster]"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Cluster instance types",

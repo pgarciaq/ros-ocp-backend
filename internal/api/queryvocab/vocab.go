@@ -324,7 +324,11 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "cluster_uuid", "project", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/instance-types": {
-		Params: []string{"cluster_uuid"},
+		// #979: the catalog is cluster-grain, so this is a one-cluster surface —
+		// the identity spellings plus the three filter modes (see
+		// query-parameters.md#cluster-filter).
+		Params:  []string{"cluster", "cluster_uuid"},
+		Filters: []string{"cluster", "cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity": {
 		Params:  []string{"cluster", "cluster_uuid", "days", "namespace", "vm_name"},

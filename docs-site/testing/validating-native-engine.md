@@ -2626,7 +2626,7 @@ Use `examples/ocp_vm/vm_static_data.yml` scenarios. Map VM names to expected beh
 | 11 | Dual engine differs | Same VM, `filter[engine]=cost` vs `performance` | Performance uses higher percentiles (P99 vs P95) |
 | 12 | History endpoint | `GET .../vms/{vm_name}/history?cluster_uuid=...&namespace=...` | Entries after re-ingest or threshold change |
 | 13 | Settings take effect | PUT `idle_cpu_mc`, re-run or wait for recalc | Idle classification changes for borderline VMs |
-| 14 | Instance types API | `GET .../instance-types?filter[cluster]=...` | Cluster preferences / instancetypes discovered |
+| 14 | Instance types API | `GET .../instance-types?filter[cluster]=<uuid-or-alias>` | Cluster preferences / instancetypes discovered (an alias that matches several clusters is a `400`) |
 
 ---
 

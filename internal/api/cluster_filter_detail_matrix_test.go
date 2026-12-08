@@ -17,6 +17,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/api"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/engine/vm"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
 
@@ -26,15 +27,18 @@ import (
 // exclude[cluster] subtracts, repeats are OR'd, and the grant narrows the
 // result. Before this they read a single spelling: the query gate accepted
 // filter[exact:cluster] and exclude[cluster], and the answer was the unfiltered
-// object.
+// object. #979 adds /instance-types, the eleventh surface of the same kind: it
+// read only the flat cluster_uuid, so an alias was a 400 and every filter mode
+// was rejected by the gate.
 //
-// The ten are not one family, and the matrix keeps their difference:
+// The eleven are not one family, and the matrix keeps their difference:
 //
 //	family A (one object)      /nodes/{node}, /node/{id}/hourly-utilization,
 //	                           /pvcs/detail, /quota/detail,
 //	                           /cluster-quota/detail, /vm/detail
 //	family B (rows carry it)   /vms/{vm_name}/history, /gpu/timeslicing/history
-//	family C (one object)      /gpu/timeslicing/{node}, /vm/hourly-activity
+//	family C (one object)      /gpu/timeslicing/{node}, /vm/hourly-activity,
+//	                           /instance-types
 //
 // A and C render one cluster: a request resolving to two is the shared 400
 // "resolves to N clusters". B's rows carry the cluster, so it returns both.
@@ -196,6 +200,18 @@ func seedClusterDetailFixture(t *testing.T) clusterDetailFixture {
 				org_id, cluster_uuid, cluster_quota_name, recommendation_type
 			) VALUES ($1, $2::uuid, 'detail-crq', 'resize')`, fx.orgID, id)
 		require.NoError(t, err)
+
+		// #979: the instance-types catalog is cluster-grain, so it joins this
+		// matrix as a one-object surface. One record per cluster keeps
+		// "rows == 1" true for a single-cluster answer and makes a merged
+		// answer observable as two.
+		require.NoError(t, vm.UpsertClusterInstanceTypes(ctx, pool, fx.orgID, uuid.MustParse(id), vm.ClusterInstanceTypesPayload{
+			ClusterUUID: id,
+			CollectedAt: now,
+			InstanceTypes: []vm.ClusterInstanceTypeRecord{
+				{Name: "detail-inst-" + suffix, Series: "general-purpose", VCPU: 2, MemoryGiB: 8},
+			},
+		}))
 	}
 
 	// GPU digests live on staging ONLY, for a node no cluster has a persisted
@@ -236,6 +252,7 @@ func clusterDetailApp(perms map[string][]string) *echo.Echo {
 		v1.GET("/recommendations/openshift/pvcs/detail", api.GetPVCRecommendationDetail)
 		v1.GET("/recommendations/openshift/quota/detail", api.GetQuotaRecommendationDetail)
 		v1.GET("/recommendations/openshift/cluster-quota/detail", api.GetClusterQuotaRecommendationDetail)
+		v1.GET("/recommendations/openshift/instance-types", api.GetClusterInstanceTypes)
 	})
 }
 
@@ -341,6 +358,20 @@ func clusterDetailSurfaces() []clusterDetailSurface {
 			extra:           url.Values{"vm_name": {"detail-vm"}, "namespace": {"detail-ns"}},
 			requiresCluster: true, oneCluster: true, emptyStatus: http.StatusNotFound,
 			rows:     object,
+			clusters: rootClusterUUID,
+		},
+		{
+			// #979: the catalog is cluster-grain, so it is the same one-cluster
+			// family — its empty outcome is the 200 shape with no instance
+			// types, not a 404.
+			name: "_11_instance_types", path: "/instance-types",
+			requiresCluster: true, oneCluster: true, emptyStatus: http.StatusOK,
+			rows: func(t *testing.T, body map[string]any) int {
+				t.Helper()
+				items, ok := body["instance_types"].([]any)
+				require.True(t, ok, "expected an instance_types array, got %v", body)
+				return len(items)
+			},
 			clusters: rootClusterUUID,
 		},
 	}

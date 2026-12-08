@@ -66,7 +66,7 @@ You can view it interactively using:
 | VMs | `/recommendations/openshift/vm` | GET | VM rightsizing list — filters include `filter[is_idle]`, `filter[is_abandoned]`, `filter[engine]`, `filter[term]`; `format=csv` or `Accept: text/csv` for export; `savings` object or `null` (not code **25**) |
 | VMs | `/recommendations/openshift/vm/detail` | GET | VM detail with daily digests; may nest thin `business_hours` |
 | VMs | `/recommendations/openshift/vms/{vm_name}/history` | GET | VM recommendation history — `format=csv` supported |
-| VMs | `/recommendations/openshift/instance-types` | GET | Available instance types and preferences per cluster (`cluster_uuid` required) |
+| VMs | `/recommendations/openshift/instance-types` | GET | Available instance types and preferences per cluster (`cluster_uuid` required; UUID or alias, one cluster) |
 | VMs | `/recommendations/openshift/notification-codes` | GET | Filter `filter[plugin]=vm` for codes **18**–**19**, **37**–**69**, **82** |
 
 ## Non-OpenAPI routes
