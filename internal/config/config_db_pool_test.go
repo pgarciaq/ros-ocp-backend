@@ -60,3 +60,35 @@ func TestDefaultDBMaxConnsSatisfiesPoolConstraint(t *testing.T) {
 		"defaultDBMaxConns (%d) must be >= ManifestDownloadWorkers(%d) × KafkaWorkers(%d) + 2 = %d (ADR-0320)",
 		cfg.DBMaxConns, cfg.ManifestDownloadWorkers, cfg.KafkaWorkers, needed)
 }
+
+func TestDefaultDBConnectTimeout(t *testing.T) {
+	ResetForTest()
+	setRequiredDBEnv(t)
+
+	cfg := GetConfig()
+	assert.Equal(t, defaultDBConnectTimeoutSecs, cfg.DBConnectTimeoutSecs,
+		"connection setup must be bounded by default (#1122)")
+}
+
+func TestROSDBConnectTimeoutOverridesDefault(t *testing.T) {
+	ResetForTest()
+	setRequiredDBEnv(t)
+	t.Setenv("ROS_DB_CONNECT_TIMEOUT_SECS", "3")
+
+	cfg := GetConfig()
+	assert.Equal(t, 3, cfg.DBConnectTimeoutSecs)
+}
+
+func TestInvalidDBConnectTimeoutFallsBackToDefault(t *testing.T) {
+	for _, raw := range []string{"0", "-1"} {
+		t.Run(raw, func(t *testing.T) {
+			ResetForTest()
+			setRequiredDBEnv(t)
+			t.Setenv("ROS_DB_CONNECT_TIMEOUT_SECS", raw)
+
+			cfg := GetConfig()
+			assert.Equal(t, defaultDBConnectTimeoutSecs, cfg.DBConnectTimeoutSecs,
+				"non-positive ROS_DB_CONNECT_TIMEOUT_SECS must not disable the bound")
+		})
+	}
+}

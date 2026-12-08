@@ -80,7 +80,19 @@ func SuspendForceTestPool() (restore func()) {
 	}
 }
 
-func setStatementTimeout(ctx context.Context, conn *pgconn.PgConn) error {
+// setStatementTimeout applies the session-level statement_timeout on a new
+// connection. bound is the connection-establishment budget (ROS_DB_CONNECT_TIMEOUT_SECS):
+// pgconn applies ConnectTimeout to the dial, TLS and startup handshake, but the
+// AfterConnect hook runs afterwards with the caller's context — which for pool
+// construction is context.Background(). Without this bound a peer that completes
+// startup and stops answering parks the hook's ReadAll forever, leaking the
+// constructor goroutine (#1122).
+func setStatementTimeout(ctx context.Context, conn *pgconn.PgConn, bound time.Duration) error {
+	if bound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, bound)
+		defer cancel()
+	}
 	ms := APIStatementTimeoutMS()
 	_, err := conn.Exec(ctx, fmt.Sprintf("SET statement_timeout = '%dms'", ms)).ReadAll()
 	return err
@@ -172,25 +184,10 @@ func initPool() {
 		dsn = fmt.Sprintf("%s sslrootcert=%s", dsn, quoteKeywordValue(rdsCA))
 	}
 
-	poolCfg, err := pgxpool.ParseConfig(dsn)
+	poolCfg, err := buildPoolConfig(dsn, cfg)
 	if err != nil {
 		log.Fatalf("failed to parse pgxpool config: %v", err)
 	}
-	poolCfg.ConnConfig.Password = cfg.DBPassword
-
-	maxConns := int32(cfg.DBMaxConns) //nolint:gosec // G115: pool size from operator config, small by construction
-	if maxConns <= 0 {
-		maxConns = 5
-	}
-	poolCfg.MaxConns = maxConns
-	minConns := int32(cfg.DBMinConns) //nolint:gosec // G115: pool size from operator config, small by construction
-	if minConns > 0 {
-		poolCfg.MinConns = minConns
-	}
-	poolCfg.MaxConnLifetime = time.Duration(cfg.DBMaxConnLifetimeMins) * time.Minute
-	poolCfg.MaxConnIdleTime = time.Duration(cfg.DBMaxConnIdleTimeMins) * time.Minute
-	poolCfg.ConnConfig.DefaultQueryExecMode = parseQueryExecMode(cfg.DBStatementCacheMode)
-	poolCfg.ConnConfig.AfterConnect = setStatementTimeout
 
 	timeoutSecs := cfg.DBAcquireTimeoutSecs
 	if timeoutSecs < 0 {
@@ -206,6 +203,40 @@ func initPool() {
 	Pool = pool
 	metrics.RegisterPoolCollector(func() *pgxpool.Pool { return Pool })
 	log.Info("pgxpool initialization complete")
+}
+
+// buildPoolConfig applies the ROS tuning knobs to a parsed pgxpool config.
+// Extracted from initPool so the connection-setup bounds can be asserted
+// without a live database (#1122).
+func buildPoolConfig(dsn string, cfg *config.Config) (*pgxpool.Config, error) {
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	poolCfg.ConnConfig.Password = cfg.DBPassword
+
+	maxConns := int32(cfg.DBMaxConns) //nolint:gosec // G115: pool size from operator config, small by construction
+	if maxConns <= 0 {
+		maxConns = 5
+	}
+	poolCfg.MaxConns = maxConns
+	minConns := int32(cfg.DBMinConns) //nolint:gosec // G115: pool size from operator config, small by construction
+	if minConns > 0 {
+		poolCfg.MinConns = minConns
+	}
+	poolCfg.MaxConnLifetime = time.Duration(cfg.DBMaxConnLifetimeMins) * time.Minute
+	poolCfg.MaxConnIdleTime = time.Duration(cfg.DBMaxConnIdleTimeMins) * time.Minute
+	poolCfg.ConnConfig.DefaultQueryExecMode = parseQueryExecMode(cfg.DBStatementCacheMode)
+	// Bounds dial + TLS + startup + auth. pgconn applies ConnectTimeout to the
+	// whole connection process but not to AfterConnect, so the hook carries the
+	// same budget explicitly (see setStatementTimeout).
+	connectTimeout := time.Duration(cfg.DBConnectTimeoutSecs) * time.Second
+	poolCfg.ConnConfig.ConnectTimeout = connectTimeout
+	poolCfg.ConnConfig.AfterConnect = func(ctx context.Context, conn *pgconn.PgConn) error {
+		return setStatementTimeout(ctx, conn, connectTimeout)
+	}
+
+	return poolCfg, nil
 }
 
 // GetPool returns the pgxpool.Pool singleton, initializing it if needed.

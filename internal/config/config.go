@@ -20,6 +20,12 @@ import (
 // See ADR-0320 and ADR-0321.
 const defaultDBMaxConns = 10
 
+// defaultDBConnectTimeoutSecs bounds one connection attempt from dial through
+// session setup (connect + auth + the AfterConnect statement_timeout exec).
+// Without it a peer that accepts TCP and stops answering parks pool
+// construction forever on a context with no deadline (#1122).
+const defaultDBConnectTimeoutSecs = 10
+
 type Config struct {
 	// Application config
 	ServiceName                     string `mapstructure:"SERVICE_NAME"`
@@ -81,6 +87,7 @@ type Config struct {
 	DBMaxConnIdleTimeMins        int    `mapstructure:"ROS_DB_MAX_CONN_IDLE_TIME"`
 	DBStatementCacheMode         string `mapstructure:"ROS_DB_STATEMENT_CACHE_MODE"`
 	DBAcquireTimeoutSecs         int    `mapstructure:"ROS_DB_ACQUIRE_TIMEOUT_SECS"`
+	DBConnectTimeoutSecs         int    `mapstructure:"ROS_DB_CONNECT_TIMEOUT_SECS"`
 	DBStatementTimeoutSecs       int    `mapstructure:"ROS_DB_STATEMENT_TIMEOUT"`
 	DBAPIStatementTimeoutMS      int    `mapstructure:"ROS_API_STATEMENT_TIMEOUT_MS"`
 	DBHeavyAPIStatementTimeoutMS int    `mapstructure:"ROS_HEAVY_API_STATEMENT_TIMEOUT_MS"`
@@ -766,6 +773,7 @@ func initConfig() {
 	setDefault("ROS_DB_MAX_CONN_IDLE_TIME", 5)
 	setDefault("ROS_DB_STATEMENT_CACHE_MODE", "describe")
 	setDefault("ROS_DB_ACQUIRE_TIMEOUT_SECS", 5)
+	setDefault("ROS_DB_CONNECT_TIMEOUT_SECS", defaultDBConnectTimeoutSecs)
 	setDefault("ROS_DB_STATEMENT_TIMEOUT", 25)
 	setDefault("ROS_DB_INGEST_STATEMENT_TIMEOUT", 120)
 	setDefault("ROS_INGEST_FLUSH_BATCH_SIZE", math.MaxInt32)
@@ -1060,6 +1068,12 @@ func validateLoadedConfig(c *Config) {
 	if c.DBMinConns < 0 {
 		log.Printf("config: ROS_DB_MIN_CONNS (%d) is invalid; using 2", c.DBMinConns)
 		c.DBMinConns = 2
+	}
+	// Unbounded connection setup is the #1122 hang, so there is no "0 = no
+	// limit" here: a non-positive value means the operator meant the default.
+	if c.DBConnectTimeoutSecs <= 0 {
+		log.Printf("config: ROS_DB_CONNECT_TIMEOUT_SECS (%d) is invalid; using %d", c.DBConnectTimeoutSecs, defaultDBConnectTimeoutSecs)
+		c.DBConnectTimeoutSecs = defaultDBConnectTimeoutSecs
 	}
 	if c.DBMaxConnLifetimeMins <= 0 {
 		c.DBMaxConnLifetimeMins = 30

@@ -29,10 +29,12 @@ func TestNoBareSETStatementTimeout(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
 			continue
 		}
-		// Exempt this lint test itself and the timeout test (which
-		// intentionally tests session-level SET for the AfterConnect hook)
+		// Exempt this lint test itself and the timeout tests (which
+		// intentionally reference session-level SET: one to test the
+		// AfterConnect hook, one to assert the hook's single setup query)
 		if entry.Name() == "statement_timeout_lint_test.go" ||
-			entry.Name() == "statement_timeout_test.go" {
+			entry.Name() == "statement_timeout_test.go" ||
+			entry.Name() == "pool_connect_bound_test.go" {
 			continue
 		}
 

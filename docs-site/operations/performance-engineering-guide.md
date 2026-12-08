@@ -154,6 +154,7 @@ Per-term overrides: `ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS` etc. — see [Config
 | `ROS_DB_MAX_CONNS` | `10` | Raise further **only** if PG headroom exists and pool metrics show sustained acquisition wait |
 | `ROS_DB_MIN_CONNS` | `2` | Warm connections; costs baseline PG slots |
 | `ROS_DB_ACQUIRE_TIMEOUT_SECS` | `5` | `0` = wait forever (not recommended) |
+| `ROS_DB_CONNECT_TIMEOUT_SECS` | `10` | Bound on connection setup (dial through session `SET`); raise only for a slow TLS/auth path |
 | `ROS_DB_MAX_CONN_LIFETIME` | `30` (minutes) | |
 | `ROS_DB_STATEMENT_CACHE_MODE` | `describe` | pgx prepared-statement caching |
 

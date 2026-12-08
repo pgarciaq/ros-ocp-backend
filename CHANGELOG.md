@@ -48,6 +48,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Pool construction can no longer hang forever on a stalled database peer
+  ([#1122](https://github.com/pgarciaq/ros-ocp-backend/issues/1122)):** a
+  `go test ./internal/services/` run leaked one goroutine through the
+  `goleak` check with no failing test — `createIdleResources.func1` parked in
+  `pgconn.(*MultiResultReader).ReadAll` under `setStatementTimeout`. Reading the
+  vendored pool against that stack named the mechanism: `ROS_DB_MIN_CONNS=2`
+  makes `pgxpool` spawn connection constructors, `initPool` passed
+  `context.Background()`, and pgconn applies `ConnectTimeout` to the dial and
+  startup handshake but **not** to the `AfterConnect` hook, which runs
+  afterwards with the caller's context. A peer that completes startup and then
+  stops answering (a paused Postgres, a stalling proxy, a dead port-forward's
+  half-open socket) therefore parked the constructor and its socket forever —
+  `pool.Close()` could not reclaim them. Both phases are now bounded by
+  `ROS_DB_CONNECT_TIMEOUT_SECS` (default `10`, non-positive falls back to the
+  default; there is no unbounded setting): the value sets
+  `ConnConfig.ConnectTimeout` for dial/TLS/auth and is passed explicitly to the
+  session-setup hook. Session setup still costs exactly one round trip — the
+  `SET statement_timeout` the hook always sent, with a deadline added. The
+  regression tests drive a fake PostgreSQL through the production config
+  builder: one server completes startup and swallows the `SET`, one never
+  answers startup, and both are released within the bound.
+
 - **The image workflows stop republishing for commits that cannot change the
   image
   ([#1138](https://github.com/pgarciaq/ros-ocp-backend/issues/1138)):**
