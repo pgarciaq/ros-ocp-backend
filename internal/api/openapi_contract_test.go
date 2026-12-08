@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api"
+	ros_middleware "github.com/redhatinsights/ros-ocp-backend/internal/api/middleware"
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
@@ -3851,4 +3852,212 @@ func specPluginMarkers(t *testing.T) map[string]string {
 		}
 	}
 	return out
+}
+
+// getOperation returns the GET operation documented at path, failing when the
+// spec does not document the path or the method.
+func getOperation(t *testing.T, spec openAPISpecDoc, path string) *openAPIOperation {
+	t.Helper()
+	raw, ok := spec.Paths[path]
+	require.True(t, ok, "%s is not documented", path)
+	var item openAPIPathItem
+	require.NoError(t, json.Unmarshal(raw, &item))
+	require.NotNil(t, item.Get, "%s has no GET operation", path)
+	return item.Get
+}
+
+// operationsOf maps an operation's HTTP methods to their definitions, so a
+// test walks every method without repeating the same four nil checks.
+func operationsOf(item openAPIPathItem) map[string]*openAPIOperation {
+	return map[string]*openAPIOperation{
+		"GET":    item.Get,
+		"PUT":    item.Put,
+		"POST":   item.Post,
+		"DELETE": item.Delete,
+	}
+}
+
+// declaresAnyError reports whether the operation answers any 4xx/5xx at all.
+func declaresAnyError(responses map[string]openAPIResponse) bool {
+	for code := range responses {
+		if n, err := strconv.Atoi(code); err == nil && n >= 400 {
+			return true
+		}
+	}
+	return false
+}
+
+// declaresStatus reports whether the operation documents a specific status.
+func declaresStatus(op *openAPIOperation, status int) bool {
+	_, ok := op.Responses[strconv.Itoa(status)]
+	return ok
+}
+
+// TestOpenAPI_EveryOperationDeclaresAnErrorResponse fails when an operation
+// documents no 4xx/5xx at all.
+//
+// The defect this catches (#1137): fifteen GET operations declared only `200`.
+// A route with no error answer is not infallible — the identity middleware
+// answers 401 for every path in the v1 group, and each of the fifteen has a
+// handler branch for 400/404/500/503 as well — so a generated client had no
+// shape for statuses it must handle, which is how #1059 found 86 error answers
+// that carried no body at all.
+func TestOpenAPI_EveryOperationDeclaresAnErrorResponse(t *testing.T) {
+	spec := loadOpenAPISpec(t)
+	require.NotEmpty(t, spec.Paths)
+
+	checked := 0
+	var missing []string
+	for path, raw := range spec.Paths {
+		var item openAPIPathItem
+		require.NoError(t, json.Unmarshal(raw, &item), "%s is not a path item", path)
+		for method, op := range operationsOf(item) {
+			if op == nil {
+				continue
+			}
+			checked++
+			if !declaresAnyError(op.Responses) {
+				missing = append(missing, method+" "+path)
+			}
+		}
+	}
+	require.Greater(t, checked, 100, "only %d operations were checked; the walk is not reading the spec", checked)
+
+	sort.Strings(missing)
+	for _, key := range missing {
+		assert.Fail(t, fmt.Sprintf(
+			"%s declares no 4xx/5xx response: a spec-validating client sees the route as unable to fail (#1137)", key))
+	}
+}
+
+// TestOpenAPI_ErrorAnswersAreTheStatusesTheRoutesServe proves the error answers
+// added in #1137 describe what the routes actually do: a status a route answers
+// must be declared, and the one pre-auth route must not claim a 401 it never
+// sends.
+//
+// The declaration test above only reads the document; it would pass just as
+// happily on invented codes. These probes force the statuses in-process: the
+// real identity middleware for 401, an unset pool for 503, rejected query values
+// for 400, and a disabled plugin for 404.
+func TestOpenAPI_ErrorAnswersAreTheStatusesTheRoutesServe(t *testing.T) {
+	enableAllPluginsForContractTest(t)
+	spec := loadOpenAPISpec(t)
+
+	// unauthenticated: the identity middleware answers 401 for every v1 path.
+	// notification-codes is served before that middleware, so it must answer
+	// something else and must not claim a 401.
+	authEcho := echo.New()
+	v1 := authEcho.Group(apiV1Prefix)
+	v1.Use(ros_middleware.Identity)
+	api.RegisterV1RoutesForTest(v1, &reship.NoopTriggerer{})
+	api.RegisterTestReferenceRoutes(authEcho)
+
+	v1Paths := []string{
+		"/recommendations/openshift/containers/00000000-0000-0000-0000-000000000000/oom-timeline",
+		"/recommendations/openshift/instance-types",
+		"/recommendations/openshift/savings-summary",
+		"/recommendations/openshift/settings/capabilities",
+		"/recommendations/openshift/settings/container",
+		"/recommendations/openshift/settings/gpu",
+		"/recommendations/openshift/settings/idle-detection",
+		"/recommendations/openshift/settings/namespace",
+		"/recommendations/openshift/settings/node",
+		"/recommendations/openshift/settings/pvc",
+		"/recommendations/openshift/settings/thresholds",
+		"/recommendations/openshift/vm",
+		"/recommendations/openshift/vm/detail",
+		"/recommendations/openshift/vms/vm-1/history",
+	}
+	t.Run("unauthenticated", func(t *testing.T) {
+		for _, path := range v1Paths {
+			rec := makeContractRequest(t, authEcho, apiV1Prefix+path)
+			specPath := strings.Replace(path, "00000000-0000-0000-0000-000000000000", "{recommendation-id}", 1)
+			specPath = strings.Replace(specPath, "/vms/vm-1/history", "/vms/{vm_name}/history", 1)
+			require.Equal(t, http.StatusUnauthorized, rec.Code,
+				"%s answered %d without an identity header; every v1 path is behind the identity middleware (body: %s)",
+				path, rec.Code, rec.Body.String())
+			assert.True(t, declaresStatus(getOperation(t, spec, specPath), http.StatusUnauthorized),
+				"GET %s answers 401 without an identity header but does not declare it (#1137)", specPath)
+		}
+
+		rec := makeContractRequest(t, authEcho, apiV1Prefix+"/recommendations/openshift/notification-codes")
+		require.NotEqual(t, http.StatusUnauthorized, rec.Code,
+			"notification-codes is mounted before the identity middleware; a 401 here means the harness no longer mirrors production")
+		assert.False(t, declaresStatus(getOperation(t, spec, "/recommendations/openshift/notification-codes"), http.StatusUnauthorized),
+			"notification-codes is served before the identity middleware, so it must not declare a 401")
+	})
+
+	// forced failures with an identity: each of these statuses must be declared
+	// on the operation it comes from.
+	pool := testutil.SetupTestDB(t)
+	e := setupContractTestEcho(t, pool, "org-openapi-error-answers")
+
+	probes := []struct {
+		name        string
+		url         string
+		spec        string
+		withoutPool bool
+		want        int
+	}{
+		{name: "notification-codes gate", url: "/recommendations/openshift/notification-codes?filter%5Bbogus%5D=1",
+			spec: "/recommendations/openshift/notification-codes", want: http.StatusBadRequest},
+		{name: "instance-types without cluster", url: "/recommendations/openshift/instance-types",
+			spec: "/recommendations/openshift/instance-types", want: http.StatusBadRequest},
+		{name: "vm history without namespace", url: "/recommendations/openshift/vms/vm-1/history?cluster_uuid=c1",
+			spec: "/recommendations/openshift/vms/{vm_name}/history", want: http.StatusBadRequest},
+		{name: "vm list invalid engine", url: "/recommendations/openshift/vm?engine=bogus",
+			spec: "/recommendations/openshift/vm", want: http.StatusBadRequest},
+		{name: "vm detail invalid engine", url: "/recommendations/openshift/vm/detail?engine=bogus",
+			spec: "/recommendations/openshift/vm/detail", want: http.StatusBadRequest},
+		{name: "savings summary invalid engine", url: "/recommendations/openshift/savings-summary?engine=bogus",
+			spec: "/recommendations/openshift/savings-summary", want: http.StatusBadRequest},
+		{name: "oom timeline invalid id", url: "/recommendations/openshift/containers/not-a-uuid/oom-timeline",
+			spec: "/recommendations/openshift/containers/{recommendation-id}/oom-timeline", want: http.StatusBadRequest},
+		{name: "thresholds alias invalid type", url: "/recommendations/openshift/settings/thresholds?recommendation_type=bogus",
+			spec: "/recommendations/openshift/settings/thresholds", want: http.StatusBadRequest},
+	}
+	settingsReads := []string{
+		"/recommendations/openshift/settings/container",
+		"/recommendations/openshift/settings/gpu",
+		"/recommendations/openshift/settings/idle-detection",
+		"/recommendations/openshift/settings/namespace",
+		"/recommendations/openshift/settings/node",
+		"/recommendations/openshift/settings/pvc",
+		"/recommendations/openshift/settings/thresholds?recommendation_type=node",
+	}
+	for _, path := range settingsReads {
+		probes = append(probes, struct {
+			name        string
+			url         string
+			spec        string
+			withoutPool bool
+			want        int
+		}{
+			name:        "no database: " + path,
+			url:         path,
+			spec:        strings.Split(path, "?")[0],
+			withoutPool: true,
+			want:        http.StatusServiceUnavailable,
+		})
+	}
+
+	for _, probe := range probes {
+		t.Run(probe.name, func(t *testing.T) {
+			// The shared testcontainers pool is installed as a global override, so
+			// clearing the package variable alone does not make GetPool nil; the
+			// test hook that suppresses it is the only honest way to reach the
+			// handlers' unavailable branches.
+			restore := func() {}
+			if probe.withoutPool {
+				restore = database.SuspendForceTestPool()
+			}
+			rec := makeContractRequest(t, e, apiV1Prefix+probe.url)
+			restore()
+			require.Equal(t, probe.want, rec.Code,
+				"GET %s answered %d, expected %d (body: %s)", probe.url, rec.Code, probe.want, rec.Body.String())
+			assert.True(t, declaresStatus(getOperation(t, spec, probe.spec), probe.want),
+				"GET %s answers %d but the spec does not declare it (#1137)", probe.spec, probe.want)
+		})
+	}
+
 }

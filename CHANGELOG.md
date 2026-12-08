@@ -24,6 +24,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **No operation in `openapi.json` presents itself as unable to fail
+  ([#1137](https://github.com/pgarciaq/ros-ocp-backend/issues/1137)):** fifteen
+  GET operations declared only `200` — the OOM timeline, instance types,
+  notification codes, fleet savings, capabilities, the six typed settings reads
+  and the deprecated thresholds alias, VM list/detail/history — so a generated
+  client had no shape for statuses those routes answer every day. The document
+  now declares 242 error answers across all 108 operations (was 194, with 15
+  operations declaring none), each resolving to the shared `ErrorResponse`.
+  Per-route codes come from the handler bodies, not a blanket rule:
+  `notification-codes` is served before the identity middleware, so it declares
+  the query-gate `400` and no `401`, while every path behind the v1 group
+  declares the middleware's `401`. Contract tests fail on their own mechanism:
+  one walks every operation and fails when any declares no 4xx/5xx; the other
+  forces 400, 401 and 503 in-process and checks each against the operation it
+  came from — including that the pre-auth route does not claim a `401` it never
+  sends. Forcing those statuses also found a disabled-plugin `404` drift, fixed
+  separately in [#1139](https://github.com/pgarciaq/ros-ocp-backend/issues/1139).
+
 - **`openapi.json` describes what the router serves, so a
   spec-validating client stops getting refused
   ([#1059](https://github.com/pgarciaq/ros-ocp-backend/issues/1059)):** the

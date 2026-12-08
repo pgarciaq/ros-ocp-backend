@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/labstack/echo/v4"
 
+	ros_middleware "github.com/redhatinsights/ros-ocp-backend/internal/api/middleware"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/reship"
 )
@@ -19,8 +20,15 @@ func RegisterTestInternalRoutes(e *echo.Echo) {
 }
 
 // RegisterTestReferenceRoutes mounts reference endpoints that do not require identity middleware.
+//
+// notification-codes carries the query-key gate per route in production
+// (RegisterPreAuthRoutes, #961): it lives outside the v1 group, so without the
+// route-level gate an unknown bracket filter would be the one documented key
+// form the contract does not cover. The harness mounted it bare, so a test
+// that probes the gate's 400 could not see it (#1137).
 func RegisterTestReferenceRoutes(e *echo.Echo) {
-	e.GET("/api/cost-management/v1/recommendations/openshift/notification-codes", GetNotificationCodes)
+	e.GET("/api/cost-management/v1/recommendations/openshift/notification-codes",
+		GetNotificationCodes, ros_middleware.QueryKeyGate())
 }
 
 // RegisterV1RoutesForTest mounts the same v1 recommendation routes as StartAPIServer.
