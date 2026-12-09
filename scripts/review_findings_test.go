@@ -444,15 +444,17 @@ func runDispositions(t *testing.T, register []int, batches map[string][]map[stri
 	return string(out), err
 }
 
-func dispositionRow(issue int, disposition string) map[string]any {
-	return map[string]any{"issue": issue, "disposition": disposition,
+// dispositionRow is a fixture row judging finding 1000 — the id every
+// merge-disposition test in this file uses.
+func dispositionRow(disposition string) map[string]any {
+	return map[string]any{"issue": 1000, "disposition": disposition,
 		"evidence": "internal/api/router.go:42", "test_proof": "fails-pre-fix",
 		"note": "fixture"}
 }
 
 func TestMergeDispositions_RequiresEveryFindingJudged(t *testing.T) {
 	out, err := runDispositions(t, []int{1000, 1001},
-		map[string][]map[string]any{"a": {dispositionRow(1000, "complete")}})
+		map[string][]map[string]any{"a": {dispositionRow("complete")}})
 	require.Error(t, err, "output: %s", out)
 	require.Contains(t, out, "#1001", "the unjudged finding must be named")
 }
@@ -462,8 +464,8 @@ func TestMergeDispositions_RequiresEveryFindingJudged(t *testing.T) {
 func TestMergeDispositions_RefusesAFindingJudgedTwice(t *testing.T) {
 	out, err := runDispositions(t, []int{1000},
 		map[string][]map[string]any{
-			"a": {dispositionRow(1000, "complete")},
-			"b": {dispositionRow(1000, "partial")},
+			"a": {dispositionRow("complete")},
+			"b": {dispositionRow("partial")},
 		})
 	require.Error(t, err, "output: %s", out)
 	require.Contains(t, out, "2 dispositions")
@@ -471,13 +473,13 @@ func TestMergeDispositions_RefusesAFindingJudgedTwice(t *testing.T) {
 
 func TestMergeDispositions_RejectsAnUnknownDisposition(t *testing.T) {
 	out, err := runDispositions(t, []int{1000},
-		map[string][]map[string]any{"a": {dispositionRow(1000, "mostly-fine")}})
+		map[string][]map[string]any{"a": {dispositionRow("mostly-fine")}})
 	require.Error(t, err, "output: %s", out)
 	require.Contains(t, out, "not in")
 }
 
 func TestMergeDispositions_ReportsAFixWithNoRegressionTest(t *testing.T) {
-	row := dispositionRow(1000, "complete")
+	row := dispositionRow("complete")
 	row["test_proof"] = "does-not"
 	out, err := runDispositions(t, []int{1000},
 		map[string][]map[string]any{"a": {row}})
@@ -485,7 +487,7 @@ func TestMergeDispositions_ReportsAFixWithNoRegressionTest(t *testing.T) {
 	require.Contains(t, out, "1/1 judged")
 }
 
-func runFixRegister(t *testing.T, issues, commits []map[string]any) (string, error) {
+func runFixRegister(t *testing.T, issues, commits []map[string]any) string {
 	t.Helper()
 	root := reviewRoot(t)
 	dir := t.TempDir()
@@ -497,8 +499,8 @@ func runFixRegister(t *testing.T, issues, commits []map[string]any) (string, err
 		return path
 	}
 	outPath := filepath.Join(dir, "register.json")
-	cmd := exec.Command("python3",
-		filepath.Join(root, "scripts", "review", "v20_fix_register.py"), //nolint:gosec // G204: the repo's own tool on fixtures
+	cmd := exec.Command("python3", //nolint:gosec // G204: the repo's own tool on fixtures
+		filepath.Join(root, "scripts", "review", "v20_fix_register.py"),
 		"--issues-json", write("issues.json", issues),
 		"--commits-json", write("commits.json", commits),
 		"--out", outPath)
@@ -507,7 +509,7 @@ func runFixRegister(t *testing.T, issues, commits []map[string]any) (string, err
 	require.NoError(t, err, "output: %s", out)
 	blob, err := os.ReadFile(outPath) //nolint:gosec // G304: path built from t.TempDir
 	require.NoError(t, err)
-	return string(blob), nil
+	return string(blob)
 }
 
 func registerRows(t *testing.T, out string) []map[string]any {
@@ -660,9 +662,7 @@ func TestFixRegister_DoesNotTreatARangeReferenceAsAFix(t *testing.T) {
 
 func mustRegister(t *testing.T, issues, commits []map[string]any) string {
 	t.Helper()
-	out, err := runFixRegister(t, issues, commits)
-	require.NoError(t, err)
-	return out
+	return runFixRegister(t, issues, commits)
 }
 
 func TestSliceDiff_PinnedRangeCoversOnlyTheSlice(t *testing.T) {
