@@ -16,6 +16,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/fleetheatmap"
 )
 
@@ -80,15 +81,32 @@ func UtilizationBand(utilP95 float32, idleState string) string {
 	return "hot"
 }
 
-func dataWindowLabel(term string) string {
-	switch term {
-	case "short":
-		return "1 day (short term p95)"
-	case "long":
-		return "15 days (long term p95)"
-	default:
-		return "7 days (medium term p95)"
+func dataWindowLabel(term string, terms []engine.TermConfig) string {
+	days, ok := windowDaysForTerm(term, terms)
+	if !ok {
+		// The term is validated upstream and every node config carries all
+		// three, so this only keeps a corrupt or partial config from emitting
+		// an empty description: fall back to the plugin's own table, never to
+		// a literal (#1153).
+		days, ok = windowDaysForTerm(term, engine.DefaultTermsForPlugin("node"))
 	}
+	if !ok {
+		return ""
+	}
+	unit := "days"
+	if days == 1 {
+		unit = "day"
+	}
+	return fmt.Sprintf("%d %s (%s term p95)", days, unit, term)
+}
+
+func windowDaysForTerm(term string, terms []engine.TermConfig) (int, bool) {
+	for _, t := range terms {
+		if t.Name == term {
+			return t.WindowDays, true
+		}
+	}
+	return 0, false
 }
 
 // GetFleetHeatmap returns all nodes colored by utilization, grouped by MachineSet.
@@ -123,11 +141,13 @@ func GetFleetHeatmap(c echo.Context) error {
 	if term == "" {
 		term = defaultHeatmapTerm
 	}
-	engine := queryparams.FirstFilter(c, "engine")
-	if engine == "" {
-		engine = defaultHeatmapEngine
+	// Named engineFilter: the engine package is imported in this file for the
+	// effective node term config (#1153), and a local `engine` would shadow it.
+	engineFilter := queryparams.FirstFilter(c, "engine")
+	if engineFilter == "" {
+		engineFilter = defaultHeatmapEngine
 	}
-	if engine != "cost" && engine != "performance" {
+	if engineFilter != "cost" && engineFilter != "performance" {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "invalid engine; must be 'cost' or 'performance'"})
 	}
 	metric := c.QueryParam("metric")
@@ -137,6 +157,17 @@ func GetFleetHeatmap(c echo.Context) error {
 	if metric != "cpu" && metric != "memory" {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "invalid metric; must be 'cpu' or 'memory'"})
 	}
+
+	// #1153: meta.data_window describes the window the p95 was computed over, so
+	// it reads the effective node term config (org override > plugin default)
+	// instead of a fixed 1/7/15 table. One cached lookup per request; the
+	// settings path invalidates on write.
+	nodeTerms, termsErr := engine.LoadTermConfigCached(ctx, pool, orgID, "node")
+	if termsErr != nil {
+		hlog.Warnf("fleet heatmap: load node term config failed, using plugin defaults: %v", termsErr)
+		nodeTerms = engine.DefaultTermsForPlugin("node")
+	}
+	dataWindow := dataWindowLabel(term, nodeTerms)
 
 	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] are
 	// resolved once. The cache key carries the whole scope (family tags plus
@@ -149,13 +180,13 @@ func GetFleetHeatmap(c echo.Context) error {
 	}
 
 	rbacScoped := fleetSummaryNeedsClusterFilter(userPerms)
-	cacheKey := fleetheatmap.CacheKey(orgID, rbacScoped, userPerms, metric, term, engine, clusterScope.Signature())
+	cacheKey := fleetheatmap.CacheKey(orgID, rbacScoped, userPerms, metric, term, engineFilter, clusterScope.Signature())
 	maxNodes := config.GetConfig().FleetHeatmapMaxNodes
 	if cached, ok := fleetheatmap.Get(cacheKey); ok {
 		// #754: node RBAC scope is applied per request on EVERY path; the
 		// cache holds the org-level pool, never a per-user filtered response.
 		if p, ok := cached.(fleetHeatmapCachePayload); ok {
-			return c.JSON(http.StatusOK, applyNodeScopeToHeatmap(p, userPerms, metric, term, engine, maxNodes))
+			return c.JSON(http.StatusOK, applyNodeScopeToHeatmap(p, userPerms, metric, term, engineFilter, maxNodes, dataWindow))
 		}
 		// Unexpected cached type: fall through and recompute.
 	}
@@ -179,7 +210,7 @@ func GetFleetHeatmap(c echo.Context) error {
 		allowedClusters = applyClusterFilterScope(allowedClusters, clusterScope)
 		if len(allowedClusters) == 0 {
 			resp := FleetHeatmapResponse{
-				Meta: FleetHeatmapMeta{Count: 0, Metric: metric, Term: term, Engine: engine, DataWindow: dataWindowLabel(term), Currency: resolveListCurrencyFromRequest(c, orgID)},
+				Meta: FleetHeatmapMeta{Count: 0, Metric: metric, Term: term, Engine: engineFilter, DataWindow: dataWindow, Currency: resolveListCurrencyFromRequest(c, orgID)},
 				Data: []FleetHeatmapNode{},
 			}
 			return c.JSON(http.StatusOK, resp)
@@ -197,11 +228,11 @@ func GetFleetHeatmap(c echo.Context) error {
 		var qErr error
 		if needsClusterFilter {
 			rows, qErr = q.Query(ctx, fleetHeatmapSQL(true),
-				orgID, term, engine, allowedClusters, maxNodes+1,
+				orgID, term, engineFilter, allowedClusters, maxNodes+1,
 			)
 		} else {
 			rows, qErr = q.Query(ctx, fleetHeatmapSQL(false),
-				orgID, term, engine, maxNodes+1,
+				orgID, term, engineFilter, maxNodes+1,
 			)
 		}
 		if qErr != nil {
@@ -291,7 +322,7 @@ func GetFleetHeatmap(c echo.Context) error {
 	if config.GetConfig() != nil {
 		fleetheatmap.Put(cacheKey, payload)
 	}
-	return c.JSON(http.StatusOK, applyNodeScopeToHeatmap(payload, userPerms, metric, term, engine, maxNodes))
+	return c.JSON(http.StatusOK, applyNodeScopeToHeatmap(payload, userPerms, metric, term, engineFilter, maxNodes, dataWindow))
 }
 
 // fleetHeatmapCachePayload is the org-level cached state: the
@@ -317,7 +348,7 @@ type fleetHeatmapCachePayload struct {
 // safe only because the handler serializes the response and nothing further
 // touches Data — any future response enrichment or in-place edit of Data
 // MUST copy first, or it corrupts the shared cache for every other caller.
-func applyNodeScopeToHeatmap(p fleetHeatmapCachePayload, userPerms map[string][]string, metric, term, engine string, maxNodes int) FleetHeatmapResponse {
+func applyNodeScopeToHeatmap(p fleetHeatmapCachePayload, userPerms map[string][]string, metric, term, engine string, maxNodes int, dataWindow string) FleetHeatmapResponse {
 	nodes := p.Nodes
 	if restrict, allowed := openshiftNodeRBACScope(userPerms); restrict {
 		allowedSet := make(map[string]bool, len(allowed))
@@ -355,7 +386,7 @@ func applyNodeScopeToHeatmap(p fleetHeatmapCachePayload, userPerms map[string][]
 			Term:         term,
 			Engine:       engine,
 			LatestUpdate: p.LatestUpdate,
-			DataWindow:   dataWindowLabel(term),
+			DataWindow:   dataWindow,
 			Currency:     p.DisplayCurrency,
 			Warnings:     warnings,
 		},

@@ -14,6 +14,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/api"
 	ros_middleware "github.com/redhatinsights/ros-ocp-backend/internal/api/middleware"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/fleetheatmap"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
@@ -101,10 +102,46 @@ func TestGetFleetHeatmap_Integration(t *testing.T) {
 	assert.Equal(t, "idle", bandMap["node-zombie"], "zombie nodes should be 'idle' band")
 }
 
-func TestGetFleetHeatmap_MetricParam(t *testing.T) {
+// meta.data_window must describe the window the p95 was computed over, so an
+// admin or tenant override of the node term table moves it (#1153).
+//
+// Mutation: restore the fixed 1/7/15 switch in dataWindowLabel — this request
+// reports "7 days" while the override served 10.
+func TestGetFleetHeatmap_DataWindowFollowsTermConfig(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
 
+	database.DB = testutil.OpenTestGORM(pool)
+	database.Pool = pool
+	t.Cleanup(func() {
+		database.DB = nil
+		database.Pool = nil
+		fleetheatmap.ResetForTest()
+		engine.InvalidateTermCache(testutil.TestOrgID, "node")
+	})
+
+	seedHeatmapData(t, ctx)
+	fleetheatmap.ResetForTest()
+	t.Setenv("ROS_TERMS_NODE_MEDIUM_WINDOW_DAYS", "10")
+	engine.InvalidateTermCache(testutil.TestOrgID, "node")
+
+	app := heatmapApp()
+	req := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/fleet-heatmap", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	var resp api.FleetHeatmapResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, "10 days (medium term p95)", resp.Meta.DataWindow,
+		"data_window must follow the effective node term config, not a fixed table")
+}
+
+func TestGetFleetHeatmap_MetricParam(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
 	database.DB = testutil.OpenTestGORM(pool)
 	database.Pool = pool
 	t.Cleanup(func() {

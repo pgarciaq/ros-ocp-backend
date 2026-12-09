@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 )
 
 func TestFleetHeatmapSQL_NoRHAccountsJoin(t *testing.T) {
@@ -56,8 +58,37 @@ func TestUtilizationBand(t *testing.T) {
 }
 
 func TestDataWindowLabel(t *testing.T) {
-	assert.Contains(t, dataWindowLabel("short"), "1 day")
-	assert.Contains(t, dataWindowLabel("medium"), "7 days")
-	assert.Contains(t, dataWindowLabel("long"), "15 days")
-	assert.Contains(t, dataWindowLabel(""), "7 days")
+	shipped := engine.DefaultTermsForPlugin("node")
+	override := []engine.TermConfig{
+		{Name: "short", WindowDays: 3},
+		{Name: "medium", WindowDays: 10},
+		{Name: "long", WindowDays: 20},
+	}
+
+	tests := []struct {
+		name  string
+		term  string
+		terms []engine.TermConfig
+		want  string
+	}{
+		{"short at shipped windows", "short", shipped, "1 day (short term p95)"},
+		{"medium at shipped windows", "medium", shipped, "7 days (medium term p95)"},
+		{"long at shipped windows", "long", shipped, "15 days (long term p95)"},
+		// #1153: the label described a fixed 1/7/15 table, so an org override of
+		// /settings/node/terms was reported as the shipped window. Mutation:
+		// restore the literal switch and this case reads "7 days".
+		{"medium under an org override", "medium", override, "10 days (medium term p95)"},
+		{"long under an org override", "long", override, "20 days (long term p95)"},
+		// A partial config still states a window: the term is validated upstream
+		// and every node config carries all three, so a missing row falls back to
+		// the plugin's own table rather than to a literal.
+		{"partial config falls back to the plugin table", "medium", override[:1], "7 days (medium term p95)"},
+		{"a term in no table says nothing", "extra", shipped, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, dataWindowLabel(tt.term, tt.terms))
+		})
+	}
 }

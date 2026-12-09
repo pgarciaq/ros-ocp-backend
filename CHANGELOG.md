@@ -177,6 +177,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The fleet heatmap's `meta.data_window` follows the node term config
+  ([#1153](https://github.com/pgarciaq/ros-ocp-backend/issues/1153)):** the
+  label came from a fixed 1 / 7 / 15 switch, so an org override of
+  `/settings/node/terms` (or a `ROS_TERMS_NODE_*` admin value) moved the p95's
+  real window while `data_window` kept describing the shipped one — the field
+  claimed 7 days for a p95 computed over 10. One cached
+  `LoadTermConfigCached(..., "node")` read per request now derives it from the
+  effective term, falling back to the plugin's own table (never a literal) if
+  the config is corrupt or partial. Shipped values are byte-identical
+  (`1 day` / `7 days` / `15 days`); the cache is the same 60-second org+type
+  entry the hourly routes already read, so no new query on a warm cache.
+
 - **Hourly heatmaps follow the term and stop at the data, not the calendar
   ([#1147](https://github.com/pgarciaq/ros-ocp-backend/issues/1147)):** both
   hourly series routes (`/vm/hourly-activity`, `/node/:id/hourly-utilization`)

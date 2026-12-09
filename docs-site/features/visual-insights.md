@@ -373,8 +373,11 @@ the route is not registered and falls through to the detail catch-all →
 | `filter[engine]` | bracket | `cost`, `performance` | `cost` |
 | `filter[cluster]` | bracket | cluster UUID (narrows scope) | all org clusters |
 
-Data-window labels echo the term: short → `1 day (short term p95)`, medium →
-`7 days (medium term p95)`, long → `15 days (long term p95)`.
+Data-window labels describe the window the p95 was computed over, from the
+effective node term config (`/settings/node/terms`, or a `ROS_TERMS_NODE_*`
+override): at the shipped 1 / 7 / 15 they read short → `1 day (short term p95)`,
+medium → `7 days (medium term p95)`, long → `15 days (long term p95)`. An
+override moves the number and the label together.
 
 **Response shape** (`FleetHeatmapResponse` in `openapi.json`): `meta`
 (`count`, `metric`, `term`, `engine`, `latest_update` (RFC 3339),
