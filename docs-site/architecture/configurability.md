@@ -1,6 +1,6 @@
 # Configurability Reference
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-09
 
 Complete environment variable reference for ROS-OCP Backend recommendation engines,
 classification thresholds, retention, and platform settings.
@@ -738,6 +738,9 @@ GET also returns top-level `enabled` (derived from plugin registry — `vm` in `
 ### VM term windows (`/settings/vm/terms`)
 
 Plugin defaults (`internal/plugins/vm/plugin.go`): `short_term` 7d/3 min-data, `medium_term` 15d/7, `long_term` 30d/15 (no decay on VM terms by default).
+
+The VM windows are longer than the container family's on purpose — why, and what
+a shorter table would cost, is on [Virtual Machine recommendations](../features/virtual-machines.md#why-the-vm-windows-are-longer-than-the-container-familys).
 
 | Setting | Default (short / medium / long) | Env var pattern | API endpoint | JSON field | Lockable |
 |---------|--------------------------------|-----------------|--------------|------------|----------|

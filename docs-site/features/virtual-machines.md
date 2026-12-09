@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-09
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -308,6 +308,8 @@ API: `filter[confidence]=high|moderate|low`, `filter[guest_agent_detected]=true|
 
 Filter list/detail with `filter[engine]=cost` or `filter[engine]=performance`. Default term for display is typically **medium_term**.
 
+See [Dual Engine](dual-engine.md) for the shared cost/performance model.
+
 Default term windows (plugin `TermProvider`):
 
 | Term | Window | Min data days |
@@ -325,7 +327,35 @@ fall inside the window — it is not sized or re-stamped from a window that ende
 previously stored row keeps its earlier `last_recommended_at`, which is the run clock of the last
 run that actually observed the window.
 
-See [Dual Engine](dual-engine.md) for the shared cost/performance model.
+### Why the VM windows are longer than the container family's
+
+The container family (container, node, namespace, GPU) uses **1 / 7 / 15**
+days; PVC uses 7 / 30 / 90. VM's 7 / 15 / 30 follows from how the VM engine
+reads data:
+
+- **VM digests are daily.** `daily_vm_digests` aggregates each day's
+  15-minute samples into one row, so a one-day term window would hold a single
+  digest. A day cannot show the weekly pattern a VM actually runs (a backup
+  window, a month-end batch, a weekday-only service), and the P95/P99 would
+  come from that day alone.
+- **Every term only emits when the window holds `min_data_days`.** The
+  requirement scales with the window (3 / 7 / 15), so a shorter window does not
+  produce a cheaper recommendation — it produces a stricter data gate on less
+  evidence.
+- **Power-off detection needs 14 daily digests inside the term window.** The
+  detector returns nothing below `thresholds.power_off_min_idle_days`
+  (default **14**, `librobne/vm/vm_power_schedule.go`), so notification **64**
+  can fire on `medium_term` (15) and `long_term` (30) but not on `short_term`
+  (7). A 1 / 7 / 15 table would remove 64 from `medium_term` as well.
+
+These are **defaults, not constraints**: `/settings/vm/terms` overrides the
+window and minimum per org (see [VM term windows](../architecture/configurability.md#vm-term-windows-settingsvmterms)),
+and the hourly activity map follows whatever window is in effect
+([#1149](https://github.com/pgarciaq/ros-ocp-backend/issues/1149),
+[#1150](https://github.com/pgarciaq/ros-ocp-backend/issues/1150)). The
+`short_term` / `medium_term` / `long_term` spellings name the same three
+ordinals as the container family's bare names — the suffix is a carry-over from
+the legacy Kruize VM engine, not a different scale.
 
 ## Notifications
 

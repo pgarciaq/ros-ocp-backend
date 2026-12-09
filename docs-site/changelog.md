@@ -1850,6 +1850,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **The VM term windows now say why they are longer than the container
+  family's
+  ([#1152](https://github.com/pgarciaq/ros-ocp-backend/issues/1152)):** the
+  default table (7 / 15 / 30 days, min data 3 / 7 / 15) was recorded in three
+  places and explained in none, so the question the truthful labels now raise
+  on the VM page — why not 24h / 7d / 15d like the other tabs — had no answer.
+  The VM feature page carries the reason once: VM digests are daily, so a
+  one-day term would hold a single row; every term emits only when its window
+  holds `min_data_days`; and power-off detection (notification **64**) needs
+  14 daily digests inside the term window, so a 1 / 7 / 15 table would drop 64
+  from `medium_term` as well. The plugin reference and the configurability
+  reference link to that paragraph instead of restating it. No behavior change.
+
 - **Reference tables are generated from the code that owns them
   ([#1116](https://github.com/pgarciaq/ros-ocp-backend/issues/1116)):** the
   notification-code tables, the plugin trait matrix and the ADR count were
