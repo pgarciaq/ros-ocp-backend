@@ -107,12 +107,12 @@ func readHourlySeries[T any](
 
 // resolveHourlyDays returns the window width for an hourly series request.
 //
-// An explicit days wins (flat or filter form). Otherwise a named term widens
-// the window to that term's lookback — the heatmap then covers the same
-// evidence the recommendation was computed from — but never narrows it below
-// defaultHourlyDays: the grid needs two weeks to show a weekday pattern, and a
-// narrower window would make the empty state this route was reported for more
-// likely, not less. The result is capped at maxHourlyDays, which is also the
+// An explicit days wins (flat or filter form). Otherwise a named term sets the
+// width to that term's lookback, so the heatmap covers the same evidence the
+// recommendation was computed from, with a one-week floor (minHourlyDays): the
+// grid is day-of-week x hour, and the container family's 1-day short term would
+// otherwise draw a single row of it (#1150). A request without a term keeps
+// defaultHourlyDays. The result is capped at maxHourlyDays, which is also the
 // hourly retention.
 func resolveHourlyDays(c echo.Context, ctx context.Context, pool *pgxpool.Pool, orgID, recommendationType string) (int, error) {
 	days := hourlyRequestedDays(c)
@@ -123,8 +123,11 @@ func resolveHourlyDays(c echo.Context, ctx context.Context, pool *pgxpool.Pool, 
 	if days == 0 {
 		days = defaultHourlyDays
 		if term != "" {
-			if window, ok := hourlyTermWindowDays(ctx, pool, orgID, recommendationType, term); ok && window > days {
+			if window, ok := hourlyTermWindowDays(ctx, pool, orgID, recommendationType, term); ok {
 				days = window
+				if days < minHourlyDays {
+					days = minHourlyDays
+				}
 			}
 		}
 	}

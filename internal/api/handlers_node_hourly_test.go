@@ -326,11 +326,12 @@ func TestGetNodeHourlyUtilization_StaleWindowReanchorsToNewestReportDate(t *test
 }
 
 // A named term must set the window width from the node's term table (the
-// container family: short 1 / medium 7 / long 15 days) without ever narrowing
-// the heatmap below its 14-day default.
+// container family: short 1 / medium 7 / long 15 days), with a one-week floor
+// so the day-of-week x hour grid always holds a full week (#1150).
 //
 // Mutation: drop the term branch in resolveHourlyDays — long_term reports 14,
-// not 15; remove the floor — short_term reports 1.
+// not 15; drop the one-week floor — short_term reports 1 and draws a single
+// row of the grid.
 func TestGetNodeHourlyUtilization_TermSetsWindowWidth(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
@@ -344,7 +345,7 @@ func TestGetNodeHourlyUtilization_TermSetsWindowWidth(t *testing.T) {
 	assert.Equal(t, 15, long.Meta.Days, "long_term's node evidence window is 15 days")
 
 	short := getNodeHourly(t, nodeHourlyApp(), "cluster_uuid="+testutil.TestClusterUUID+"&term=short_term")
-	assert.Equal(t, 14, short.Meta.Days, "a term narrower than the heatmap default must not narrow the heatmap")
+	assert.Equal(t, 7, short.Meta.Days, "short_term's 1-day lookback is floored at one week, not at the 14-day no-term default")
 }
 
 // An unknown term must be a 400 with the shared message, not a silent default.

@@ -49,7 +49,7 @@ Full feature page: **[Visual Insights](features/visual-insights.md)** (shipped; 
 
 - **Fleet heatmap** — CPU and memory utilization heatmap across all clusters via `GET /fleet-heatmap`. Requires `ROS_VISUAL_INSIGHTS_ENABLED=true`.
 
-- **Node hourly utilization** — Hourly CPU/memory digests for individual nodes via `GET /node/{id}/hourly-utilization`. Enables time-of-day heatmaps. The window follows the selected `term` (never below 14 days, capped at 90) and is re-anchored to the node's newest data when the anchored window is empty. Requires `ROS_HOURLY_NODE_DIGESTS_ENABLED=true`. See [API reference](api-reference/quota-trend.md).
+- **Node hourly utilization** — Hourly CPU/memory digests for individual nodes via `GET /node/{id}/hourly-utilization`. Enables time-of-day heatmaps. The window follows the selected `term` (never below one week, capped at 90) and is re-anchored to the node's newest data when the anchored window is empty (#1147, #1150). Requires `ROS_HOURLY_NODE_DIGESTS_ENABLED=true`. See [API reference](api-reference/quota-trend.md).
 
 - **VM hourly activity** — Hourly CPU, memory, and disk I/O digests for individual VMs via `GET /vm/hourly-activity`. Same term-aware window and stale-data re-anchor as the node series. Requires `ROS_HOURLY_VM_DIGESTS_ENABLED=true`.
 

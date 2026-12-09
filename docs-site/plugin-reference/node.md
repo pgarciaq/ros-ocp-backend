@@ -88,8 +88,9 @@ Returns hourly CPU/memory utilization data for a specific node, used by visual-i
 **Window.** The window is `[today - days, today]`, and `days` is capped at 90
 (the `hourly_node_digests` retention). Without `days`, the term lookback sets
 it — the container family's 1 day for `short_term`, 7 for `medium_term`, 15 for
-`long_term` — but never below the 14-day default the heatmap needs to show a
-weekday pattern. `days` sent explicitly beats `term`. An unknown `term` is a
+`long_term` — floored at one week so the day-of-week grid always holds a full
+week, and 14 days when no term is named (#1150). `days` sent explicitly beats
+`term`. An unknown `term` is a
 `400`, never a silent default.
 
 **Stale windows.** If the anchored window holds no rows and the node has older

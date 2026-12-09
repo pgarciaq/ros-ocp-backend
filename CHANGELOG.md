@@ -136,6 +136,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **An hourly heatmap follows the term's own evidence window, down to one week
+  ([#1150](https://github.com/pgarciaq/ros-ocp-backend/issues/1150)):** #1147
+  widened a series to the selected term's lookback but kept the endpoint's
+  14-day default as a floor, so `short_term` — the term the UI labels "Last
+  24 hrs (24h)" — was drawn from 14 days: twice the 7 days the VM engine
+  computed it from, and fourteen times the 1 day the container family uses (the
+  node heatmap). The floor is now one week (`minHourlyDays`), so a term sets
+  the width on its own: VM `short`/`medium`/`long` → 7 / 15 / 30 days, node
+  (container family) → 7 / 7 / 15. One week rather than the term's own 1 day
+  because the grid is day-of-week × hour: a 24-cell single row is not a pattern
+  view. A request with no `term` keeps the 14-day default, an explicit `days`
+  still wins outright, and the 90-day cap is unchanged. Cost: at most half the
+  hourly rows per VM request on `short_term` and a seventh per node request
+  (7×24 vs 14×24), no change on `medium`/`long` or for `days` callers.
+
 - **The OpenAPI document teaches one spelling per filter
   ([#1136](https://github.com/pgarciaq/ros-ocp-backend/issues/1136)):** the
   served spec listed a filter twice — 23 operations carried a flat alias beside
@@ -172,8 +187,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   series while the rows sat inside retention: the heatmap showed "no hourly
   data" for entities that had it. Both routes now accept `term` (flat or
   `filter[term]`) and widen the window to that term's lookback — VM 7/15/30,
-  container family 1/7/15 — floored at the 14-day default so a narrower term
-  cannot make a false empty state more likely, capped at the 90-day retention;
+  container family 1/7/15 — with a floor on the narrow end (one week since
+  [#1150](https://github.com/pgarciaq/ros-ocp-backend/issues/1150)), capped at
+  the 90-day retention;
   an explicit `days` still wins and an unknown `term` is a `400` naming the
   valid values. When the anchored window is empty and the entity has older
   rows, the same-width window is re-anchored to the entity's newest

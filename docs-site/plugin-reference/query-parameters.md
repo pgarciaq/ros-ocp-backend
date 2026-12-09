@@ -283,13 +283,15 @@ order:
    `[today - days, today]`, capped at 90 (the `hourly_*_digests` retention).
 2. **`term`** (flat or `filter[term]`; `short_term` / `medium_term` /
    `long_term`) sets the width from that term's lookback — the VM plugin's
-   7 / 15 / 30 days, the container family's 1 / 7 / 15 — **but never below
-   14**: the grid needs two weeks to show a weekday pattern, and a narrower
-   window would make a false empty state more likely, not less.
+   7 / 15 / 30 days, the container family's 1 / 7 / 15 — **floored at one
+   week**: the grid is day-of-week × hour, so the container family's 1-day
+   `short_term` would otherwise draw a single row of it (#1150).
 3. Neither: 14 days.
 
-An explicit `days` beats `term`, and a `term` narrower than 14 days leaves the
-window at 14. An unknown `term` is a `400` naming the valid values.
+An explicit `days` beats `term`. A term whose lookback is shorter than one week
+(`short_term` on nodes, containers, namespaces and GPUs) resolves to 7 days;
+`short_term` on a VM is 7 anyway. An unknown `term` is a `400` naming the valid
+values.
 
 When the window holds no rows and the entity has older hourly rows, the series
 is re-anchored to the entity's newest `report_date` at the same width rather

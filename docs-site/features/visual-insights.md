@@ -69,7 +69,9 @@ using data the system already collects.
 - **Activity heatmap** — Hour-of-day × day-of-week grid colored by CPU utilization,
   revealing idle periods (e.g., "this VM is unused 8 PM–6 AM and all weekends").
   Rendered using `VictoryScatter` with square-sized markers. The window follows
-  the selected term (widened to that term's lookback, never below 14 days), and a
+  the selected term (that term's lookback, never below one week so the grid
+  always holds a full week of cells; a request without a term keeps the 14-day
+  default — #1150), and a
   fetch failure renders an error rather than the empty state. When the cluster's
   hourly rows stop, the window is re-anchored to the newest data and captioned
   with its dates (#1147).
@@ -99,7 +101,9 @@ using data the system already collects.
   **Implemented** — see [Issue #20](https://github.com/pgarciaq/ros-ocp-backend/issues/20).
 - **Utilization heatmap** — Same hour-of-day × day-of-week format as VMs, useful
   for identifying nodes that are idle during off-hours. The window follows the
-  selected term (widened to that term's lookback, never below 14 days); a fetch
+  selected term (that term's lookback, never below one week — the container
+  family's `short_term` is a single day; a request without a term keeps the
+  14-day default — #1150); a fetch
   failure renders an error, and a window re-anchored to the node's newest data is
   captioned with its dates (#1147).
   **Backend endpoint implemented** — `GET /node/{id}/hourly-utilization` serves

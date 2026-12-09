@@ -36,8 +36,14 @@ type VMHourlyActivityMeta struct {
 }
 
 const (
+	// defaultHourlyDays is the width when the caller names no term, and the
+	// fallback when the term table cannot be resolved.
 	defaultHourlyDays = 14
-	maxHourlyDays     = 90
+	// minHourlyDays floors a term's lookback at one full week: the heatmap is a
+	// day-of-week x hour grid, so the container family's 1-day short term would
+	// otherwise draw a single row (#1150).
+	minHourlyDays = 7
+	maxHourlyDays = 90
 )
 
 // GetVMHourlyActivity handles GET /recommendations/openshift/vm/hourly-activity.

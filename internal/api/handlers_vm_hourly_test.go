@@ -389,6 +389,30 @@ func TestGetVMHourlyActivity_TermWidensWindowToTermLookback(t *testing.T) {
 	assert.False(t, resp.Meta.Stale)
 }
 
+// #1150: short_term is 7 days of VM evidence, but every term was floored at 14,
+// so the heatmap drew twice the evidence the recommendation used — the same
+// mismatch that showed "Last 24 hrs (24h)" over a week-wide dropdown label.
+//
+// Mutation: restore the 14-day floor in resolveHourlyDays — days reports 14 and
+// the 10-day-old rows come back into the series.
+func TestGetVMHourlyActivity_ShortTermFollowsTermLookback(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	useVMHourlyPool(t, pool)
+
+	seedVMHourlyFixtures(t, ctx)
+	// 10 days old: outside short_term's 7-day VM window, inside the old 14-day floor.
+	seedVMHourlyRowsAt(t, ctx, time.Now().UTC().AddDate(0, 0, -10))
+	seedVMHourlyRowsAt(t, ctx, time.Now().UTC().AddDate(0, 0, -3))
+	engine.InvalidateTermCache(testutil.TestOrgID, "vm")
+
+	resp := getVMHourly(t, vmHourlyApp(), vmHourlyQuery("term=short_term"))
+
+	assert.Equal(t, 7, resp.Meta.Days, "short_term's 7-day VM lookback sets the width; no 14-day floor")
+	assert.Equal(t, 3, resp.Meta.Count, "only the rows inside short_term's 7-day window belong to the series")
+	assert.False(t, resp.Meta.Stale)
+}
+
 // An explicit days still wins over the term: the caller asked for a width, not
 // for a term's evidence window.
 //
