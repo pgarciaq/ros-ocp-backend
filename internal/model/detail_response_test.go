@@ -913,3 +913,56 @@ func TestBuildDetailResponse_TermFilterKeepsGPU(t *testing.T) {
 	})
 	require.Nil(t, other.GPU)
 }
+
+// TestDetailBuilders_DurationFollowsTermConfig pins #1155 at the builders:
+// duration_in_hours comes from the effective term config the caller resolved,
+// and a caller that passes none keeps the shipped defaults. The two overrides
+// differ from each other and from their defaults, so reading one term's window
+// for another (or replacing the table wholesale) cannot pass.
+func TestDetailBuilders_DurationFollowsTermConfig(t *testing.T) {
+	t.Parallel()
+
+	opts := ListResponseOptions{TermDurationHours: map[string]float64{
+		"short_term":  24,  // shipped
+		"medium_term": 240, // 10-day org override
+		"long_term":   504, // 21-day org override
+	}}
+
+	container := &NativeContainerResult{
+		Recommendations: map[string]TermRecommendation{
+			"short_term":  {},
+			"medium_term": {},
+			"long_term":   {},
+		},
+	}
+	detail := BuildDetailResponse(container, nil, nil, time.Time{}, opts)
+	terms := detail.Recommendations.RecommendationTerms
+	require.Len(t, terms, 3)
+	assert.Equal(t, 24.0, terms["short_term"].DurationInHours)
+	assert.Equal(t, 240.0, terms["medium_term"].DurationInHours,
+		"the detail term reports the window its p95 was computed over, not the shipped 168 hours")
+	assert.Equal(t, 504.0, terms["long_term"].DurationInHours,
+		"the detail term reports the window its p95 was computed over, not the shipped 360 hours")
+
+	namespace := &NativeNamespaceResult{
+		Recommendations: map[string]any{
+			"short_term":  TermRecommendation{},
+			"medium_term": TermRecommendation{},
+			"long_term":   TermRecommendation{},
+		},
+	}
+	nsDetail := BuildNamespaceDetailResponse(namespace, nil, nil, time.Time{}, opts)
+	nsTerms := nsDetail.Recommendations.RecommendationTerms
+	require.Len(t, nsTerms, 3)
+	assert.Equal(t, 24.0, nsTerms["short_term"].DurationInHours)
+	assert.Equal(t, 240.0, nsTerms["medium_term"].DurationInHours)
+	assert.Equal(t, 504.0, nsTerms["long_term"].DurationInHours)
+
+	// No resolved config: the list-shaped callers that pass no options keep the
+	// shipped table, so their payload does not change (#1155 keeps defaults
+	// byte-identical).
+	dflt := BuildDetailResponse(container, nil, nil, time.Time{}, ListResponseOptions{})
+	dfltTerms := dflt.Recommendations.RecommendationTerms
+	assert.Equal(t, 168.0, dfltTerms["medium_term"].DurationInHours)
+	assert.Equal(t, 360.0, dfltTerms["long_term"].DurationInHours)
+}

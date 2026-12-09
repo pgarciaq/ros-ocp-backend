@@ -482,9 +482,17 @@ func clusterNamespaces(
 	// top-N JSON rows, so it takes the same enrichment (display currency and
 	// tags per namespace) the caller would see on ~/namespaces.
 	EnrichNativeNamespaceListResults(ctx, orgID, page.Results)
+	// #1155: these rows are namespace recommendations, so their
+	// duration_in_hours follows the namespace family's effective terms, the
+	// same one ~/namespaces reads.
+	nsTerms, termErr := engine.LoadTermConfigCached(ctx, database.GetPool(), orgID, "namespace")
+	if termErr != nil {
+		nsTerms = engine.DefaultTermsForPlugin("namespace")
+	}
+	durationOpts := model.ListResponseOptions{TermDurationHours: effectiveTermDurationHours(nsTerms)}
 	out := make([]*model.NamespaceDetailResponse, len(page.Results))
 	for i := range page.Results {
-		out[i] = model.BuildNamespaceDetailResponse(&page.Results[i], nil, nil, time.Time{}, model.ListResponseOptions{})
+		out[i] = model.BuildNamespaceDetailResponse(&page.Results[i], nil, nil, time.Time{}, durationOpts)
 		model.StripNamespaceDetailBusinessHours(out[i])
 	}
 	return out, page.Count, nil

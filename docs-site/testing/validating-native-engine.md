@@ -1287,7 +1287,7 @@ The UI reads nested structures under `recommendations`, not flat millicore field
 |------|------------------|
 | `recommendations.monitoring_end_time` | RFC3339 UTC string (from digest window) |
 | `recommendations.current` | `requests` / `limits` with `cpu` and `memory` objects |
-| `recommendations.recommendation_terms.<term>.duration_in_hours` | `24` / `168` / `360` for short/medium/long |
+| `recommendations.recommendation_terms.<term>.duration_in_hours` | The effective window in hours — `24` / `168` / `360` for short/medium/long at the shipped defaults, and `days × 24` once the family's terms are overridden |
 | `recommendations.recommendation_terms.<term>.recommendation_engines.cost` | `config`, optional `variation`, `notifications`, optional `business_hours` |
 | `recommendations.recommendation_terms.<term>.recommendation_engines.performance` | Same structure as cost |
 | `recommendations.recommendation_terms.<term>.plots.plots_data` | Digest percentile-band plots (`p50`, `p95`, `p99`, `max`) for CPU and memory per time bucket (detail-only) |

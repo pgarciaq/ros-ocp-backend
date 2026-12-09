@@ -1,6 +1,6 @@
 # ROS UI Integration Guide
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-09
 
 Practical API reference for **koku-ui** developers building OpenShift Resource Optimization
 (ROS) pages against the native Go engine in `ros-ocp-backend`.
@@ -313,6 +313,7 @@ Detail endpoints transform flat native fields into the nested structure the exis
 | **All hours** (default) | `recommendation_engines.{cost\|performance}.config` | Always |
 | **Business hours** | `recommendation_engines.{cost\|performance}.business_hours` | Schedule configured **and** enabled for the workload's namespace; reship complete |
 
+- `duration_in_hours` is the effective window the term's p95 was computed over (hours), so a UI fallback axis stays correct under a term override.
 - `business_hours` mirrors the `config` shape (`requests` / `limits` with `amount` + `format`).
 - When business-hours data is unavailable, the field is **omitted** (not `null`).
 - `business_hours.reason` may explain degraded mode (e.g. reship in progress).

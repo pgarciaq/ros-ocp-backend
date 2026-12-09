@@ -10601,6 +10601,7 @@
           "duration_in_hours": {
             "type": "number",
             "format": "float",
+            "description": "Window this term's percentile was computed over, in hours. Follows the plugin's effective term config (`window_days × 24`), so it is not constant: 168 is the shipped medium default, 240 after an org widens medium to 10 days.",
             "example": 360.2
           },
           "monitoring_start_time": {
@@ -10638,6 +10639,7 @@
           "duration_in_hours": {
             "type": "number",
             "format": "float",
+            "description": "Window this term's percentile was computed over, in hours. Follows the plugin's effective term config (`window_days × 24`), so it is not constant: 168 is the shipped medium default, 240 after an org widens medium to 10 days.",
             "example": 168.1
           },
           "monitoring_start_time": {
@@ -10675,6 +10677,7 @@
           "duration_in_hours": {
             "type": "number",
             "format": "float",
+            "description": "Window this term's percentile was computed over, in hours. Follows the plugin's effective term config (`window_days × 24`), so it is not constant: 168 is the shipped medium default, 240 after an org widens medium to 10 days.",
             "example": 24.7
           },
           "monitoring_start_time": {
@@ -11336,6 +11339,7 @@
           "duration_in_hours": {
             "type": "number",
             "format": "float",
+            "description": "Window this term's percentile was computed over, in hours. Follows the plugin's effective term config (`window_days × 24`), so it is not constant: 168 is the shipped medium default, 240 after an org widens medium to 10 days.",
             "example": 360
           },
           "monitoring_start_time": {
@@ -11369,6 +11373,7 @@
           "duration_in_hours": {
             "type": "number",
             "format": "float",
+            "description": "Window this term's percentile was computed over, in hours. Follows the plugin's effective term config (`window_days × 24`), so it is not constant: 168 is the shipped medium default, 240 after an org widens medium to 10 days.",
             "example": 168
           },
           "monitoring_start_time": {
@@ -11402,6 +11407,7 @@
           "duration_in_hours": {
             "type": "number",
             "format": "float",
+            "description": "Window this term's percentile was computed over, in hours. Follows the plugin's effective term config (`window_days × 24`), so it is not constant: 168 is the shipped medium default, 240 after an org widens medium to 10 days.",
             "example": 24
           },
           "monitoring_start_time": {

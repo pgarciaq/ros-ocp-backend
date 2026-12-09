@@ -177,6 +177,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`duration_in_hours` reports the window the p95 was computed over
+  ([#1155](https://github.com/pgarciaq/ros-ocp-backend/issues/1155)):** both
+  detail builders read a fixed `24` / `168` / `360` table, so an org or
+  `ROS_TERMS_*` override of `/settings/<family>/terms` moved the recommendation
+  but not the duration the response described — a medium term computed over 10
+  days still said `168`. The container detail, the namespace detail, the
+  namespace list's fat rows and the C2 cluster detail now resolve the owning
+  family's terms once per request through the existing 60-second
+  `LoadTermConfigCached` (falling back to the plugin's own table, never a
+  literal) and report `window_days × 24`. The namespace surfaces also stopped
+  reading the **container** family: the namespace recommender resolves
+  `recommendation_type=namespace`, so `meta.min_data_days` and the per-row
+  durations follow namespace overrides too. Shipped values stay
+  byte-identical (`24` / `168` / `360`; the map remains the fallback for a
+  caller that passes no config), and the field's meaning is now documented as
+  effective rather than constant. Cost: none at runtime — one cached term
+  read per request on a warm cache (0 extra queries), one small
+  `org_recommendation_terms` query on a cold one; response bytes unchanged.
+
 - **The fleet heatmap's `meta.data_window` follows the node term config
   ([#1153](https://github.com/pgarciaq/ros-ocp-backend/issues/1153)):** the
   label came from a fixed 1 / 7 / 15 switch, so an org override of

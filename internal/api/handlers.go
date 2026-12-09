@@ -839,11 +839,17 @@ func serveNativeNamespaceList(c echo.Context, page model.NativeNamespaceListPage
 		}
 
 		termFilter := normalizedTermFilter(c)
-		nsTerms, nsTermErr := engine.LoadTermConfigCached(c.Request().Context(), db.GetPool(), orgID, "container")
+		// #1155: the namespace family has its own terms — the namespace
+		// recommender resolves them (engine/recommend_namespace.go), so the list
+		// meta and the per-row durations read the same family. Reading
+		// "container" here reported container min-data/durations for a namespace
+		// response, which no namespace override could move.
+		nsTerms, nsTermErr := engine.LoadTermConfigCached(c.Request().Context(), db.GetPool(), orgID, "namespace")
 		if nsTermErr != nil {
-			nsTerms = engine.DefaultTermsForPlugin("container")
+			nsTerms = engine.DefaultTermsForPlugin("namespace")
 		}
 		nsMinDataDays := engine.MinDataDaysForTerm(nsTerms, termFilter)
+		nsDurationOpts := model.ListResponseOptions{TermDurationHours: effectiveTermDurationHours(nsTerms)}
 
 		if hasListProjectionParams(c) {
 			listOpts := listResponseOptions(c)
@@ -867,7 +873,7 @@ func serveNativeNamespaceList(c echo.Context, page model.NativeNamespaceListPage
 		}
 		listData := make([]*model.NamespaceDetailResponse, len(results))
 		for i := range results {
-			row := model.BuildNamespaceDetailResponse(&results[i], nil, nil, time.Time{}, model.ListResponseOptions{})
+			row := model.BuildNamespaceDetailResponse(&results[i], nil, nil, time.Time{}, nsDurationOpts)
 			model.StripNamespaceDetailBusinessHours(row)
 			listData[i] = row
 		}
@@ -972,6 +978,18 @@ func enrichNativeDetail(ctx context.Context, orgID string, result *model.NativeC
 		}
 	}
 
+	// #1155: duration_in_hours reports the window the p95 was computed over, so
+	// resolve the container family's effective terms once per request (the same
+	// 60-second org cache the hourly routes use) instead of a fixed table.
+	if pool != nil {
+		terms, err := engine.LoadTermConfigCached(ctx, pool, orgID, "container")
+		if err != nil {
+			log.Warnf("detail: load container term config failed, using plugin defaults: %v", err)
+			terms = engine.DefaultTermsForPlugin("container")
+		}
+		opts.TermDurationHours = effectiveTermDurationHours(terms)
+	}
+
 	return model.BuildDetailResponse(result, plots, bhPlots, met, opts)
 }
 
@@ -1053,6 +1071,18 @@ func enrichNativeNamespaceDetail(ctx context.Context, orgID string, result *mode
 	singleSlice := []model.NativeNamespaceResult{*result}
 	EnrichNativeNamespaceResults(ctx, orgID, singleSlice)
 	*result = singleSlice[0]
+
+	// #1155: same as the container detail — the namespace family has its own
+	// effective terms (the namespace recommender reads them), so the reported
+	// duration follows them rather than a fixed table.
+	if pool != nil {
+		terms, err := engine.LoadTermConfigCached(ctx, pool, orgID, "namespace")
+		if err != nil {
+			log.Warnf("namespace detail: load namespace term config failed, using plugin defaults: %v", err)
+			terms = engine.DefaultTermsForPlugin("namespace")
+		}
+		opts.TermDurationHours = effectiveTermDurationHours(terms)
+	}
 
 	return model.BuildNamespaceDetailResponse(result, plots, bhPlots, met, opts)
 }

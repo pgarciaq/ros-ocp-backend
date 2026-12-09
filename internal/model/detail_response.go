@@ -175,10 +175,23 @@ type DetailResourceValue struct {
 	Format string  `json:"format"`
 }
 
+// termDurationHours is the shipped default window per term key, kept only as
+// the fallback for a caller that hands the builder no effective term config
+// (#1155). The API passes the config it resolved from /settings/<family>/terms.
 var termDurationHours = map[string]float64{
 	"short_term":  24,
 	"medium_term": 7 * 24,
 	"long_term":   15 * 24,
+}
+
+// effectiveTermHours returns the window the recommendation was computed over.
+// opts.TermDurationHours wins; the shipped default covers callers that pass no
+// config (and term keys a partial config omits).
+func effectiveTermHours(opts ListResponseOptions, termKey string) float64 {
+	if hours, ok := opts.TermDurationHours[termKey]; ok {
+		return hours
+	}
+	return termDurationHours[termKey]
 }
 
 // BuildDetailResponse maps a NativeContainerResult into the Kruize-compatible
@@ -203,7 +216,7 @@ func BuildDetailResponse(
 		perfEngine := toDetailEngine(termRec.Performance)
 
 		dt := DetailTerm{
-			DurationInHours: termDurationHours[termKey],
+			DurationInHours: effectiveTermHours(opts, termKey),
 			RecommendationEngines: &DetailEngines{
 				Cost:        costEngine,
 				Performance: perfEngine,
@@ -440,7 +453,7 @@ func BuildNamespaceDetailResponse(
 		perfEngine := toDetailEngine(termRec.Performance)
 
 		dt := DetailTerm{
-			DurationInHours: termDurationHours[termKey],
+			DurationInHours: effectiveTermHours(opts, termKey),
 			RecommendationEngines: &DetailEngines{
 				Cost:        costEngine,
 				Performance: perfEngine,

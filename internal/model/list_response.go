@@ -67,6 +67,12 @@ type ListEngines struct {
 type ListResponseOptions struct {
 	TermFilter   string // API term key, e.g. short_term
 	EngineFilter string // cost or performance
+	// TermDurationHours carries the effective window length, in hours, for each
+	// detail term key (short_term/medium_term/long_term), resolved from the
+	// plugin's effective term config by the API caller (#1155). The detail
+	// builders report it as duration_in_hours; when empty they fall back to the
+	// shipped defaults, so a caller with no config context keeps the old shape.
+	TermDurationHours map[string]float64
 }
 
 // BuildListResponse maps a NativeContainerResult into a slim list DTO. When the

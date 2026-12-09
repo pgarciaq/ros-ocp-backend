@@ -157,6 +157,9 @@ GET /api/cost-management/v1/recommendations/openshift/{recommendation-id}
 Lookup by deterministic UUID v5 from `(cluster_uuid, namespace, workload, workload_type, container_name)`.
 Same schema as list items, with digest **[percentile-band plots](percentile-band-plots.md)** (`p50`/`p95`/`p99`/`max`), `recommendations.current`, optional `gpu` block,
 and idle/zombie fields when classified. List rows omit `plots` and per-engine `notifications` maps — those are detail-only.
+`duration_in_hours` on each term is the window its p95 was computed over, so it
+follows the [effective term config](../architecture/configurability.md#term-windows-all-plugins) —
+`168` is the shipped medium window, `240` after an org widens medium to 10 days.
 
 ```http
 GET .../recommendations/openshift/550e8400-e29b-41d4-a716-446655440000
