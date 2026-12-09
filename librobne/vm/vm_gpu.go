@@ -148,19 +148,47 @@ func analyzeVMGPU(digests []Digest, cfg VMRecConfig) GPUAnalysis {
 		out.NotificationCodes = append(out.NotificationCodes, NotifVMGPUTimeSliceUnsafeFB)
 	}
 
+	// GPUCount is what the recommendation keeps, not what it found: once any
+	// device is active, the idle ones are the cards being dropped.
+	if activeCount > 0 {
+		out.GPUCount = int32(activeCount)
+	}
+
 	// #1076: an idle GPU the analysis tells the user to remove must not also
 	// demand a GPU instance. Before this, GPUCount > 0 kept RequireGPUInstance
 	// true for an all-idle VM, so the resize recommendation named a GPU
 	// instance in the same object that recommended removing the GPU.
-	out.RequireGPUInstance = worst.action != vmGPUActionRemoveGPU && out.GPUCount > 0
+	//
+	// #1160: `worst.action` is not the GPU verdict on its own. With one idle and
+	// one active device the worst device is the idle one, so `remove_gpu` speaks
+	// for that card only; the flag has to keep a GPU whenever one is still in use.
+	out.RequireGPUInstance = out.GPUCount > 0 &&
+		(worst.action != vmGPUActionRemoveGPU || activeCount > 0)
 	out.MinGPUMemoryGiB = int32(math.Ceil(maxFBUsed / 1024.0))
 	if out.MinGPUMemoryGiB < 1 && maxFBUsed > 0 {
 		out.MinGPUMemoryGiB = 1
 	}
-	if activeCount > 0 {
-		out.GPUCount = int32(activeCount)
-	}
 	return out
+}
+
+// vmInstanceSatisfiesGPU reports whether an instance type can host the GPUs a
+// recommendation keeps. Only an observed GPU verdict can reject a type: with no
+// GPU data there is nothing to contradict, so the size-only equal-size shortcut
+// keeps the current type (unchanged behavior). When a GPU is still required the
+// type must carry at least gpuCount cards and the observed frame-buffer floor;
+// when the verdict removes every GPU, the target must not carry one. Both
+// instance-selection branches share this test (#1160).
+func vmInstanceSatisfiesGPU(t *InstanceType, a GPUAnalysis, gpuCount int32) bool {
+	if t == nil {
+		return true
+	}
+	if !a.RequireGPUInstance {
+		return a.GPUCount == 0 || t.GPUs == 0
+	}
+	if gpuCount < 1 {
+		gpuCount = 1
+	}
+	return t.GPUs >= gpuCount && t.GPUMemoryGiB >= a.MinGPUMemoryGiB
 }
 
 func vmWindowHasGPU(digests []Digest) bool {

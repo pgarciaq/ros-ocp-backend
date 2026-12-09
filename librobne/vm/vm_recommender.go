@@ -216,12 +216,28 @@ func RecommendVM(
 		currentInstanceType = &match.Name
 	}
 
+	gpuCountForMatch := gpuAnalysis.GPUCount
+	if gpuAnalysis.ActiveGPUCount > 0 {
+		gpuCountForMatch = gpuAnalysis.ActiveGPUCount
+	}
+
 	if cfg.EnableInstanceTypeMatching {
 		hasPreferenceOverride := prefCtx != nil && prefCtx.SeriesForVM(latest.Namespace, latest.VMName, "") != ""
-		if recommendedVCPU == currentVCPU && recommendedMemGiB == currentMemGiB && currentInstanceType != nil && !hasPreferenceOverride {
+		var currentMatch *InstanceType
+		if currentInstanceType != nil {
+			currentMatch = LookupInstanceTypeByName(*currentInstanceType, clusterTypes)
+		}
+		// #1160: the equal-size shortcut pins the current type, so it has to
+		// honour the GPU verdict too — an all-idle VM right-sized at its current
+		// size must not keep a GPU type, and a VM that still uses a GPU must not
+		// stay on a CPU-only one (V21-LEG1-S21-02, V21-LEG5-ENGINE-02-S21).
+		equalSized := recommendedVCPU == currentVCPU && recommendedMemGiB == currentMemGiB &&
+			currentInstanceType != nil && !hasPreferenceOverride &&
+			vmInstanceSatisfiesGPU(currentMatch, gpuAnalysis, gpuCountForMatch)
+		if equalSized {
 			recommendedInstanceType = currentInstanceType
-			if match := LookupInstanceTypeByName(*currentInstanceType, clusterTypes); match != nil {
-				recommendedSeries = &match.Series
+			if currentMatch != nil {
+				recommendedSeries = &currentMatch.Series
 			}
 		} else {
 			preferredSeries := vmClassifySeries(windowed, recommendedVCPU, recommendedMemGiB, isIdle, cfg)
@@ -229,10 +245,6 @@ func RecommendVM(
 				preferredSeries = vmSeriesGPU
 			}
 			preferredSeries = prefCtx.SeriesForVM(latest.Namespace, latest.VMName, preferredSeries)
-			gpuCountForMatch := gpuAnalysis.GPUCount
-			if gpuAnalysis.ActiveGPUCount > 0 {
-				gpuCountForMatch = gpuAnalysis.ActiveGPUCount
-			}
 			if match := MatchInstanceType(
 				recommendedVCPU, recommendedMemGiB, preferredSeries, clusterTypes,
 				gpuAnalysis.RequireGPUInstance, gpuCountForMatch, gpuAnalysis.MinGPUMemoryGiB,
