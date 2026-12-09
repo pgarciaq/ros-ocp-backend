@@ -300,7 +300,7 @@ presenting it as current.
 
 ```
 GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity?cluster_uuid=<uuid>&namespace=prod&vm_name=web-1&term=long_term
-GET /api/cost-management/v1/recommendations/openshift/node/node-a/hourly-utilization?cluster_uuid=<uuid>&days=30
+GET /recommendations/openshift/node/{id}/hourly-utilization?cluster_uuid=<uuid>&days=30
 ```
 
 ## Tag filtering
