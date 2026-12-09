@@ -101,8 +101,8 @@ tie-break seat was used for adjudication only, never for discovery.
 | Severity | Count | Meaning applied |
 |---|---|---|
 | P1 | **6** | data loss, wrong money, or a silent wrong answer at scale |
-| P2 | 65 | demonstrated user impact below that bar |
-| P3 | 115 | latent, cosmetic, or a guard that cannot fail |
+| P2 | 64 | demonstrated user impact below that bar |
+| P3 | 116 | latent, cosmetic, or a guard that cannot fail |
 
 | Verification | Count | What it means |
 |---|---|---|
@@ -300,11 +300,11 @@ issue**, so its records name a batch and the file it read.
 | S29 | 7 | 0/1/6 |  |
 | S30 | 3 | 0/0/3 |  |
 | S31 | 2 | 0/1/1 | 1 |
-| S32 | 3 | 0/2/1 |  |
+| S32 | 3 | 0/1/2 |  |
 | S33 | 1 | 0/0/1 |  |
 | S38 | 2 | 0/1/1 | 1 |
 | S39 | 5 | 0/0/5 | 1 |
-| **132** | **132** | **3/35/94** | **8** |
+| **132** | **132** | **3/34/95** | **8** |
 Slices absent from this table were read and filed nothing: `S20`, `S26`, `S27`,
 `S37`, `K8`. `S34`–`S36` and `K7` were excluded (see §1).
 
