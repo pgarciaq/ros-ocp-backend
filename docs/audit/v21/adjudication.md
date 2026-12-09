@@ -19,18 +19,63 @@ Both were told to look for the guard that would make the claim false, and to
 answer `CONFIRMED` / `REFUTED` / `NARROWED` — never to agree for agreement's
 sake.
 
-## 1. The three P1s — leg 7 (`gemini-4-argon`)
+## 1. The six P1s — all confirmed
+
+Every P1 filed in this campaign survived a hostile read. Three came from the
+fix audit (leg 5) and were adjudicated together; two from leg 1's slices (the
+business-hours marker, and the mixed-GPU resize, both counter-read by the
+coordinator with leg 6 and leg 7 independently); and one from the snapshot
+slice (leg 1, adjudicated by leg 6).
 
 | Claim | Verdict | The line that decided it | Introduced in this range? |
 |---|---|---|---|
+| `V21-LEG1-S21-01` mixed idle+active GPU clears `RequireGPUInstance` and resizes the VM to a CPU-only type while a GPU is still in use | **CONFIRMED** | `vm_gpu.go:155` — `RequireGPUInstance = worst.action != vmGPUActionRemoveGPU && GPUCount > 0`. `worst` is the highest-severity device, so in the mixed case it is the *idle* one, while `GPUCount` is set to `activeCount` two lines above (`:157-159`): the object says one GPU is needed and simultaneously demands a GPU-less instance, and `vm_recommender.go:228` then calls `MatchInstanceType(..., requireGPU=false, ...)` so the non-GPU catalog supplies the type | **yes** — `1324586f` (`fix(#1076)`), which closed the all-idle case and overshot into the mixed one |
+|---|---|---|---|
+| `V21-LEG1-S28-01` leftover reship marker becomes a permanent disabled cluster override | **CONFIRMED** | `pending_marker.go:26` (`if !reshipPending { return false }`) with `reship/store.go:51-53` nulling only the timestamp, so `cache.go:85-89` reads the surviving `enabled=false` row as an explicit cluster override that blocks org inheritance | **yes** — `ee68f961` (`fix(#1068)`), which added the guard without deleting the stub on clear |
+| `V21-LEG1-S01-01` snapshot surfaces serve every namespace to project-only identities | **CONFIRMED** | only predicate on all four paths is `WHERE org_id = $1`; no middleware or post-filter scopes them, and `handlers_snapshot.go` never calls `dataProjectScope` while the PVC list does | pre-existing gap — but #1119 hardened this exact function for node-only and stopped one grain short, so the range touched the site and did not close it |
 | `V21-LEG5-API-A-02` project-resource wildcard bypasses cluster-quota grain isolation | **CONFIRMED** | `handlers_rbac_scope.go:125` → `dataProjectScope` returns `(_, false)` for `openshift.project: ["*"]`, so `clusterGrainDeniedForProjectOnly` returns before requiring a cluster grant | **yes** — `7d11a6c1` |
 | `V21-LEG5-API-A-03` migrated cluster-quota rows reprice truncated CPU | **CONFIRMED** | `000228_…up.sql:14` multiplies an already-truncated core count (`1500/1000 = 1 → 1000`) instead of deriving `cpu_request_hard − cpu_request_recommended` | **yes** for the backfill — `f9cafc97`; the truncating writer predates `1a5a9e4e` |
 | `V21-LEG5-SVC-A-01-S10` GPU savings exceed the remaining card's cost | **CONFIRMED** | `internal/engine/gpu/query.go:287` — `COALESCE(MAX(node_gpu_cards), MAX(node_gpu_count))` over the window, not the latest `bucket_date` | **yes** — `f63d4356`, `d2c7d7a0` |
 
-**3 of 3 confirmed, all introduced by phase17's own fixes.** This is the
-campaign's most important sentence: the P1s are not old debt that a rebase
-would leave unchanged — they are regressions the replay in #944 would carry
-forward.
+**6 of 6 confirmed.** Five of the six were introduced by phase17's own
+commits (`ee68f961`, `7d11a6c1`, `f9cafc97`, `f63d4356`/`d2c7d7a0`,
+`1324586f`); the sixth is a pre-existing gap whose function this range edited
+without closing. That is the campaign's most important sentence: the P1s are
+not old debt a rebase would leave unchanged — they are regressions the replay
+in #944 would carry forward.
+
+**Two of the five self-inflicted ones are a fix that overshot.** #1068 taught
+`IsPendingMarkerStub` to trust the pending timestamp and left the stub row
+behind on clear; #1076 cleared `RequireGPUInstance` for an idle GPU and cleared
+it for a VM that still has an active one. Both closed the reported case
+correctly and broke an adjacent one, which is the same shape as mechanism 1 in
+`mechanisms.md` — *the fix landed on one of N sites* — with the difference that
+here the site the fix landed on was correct and the neighbour it did not
+examine was not.
+
+`S28-01` is the one to fix first of the five. It is silent, it is
+default-on (`ROS_BUSINESS_HOURS_ENABLED=true`), it fires on an ordinary
+org-level schedule edit, and it affects every cluster in the org without its
+own override — the definition of a P1 rather than a P2. The fix the leg named
+is one line: delete the marker row (or exclude marker-shaped rows) when reship
+clears, which also closes `S28-02`, the cluster PUT that persists the leftover
+stub as a deliberate disable.
+
+**Coordinator counter-read (`S28-01`).** Verified independently of the leg that
+filed it, by reading the three files rather than the claim: `MarkReshipPending`
+(`internal/reship/store.go:25-42`) inserts the cluster-scope row with
+`enabled=false`, `UTC`, `00:00`–`23:59`, `[monday]`, weight `0` and
+`reship_pending_since=NOW()`, and its `ON CONFLICT DO UPDATE` only sets the
+timestamp on an existing real override; `ClearReshipPending` (`:50-66`) nulls
+`reship_pending_since` and `reship_forward_only_since` and never deletes the
+row; `LoadSchedules` (`internal/bhschedule/cache.go:84-92`) calls
+`IsPendingMarkerStub(sched, reshipPending)`, which returns false immediately when
+`reshipPending` is false (`pending_marker.go:26`), so the surviving row becomes
+`cache.cluster`; and `ProducesBusinessHoursDigests` (`cache.go:229-243`) then
+returns `c.cluster.Enabled == false` and never consults `c.org`. Two callers
+reach it in the API (`handlers_business_hours_settings.go:388` on PUT, `:473` on
+DELETE) plus the reship service's own retry path (`reship/service.go:181`), so
+the trigger is any org-level edit or a reship that fails and retries.
 
 ## 2. The eight-P2 sample — leg 7 (`gemini-4-argon`)
 
