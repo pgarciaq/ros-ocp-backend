@@ -1,6 +1,6 @@
 # node
 
-> **Last verified:** 2026-09-20
+> **Last verified:** 2026-12-09
 
 Package: [`internal/plugins/node`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/node)
 
@@ -78,6 +78,30 @@ GET /api/cost-management/v1/recommendations/openshift/node/:id/hourly-utilizatio
 ```
 
 Returns hourly CPU/memory utilization data for a specific node, used by visual-insights dashboards. Not registered when either feature flag is disabled.
+
+| Parameter | Where | Meaning |
+|-----------|-------|---------|
+| `cluster_uuid` (or `cluster`) | required | Cluster the node belongs to |
+| `term` | optional | `short_term` / `medium_term` / `long_term` — widens the window to the term's lookback |
+| `days` | optional | Explicit window width; wins over `term` when both are sent |
+
+**Window.** The window is `[today - days, today]`, and `days` is capped at 90
+(the `hourly_node_digests` retention). Without `days`, the term lookback sets
+it — the container family's 1 day for `short_term`, 7 for `medium_term`, 15 for
+`long_term` — but never below the 14-day default the heatmap needs to show a
+weekday pattern. `days` sent explicitly beats `term`. An unknown `term` is a
+`400`, never a silent default.
+
+**Stale windows.** If the anchored window holds no rows and the node has older
+hourly rows, the same-width window is re-anchored to the node's newest
+`report_date` instead of returning an empty series; `meta.stale` says which
+window was used. Rows exist only while the cluster keeps reporting, and two of
+a lab's nodes commonly have no hourly rows at all — those keep the empty series
+with `latest_report_date: null`.
+
+**Response `meta`.** `count`, `days` (the resolved width), `window_start`,
+`window_end`, `latest_report_date` (the node's newest hourly `report_date`,
+`null` when it has none), and `stale`.
 
 ### Fleet-wide views
 

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -33,8 +32,7 @@ type VMHourlyActivityResponse struct {
 
 // VMHourlyActivityMeta contains response metadata.
 type VMHourlyActivityMeta struct {
-	Count int `json:"count"`
-	Days  int `json:"days"`
+	HourlyWindowMeta
 }
 
 const (
@@ -69,21 +67,6 @@ func GetVMHourlyActivity(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "vm_name and namespace are required"})
 	}
 
-	days := defaultHourlyDays
-	if daysParam := strings.TrimSpace(c.QueryParam("days")); daysParam != "" {
-		if parsed, parseErr := strconv.Atoi(daysParam); parseErr == nil && parsed > 0 {
-			days = parsed
-		}
-	}
-	if filterDays := queryparams.FirstFilter(c, "days"); filterDays != "" {
-		if parsed, parseErr := strconv.Atoi(filterDays); parseErr == nil && parsed > 0 {
-			days = parsed
-		}
-	}
-	if days > maxHourlyDays {
-		days = maxHourlyDays
-	}
-
 	pool := db.GetPool()
 	if pool == nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -93,6 +76,10 @@ func GetVMHourlyActivity(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
+	days, daysErr := resolveHourlyDays(c, ctx, pool, orgID, "vm")
+	if daysErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": daysErr.Error()})
+	}
 	// #977 D2: a raw membership test made an alias — the value every sibling
 	// route resolves — answer 200 with an empty series. Resolve the identity and
 	// the three filter modes instead, and keep the one-cluster rule: the series
@@ -105,7 +92,7 @@ func GetVMHourlyActivity(c echo.Context) error {
 	if len(detailScope.Clusters) == 0 {
 		setRecommendationNoStore(c)
 		return c.JSON(http.StatusOK, VMHourlyActivityResponse{
-			Meta: VMHourlyActivityMeta{Count: 0, Days: days},
+			Meta: VMHourlyActivityMeta{newHourlyWindowMeta(newHourlyWindow(days, time.Now()), "", 0)},
 			Data: []VMHourlyActivityRow{},
 		})
 	}
@@ -117,21 +104,46 @@ func GetVMHourlyActivity(c echo.Context) error {
 	}
 	clusterID = detailScope.Clusters[0]
 
-	rows, queryErr := queryHourlyVMDigests(ctx, pool, orgID, clusterID, namespace, vmName, days)
+	series, queryErr := queryHourlyVMDigests(ctx, pool, orgID, clusterID, namespace, vmName, days)
 	if queryErr != nil {
 		hlog.Errorf("GetVMHourlyActivity: query: %v", queryErr)
 		return c.JSON(http.StatusInternalServerError, echo.Map{"status": "error", "message": "unable to fetch records from database"})
 	}
 
+	data := series.Rows
+	if data == nil {
+		data = []VMHourlyActivityRow{}
+	}
+
 	setRecommendationNoStore(c)
 	return c.JSON(http.StatusOK, VMHourlyActivityResponse{
-		Meta: VMHourlyActivityMeta{Count: len(rows), Days: days},
-		Data: rows,
+		Meta: VMHourlyActivityMeta{newHourlyWindowMeta(series.Window, series.Latest, len(data))},
+		Data: data,
 	})
 }
 
-func queryHourlyVMDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace, vmName string, days int) ([]VMHourlyActivityRow, error) {
-	since := time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02")
+// queryHourlyVMDigests returns one VM's hourly rows for a days-wide window,
+// re-anchored to the VM's newest report_date when the anchored window is empty
+// (#1147).
+func queryHourlyVMDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace, vmName string, days int) (hourlySeries[VMHourlyActivityRow], error) {
+	return readHourlySeries(ctx, days,
+		func(ctx context.Context, since, until string) ([]VMHourlyActivityRow, error) {
+			return queryHourlyVMDigestRows(ctx, pool, orgID, clusterUUID, namespace, vmName, since, until)
+		},
+		func(ctx context.Context) (string, error) {
+			return queryLatestHourlyVMReportDate(ctx, pool, orgID, clusterUUID, namespace, vmName)
+		},
+		func(row VMHourlyActivityRow) string { return row.ReportDate },
+	)
+}
+
+func queryHourlyVMDigestRows(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace, vmName, since, until string) ([]VMHourlyActivityRow, error) {
+	untilClause := ""
+	args := []any{orgID, clusterUUID, namespace, vmName, since}
+	if until != "" {
+		untilClause = "\n\t\t\t  AND report_date <= $6::date"
+		args = append(args, until)
+	}
 
 	var result []VMHourlyActivityRow
 	err := db.WithHeavyStatementTimeout(ctx, pool, func(ctx context.Context, q db.QueryRower) error {
@@ -144,9 +156,9 @@ func queryHourlyVMDigests(ctx context.Context, pool *pgxpool.Pool, orgID, cluste
 			  AND cluster_uuid = $2::uuid
 			  AND namespace = $3
 			  AND vm_name = $4
-			  AND report_date >= $5::date
+			  AND report_date >= $5::date`+untilClause+`
 			ORDER BY report_date, hour`,
-			orgID, clusterUUID, namespace, vmName, since,
+			args...,
 		)
 		if qErr != nil {
 			return qErr
@@ -163,7 +175,7 @@ func queryHourlyVMDigests(ctx context.Context, pool *pgxpool.Pool, orgID, cluste
 			); scanErr != nil {
 				return scanErr
 			}
-			row.ReportDate = reportDate.Format("2006-01-02")
+			row.ReportDate = reportDate.Format(dateLayout)
 			result = append(result, row)
 		}
 		return pgRows.Err()
@@ -171,8 +183,31 @@ func queryHourlyVMDigests(ctx context.Context, pool *pgxpool.Pool, orgID, cluste
 	if err != nil {
 		return nil, err
 	}
-	if result == nil {
-		result = []VMHourlyActivityRow{}
-	}
 	return result, nil
+}
+
+// queryLatestHourlyVMReportDate returns the VM's newest hourly report_date, or
+// "" when it has no hourly rows. The unique index on
+// (org_id, cluster_uuid, namespace, vm_name, report_date, hour) serves the
+// max() as one backward index probe over the entity prefix.
+func queryLatestHourlyVMReportDate(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace, vmName string) (string, error) {
+	var latest *time.Time
+	err := db.WithHeavyStatementTimeout(ctx, pool, func(ctx context.Context, q db.QueryRower) error {
+		return q.QueryRow(ctx, `
+			SELECT max(report_date)
+			FROM hourly_vm_digests
+			WHERE org_id = $1
+			  AND cluster_uuid = $2::uuid
+			  AND namespace = $3
+			  AND vm_name = $4`,
+			orgID, clusterUUID, namespace, vmName,
+		).Scan(&latest)
+	})
+	if err != nil {
+		return "", err
+	}
+	if latest == nil {
+		return "", nil
+	}
+	return latest.UTC().Format(dateLayout), nil
 }

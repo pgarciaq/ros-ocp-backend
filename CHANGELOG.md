@@ -162,7 +162,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **PVC term windows above 90 days store instead of answering `503`
+- **Hourly heatmaps follow the term and stop at the data, not the calendar
+  ([#1147](https://github.com/pgarciaq/ros-ocp-backend/issues/1147)):** both
+  hourly series routes (`/vm/hourly-activity`, `/node/:id/hourly-utilization`)
+  read `report_date >= now() - days` with `days` defaulting to 14, and the ROS
+  UI sent a hard-coded `days=14` — so a VM on `long_term` was drawn from 14 of
+  its 30 evidence days, and any cluster whose hourly write path had stopped
+  (a paused lab, an image predating the feature) answered `200` with an empty
+  series while the rows sat inside retention: the heatmap showed "no hourly
+  data" for entities that had it. Both routes now accept `term` (flat or
+  `filter[term]`) and widen the window to that term's lookback — VM 7/15/30,
+  container family 1/7/15 — floored at the 14-day default so a narrower term
+  cannot make a false empty state more likely, capped at the 90-day retention;
+  an explicit `days` still wins and an unknown `term` is a `400` naming the
+  valid values. When the anchored window is empty and the entity has older
+  rows, the same-width window is re-anchored to the entity's newest
+  `report_date` instead of returning an empty series. `meta` gains
+  `window_start`, `window_end`, `latest_report_date` and `stale` so a client can
+  caption a re-anchored window rather than present it as current; the UI renders
+  a fetch failure as an error instead of the empty state. The happy path is
+  unchanged: one query when the anchored window has rows, and the `max
+  (report_date)` probe runs only on the empty path, served by the existing
+  `(org_id, cluster_uuid, [namespace,] name, report_date, hour)` unique index.
+  Cost: VM heatmap on a 30-day term 408 → 408 rows (unchanged width for the
+  `days=30` callers), one extra `max(report_date)` index probe only when the
+  window is empty; UI request bytes −14 `days` +`term` unchanged in size.
+
+
   ([#1146](https://github.com/pgarciaq/ros-ocp-backend/issues/1146)):** the
   PVC plugin declares `MaxWindowDays() = 365` and the terms route validates
   against it, but the table was created in `000026` with a type-agnostic

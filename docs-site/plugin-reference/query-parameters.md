@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-09
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -272,6 +272,36 @@ GET /api/cost-management/v1/recommendations/openshift/nodes?filter[instance_type
 Response objects include `classification` (with `category` field), `pod_capacity`,
 `pod_scheduling_headroom`, and nested `recommendation_terms`.
 See [node plugin reference](node.md) and [UI integration — node recommendations](../ui-integration-guide.md#3-node-recommendations).
+
+## Hourly series windows (`days`, `term`)
+
+The two hourly heatmap routes — `GET .../vm/hourly-activity` and
+`GET .../node/:id/hourly-utilization` — take one window, resolved in this
+order:
+
+1. **`days`** (flat or `filter[days]`) sets the width outright,
+   `[today - days, today]`, capped at 90 (the `hourly_*_digests` retention).
+2. **`term`** (flat or `filter[term]`; `short_term` / `medium_term` /
+   `long_term`) sets the width from that term's lookback — the VM plugin's
+   7 / 15 / 30 days, the container family's 1 / 7 / 15 — **but never below
+   14**: the grid needs two weeks to show a weekday pattern, and a narrower
+   window would make a false empty state more likely, not less.
+3. Neither: 14 days.
+
+An explicit `days` beats `term`, and a `term` narrower than 14 days leaves the
+window at 14. An unknown `term` is a `400` naming the valid values.
+
+When the window holds no rows and the entity has older hourly rows, the series
+is re-anchored to the entity's newest `report_date` at the same width rather
+than returning an empty series — hourly rows only exist while the cluster keeps
+reporting (#1147). `meta` reports `window_start`, `window_end`,
+`latest_report_date` and `stale` so a caller can caption the window instead of
+presenting it as current.
+
+```
+GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity?cluster_uuid=<uuid>&namespace=prod&vm_name=web-1&term=long_term
+GET /api/cost-management/v1/recommendations/openshift/node/node-a/hourly-utilization?cluster_uuid=<uuid>&days=30
+```
 
 ## Tag filtering
 

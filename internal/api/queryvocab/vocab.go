@@ -249,8 +249,8 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "machineset_name", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/node/:id/hourly-utilization": {
-		Params:  []string{"cluster", "cluster_uuid", "days"},
-		Filters: []string{"cluster", "cluster_uuid", "days"},
+		Params:  []string{"cluster", "cluster_uuid", "days", "term"},
+		Filters: []string{"cluster", "cluster_uuid", "days", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu": {Note: "fleet-wide GPU summary; no query parameters are read"},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing": {
@@ -345,8 +345,8 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity": {
-		Params:  []string{"cluster", "cluster_uuid", "days", "namespace", "vm_name"},
-		Filters: []string{"cluster", "cluster_uuid", "days", "project", "vm_name"},
+		Params:  []string{"cluster", "cluster_uuid", "days", "namespace", "term", "vm_name"},
+		Filters: []string{"cluster", "cluster_uuid", "days", "project", "term", "vm_name"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp": {
 		Params:  []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},

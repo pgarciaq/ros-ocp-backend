@@ -3823,12 +3823,24 @@
           {
             "name": "days",
             "in": "query",
-            "description": "Number of days of hourly data to return (default 14, max 90).",
+            "description": "Explicit window width: the series covers [today - days, today], capped at 90 (the hourly retention). Wins over term.",
             "schema": {
               "type": "integer",
-              "default": 14,
               "minimum": 1,
               "maximum": 90
+            }
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "description": "Widens the window to the term's lookback (short_term 7, medium_term 15, long_term 30 days), never below the 14-day heatmap default and never above 90. Ignored when days is sent. An unknown value is a 400.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           }
         ,
@@ -3859,7 +3871,27 @@
                         },
                         "days": {
                           "type": "integer",
-                          "description": "Number of days requested."
+                          "description": "Resolved window width in days."
+                        },
+                        "window_start": {
+                          "type": "string",
+                          "format": "date",
+                          "description": "Inclusive first day of the window the rows were read with."
+                        },
+                        "window_end": {
+                          "type": "string",
+                          "format": "date",
+                          "description": "Last day of the window: today, or the VM's newest report_date when the window was re-anchored."
+                        },
+                        "latest_report_date": {
+                          "type": "string",
+                          "format": "date",
+                          "nullable": true,
+                          "description": "Newest hourly report_date the VM has; null when it has none."
+                        },
+                        "stale": {
+                          "type": "boolean",
+                          "description": "True when the anchored window was empty and the series was re-anchored to latest_report_date instead of returning an empty answer."
                         }
                       }
                     },
@@ -7273,6 +7305,29 @@
             "description": "Cluster UUID, a flat cluster alias (`cluster` is the equivalent spelling), or the bracket spellings `filter[cluster_uuid]` / `filter[cluster]`. A flat alias follows the include rule (case-insensitive substring union); this object coordinate composes with `filter[exact:cluster]` and `exclude[cluster]`, and `exclude[cluster]` subtracts it. See the cluster filter contract.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Explicit window width: the series covers [today - days, today], capped at 90 (the hourly retention). Wins over term.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            }
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "description": "Widens the window to the term's lookback (short_term 1, medium_term 7, long_term 15 days for the container family), never below the 14-day heatmap default and never above 90. Ignored when days is sent. An unknown value is a 400.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           },
           {
@@ -15820,17 +15875,42 @@
             "type": "integer"
           },
           "days": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Resolved window width in days."
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive first day of the window the rows were read with."
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of the window: today, or the node's newest report_date when the window was re-anchored."
+          },
+          "latest_report_date": {
+            "type": "string",
+            "format": "date",
+            "nullable": true,
+            "description": "Newest hourly report_date the node has; null when it has none."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when the anchored window was empty and the series was re-anchored to latest_report_date instead of returning an empty answer."
           }
         },
         "required": [
           "count",
-          "days"
+          "days",
+          "window_start",
+          "window_end",
+          "latest_report_date",
+          "stale"
         ]
       },
       "NodeHourlyUtilizationList": {
         "type": "object",
-        "description": "Hourly series for one (cluster, node). It carries no links: the window is the days parameter, not a cursor.",
+        "description": "Hourly series for one (cluster, node). It carries no links: the window is resolved from days or term and echoed in meta, not paged with a cursor. An empty anchored window is re-anchored to the node's newest report_date, flagged by meta.stale.",
         "properties": {
           "data": {
             "type": "array",

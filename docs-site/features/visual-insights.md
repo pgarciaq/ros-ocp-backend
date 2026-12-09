@@ -1,6 +1,6 @@
 # Visual Insights (Shipped)
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-09
 
 !!! success "Status: Complete — All Phases Shipped"
     Visual Insights adds charts, gauges, and heatmaps to recommendation detail
@@ -68,8 +68,11 @@ using data the system already collects.
 
 - **Activity heatmap** — Hour-of-day × day-of-week grid colored by CPU utilization,
   revealing idle periods (e.g., "this VM is unused 8 PM–6 AM and all weekends").
-  Rendered using `VictoryScatter` with square-sized markers. Displays a "Data
-  available from [deploy date]" note since historical hourly data cannot be backfilled.
+  Rendered using `VictoryScatter` with square-sized markers. The window follows
+  the selected term (widened to that term's lookback, never below 14 days), and a
+  fetch failure renders an error rather than the empty state. When the cluster's
+  hourly rows stop, the window is re-anchored to the newest data and captioned
+  with its dates (#1147).
   **Backend endpoint implemented** — `GET /vm/hourly-activity` serves hourly
   CPU, memory, and disk I/O digests from `hourly_vm_digests`. Gated by
   `ROS_VISUAL_INSIGHTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`.
@@ -95,8 +98,10 @@ using data the system already collects.
   utilization over time with safe-to-consolidate threshold overlaid.
   **Implemented** — see [Issue #20](https://github.com/pgarciaq/ros-ocp-backend/issues/20).
 - **Utilization heatmap** — Same hour-of-day × day-of-week format as VMs, useful
-  for identifying nodes that are idle during off-hours. Displays a "Data available
-  from [deploy date]" note since historical hourly data cannot be backfilled.
+  for identifying nodes that are idle during off-hours. The window follows the
+  selected term (widened to that term's lookback, never below 14 days); a fetch
+  failure renders an error, and a window re-anchored to the node's newest data is
+  captioned with its dates (#1147).
   **Backend endpoint implemented** — `GET /node/{id}/hourly-utilization` serves
   hourly CPU and memory digests from `hourly_node_digests`. Gated by
   `ROS_VISUAL_INSIGHTS_ENABLED` and `ROS_HOURLY_NODE_DIGESTS_ENABLED`.

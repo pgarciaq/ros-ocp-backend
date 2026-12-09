@@ -1,6 +1,6 @@
 # VM (OpenShift Virtualization)
 
-> **Last verified:** 2026-11-29
+> **Last verified:** 2026-12-09
 
 Package: [`internal/plugins/vm`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/vm)
 
@@ -103,7 +103,33 @@ When both `ROS_VISUAL_INSIGHTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED` are 
 GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity
 ```
 
-Returns hourly CPU/memory activity data for VMs, used by visual-insights dashboards. Not registered when either feature flag is disabled.
+Returns hourly CPU/memory activity data for one VM, used by visual-insights dashboards. Not registered when either feature flag is disabled.
+
+| Parameter | Where | Meaning |
+|-----------|-------|---------|
+| `cluster_uuid` (or `cluster`) | required | Cluster the VM belongs to |
+| `namespace` (or `filter[project]`) | required | VM's namespace |
+| `vm_name` | required | VM name |
+| `term` | optional | `short_term` / `medium_term` / `long_term` — widens the window to the term's lookback |
+| `days` | optional | Explicit window width; wins over `term` when both are sent |
+
+**Window.** The window is `[today - days, today]`, and `days` is capped at 90
+(the `hourly_vm_digests` retention). Without `days`, the VM plugin's term
+lookback sets it — 7 days for `short_term`, 15 for `medium_term`, 30 for
+`long_term` — but never below the 14-day default the heatmap needs to show a
+weekday pattern. `days` sent explicitly beats `term`. An unknown `term` is a
+`400`, never a silent default.
+
+**Stale windows.** If the anchored window holds no rows and the VM has older
+hourly rows, the same-width window is re-anchored to the VM's newest
+`report_date` instead of returning an empty series: rows exist only while the
+cluster keeps reporting, and a paused cluster would otherwise render as "no
+hourly data". `meta.stale` says which window was used so a caller can caption
+it instead of presenting it as current.
+
+**Response `meta`.** `count`, `days` (the resolved width), `window_start`,
+`window_end`, `latest_report_date` (the VM's newest hourly `report_date`, `null`
+when it has none), and `stale`.
 
 ## Savings
 
