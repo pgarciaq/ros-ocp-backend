@@ -1,6 +1,6 @@
 # Validating the Native Engine
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-09
 
 This guide is for senior QE engineers (and developers) validating the **entire ROS-OCP native recommendation engine** (Go) on **x86-64 or aarch64** hardware (check your cluster's node architecture before building images — SNO does not imply either; the reference lab cluster is aarch64). The native engine is a **complete rewrite** of recommendation logic previously handled by **Kruize** (Java / Autotune). Validation must cover **all plugins**, **cross-cutting platform features**, **legacy-compatible API shapes** (99% — plot endpoints return percentile bands instead of boxplots per [ADR-0292](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/adr/0292-digest-based-plot-percentile-bands.md); all other shapes unchanged, so **koku-ui** needs no other changes), **performance**, and **regression vs legacy**—not only OpenShift Virtualization (VM) recommendations.
 
@@ -2199,11 +2199,12 @@ Default term windows come from each plugin's `DefaultTerms()` (`internal/plugins
 
 | Plugin | short (`window_days` / `min_data_days`) | medium | long | Notes |
 |--------|----------------------------------------|--------|------|-------|
-| **container**, **namespace**, **node**, **gpu** | 1 / 1 | 7 / 3 | 15 / 7 | Node/container/gpu medium & long default `decay_halflife_hours`: **168** / **360** |
-| **pvc** | **7 / 3** | **30 / 14** | **90 / 30** | Larger windows for storage growth signals; `decay_halflife_hours` default **0** |
-| **vm** | **7 / 3** (`short_term`) | **15 / 7** (`medium_term`) | **30 / 15** (`long_term`) | VM term names use `_term` suffix; also exposed at `/settings/vm/terms` |
+| **container**, **namespace**, **node**, **gpu** | <!-- docsgen:begin term-window-min-row:container -->1 / 1 | 7 / 3 | 15 / 7<!-- docsgen:end term-window-min-row:container --> | Node/container/gpu medium & long default `decay_halflife_hours`: **168** / **360** |
+| **pvc** | <!-- docsgen:begin term-window-min-row:pvc -->7 / 3 | 30 / 14 | 90 / 30<!-- docsgen:end term-window-min-row:pvc --> | Larger windows for storage growth signals; `decay_halflife_hours` default **0** |
+| **vm** | <!-- docsgen:begin term-window-min-row:vm -->7 / 3 | 15 / 7 | 30 / 15<!-- docsgen:end term-window-min-row:vm --> | VM term names use `_term` suffix; also exposed at `/settings/vm/terms` |
 
-PVC defaults are **not** the same as container — do not assume 1/7/15 day windows for storage recommendations.
+PVC defaults are **not** the same as the container family's — read the row
+above, do not assume the container windows for storage recommendations.
 
 ```bash
 # Compare container vs PVC defaults side by side

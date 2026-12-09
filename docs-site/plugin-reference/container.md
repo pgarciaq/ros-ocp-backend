@@ -90,9 +90,9 @@ See [Recommendation History & Quality](../features/history-and-quality.md#qualit
 
 | Term | Default window | Notes |
 |------|----------------|-------|
-| `short` | 1 day | Snapshot of recent behavior |
-| `medium` | 7 days | Default for list APIs |
-| `long` | 15 days | EMA decay on medium/long |
+| `short` | <!-- docsgen:begin term:container:window:short -->1<!-- docsgen:end term:container:window:short --> day | Snapshot of recent behavior |
+| `medium` | <!-- docsgen:begin term:container:window:medium -->7<!-- docsgen:end term:container:window:medium --> days | Default for list APIs |
+| `long` | <!-- docsgen:begin term:container:window:long -->15<!-- docsgen:end term:container:window:long --> days | EMA decay on medium/long |
 
 Filter: `?engine=cost|performance`, `?term=short|medium|long`.
 

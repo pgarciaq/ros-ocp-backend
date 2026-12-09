@@ -292,7 +292,7 @@ order:
 
 An explicit `days` beats `term`. A term whose lookback is shorter than one week
 (`short_term` on nodes, containers, namespaces and GPUs) resolves to 7 days;
-`short_term` on a VM is 7 anyway. An unknown `term` is a `400` naming the valid
+`short_term` on a VM is already at the floor. An unknown `term` is a `400` naming the valid
 values.
 
 When the window holds no rows and the entity has older hourly rows, the series

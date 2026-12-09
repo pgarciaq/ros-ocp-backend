@@ -119,9 +119,9 @@ this page stays the home for per-node list/detail/utilization/machinesets.
 
 | Term | Default window | Min data |
 |------|----------------|----------|
-| `short` | 1 day | 1 day |
-| `medium` | 7 days | 3 days |
-| `long` | 15 days | 7 days |
+| `short` | <!-- docsgen:begin term:container:window:short -->1<!-- docsgen:end term:container:window:short --> day | <!-- docsgen:begin term:container:min_data:short -->1<!-- docsgen:end term:container:min_data:short --> day |
+| `medium` | <!-- docsgen:begin term:container:window:medium -->7<!-- docsgen:end term:container:window:medium --> days | <!-- docsgen:begin term:container:min_data:medium -->3<!-- docsgen:end term:container:min_data:medium --> days |
+| `long` | <!-- docsgen:begin term:container:window:long -->15<!-- docsgen:end term:container:window:long --> days | <!-- docsgen:begin term:container:min_data:long -->7<!-- docsgen:end term:container:min_data:long --> days |
 
 Filter list/detail with `filter[term]=short_term|medium_term|long_term` (legacy `short|medium|long` accepted) and `filter[engine]=cost|performance`.
 

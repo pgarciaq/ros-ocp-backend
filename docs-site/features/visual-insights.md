@@ -375,9 +375,8 @@ the route is not registered and falls through to the detail catch-all →
 
 Data-window labels describe the window the p95 was computed over, from the
 effective node term config (`/settings/node/terms`, or a `ROS_TERMS_NODE_*`
-override): at the shipped 1 / 7 / 15 they read short → `1 day (short term p95)`,
-medium → `7 days (medium term p95)`, long → `15 days (long term p95)`. An
-override moves the number and the label together.
+override): `<N> day(s) (<term> term p95)`, where `N` is the term's effective
+`window_days`. An override moves the number and the label together.
 
 **Response shape** (`FleetHeatmapResponse` in `openapi.json`): `meta`
 (`count`, `metric`, `term`, `engine`, `latest_update` (RFC 3339),

@@ -1870,10 +1870,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   on 21 operations with no statement of which settings family any of them
   reads. `docsgen` now carries each plugin's `window_days` / `min_data_days` /
   `decay_half_life_hours` from its `TermProvider` and renders the tables on the
-  engines page, the container/namespace/VM feature pages, the PVC plugin page,
-  the query-parameter reference, and — as one cell per row — the 45 per-setting
-  term defaults on the configurability page; the pages that only quoted the
-  numbers in prose link to the canonical table instead. A stale block now names
+  engines page, the container/namespace/VM/node feature pages, the container,
+  node, VM and PVC plugin pages, the query-parameter reference, the
+  expected-value rows of the native-engine verification runbook, and — as one
+  cell per row — the 45 per-setting term defaults on the configurability page;
+  the pages that only quoted the numbers in prose now describe the shape or
+  link to the canonical table instead. A stale block now names
   its page **and** block (`docsgen: stale block: <page> (<slug>)`), and
   `make docs-check-generated` runs that check before the byte comparison.
   `internal/api` pins every documented term operation to a family

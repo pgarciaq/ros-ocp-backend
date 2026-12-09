@@ -115,9 +115,9 @@ Returns hourly CPU/memory activity data for one VM, used by visual-insights dash
 
 **Window.** The window is `[today - days, today]`, and `days` is capped at 90
 (the `hourly_vm_digests` retention). Without `days`, the VM plugin's term
-lookback sets it — 7 days for `short_term`, 15 for `medium_term`, 30 for
-`long_term` (longer than the container family's 1/7/15; see
-[why](../features/virtual-machines.md#why-the-vm-windows-are-longer-than-the-container-familys))
+lookback sets it — <!-- docsgen:begin term:vm:window:short -->7<!-- docsgen:end term:vm:window:short --> days for `short_term`, <!-- docsgen:begin term:vm:window:medium -->15<!-- docsgen:end term:vm:window:medium --> for `medium_term`, <!-- docsgen:begin term:vm:window:long -->30<!-- docsgen:end term:vm:window:long --> for `long_term` — longer than the
+[container family's](../architecture/recommendation-engines.md#default-terms-container-namespace-node-gpu)
+(see [why](../features/virtual-machines.md#why-the-vm-windows-are-longer-than-the-container-familys))
 — with a one-week floor so the day-of-week grid always holds a full
 week (a request without a term keeps the 14-day default; #1150). `days` sent
 explicitly beats `term`. An unknown `term` is a

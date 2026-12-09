@@ -1,6 +1,6 @@
 # Node Consolidation & Right-Sizing
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-09
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/nodes`  
@@ -168,15 +168,13 @@ the engine emits results for that term. This is intentional — not a bug.
 
 | Term | Default `min_data_days` |
 |------|-------------------------|
-| short | 1 |
-| medium | 3 |
-| long | 7 |
+| short | <!-- docsgen:begin term:container:min_data:short -->1<!-- docsgen:end term:container:min_data:short --> |
+| medium | <!-- docsgen:begin term:container:min_data:medium -->3<!-- docsgen:end term:container:min_data:medium --> |
+| long | <!-- docsgen:begin term:container:min_data:long -->7<!-- docsgen:end term:container:min_data:long --> |
 
-The multi-term design handles cold start gracefully:
-
-- **Short-term** recommendations can appear after **1 day** of node digests.
-- **Medium-term** recommendations appear after **3 days**.
-- **Long-term** recommendations appear after **7 days**.
+The multi-term design handles cold start gracefully: each term appears once it
+has its `min_data_days` (table above) of node digests, so short appears first and
+long last.
 
 Users see progressively more confident recommendations as data accumulates. Until
 a term’s threshold is met, that term is omitted or empty in API responses

@@ -282,6 +282,28 @@ func RenderTermField(pluginName, field, term string) func(*Catalog, []PluginRow)
 	}
 }
 
+// RenderTermWindowMinRow renders a matrix table's "window / min data" cells for
+// one plugin family, one cell per term, joined by the table's column separator.
+// It exists for the verification runbook, whose expected-value row is the same
+// fact as the table above it: a hand-typed copy there misleads a verification
+// run when a default moves (#1154).
+func RenderTermWindowMinRow(pluginName string) func(*Catalog, []PluginRow) (string, error) {
+	return func(_ *Catalog, rows []PluginRow) (string, error) {
+		row, err := pluginRow(rows, pluginName)
+		if err != nil {
+			return "", err
+		}
+		if len(row.TermWindows) == 0 {
+			return "", fmt.Errorf("plugin %q carries no terms, so it has no window/min-data row to render", pluginName)
+		}
+		cells := make([]string, 0, len(row.TermWindows))
+		for _, t := range row.TermWindows {
+			cells = append(cells, fmt.Sprintf("%d / %d", t.WindowDays, t.MinDataDays))
+		}
+		return strings.Join(cells, " | "), nil
+	}
+}
+
 func termFieldValue(t TermWindowRow, field string) (string, error) {
 	switch field {
 	case TermFieldWindow:

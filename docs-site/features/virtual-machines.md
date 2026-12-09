@@ -331,8 +331,8 @@ run that actually observed the window.
 
 ### Why the VM windows are longer than the container family's
 
-The container family (container, node, namespace, GPU) uses **1 / 7 / 15**
-days; PVC uses 7 / 30 / 90. VM's 7 / 15 / 30 follows from how the VM engine
+The container family (container, node, namespace, GPU) uses shorter windows,
+and PVC's are longer still. VM's 7 / 15 / 30 follows from how the VM engine
 reads data:
 
 - **VM digests are daily.** `daily_vm_digests` aggregates each day's
@@ -341,14 +341,16 @@ reads data:
   window, a month-end batch, a weekday-only service), and the P95/P99 would
   come from that day alone.
 - **Every term only emits when the window holds `min_data_days`.** The
-  requirement scales with the window (3 / 7 / 15), so a shorter window does not
-  produce a cheaper recommendation — it produces a stricter data gate on less
-  evidence.
+  requirement scales with the window (see the term table above), so a shorter
+  window does not produce a cheaper recommendation — it produces a stricter
+  data gate on less evidence.
 - **Power-off detection needs 14 daily digests inside the term window.** The
   detector returns nothing below `thresholds.power_off_min_idle_days`
   (default **14**, `librobne/vm/vm_power_schedule.go`), so notification **64**
   can fire on `medium_term` (15) and `long_term` (30) but not on `short_term`
-  (7). A 1 / 7 / 15 table would remove 64 from `medium_term` as well.
+  (7). A table shaped like the container family's would drop 64 from
+  `medium_term` too, since its medium window is shorter than the 14-day
+  minimum.
 
 These are **defaults, not constraints**: `/settings/vm/terms` overrides the
 window and minimum per org (see [VM term windows](../architecture/configurability.md#vm-term-windows-settingsvmterms)),

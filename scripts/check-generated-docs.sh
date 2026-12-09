@@ -66,6 +66,10 @@ GATED_PAGES=(
     "docs-site/features/namespace-recommendations.md"
     "docs-site/features/virtual-machines.md"
     "docs-site/plugin-reference/query-parameters.md"
+    "docs-site/testing/validating-native-engine.md"
+    "docs-site/plugin-reference/vm.md"
+    "docs-site/plugin-reference/node.md"
+    "docs-site/features/node-recommendations.md"
     "docs/architecture/notification-codes.md"
 )
 

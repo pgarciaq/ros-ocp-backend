@@ -171,6 +171,85 @@ func blockRegistry(root string) []block {
 			render: RenderTermWindows("vm"),
 		},
 		{
+			path:   "docs-site/plugin-reference/node.md",
+			slug:   "term:container:window:short",
+			render: RenderTermField("container", TermFieldWindow, "short"),
+		},
+		{
+			path:   "docs-site/plugin-reference/node.md",
+			slug:   "term:container:window:medium",
+			render: RenderTermField("container", TermFieldWindow, "medium"),
+		},
+		{
+			path:   "docs-site/plugin-reference/node.md",
+			slug:   "term:container:window:long",
+			render: RenderTermField("container", TermFieldWindow, "long"),
+		},
+		{
+			path:   "docs-site/plugin-reference/node.md",
+			slug:   "term:container:min_data:short",
+			render: RenderTermField("container", TermFieldMinData, "short"),
+		},
+		{
+			path:   "docs-site/plugin-reference/node.md",
+			slug:   "term:container:min_data:medium",
+			render: RenderTermField("container", TermFieldMinData, "medium"),
+		},
+		{
+			path:   "docs-site/plugin-reference/node.md",
+			slug:   "term:container:min_data:long",
+			render: RenderTermField("container", TermFieldMinData, "long"),
+		},
+		{
+			path:   "docs-site/plugin-reference/container.md",
+			slug:   "term:container:window:short",
+			render: RenderTermField("container", TermFieldWindow, "short"),
+		},
+		{
+			path:   "docs-site/plugin-reference/container.md",
+			slug:   "term:container:window:medium",
+			render: RenderTermField("container", TermFieldWindow, "medium"),
+		},
+		{
+			path:   "docs-site/plugin-reference/container.md",
+			slug:   "term:container:window:long",
+			render: RenderTermField("container", TermFieldWindow, "long"),
+		},
+		{
+			// The VM plugin's window prose restates its term table one value
+			// per term, so each number is its own cell block (#1154).
+			path:   "docs-site/plugin-reference/vm.md",
+			slug:   "term:vm:window:short",
+			render: RenderTermField("vm", TermFieldWindow, "short"),
+		},
+		{
+			path:   "docs-site/plugin-reference/vm.md",
+			slug:   "term:vm:window:medium",
+			render: RenderTermField("vm", TermFieldWindow, "medium"),
+		},
+		{
+			path:   "docs-site/plugin-reference/vm.md",
+			slug:   "term:vm:window:long",
+			render: RenderTermField("vm", TermFieldWindow, "long"),
+		},
+		{
+			// The node feature page's cold-start table is the container
+			// family's min-data row, one cell per term (#1154).
+			path:   "docs-site/features/node-recommendations.md",
+			slug:   "term:container:min_data:short",
+			render: RenderTermField("container", TermFieldMinData, "short"),
+		},
+		{
+			path:   "docs-site/features/node-recommendations.md",
+			slug:   "term:container:min_data:medium",
+			render: RenderTermField("container", TermFieldMinData, "medium"),
+		},
+		{
+			path:   "docs-site/features/node-recommendations.md",
+			slug:   "term:container:min_data:long",
+			render: RenderTermField("container", TermFieldMinData, "long"),
+		},
+		{
 			path:   "docs-site/plugin-reference/pvc.md",
 			slug:   "term-windows:pvc",
 			render: RenderTermWindows("pvc"),
@@ -199,6 +278,24 @@ func blockRegistry(root string) []block {
 			path:   "docs-site/plugin-reference/query-parameters.md",
 			slug:   "term-window-days:container",
 			render: RenderTermWindowDays("container"),
+		},
+		{
+			// One row per family; the container row stands for all four
+			// plugins that share its table (ADR-0346), which the page's first
+			// column already says.
+			path:   "docs-site/testing/validating-native-engine.md",
+			slug:   "term-window-min-row:container",
+			render: RenderTermWindowMinRow("container"),
+		},
+		{
+			path:   "docs-site/testing/validating-native-engine.md",
+			slug:   "term-window-min-row:pvc",
+			render: RenderTermWindowMinRow("pvc"),
+		},
+		{
+			path:   "docs-site/testing/validating-native-engine.md",
+			slug:   "term-window-min-row:vm",
+			render: RenderTermWindowMinRow("vm"),
 		},
 		{
 			path:   "docs-site/architecture/adrs.md",
