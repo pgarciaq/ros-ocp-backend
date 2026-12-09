@@ -236,6 +236,307 @@ func TestSlicesCoverage_EveryChangedFileResolves(t *testing.T) {
 	require.NotContains(t, string(out), "UNMAPPED")
 }
 
+// ---- V21 (#1159) -----------------------------------------------------------
+//
+// V21 resolves the *delta since V20's head*, not the branch, and its manifest
+// must cover that delta completely: a file the manifest does not claim is a file
+// no leg is assigned to read. These tests pin the three things a stale pin or a
+// hand-edited manifest would silently break.
+
+const (
+	v21Base        = "1a5a9e4e8268934c87b91058e48f751906e1c39e"
+	v21Head        = "4b9ef1f2"
+	kokuUIV21Base  = "a909df3f3540226393744f5cc4730efe40f2c387"
+	kokuUIV21Head  = "f1efa6d0"
+	v21InScope     = 43
+	v21OutOfScope  = 4
+	v21SlicePrefix = "V21-"
+)
+
+func requireV21History(t *testing.T) {
+	t.Helper()
+	root := reviewRoot(t)
+	requireRevisions(t, root, fullHistoryFix, v21Base, v21Head)
+	requireRevisions(t, filepath.Join(filepath.Dir(root), "koku-ui"), kokuUICheckoutFix,
+		kokuUIV21Base, kokuUIV21Head)
+}
+
+func runSlicesV21(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	root := reviewRoot(t)
+	argv := append([]string{filepath.Join(root, "scripts", "review", "slices.py")}, args...)
+	argv = append(argv, "--campaign", "v21")
+	cmd := exec.Command("python3", argv...) //nolint:gosec // G204: the repo's own slice resolver
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestSlicesCoverageV21_EveryChangedFileResolves(t *testing.T) {
+	if testing.Short() {
+		t.Skip("coverage walks the pinned delta of two repositories")
+	}
+	requireV21History(t)
+	out, err := runSlicesV21(t, "coverage")
+	require.NoError(t, err, "unmapped changed files in the V21 delta: %s", out)
+	require.NotContains(t, out, "UNMAPPED")
+}
+
+// The scope split is a decision, not a count that drifts: 43 slices are
+// dispatched and 4 are mapped-but-not-read (T3 prose and the non-ROS UI
+// surfaces). If a manifest edit moves a slice across that line, this fails.
+func TestSlicesV21_ScopeSplitIsTheDecidedOne(t *testing.T) {
+	if testing.Short() {
+		t.Skip("coverage walks the pinned delta of two repositories")
+	}
+	requireV21History(t)
+	out, err := runSlicesV21(t, "list")
+	require.NoError(t, err, "output: %s", out)
+
+	var inScope, outOfScope []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Split(line, "\t")
+		require.Len(t, fields, 5, "every slice row carries its scope: %q", line)
+		switch fields[4] {
+		case "in-scope":
+			inScope = append(inScope, fields[0])
+		case "out-of-scope":
+			outOfScope = append(outOfScope, fields[0])
+		default:
+			t.Fatalf("unexpected scope marker %q in %q", fields[4], line)
+		}
+	}
+	require.Len(t, inScope, v21InScope, "in-scope slices: %v", inScope)
+	require.Len(t, outOfScope, v21OutOfScope, "out-of-scope slices: %v", outOfScope)
+	require.ElementsMatch(t, []string{"S34", "S35", "S36", "K7"}, outOfScope)
+}
+
+func runValidatorV21(t *testing.T, records ...map[string]any) (string, error) {
+	t.Helper()
+	root := reviewRoot(t)
+	requireV21History(t)
+	path := filepath.Join(t.TempDir(), "S39.jsonl")
+	f, err := os.Create(path) //nolint:gosec // G304: fixture in the test's own temp dir
+	require.NoError(t, err)
+	for _, rec := range records {
+		blob, err := json.Marshal(rec)
+		require.NoError(t, err)
+		_, err = f.WriteString(string(blob) + "\n")
+		require.NoError(t, err)
+	}
+	require.NoError(t, f.Close())
+
+	cmd := exec.Command("python3", filepath.Join(root, "scripts", "review", "validate-findings.py"), //nolint:gosec // G204: the repo's own validator on a fixture
+		"--campaign", "v21", path)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func validFindingV21() map[string]any {
+	rec := validFinding()
+	rec["id"] = v21SlicePrefix + "LEG1-S39-01"
+	rec["slice"] = "S39"
+	rec["file"] = "internal/docsgen/apply.go"
+	return rec
+}
+
+// A V21 record must validate against the V21 range: S39 is a slice that only
+// exists in the V21 manifest, and the V20 prefix is a different campaign.
+func TestValidateFindingsV21_AcceptsNewSliceRecord(t *testing.T) {
+	out, err := runValidatorV21(t, validFindingV21())
+	require.NoError(t, err, "output: %s", out)
+	require.Contains(t, out, "validated 1 findings")
+}
+
+func TestValidateFindingsV21_RejectsV20Prefix(t *testing.T) {
+	rec := validFindingV21()
+	rec["id"] = "V20-LEG1-S39-01"
+	out, err := runValidatorV21(t, rec)
+	require.Error(t, err, "output: %s", out)
+	require.Contains(t, out, "must start with 'V21-'")
+}
+
+func runFixRegister(t *testing.T, issues, commits []map[string]any) (string, error) {
+	t.Helper()
+	root := reviewRoot(t)
+	dir := t.TempDir()
+	write := func(name string, v any) string {
+		blob, err := json.Marshal(v)
+		require.NoError(t, err)
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, blob, 0o600)) //nolint:gosec // G306: test fixture
+		return path
+	}
+	outPath := filepath.Join(dir, "register.json")
+	cmd := exec.Command("python3",
+		filepath.Join(root, "scripts", "review", "v20_fix_register.py"), //nolint:gosec // G204: the repo's own tool on fixtures
+		"--issues-json", write("issues.json", issues),
+		"--commits-json", write("commits.json", commits),
+		"--out", outPath)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "output: %s", out)
+	blob, err := os.ReadFile(outPath) //nolint:gosec // G304: path built from t.TempDir
+	require.NoError(t, err)
+	return string(blob), nil
+}
+
+func registerRows(t *testing.T, out string) []map[string]any {
+	t.Helper()
+	var rows []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &rows))
+	return rows
+}
+
+// A fix recorded only in the issue thread — the ~14 that no commit message names
+// — must still be found, and found in the delta.
+func TestFixRegister_FindsFixQuotedInComment(t *testing.T) {
+	issues := []map[string]any{{
+		"number": 1042, "title": "fixture", "state": "CLOSED", "closedAt": "2026-12-01T00:00:00Z",
+		"labels": []map[string]any{{"name": "audit"}},
+		"body":   "",
+		"comments": []map[string]any{{
+			"body": "Fixed in 9f2c1ab4d5e6: the veto no longer treats an absent count as zero.",
+		}},
+	}}
+	commits := []map[string]any{{
+		"sha": "9f2c1ab4d5e6aa77bb88cc99dd00ee11ff223344", "subject": "fix(engine): count rule (#1042)",
+		"files": []string{"internal/engine/correlate/veto.go"}, "repo": "ros-ocp-backend", "in_delta": true,
+	}}
+
+	rows := registerRows(t, mustRegister(t, issues, commits))
+	require.Len(t, rows, 1)
+	require.Equal(t, "delta-fix", rows[0]["status"])
+	require.Equal(t, []any{"9f2c1ab4d5e6aa77bb88cc99dd00ee11ff223344"}, rows[0]["delta_commits"])
+	require.Nil(t, rows[0]["disposition"], "the register must not infer a disposition")
+}
+
+// The failure mode this guards: a sha that does not resolve is a fix nobody can
+// read. Dropping it would report the issue as "no-fix-found" — a false green.
+func TestFixRegister_FlagsUnresolvedQuotedSha(t *testing.T) {
+	issues := []map[string]any{{
+		"number": 1043, "title": "fixture", "state": "CLOSED",
+		"labels": []map[string]any{}, "body": "",
+		"comments": []map[string]any{{"body": "Fixed in 0123456789abcdef0123456789abcdef01234567."}},
+	}}
+	rows := registerRows(t, mustRegister(t, issues, nil))
+	require.Equal(t, "unresolved-sha", rows[0]["status"])
+	require.Contains(t, rows[0]["unresolved_shas"], "0123456789abcdef0123456789abcdef01234567")
+}
+
+// A fix that landed before V20's head is real but outside V21's read range; it
+// is recorded as such so leg 5 verifies it at the branch head instead of looking
+// for it in a delta that never contained it.
+func TestFixRegister_MarksPreDeltaFix(t *testing.T) {
+	issues := []map[string]any{{
+		"number": 1044, "title": "fixture", "state": "CLOSED",
+		"labels": []map[string]any{}, "body": "", "comments": []map[string]any{},
+	}}
+	commits := []map[string]any{{
+		"sha": "aaaa1111bbbb2222cccc3333dddd4444eeee5555", "subject": "fix(api): earlier work (#1044)",
+		"files": []string{"internal/api/handlers.go"}, "repo": "ros-ocp-backend", "in_delta": false,
+	}}
+
+	rows := registerRows(t, mustRegister(t, issues, commits))
+	require.Equal(t, "pre-delta-fix", rows[0]["status"])
+	require.Empty(t, rows[0]["delta_commits"])
+	require.NotEmpty(t, rows[0]["files"])
+}
+
+// 12 of the 89 findings are koku-ui issues whose fixes are koku-ui commits. The
+// register searched only the backend at first and reported all 12 as
+// "no-fix-found" (#1034-#1045, #1062-#1064) — the register lying in the one
+// direction leg 5 cannot detect by reading the delta.
+func TestFixRegister_SearchesTheIssuesOwnRepository(t *testing.T) {
+	issues := []map[string]any{{
+		"number": 1045, "title": "koku-ui/hccm: Back to optimizations lands on the wrong tab",
+		"state": "CLOSED", "labels": []map[string]any{}, "body": "",
+		"comments": []map[string]any{{"body": "Fixed by 5e0d11aa22bb33cc44dd55ee66ff77008899aabb."}},
+	}}
+	commits := []map[string]any{{
+		"sha": "5e0d11aa22bb33cc44dd55ee66ff77008899aabb", "subject": "fix(ui): restore PVC tab",
+		"files": []string{"apps/koku-ui-hccm/src/routes/optimizations/pvc/pvcBreakdown.tsx"},
+		"repo":  "koku-ui", "in_delta": true,
+	}}
+
+	rows := registerRows(t, mustRegister(t, issues, commits))
+	require.Equal(t, "koku-ui", rows[0]["repo_hint"])
+	require.Equal(t, "cited-candidate", rows[0]["status"],
+		"a koku-ui finding fixed in the koku-ui repository must not read as no-fix-found")
+	require.True(t, rows[0]["needs_confirmation"].(bool))
+	cands := rows[0]["candidates"].([]any)
+	require.Len(t, cands, 1)
+	require.Equal(t, "koku-ui", cands[0].(map[string]any)["repo"])
+}
+
+// The attribution bug this register had: #996's thread quotes a commit that
+// names #995 (V20's tracker), and the register counted it as #996's fix. A
+// commit naming a *different* issue is context, so the row must report that no
+// fix commit names this issue.
+func TestFixRegister_IgnoresACommitThatNamesAnotherIssue(t *testing.T) {
+	issues := []map[string]any{{
+		"number": 996, "title": "ros-ocp-backend: coverage check", "state": "CLOSED",
+		"labels": []map[string]any{}, "body": "",
+		"comments": []map[string]any{{"body": "Same root cause as 217203b3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f809."}},
+	}}
+	commits := []map[string]any{{
+		"sha": "217203b3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f809", "subject": "fix(ci): slice coverage fetches pins (#995)",
+		"files": []string{".github/workflows/build.yml"}, "repo": "ros-ocp-backend", "in_delta": false,
+	}}
+
+	rows := registerRows(t, mustRegister(t, issues, commits))
+	require.Empty(t, rows[0]["fix_commits"],
+		"a commit naming #995 is not #996's fix")
+	require.Equal(t, "cited-candidate", rows[0]["status"],
+		"the sha is offered for confirmation, not counted as the fix")
+}
+
+// A closed-as-duplicate finding has no fix of its own. #1034 was closed as a
+// duplicate of #1087 — filed after V20's issue range — so reporting "no fix
+// found" would send the reviewer to code that was never meant to change.
+func TestFixRegister_ReportsDuplicateSuccessor(t *testing.T) {
+	issues := []map[string]any{{
+		"number": 1034, "title": "koku-ui/ros: the savings fallback reads a field the rows do not have",
+		"state": "CLOSED", "labels": []map[string]any{}, "body": "",
+		"comments": []map[string]any{{"body": "Closing as a duplicate of #1087, which is the same defect and the superset."}},
+	}}
+
+	rows := registerRows(t, mustRegister(t, issues, []map[string]any{}))
+	require.Equal(t, "duplicate", rows[0]["status"])
+	require.EqualValues(t, 1087, rows[0]["duplicate_of"],
+		"the successor issue must be recorded, or the fix is looked for in the wrong place")
+}
+
+// A comment that cites the reviewed head is locating the finding, not fixing it:
+// #1038 quoted the backend's `1a5a9e4e` and the register attributed a backend
+// docs commit to a koku-ui issue. The range reference must be recorded and
+// refused as a fix commit.
+func TestFixRegister_DoesNotTreatARangeReferenceAsAFix(t *testing.T) {
+	issues := []map[string]any{{
+		"number": 1038, "title": "koku-ui: term settings Save sends locked terms",
+		"state": "CLOSED", "labels": []map[string]any{}, "body": "",
+		"comments": []map[string]any{{"body": "Seen in the V20 delta 1a5a9e4e, not fixed there."}},
+	}}
+	commits := []map[string]any{{
+		"sha": "1a5a9e4e8268934c87b91058e48f751906e1c39e", "subject": "docs(changelog): V20",
+		"files": []string{"docs-site/changelog.md"}, "repo": "ros-ocp-backend", "in_delta": false,
+	}}
+
+	rows := registerRows(t, mustRegister(t, issues, commits))
+	require.Equal(t, "no-fix-found", rows[0]["status"],
+		"the reviewed head is a range reference, never the fix")
+	require.Empty(t, rows[0]["fix_commits"])
+	require.Contains(t, rows[0]["cited_range_refs"], "1a5a9e4e")
+}
+
+func mustRegister(t *testing.T, issues, commits []map[string]any) string {
+	t.Helper()
+	out, err := runFixRegister(t, issues, commits)
+	require.NoError(t, err)
+	return out
+}
+
 func TestSliceDiff_PinnedRangeCoversOnlyTheSlice(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slice diff walks the pinned range")

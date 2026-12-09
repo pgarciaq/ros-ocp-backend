@@ -329,3 +329,31 @@ None outstanding. Decided 2026-12-09:
 2. **Tracker** — one campaign issue whose body is this plan, V20 shape (§15 D11).
 3. **Gemini 4 billing** — list price, three paid seats, §10; ids are
    `enmaas/gemini-4-{argon,carbon,neon,hydrogen}`.
+
+---
+
+## 17. Revision 1 (2026-12-09) — slice manifest reality: 43, not 38
+
+§5 scoped **38 slices** by taking V20's *plan text* ("41 slices: S01–S36,
+K1–K5"). The manifest on disk (`scripts/review/slices.tsv`) is larger than that
+text described: it gained **S37** (shared config/CI/build), **S38**
+(`cmd/compare`, `cmd/newplugin`, `cmd/bench`) and **K6–K8** (ROS locales, module
+exposure, hccm/onprem) during V20's own remediation, after its plan was written.
+
+Measured against the V21 range, V20's manifest leaves **7** files unmapped
+(`internal/docsgen/*`, `internal/plugintest/register.go`,
+`.opencode/skills/cut-robne-cli-release/SKILL.md`,
+`apps/koku-ui-ros/fed-modules.manifest.js`). `slices-v21.tsv` adds **S39** for
+the two Go packages and claims the rest in existing slices.
+
+Applying the same decision — code and contracts in, T3 prose out — the scope is
+**43 slices, not 38**: S01–S33, S37, S38, S39 and K1–K6, K8. The five slices the
+stale arithmetic omitted are **code** (CLI tooling, CI/build config, docsgen,
+ROS locales, module exposure); dropping them to preserve the number would have
+left our own code unread. Out of scope: S34–S36 (T3 prose) and K7 (koku-ui
+non-ROS surfaces). Mapping stays complete: 47 slices, **0 unmapped**
+(`docs/audit/v21/coverage.md`, gate command in §8).
+
+The tracker body on #1159 is **Revision 0** and is not edited. This section is
+the record of the change, per the repo rule that an issue body is never
+overwritten; the correction is also posted as a comment there.

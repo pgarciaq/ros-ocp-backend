@@ -1,7 +1,14 @@
-# V20 review tooling (#995)
+# Review tooling (#995 V20, #1159 V21)
 
-Mechanical substrate for the V20 full-delta adversarial review. The plan is
-`docs/plans/v20-full-delta-review.md`; the campaign tracker is issue #995.
+Mechanical substrate for the adversarial review campaigns. The plans are
+`docs/plans/v20-full-delta-review.md` and
+`docs/plans/v21-phase17-polish-review.md`; the trackers are #995 and #1159.
+
+V20 reviews the branch (`9632aa16..1a5a9e4e` in ros-ocp-backend). V21 reviews
+the **delta since V20**, plus every V20 finding's fix. Both campaigns share this
+tooling; `--campaign` selects the pins and manifest, and **V20 stays the
+default** so V20's artifacts, tests and report appendix keep resolving against
+the ranges they were written for.
 
 The point of this directory is that **"which files are in slice S09"** and
 **"is this finding well formed"** have exactly one answer, shared by the
@@ -16,11 +23,17 @@ python3 scripts/review/slices.py coverage    # gate: every changed file resolves
 python3 scripts/review/slices.py files S09   # changed paths in one slice
 scripts/review/slice-diff.sh S09             # the pinned diff for one slice
 
+# V21: same subcommands, the delta range and slices-v21.tsv
+python3 scripts/review/slices.py coverage --campaign v21   # exit 0, no UNMAPPED
+scripts/review/slice-diff.sh S39 v21
+python3 scripts/review/v20_fix_register.py \
+  --out docs/audit/v21/fix-register.json --md docs/audit/v21/fix-register.md
+
 python3 scripts/review/validate-findings.py docs/audit/v20/findings
 python3 scripts/review/merge-findings.py docs/audit/v20/findings --out docs/audit/v20/merge.md
 python3 scripts/review/coverage.py          # gate: every merged claim is recorded in an issue or comment
 
-go test ./scripts/ -run 'TestValidateFindings|TestMergeFindings|TestSlices|TestSlicesCoverage|TestSliceDiff|TestReportAppendix'
+go test ./scripts/ -run 'TestValidateFindings|TestMergeFindings|TestSlices|TestSlicesCoverage|TestSliceDiff|TestReportAppendix|TestFixRegister'
 ```
 
 ## Pinned revisions
@@ -28,20 +41,37 @@ go test ./scripts/ -run 'TestValidateFindings|TestMergeFindings|TestSlices|TestS
 Ranges live in `slices.py:PINS`, not in a branch name. Two legs reviewing "S13"
 therefore review the same bytes even if the checkout moves.
 
-| Repository | Base | Head |
-|---|---|---|
-| ros-ocp-backend | `9632aa16` | `1a5a9e4e` |
-| koku-ui | `2b167201` | `a909df3f3` |
+| Campaign | Repository | Base | Head |
+|---|---|---|---|
+| v20 (default) | ros-ocp-backend | `9632aa16` | `1a5a9e4e` |
+| v20 (default) | koku-ui | `2b167201` | `a909df3f3` |
+| v21 | ros-ocp-backend | `1a5a9e4e` | `4b9ef1f2` |
+| v21 | koku-ui | `a909df3f` | `f1efa6d0` |
 
 `vendor/` and lock files are excluded in one place (`slices.py:EXCLUDED`) so a
 leg cannot invent its own exclusion.
 
 ## Slice manifest
 
-`slices.tsv` is an **ordered** rule list — first match wins, so specific rules
-must precede general ones. Coverage is complete: every changed file in both
-pinned ranges resolves to exactly one slice, and `coverage` fails on anything
-that does not.
+`slices.tsv` / `slices-v21.tsv` are **ordered** rule lists — first match wins, so
+specific rules must precede general ones. Coverage is complete: every changed
+file in both campaigns' pinned ranges resolves to exactly one slice, and
+`coverage` fails on anything that does not.
+
+V21 keeps V20's slice ids (S13 is `internal/model` in both) so results are
+comparable slice by slice, and adds the paths V20's manifest left unmapped in
+the delta. A campaign may also declare `out_of_scope` slices: those still
+resolve (the gate stays complete) but are not dispatched. See
+`docs/audit/v21/coverage.md` for V21's 43 in-scope / 4 out split.
+
+## Fix register
+
+`v20_fix_register.py` answers "which commit fixed this V20 finding?" for all 89
+issues. It reads **closing comments as well as commit messages**, because only
+75 of the 89 are named by a commit in the V21 range. A sha quoted in a thread is
+recorded as a `cited-candidate`, never counted as a fix: threads also cite the
+reviewed head, the commit that introduced the defect, and the tracker's commit.
+`disposition` is written by the reviewer, never inferred.
 
 ## Findings record
 

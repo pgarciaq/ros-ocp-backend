@@ -1,0 +1,5104 @@
+[
+  {
+    "issue": 996,
+    "title": "Container/namespace list: variation sorts drop rows the count still keeps",
+    "state": "CLOSED",
+    "closed_at": "2026-11-30T23:26:52Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "11972bc243526744b177111043235bc0bb6773dd",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(site): regenerate the derived changelog for #996",
+        "in_delta": true
+      },
+      {
+        "sha": "c7ae4861c7b68ce30288d7e91492333315cc5c2c",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(model): a variation sort keeps rows without the pinned term (#996)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "217203b32154a04a448724ff4685ab3aa6f9ead9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(ci): the slice coverage check fetches the koku-ui pins (#995)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "11972bc243526744b177111043235bc0bb6773dd",
+      "c7ae4861c7b68ce30288d7e91492333315cc5c2c"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs-site/features/container-recommendations.md",
+      "docs-site/features/namespace-recommendations.md",
+      "internal/model/container_recommendation_pagination.go",
+      "internal/model/namespace_recommendation_keyset_test.go",
+      "internal/model/namespace_recommendation_pagination.go",
+      "internal/model/namespace_recommendation_set_native.go",
+      "internal/model/native_ns_list_keys.go",
+      "internal/model/recommendation_set_keyset_test.go",
+      "internal/model/recommendation_set_native.go",
+      "internal/model/recommendation_set_native_test.go",
+      "internal/model/variation_sort.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "1a5a9e4e8268934c87b91058e48f751906e1c39e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 997,
+    "title": "exclude[term] returns only the excluded term (inverted filter)",
+    "state": "CLOSED",
+    "closed_at": "2026-11-30T23:26:50Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "b79b3c088aec3b8249ff7dc71b35830fcc67b131",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(site): regenerate the derived changelog for #997",
+        "in_delta": true
+      },
+      {
+        "sha": "5949f9014f74c06e6e7bf24fdae1446e25af9fd9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): exclude[term] subtracts instead of selecting (#997)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "217203b32154a04a448724ff4685ab3aa6f9ead9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(ci): the slice coverage check fetches the koku-ui pins (#995)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "b79b3c088aec3b8249ff7dc71b35830fcc67b131",
+      "5949f9014f74c06e6e7bf24fdae1446e25af9fd9"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/api/api_test.go",
+      "internal/api/handlers.go",
+      "internal/api/handlers_integration_test.go",
+      "internal/api/queryparams/queryparams.go",
+      "internal/api/route_vocabulary_source_test.go",
+      "internal/api/utils.go",
+      "internal/model/native_list_keys.go",
+      "internal/model/native_ns_list_keys.go",
+      "internal/model/native_query_allowlist.go",
+      "internal/model/native_query_allowlist_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "1a5a9e4e8268934c87b91058e48f751906e1c39e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 998,
+    "title": "Quota recommendations ignore openshift.project grants (project-scoped role reads all namespaces)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-01T11:40:41Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:security",
+      "severity/P1",
+      "audit",
+      "security"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "7d11a6c185944b6881845423e8c29a9b63ef2204",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): quota readers honor openshift.project grants (#998)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "7d11a6c185944b6881845423e8c29a9b63ef2204"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs-site/features/cluster-resource-quota.md",
+      "docs-site/features/quota-recommendations.md",
+      "docs-site/plugin-reference/quota.md",
+      "docs/features/cluster-resource-quota.md",
+      "docs/features/quota-recommendations.md",
+      "docs/operations/rbac.md",
+      "internal/api/handlers_cluster_quota_recs.go",
+      "internal/api/handlers_quota_detail.go",
+      "internal/api/handlers_quota_recs.go",
+      "internal/api/handlers_quota_trend.go",
+      "internal/api/handlers_rbac_scope.go",
+      "internal/api/quota_project_scope_regression_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 999,
+    "title": "VM ingest silently discards every row: operator emits float strings, parser requires ints",
+    "state": "CLOSED",
+    "closed_at": "2026-12-01T06:43:21Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:vm",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "1224733a3db8959990e94ef4d6ac3321e758fd20",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(site): regenerate the derived changelog for #999",
+        "in_delta": true
+      },
+      {
+        "sha": "2ac27c1479124473f15f009f6afcbf1abe1d682d",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(vm): operator-formatted integer columns ingest instead of vanishing (#999)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "d3d6817bcea8515a4ca26d5ba35f850e960842c0",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(test): fixtures stay inside their month at the boundary (#1085)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "1224733a3db8959990e94ef4d6ac3321e758fd20",
+      "2ac27c1479124473f15f009f6afcbf1abe1d682d"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/ingestion/vm_csv.go",
+      "internal/ingestion/vm_csv_test.go",
+      "librobne/csv/parse_vm.go",
+      "librobne/csv/parse_vm_gpu.go",
+      "librobne/csv/parse_vm_operator_format_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/csv/parse_vm.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/csv/parse_vm_gpu.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1000,
+    "title": "Effective-rates cache key omits the date window; reship resolution poisons the 30-day fetch",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T08:39:04Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ee746af58a047864e4d6d8d42b9a81fbcfb9173a",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(costdata): key effective-rates cache by the date window (#1000)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "f63d43563e99a733ad96a76fb98e6331c73ba699",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(gpu): bound time-slicing savings by node card inventory (#1002)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ee746af58a047864e4d6d8d42b9a81fbcfb9173a"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs-site/monitoring.md",
+      "docs/operations/monitoring.md",
+      "internal/costdata/cache_test.go",
+      "internal/costdata/lru_cache_test.go",
+      "internal/costdata/provider.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1001,
+    "title": "Partial snapshot-settings PUT permanently pins cost_per_gib_month at the 0.05 default",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T08:39:06Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "dc15edc09c119dbefc53974f5f1e6892e07943d7",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(snapshot): a partial settings PUT writes only supplied fields (#1001)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "f63d43563e99a733ad96a76fb98e6331c73ba699",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(gpu): bound time-slicing savings by node card inventory (#1002)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "dc15edc09c119dbefc53974f5f1e6892e07943d7"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/architecture/cost-integration.md",
+      "docs-site/changelog.md",
+      "docs/features-f-snapshot-staleness.md",
+      "internal/engine/snapshot/snapshot_settings.go",
+      "internal/engine/snapshot/snapshot_settings_db_test.go",
+      "internal/engine/snapshot/snapshot_settings_partial_update_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "1a5a9e4e8268934c87b91058e48f751906e1c39e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1002,
+    "title": "GPU time-slicing total_node_savings multiplies per-GPU savings by candidate count",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T08:39:07Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:gpu",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "f63d43563e99a733ad96a76fb98e6331c73ba699",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(gpu): bound time-slicing savings by node card inventory (#1002)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "f63d43563e99a733ad96a76fb98e6331c73ba699"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/recommend.go",
+      "docs-site/architecture/kafka-schema.md",
+      "docs-site/changelog.md",
+      "internal/api/handlers_node_recs.go",
+      "internal/api/handlers_node_recs_test.go",
+      "internal/engine/compat.go",
+      "internal/engine/gpu/node_gpu_cards_test.go",
+      "internal/engine/gpu/query.go",
+      "internal/engine/gpu/timeslicing_persist.go",
+      "internal/engine/recommend_gpu_timeslicing_business_hours.go",
+      "librobne/gpu/group.go",
+      "librobne/gpu/timeslicing.go",
+      "librobne/gpu/timeslicing_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/group.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/timeslicing.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1003,
+    "title": "Optimizations sort keys misspell backend allowlist entries, 400ing the list (5 keys)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-01T23:17:24Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "d09ebe3224c74ef96330ec549dc8edeeb889b3e9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(vm): serve and sort cluster_alias on VM rows, detail, grouping and CSV (#1003)",
+        "in_delta": true
+      },
+      {
+        "sha": "f7c8d0973d9c7a26b079a536b4cd7ccb95b69a29",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): send order_by keys the API declares, and stop sending filter[term] on PVC detail (#1003, #1004)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "c366cb57066c99958391b33b968f269f8c66e176",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#982): the GPU detail live fallback must not match a node name case-insensitively",
+        "in_delta": false
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "d09ebe3224c74ef96330ec549dc8edeeb889b3e9",
+      "f7c8d0973d9c7a26b079a536b4cd7ccb95b69a29"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "apps/koku-ui-ros/src/api/ros/recommendations.test.ts",
+      "apps/koku-ui-ros/src/api/ros/recommendations.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/pvcBreakdown/pvcBreakdown.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/vmBreakdown/vmBreakdown.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/vmBreakdown/vmBreakdownHeader.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsContainersTable/optimizationsContainersDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsGpuTable/optimizationsGpuTimeslicingTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsHcpTable/optimizationsHcpDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsNamespacesTable/optimizationsNamespacesDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsProjectsTable/optimizationsProjectsDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsVmsTable/optimizationsVmsDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/sortKeyVocabulary.test.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/sortKeyVocabulary.ts",
+      "docs-site/changelog.md",
+      "docs-site/features/virtual-machines.md",
+      "internal/api/handlers_vm_csv.go",
+      "internal/api/handlers_vm_pagination.go",
+      "internal/api/handlers_vm_recs.go",
+      "internal/api/handlers_vm_recs_group.go",
+      "internal/api/handlers_vm_recs_test.go",
+      "internal/engine/vm/vm_api_db.go",
+      "librobne/vm/recommendation.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/vm/recommendation.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "1a5a9e4e8268934c87b91058e48f751906e1c39e",
+      "a909df3f",
+      "a909df3f3"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1004,
+    "title": "PVC drill-down 400s: filter[term] is not in the /pvcs/detail vocabulary",
+    "state": "CLOSED",
+    "closed_at": "2026-12-01T23:17:31Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P1",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "f7c8d0973d9c7a26b079a536b4cd7ccb95b69a29",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): send order_by keys the API declares, and stop sending filter[term] on PVC detail (#1003, #1004)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "d09ebe3224c74ef96330ec549dc8edeeb889b3e9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(vm): serve and sort cluster_alias on VM rows, detail, grouping and CSV (#1003)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "f7c8d0973d9c7a26b079a536b4cd7ccb95b69a29"
+    ],
+    "files": [
+      "apps/koku-ui-ros/src/api/ros/recommendations.test.ts",
+      "apps/koku-ui-ros/src/api/ros/recommendations.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/pvcBreakdown/pvcBreakdown.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/vmBreakdown/vmBreakdown.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/vmBreakdown/vmBreakdownHeader.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsContainersTable/optimizationsContainersDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsGpuTable/optimizationsGpuTimeslicingTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsHcpTable/optimizationsHcpDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsNamespacesTable/optimizationsNamespacesDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsProjectsTable/optimizationsProjectsDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsVmsTable/optimizationsVmsDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/sortKeyVocabulary.test.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/sortKeyVocabulary.ts"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [
+      "dcbd62d1f779"
+    ],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1005,
+    "title": "Namespace digests replace across split parts (container/VM got the batch fix in #758)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T10:31:34Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit",
+      "ingestion"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "22be59683076beaf613acc57347d3db4ef83b911",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(ingest): digest a manifest's namespace CSVs as one batch (#1005)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "6d9a62c90cd54746f6ce2125d5ccbff4d2a89a83",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): sort the GPU time-slicing fallback on its computed keys (#1111)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "22be59683076beaf613acc57347d3db4ef83b911"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs/plans/1005-1006-ingest-run-scope-and-namespace-batch.md",
+      "internal/ingestion/namespace_batch.go",
+      "internal/ingestion/namespace_batch_test.go",
+      "internal/ingestion/namespace_stream.go",
+      "internal/services/parallel_ingest.go",
+      "internal/services/parallel_ingest_namespace_test.go",
+      "migrations/000232_namespace_samples_staging.down.sql",
+      "migrations/000232_namespace_samples_staging.up.sql"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1006,
+    "title": "Container digest batch deletes another run's staged samples (duplicate manifest, no CAS)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T10:31:37Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit",
+      "ingestion"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "727d79f8a881403bbde4496a93970d42e650f52a",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(ingest): scope container staging to the run, not the manifest (#1006)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "22be59683076beaf613acc57347d3db4ef83b911",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(ingest): digest a manifest's namespace CSVs as one batch (#1005)",
+        "in_delta": true
+      },
+      {
+        "sha": "6d9a62c90cd54746f6ce2125d5ccbff4d2a89a83",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): sort the GPU time-slicing fallback on its computed keys (#1111)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "727d79f8a881403bbde4496a93970d42e650f52a"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/engine/migration_test_helpers_test.go",
+      "internal/ingestion/container_batch.go",
+      "internal/ingestion/container_batch_run_scope_test.go",
+      "migrations/000231_container_staging_run_scope.down.sql",
+      "migrations/000231_container_staging_run_scope.up.sql"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1007,
+    "title": "Five DB round-trip tests replay identical bytes, so a DO NOTHING regression stays green",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:23Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:testing",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5d9adf077899db49b59eacb5e2a514bb36fe0959",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1007): vary the second ingest so a DO NOTHING regression fails",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5d9adf077899db49b59eacb5e2a514bb36fe0959"
+    ],
+    "files": [
+      "internal/engine/gpu_timeslicing_history_test.go",
+      "internal/ingestion/apitax_test.go",
+      "internal/ingestion/hcp_capacity_test.go",
+      "internal/ingestion/nodepool_test.go",
+      "internal/ingestion/slo_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1008,
+    "title": "Sources destroy deletes workloads before reading them, so Kruize experiments are never cleaned up",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T19:26:09Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:cleanup",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "00461eadb0afba7f33378020ed2ceca54061d568",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1008): resolve Kruize experiment names before analytics cleanup",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "b41664078a55844c9d0cef11e07793ce492646cd",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1013): align the --now spec text with the run-clock VM windows",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "00461eadb0afba7f33378020ed2ceca54061d568"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/services/housekeeper/sourcesCleaner.go",
+      "internal/services/housekeeper/sources_cleanup_kruize_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1009,
+    "title": "A GPU/node flush error aborts the whole container ingest, against the documented plugin isolation",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:26Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit",
+      "ingestion"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ff4072e4f1566d9c91e249930074f22300c6ff96",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1009): let an auxiliary GPU or node flush fail without aborting the ingest",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ff4072e4f1566d9c91e249930074f22300c6ff96"
+    ],
+    "files": [
+      "docs-site/architecture/plugin-architecture.md",
+      "docs/operations/monitoring.md",
+      "docs/operations/runbooks.md",
+      "internal/ingestion/aux_digest.go",
+      "internal/ingestion/container_batch.go",
+      "internal/ingestion/container_batch_aux_test.go",
+      "internal/ingestion/ingest_single_tx.go",
+      "internal/ingestion/pipeline.go",
+      "internal/ingestion/pipeline_stream.go",
+      "internal/services/report_processor.go",
+      "internal/services/report_processor_aux_digest_test.go",
+      "internal/testutil/fixtures.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1010,
+    "title": "Idle threshold 0 is accepted, reported by GET, and silently ignored by the classifier",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:26Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "28b6615ebf531a91c1adc22012595a4bb009c38b",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1010): record the pre-fix differential for the idle pin",
+        "in_delta": true
+      },
+      {
+        "sha": "5bdf5baac5b896b6f0f1d219a09fbf2634fd3d76",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1010): record the idle zombie threshold IQE run",
+        "in_delta": true
+      },
+      {
+        "sha": "813c5912546d790c62f004a5fb48166d0b195a64",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1010): correct ADR-0210's locked-settings response to 403",
+        "in_delta": true
+      },
+      {
+        "sha": "878713689086bf6beeb76172b986e383301b07cf",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(engine): make a zero zombie threshold disable it end to end (#1010)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      },
+      {
+        "sha": "d0aea6bf0eaf8cb175f1b8f08f5723234a4cfbae",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): stream the whole set on CSV exports (#1028)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "28b6615ebf531a91c1adc22012595a4bb009c38b",
+      "5bdf5baac5b896b6f0f1d219a09fbf2634fd3d76",
+      "813c5912546d790c62f004a5fb48166d0b195a64",
+      "878713689086bf6beeb76172b986e383301b07cf"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs/adr/0210-per-feature-opt-out-under-global-ros-settings-locked.md",
+      "docs/testing/iqe-local-without-nexus.md",
+      "internal/engine/idle_settings.go",
+      "internal/engine/idle_settings_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1011,
+    "title": "robne: a partial idle: YAML block zeroes every omitted field (sizing has a guard, idle does not)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T11:03:13Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "e806e29be7b563e42a0a6ecf6fd3d2643b01e32a",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(robne): idle merge, implicit hcp skew diagnosis, replica-target bounds (#1011 #1012 #1016)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "b1c2a8b006ded6156daabc6a6d8f45d441eef1e8",
+        "repo": "ros-ocp-backend",
+        "subject": "chore(vendor): sync librobne replica-target guard (#1016, #510)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "e806e29be7b563e42a0a6ecf6fd3d2643b01e32a"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/config.go",
+      "cmd/robne/config_test.go",
+      "cmd/robne/recommend_hcp_capacity.go",
+      "cmd/robne/recommend_hcp_capacity_test.go",
+      "cmd/robne/recommend_terms_test.go",
+      "cmd/robne/robne.yaml.sample",
+      "cmd/robne/terms.go",
+      "docs-site/changelog.md",
+      "docs-site/features/robne-cli.md",
+      "librobne/container/replica_optimization.go",
+      "librobne/container/replica_optimization_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1012,
+    "title": "robne: implicit hcp drops every future-dated capacity row with exit 0 and no warning",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T11:03:15Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "e806e29be7b563e42a0a6ecf6fd3d2643b01e32a",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(robne): idle merge, implicit hcp skew diagnosis, replica-target bounds (#1011 #1012 #1016)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "b1c2a8b006ded6156daabc6a6d8f45d441eef1e8",
+        "repo": "ros-ocp-backend",
+        "subject": "chore(vendor): sync librobne replica-target guard (#1016, #510)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "e806e29be7b563e42a0a6ecf6fd3d2643b01e32a"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/config.go",
+      "cmd/robne/config_test.go",
+      "cmd/robne/recommend_hcp_capacity.go",
+      "cmd/robne/recommend_hcp_capacity_test.go",
+      "cmd/robne/recommend_terms_test.go",
+      "cmd/robne/robne.yaml.sample",
+      "cmd/robne/terms.go",
+      "docs-site/changelog.md",
+      "docs-site/features/robne-cli.md",
+      "librobne/container/replica_optimization.go",
+      "librobne/container/replica_optimization_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1013,
+    "title": "VM recommendations use a window ending at the last data day and stamp it as now",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T19:26:07Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:vm",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "b853400148376ec06c22838761a8b543f1337bc1",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1013): record the VM run-clock IQE pin and its differential",
+        "in_delta": true
+      },
+      {
+        "sha": "b41664078a55844c9d0cef11e07793ce492646cd",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1013): align the --now spec text with the run-clock VM windows",
+        "in_delta": true
+      },
+      {
+        "sha": "71738ea97edd45af81454a2badf60099745e716e",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1013): anchor VM term windows on the run clock",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "6d9a62c90cd54746f6ce2125d5ccbff4d2a89a83",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): sort the GPU time-slicing fallback on its computed keys (#1111)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "b853400148376ec06c22838761a8b543f1337bc1",
+      "b41664078a55844c9d0cef11e07793ce492646cd",
+      "71738ea97edd45af81454a2badf60099745e716e"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/README.md",
+      "cmd/robne/main.go",
+      "cmd/robne/recommend.go",
+      "cmd/robne/recommend_terms_test.go",
+      "cmd/robne/recommend_test.go",
+      "docs-site/changelog.md",
+      "docs-site/features/robne-cli.md",
+      "docs-site/features/virtual-machines.md",
+      "docs/man/man1/robne-explain.1",
+      "docs/man/man1/robne-recommend.1",
+      "docs/man/man1/robne-validate.1",
+      "docs/man/markdown/robne_explain.md",
+      "docs/man/markdown/robne_recommend.md",
+      "docs/man/markdown/robne_validate.md",
+      "docs/plans/robne-cli-spec.md",
+      "docs/testing/iqe-local-without-nexus.md",
+      "internal/engine/vm/vm_business_hours.go",
+      "internal/engine/vm/vm_recommender.go",
+      "internal/engine/vm/vm_runner.go",
+      "librobne/vm/preferences_test.go",
+      "librobne/vm/vm_backward_compat_test.go",
+      "librobne/vm/vm_current_instance_type_test.go",
+      "librobne/vm/vm_gpu_recommender_test.go",
+      "librobne/vm/vm_instance_catalog_test.go",
+      "librobne/vm/vm_io_classification_test.go",
+      "librobne/vm/vm_multi_gpu_test.go",
+      "librobne/vm/vm_placement_test.go",
+      "librobne/vm/vm_recommender.go",
+      "librobne/vm/vm_recommender_test.go",
+      "librobne/vm/vm_window_anchor_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/vm/vm_recommender.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1014,
+    "title": "robne and the server disagree on the zombie advisory when the association list is empty",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T12:41:46Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "4f504533e663a9626d73559ac6eae0ee9a009b43",
+        "repo": "ros-ocp-backend",
+        "subject": "chore(vendor): sync librobne (#1014 #1017 #1015, #510)",
+        "in_delta": true
+      },
+      {
+        "sha": "778c4d7b81e9df9e9905b85746d5ec7b4b92902d",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(robne): container terms reachability, zombie parity, percentile scale, GPU model (#1115 #1014 #1017 #1015)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "4f504533e663a9626d73559ac6eae0ee9a009b43",
+      "778c4d7b81e9df9e9905b85746d5ec7b4b92902d"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/advisory_context.go",
+      "cmd/robne/advisory_context_test.go",
+      "cmd/robne/config.go",
+      "cmd/robne/output.go",
+      "cmd/robne/recommend.go",
+      "cmd/robne/recommend_terms_test.go",
+      "cmd/robne/terms.go",
+      "docs-site/changelog.md",
+      "internal/engine/correlate/zombie_test.go",
+      "internal/engine/gpu/recommender.go",
+      "internal/ingestion/digest_test.go",
+      "librobne/advisory/zombie.go",
+      "librobne/advisory/zombie_test.go",
+      "librobne/digest/digest.go",
+      "librobne/digest/digest_test.go",
+      "librobne/digest/doc.go",
+      "librobne/gpu/recommend.go",
+      "librobne/gpu/recommend_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/advisory/zombie.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/digest/digest.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/digest/doc.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/recommend.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1015,
+    "title": "GPU recommendation takes the model and MIG profile from the oldest digest row in the window",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T12:41:48Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:gpu",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "7c3c3fcc37115938d554e5a44eb9b68afa0e8078",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(gpu): the settings wrapper reports the newest model too (#1015)",
+        "in_delta": true
+      },
+      {
+        "sha": "4f504533e663a9626d73559ac6eae0ee9a009b43",
+        "repo": "ros-ocp-backend",
+        "subject": "chore(vendor): sync librobne (#1014 #1017 #1015, #510)",
+        "in_delta": true
+      },
+      {
+        "sha": "778c4d7b81e9df9e9905b85746d5ec7b4b92902d",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(robne): container terms reachability, zombie parity, percentile scale, GPU model (#1115 #1014 #1017 #1015)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "7c3c3fcc37115938d554e5a44eb9b68afa0e8078",
+      "4f504533e663a9626d73559ac6eae0ee9a009b43",
+      "778c4d7b81e9df9e9905b85746d5ec7b4b92902d"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/advisory_context.go",
+      "cmd/robne/advisory_context_test.go",
+      "cmd/robne/config.go",
+      "cmd/robne/output.go",
+      "cmd/robne/recommend.go",
+      "cmd/robne/recommend_terms_test.go",
+      "cmd/robne/terms.go",
+      "docs-site/changelog.md",
+      "internal/engine/correlate/zombie_test.go",
+      "internal/engine/gpu/recommender.go",
+      "internal/engine/gpu/recommender_test.go",
+      "internal/ingestion/digest_test.go",
+      "librobne/advisory/zombie.go",
+      "librobne/advisory/zombie_test.go",
+      "librobne/digest/digest.go",
+      "librobne/digest/digest_test.go",
+      "librobne/digest/doc.go",
+      "librobne/gpu/recommend.go",
+      "librobne/gpu/recommend_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/advisory/zombie.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/digest/digest.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/digest/doc.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/recommend.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1016,
+    "title": "robne panics with integer divide-by-zero when replica_target_utilization_pct is 0",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T11:03:17Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "b1c2a8b006ded6156daabc6a6d8f45d441eef1e8",
+        "repo": "ros-ocp-backend",
+        "subject": "chore(vendor): sync librobne replica-target guard (#1016, #510)",
+        "in_delta": true
+      },
+      {
+        "sha": "e806e29be7b563e42a0a6ecf6fd3d2643b01e32a",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(robne): idle merge, implicit hcp skew diagnosis, replica-target bounds (#1011 #1012 #1016)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "b1c2a8b006ded6156daabc6a6d8f45d441eef1e8",
+      "e806e29be7b563e42a0a6ecf6fd3d2643b01e32a"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/config.go",
+      "cmd/robne/config_test.go",
+      "cmd/robne/recommend_hcp_capacity.go",
+      "cmd/robne/recommend_hcp_capacity_test.go",
+      "cmd/robne/recommend_terms_test.go",
+      "cmd/robne/robne.yaml.sample",
+      "cmd/robne/terms.go",
+      "docs-site/changelog.md",
+      "docs-site/features/robne-cli.md",
+      "librobne/container/replica_optimization.go",
+      "librobne/container/replica_optimization_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/container/replica_optimization.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1017,
+    "title": "Weighted percentiles differ from unweighted for uniform off-hours weights",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T12:41:50Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:data-quality",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "4f504533e663a9626d73559ac6eae0ee9a009b43",
+        "repo": "ros-ocp-backend",
+        "subject": "chore(vendor): sync librobne (#1014 #1017 #1015, #510)",
+        "in_delta": true
+      },
+      {
+        "sha": "778c4d7b81e9df9e9905b85746d5ec7b4b92902d",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(robne): container terms reachability, zombie parity, percentile scale, GPU model (#1115 #1014 #1017 #1015)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "4f504533e663a9626d73559ac6eae0ee9a009b43",
+      "778c4d7b81e9df9e9905b85746d5ec7b4b92902d"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/advisory_context.go",
+      "cmd/robne/advisory_context_test.go",
+      "cmd/robne/config.go",
+      "cmd/robne/output.go",
+      "cmd/robne/recommend.go",
+      "cmd/robne/recommend_terms_test.go",
+      "cmd/robne/terms.go",
+      "docs-site/changelog.md",
+      "internal/engine/correlate/zombie_test.go",
+      "internal/engine/gpu/recommender.go",
+      "internal/ingestion/digest_test.go",
+      "librobne/advisory/zombie.go",
+      "librobne/advisory/zombie_test.go",
+      "librobne/digest/digest.go",
+      "librobne/digest/digest_test.go",
+      "librobne/digest/doc.go",
+      "librobne/gpu/recommend.go",
+      "librobne/gpu/recommend_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/advisory/zombie.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/digest/digest.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/digest/doc.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/recommend.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1018,
+    "title": "Cluster-quota savings recalculation prices a truncated freed-CPU value",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T18:26:30Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "f9cafc97c791941d8a2e83262b96b7af87c77248",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(cluster-quota): store and price freed CPU in millicores (#1096)",
+        "in_delta": true
+      },
+      {
+        "sha": "29334d9c24d2ffee85a0fbd87f6aa6b9bfc7e0cc",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1029): keep the native answer when the legacy fallback cannot honour a filter",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1019,
+    "title": "Two CloudWatch-only dashboard panels are pinned to the app-metrics datasource and never render",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:42Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5328c5b262c46fca6e96570652125acfdf01e9df",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(dashboards): repair the general dashboard panels (#1019 #1081)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5328c5b262c46fca6e96570652125acfdf01e9df"
+    ],
+    "files": [
+      "dashboards/grafana-dashboard-insights-rosocp-general.configmap.yaml",
+      "scripts/dashboard_contract_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "9632aa16"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1020,
+    "title": "A node-only OpenShift grant reads every container and namespace recommendation in the org",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T18:17:26Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit",
+      "security"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "4acd9db5cf274939d5d43e3283b1d57e533cdf4e",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1020): deny container and namespace rows to a node-only OpenShift grant",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "7d11a6c185944b6881845423e8c29a9b63ef2204",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): quota readers honor openshift.project grants (#998)",
+        "in_delta": true
+      },
+      {
+        "sha": "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): config defaults, migration ceiling and incident queries match the code (#1057 #1055 #1080 #1058)",
+        "in_delta": true
+      },
+      {
+        "sha": "29334d9c24d2ffee85a0fbd87f6aa6b9bfc7e0cc",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1029): keep the native answer when the legacy fallback cannot honour a filter",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "4acd9db5cf274939d5d43e3283b1d57e533cdf4e"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs-site/features/container-recommendations.md",
+      "docs-site/features/namespace-recommendations.md",
+      "docs-site/features/node-recommendations.md",
+      "internal/model/namespace_recommendation_set_native.go",
+      "internal/model/native_ns_list_keys.go",
+      "internal/model/rbac_eligibility_builders_test.go",
+      "internal/model/recommendation_set_native.go",
+      "internal/rbac/eligibility.go",
+      "internal/rbac/eligibility_test.go",
+      "internal/rbac/query_builder.go",
+      "internal/rbac/query_builder_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1021,
+    "title": "Node utilization savings cursor ignores the requested term/engine, so page 2 is empty under filter[engine]",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:04Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "e747e3c29fa1c1fe4fec9f66ca721f9d320f44d1",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): read the requested term and engine in the node-util cursor (#1021)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "e747e3c29fa1c1fe4fec9f66ca721f9d320f44d1"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/api/handlers_node_util_pagination.go",
+      "internal/api/handlers_node_util_sort_regression_test.go",
+      "internal/api/handlers_node_utilization.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1022,
+    "title": "VM savings pagination skips rows (dollars bound into a bigint seek) and re-serves the NULL block",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:09Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:vm",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "d0eab94d8bdfae1f72f2d49aef329e7103376f45",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): carry cents and pin NULL savings in the VM cursor (#1022)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "d0eab94d8bdfae1f72f2d49aef329e7103376f45"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/api/handlers_vm_pagination.go",
+      "internal/api/handlers_vm_savings_cursor_regression_test.go",
+      "internal/engine/vm/vm_api_pagination.go",
+      "internal/engine/vm/vm_api_pagination_null_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1023,
+    "title": "risk_level cursors on quota and cluster-quota bind a string against the integer rank, so page 2 is a 503",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:12Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "0d9c72360893375b0ffa1f2253a1828f328e352a",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): encode the integer risk rank in both quota cursors (#1023)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "0d9c72360893375b0ffa1f2253a1828f328e352a"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/api/handlers_cluster_quota_pagination.go",
+      "internal/api/handlers_quota_pagination.go",
+      "internal/api/handlers_quota_risk_cursor_regression_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1024,
+    "title": "Snapshot cost pagination stores display-currency cents, so the cursor boundary depends on the exchange rate",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:18Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "c0a4b780350349fcf7156c527e5d3bb73f55baa8",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): build the snapshot cursor from stored cents (#1024)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "c0a4b780350349fcf7156c527e5d3bb73f55baa8"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/api/handlers_snapshot.go",
+      "internal/api/handlers_snapshot_cursor_currency_regression_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1025,
+    "title": "Container lists sorted by a per-row-varying column show the wrong row and repeat rows across pages (#923 not ported)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:09:52Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      },
+      {
+        "sha": "eecba94fe37cf9c30e92734443676ccfa1e503fd",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(model): serve the container row the list displays, once (#1025)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+      "eecba94fe37cf9c30e92734443676ccfa1e503fd"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/model/container_recommendation_pagination.go",
+      "internal/model/container_recommendation_pagination_test.go",
+      "internal/model/container_row_selection_test.go",
+      "internal/model/recommendation_set_native.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1026,
+    "title": "Snapshot recommendation-quality list fails with a SQL error for project-scoped users",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:09:55Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "71683b33e150bb58a535cf9d7b8a9e0d1cf10b55",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(model): scope snapshot quality RBAC to cluster grants (#1026)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "71683b33e150bb58a535cf9d7b8a9e0d1cf10b55"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/model/snapshot_quality_rbac_test.go",
+      "internal/model/snapshot_recommendation_quality.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1027,
+    "title": "filter[term] on a container detail drops the entire gpu object (two term-key conventions in one function)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:09:59Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:gpu",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "58450b8b44e1a3d2590f449f9d37091a9b56260e",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(model): keep the gpu block under filter[term] (#1027)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "58450b8b44e1a3d2590f449f9d37091a9b56260e"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/model/detail_response.go",
+      "internal/model/detail_response_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1028,
+    "title": "Five CSV exports stream one JSON page (10/20 rows) instead of RECORD_LIMIT_CSV",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:22Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "d0aea6bf0eaf8cb175f1b8f08f5723234a4cfbae",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(api): stream the whole set on CSV exports (#1028)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "d0aea6bf0eaf8cb175f1b8f08f5723234a4cfbae"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/api/csv_page_size_census_test.go",
+      "internal/api/handlers_cluster_quota_recs.go",
+      "internal/api/handlers_pvc.go",
+      "internal/api/handlers_quota_recs.go",
+      "internal/api/handlers_snapshot.go",
+      "internal/api/handlers_vm_recs.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1029,
+    "title": "Namespace list falls back to the Kruize path and returns the rows filter[category]/[engine]/[idle_state]/[term] excluded",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T18:17:35Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "29334d9c24d2ffee85a0fbd87f6aa6b9bfc7e0cc",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1029): keep the native answer when the legacy fallback cannot honour a filter",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): config defaults, migration ceiling and incident queries match the code (#1057 #1055 #1080 #1058)",
+        "in_delta": true
+      },
+      {
+        "sha": "0f88ce6267c634f2d11ea0134419d52495a9d718",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1030): apply exact and exclude filters through every alias spelling",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "29334d9c24d2ffee85a0fbd87f6aa6b9bfc7e0cc"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs-site/features/namespace-recommendations.md",
+      "internal/api/handlers.go",
+      "internal/api/namespace_fallback.go",
+      "internal/api/namespace_fallback_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1030,
+    "title": "filter[exact:<alias>] and exclude[<alias>] pass the query gate and are silently dropped",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T18:17:33Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "0f88ce6267c634f2d11ea0134419d52495a9d718",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1030): apply exact and exclude filters through every alias spelling",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): config defaults, migration ceiling and incident queries match the code (#1057 #1055 #1080 #1058)",
+        "in_delta": true
+      },
+      {
+        "sha": "29334d9c24d2ffee85a0fbd87f6aa6b9bfc7e0cc",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1029): keep the native answer when the legacy fallback cannot honour a filter",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "0f88ce6267c634f2d11ea0134419d52495a9d718"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "docs-site/plugin-reference/query-parameters.md",
+      "internal/api/api_test.go",
+      "internal/api/queryparams/queryparams.go",
+      "internal/api/queryparams/queryparams_alias_forms_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1031,
+    "title": "PVC quality compares a short-term recommendation against a medium-term one",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:29Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:data-quality",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "9ec061f24ac6dcaaef5493cc7d27381cf6523cce",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(engine): read the short-term PVC recommendation (#1031)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "9ec061f24ac6dcaaef5493cc7d27381cf6523cce"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/engine/pvc/pvc_quality.go",
+      "internal/engine/pvc/pvc_quality_db_test.go",
+      "internal/engine/pvc/pvc_quality_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1032,
+    "title": "OpenAPI omits the required recommendation_type on /settings/thresholds",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:28Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "e9bfa42f312394d626874c0a4a5139b76f3cb216",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1032): require recommendation_type on /settings/thresholds",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "e9bfa42f312394d626874c0a4a5139b76f3cb216"
+    ],
+    "files": [
+      "internal/api/openapi_contract_test.go",
+      "openapi.json"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1033,
+    "title": "Migration lint escapes quoted table names, so a locking index on a large table ships unflagged",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:31Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "2d65410facd90d8e30aa77c3557134af03ef6647",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1033): lint quoted and qualified large-table index targets",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "2d65410facd90d8e30aa77c3557134af03ef6647"
+    ],
+    "files": [
+      "scripts/lint-migrations.sh",
+      "scripts/lint_migrations_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1034,
+    "title": "koku-ui/ros: the savings fallback reads a field the rows do not have, so the default sort is replaced on first load",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T09:22:44Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "duplicate",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "duplicate",
+    "fix_commits": [],
+    "candidates": [],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": 1087,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1035,
+    "title": "koku-ui/ros: the OCP breakdown page-level Optimize-for/Type dropdowns are inert (the Containers card toolbar works)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:07:26Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "9eec087a594b99fd75c362094853fe64f2d1ec68",
+        "repo": "koku-ui",
+        "subject": "fix(optimizations): drive term/engine from the query, wildcard filters, PVC back link",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "2b167201",
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1036,
+    "title": "koku-ui/ros: the OCP breakdown projects table ignores the projected term/engine in its Current and Change columns",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:07:29Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "9eec087a594b99fd75c362094853fe64f2d1ec68",
+        "repo": "koku-ui",
+        "subject": "fix(optimizations): drive term/engine from the query, wildcard filters, PVC back link",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1037,
+    "title": "koku-ui: container and PVC detail pages render blank on a failed fetch instead of an error state",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:29:04Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "860d747b17890f134eff8e60c26fc42d73fa9d4f",
+        "repo": "koku-ui",
+        "subject": "fix(optimizations): render an error state on failed detail fetches",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1038,
+    "title": "koku-ui: term settings Save sends locked terms, so one admin lock fails every save with 422",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:16:20Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "native-engine",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "c8e921ed958b2768f303c66fdc92280e80a9130a",
+        "repo": "koku-ui",
+        "subject": "fix(optimizations): stop locked terms from failing every save, keep stored min_data_days",
+        "in_delta": true
+      },
+      {
+        "sha": "7f2bee59d4009008b0346d8c174952c85ebf0294",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): read savings from each table's shape (#1087)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1039,
+    "title": "koku-ui: quality dashboard KPIs are computed from one 50-row page, not the period",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T17:19:25Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "epic:data-quality",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "6aade053cdd9cdda68e08afa32cb41fa6d30c9a5",
+        "repo": "ros-ocp-backend",
+        "subject": "feat(quality): add a fleet/period summary endpoint for the dashboard header (#1039)",
+        "in_delta": true
+      },
+      {
+        "sha": "6d1d2694d3c7c6a6e55a913403090a3c8b91b2c5",
+        "repo": "koku-ui",
+        "subject": "fix(quality): render the dashboard header from the period summary (#1039)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "36aabb47991a90515d058f2709e2e5ac9329c786",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): show the snapshot rate as typed (#1092 follow-up)",
+        "in_delta": true
+      },
+      {
+        "sha": "7f2bee59d4009008b0346d8c174952c85ebf0294",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): read savings from each table's shape (#1087)",
+        "in_delta": true
+      },
+      {
+        "sha": "cef89eeb5c625993ff2a009021c352d1dd3aa738",
+        "repo": "koku-ui",
+        "subject": "fix(onprem): honour ONPREM_UNLEASH_FLAGS, and gate the Rates tab on the rates flag (#1043, #1044)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "6aade053cdd9cdda68e08afa32cb41fa6d30c9a5",
+      "6d1d2694d3c7c6a6e55a913403090a3c8b91b2c5"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "apps/koku-ui-ros/src/api/ros/quality.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualityCharts.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualityDashboard.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualityDashboard.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualityKpis.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualitySeries.test.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualitySeries.ts",
+      "docs-site/changelog.md",
+      "docs-site/features/history-and-quality.md",
+      "internal/api/handlers_quality.go",
+      "internal/api/handlers_quality_subtypes_test.go",
+      "internal/api/handlers_quality_summary_integration_test.go",
+      "internal/api/queryvocab/vocab.go",
+      "internal/api/router.go",
+      "internal/api/testdata/openapi_query_parameters.golden",
+      "internal/model/recommendation_quality.go",
+      "openapi.json"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1040,
+    "title": "koku-ui: saving any term field silently resets a stored min_data_days (omitted field is re-derived)",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:16:23Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "native-engine",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "c8e921ed958b2768f303c66fdc92280e80a9130a",
+        "repo": "koku-ui",
+        "subject": "fix(optimizations): stop locked terms from failing every save, keep stored min_data_days",
+        "in_delta": true
+      },
+      {
+        "sha": "7f2bee59d4009008b0346d8c174952c85ebf0294",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): read savings from each table's shape (#1087)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e",
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1041,
+    "title": "koku-ui/ros: addQueryFilter throws on a '*' filter when the query has no group_by",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:07:32Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "9eec087a594b99fd75c362094853fe64f2d1ec68",
+        "repo": "koku-ui",
+        "subject": "fix(optimizations): drive term/engine from the query, wildcard filters, PVC back link",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "2b167201",
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1042,
+    "title": "koku-ui/ros: missing ICU select branches render category, hosted_cluster_id and storage_class labels as empty strings",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:52:16Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "531610bc9b2b60593186b7453dbe9feea2c1706b",
+        "repo": "koku-ui",
+        "subject": "test(pvc): assert the StorageClass term renders, not just that the branch exists (#1042)",
+        "in_delta": true
+      },
+      {
+        "sha": "c81127491dd869e4cb706221eddb07f458b9bdf2",
+        "repo": "koku-ui",
+        "subject": "fix(koku-ui): label every filter, un-collapse the tooltip, gate unused ids (#1042, #1064)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "531610bc9b2b60593186b7453dbe9feea2c1706b",
+      "c81127491dd869e4cb706221eddb07f458b9bdf2"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "apps/koku-ui-hccm/locales/data.json",
+      "apps/koku-ui-hccm/locales/translations.json",
+      "apps/koku-ui-hccm/package.json",
+      "apps/koku-ui-hccm/scripts/checkMessages.js",
+      "apps/koku-ui-hccm/scripts/unused-messages.sh",
+      "apps/koku-ui-hccm/src/locales/messages.ts",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceList/components/details/detailContent.tsx",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceList/components/details/utils/utils.test.ts",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceList/components/details/utils/utils.ts",
+      "apps/koku-ui-hccm/src/routes/settings/settings.tsx",
+      "apps/koku-ui-ros/locales/data.json",
+      "apps/koku-ui-ros/package.json",
+      "apps/koku-ui-ros/scripts/checkMessages.js",
+      "apps/koku-ui-ros/scripts/unused-messages.sh",
+      "apps/koku-ui-ros/src/locales/messageSelectValues.test.ts",
+      "apps/koku-ui-ros/src/locales/messageUsage.test.ts",
+      "apps/koku-ui-ros/src/locales/messages.formatting.test.ts",
+      "apps/koku-ui-ros/src/locales/messages.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/fleetHeatmap/fleetHeatmapCell.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/fleetHeatmap/fleetHeatmapCell.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/pvcBreakdown/pvcBreakdown.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/rosListFilterKeys.test.ts",
+      "scripts/message-usage.js"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1043,
+    "title": "koku-ui/onprem: the unleash shim's typeof process gate ignores ONPREM_UNLEASH_FLAGS",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:59:21Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "cef89eeb5c625993ff2a009021c352d1dd3aa738",
+        "repo": "koku-ui",
+        "subject": "fix(onprem): honour ONPREM_UNLEASH_FLAGS, and gate the Rates tab on the rates flag (#1043, #1044)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "531610bc9b2b60593186b7453dbe9feea2c1706b",
+        "repo": "koku-ui",
+        "subject": "test(pvc): assert the StorageClass term renders, not just that the branch exists (#1042)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "cef89eeb5c625993ff2a009021c352d1dd3aa738"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceListBreakdown/priceListBreakdown.test.tsx",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceListBreakdown/priceListBreakdown.tsx",
+      "apps/koku-ui-ros/src/fed-modules/onpremUnleashShim.test.ts",
+      "libs/onprem-cloud-deps/src/unleash/proxy-client-react.ts"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1044,
+    "title": "koku-ui/hccm: price-list-rates flag is orphaned, so the Rates tab always renders RateApi",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:59:24Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "cef89eeb5c625993ff2a009021c352d1dd3aa738",
+        "repo": "koku-ui",
+        "subject": "fix(onprem): honour ONPREM_UNLEASH_FLAGS, and gate the Rates tab on the rates flag (#1043, #1044)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "531610bc9b2b60593186b7453dbe9feea2c1706b",
+        "repo": "koku-ui",
+        "subject": "test(pvc): assert the StorageClass term renders, not just that the branch exists (#1042)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "cef89eeb5c625993ff2a009021c352d1dd3aa738"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceListBreakdown/priceListBreakdown.test.tsx",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceListBreakdown/priceListBreakdown.tsx",
+      "apps/koku-ui-ros/src/fed-modules/onpremUnleashShim.test.ts",
+      "libs/onprem-cloud-deps/src/unleash/proxy-client-react.ts"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1045,
+    "title": "koku-ui/hccm: Back to optimizations from a PVC breakdown lands on the Node tab, not Storage",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:07:35Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "9eec087a594b99fd75c362094853fe64f2d1ec68",
+        "repo": "koku-ui",
+        "subject": "fix(optimizations): drive term/engine from the query, wildcard filters, PVC back link",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1046,
+    "title": "Six narrowing down-migrations have no #846 guard, so a rollback over legal data fails and leaves the database dirty",
+    "state": "CLOSED",
+    "closed_at": "2026-12-02T15:10:34Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "4245faf32538224b25eba5ea3f65d170ea99a066",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(migrations): guard the six narrowing downgrades (#1046)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "81d6957574af9524a761bfb0fee7527ec5d02cc4",
+        "repo": "ros-ocp-backend",
+        "subject": "test(model): cover three-page and text-sort walks for #1025",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "4245faf32538224b25eba5ea3f65d170ea99a066"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/engine/migration_down_populated_test.go",
+      "migrations/000045_gpu_digests_unique_add_model.down.sql",
+      "migrations/000065_org_recommendation_terms_add_type.down.sql",
+      "migrations/000068_container_usage_samples_pk_workload_type.down.sql",
+      "migrations/000129_recommendation_quality_engine.down.sql",
+      "migrations/000200_history_hosted_cluster.down.sql",
+      "migrations/000202_slo_rollup_source.down.sql",
+      "migrations/README.md"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1047,
+    "title": "Configurability documents ROS_TERMS_VM_*_TERM_* spellings the startup validator rejects, so following the docs refuses to start",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T13:29:57Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ff6ba517030471ea7f4822c739378f78621143e1",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): published config, routes and plugin lists say what the code does (#1047 #1048 #1049 #1050 #1051)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ff6ba517030471ea7f4822c739378f78621143e1"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/architecture/configurability.md",
+      "docs-site/architecture/requirements.md",
+      "docs-site/changelog.md",
+      "docs-site/historical/feature-status-archive.md",
+      "docs-site/known-issues.md",
+      "docs-site/operations/configuration.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/quickstart.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/route_vocabulary_test.go",
+      "internal/api/server.go",
+      "internal/config/config.go",
+      "internal/config/docs_env_test.go",
+      "internal/config/env.go",
+      "internal/engine/term_env_docs_test.go",
+      "internal/engine/term_env_validation.go",
+      "internal/plugins/plugin_docs_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1048,
+    "title": "Upgrade runbook's Step 7 verify URL is a :recommendation-id match, so a healthy upgrade answers 400 bad recommendation_id",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T13:29:59Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ff6ba517030471ea7f4822c739378f78621143e1",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): published config, routes and plugin lists say what the code does (#1047 #1048 #1049 #1050 #1051)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ff6ba517030471ea7f4822c739378f78621143e1"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/architecture/configurability.md",
+      "docs-site/architecture/requirements.md",
+      "docs-site/changelog.md",
+      "docs-site/historical/feature-status-archive.md",
+      "docs-site/known-issues.md",
+      "docs-site/operations/configuration.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/quickstart.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/route_vocabulary_test.go",
+      "internal/api/server.go",
+      "internal/config/config.go",
+      "internal/config/docs_env_test.go",
+      "internal/config/env.go",
+      "internal/engine/term_env_docs_test.go",
+      "internal/engine/term_env_validation.go",
+      "internal/plugins/plugin_docs_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1049,
+    "title": "Perfscale processor manifest sets ROS_DB_* variables nothing binds, so the container dials localhost:15432",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T13:30:00Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ff6ba517030471ea7f4822c739378f78621143e1",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): published config, routes and plugin lists say what the code does (#1047 #1048 #1049 #1050 #1051)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ff6ba517030471ea7f4822c739378f78621143e1"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/architecture/configurability.md",
+      "docs-site/architecture/requirements.md",
+      "docs-site/changelog.md",
+      "docs-site/historical/feature-status-archive.md",
+      "docs-site/known-issues.md",
+      "docs-site/operations/configuration.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/quickstart.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/route_vocabulary_test.go",
+      "internal/api/server.go",
+      "internal/config/config.go",
+      "internal/config/docs_env_test.go",
+      "internal/config/env.go",
+      "internal/engine/term_env_docs_test.go",
+      "internal/engine/term_env_validation.go",
+      "internal/plugins/plugin_docs_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1050,
+    "title": "Quickstart documents the removed DISABLE_NAMESPACE_RECOMMENDATION in two places, so the troubleshooting answer is a dead control",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T13:30:02Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ff6ba517030471ea7f4822c739378f78621143e1",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): published config, routes and plugin lists say what the code does (#1047 #1048 #1049 #1050 #1051)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ff6ba517030471ea7f4822c739378f78621143e1"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/architecture/configurability.md",
+      "docs-site/architecture/requirements.md",
+      "docs-site/changelog.md",
+      "docs-site/historical/feature-status-archive.md",
+      "docs-site/known-issues.md",
+      "docs-site/operations/configuration.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/quickstart.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/route_vocabulary_test.go",
+      "internal/api/server.go",
+      "internal/config/config.go",
+      "internal/config/docs_env_test.go",
+      "internal/config/env.go",
+      "internal/engine/term_env_docs_test.go",
+      "internal/engine/term_env_validation.go",
+      "internal/plugins/plugin_docs_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1051,
+    "title": "The documented allowlist for disabling namespace also disables quota, cluster-quota, vm, hcp and slo",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T13:30:04Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ff6ba517030471ea7f4822c739378f78621143e1",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): published config, routes and plugin lists say what the code does (#1047 #1048 #1049 #1050 #1051)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ff6ba517030471ea7f4822c739378f78621143e1"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/architecture/configurability.md",
+      "docs-site/architecture/requirements.md",
+      "docs-site/changelog.md",
+      "docs-site/historical/feature-status-archive.md",
+      "docs-site/known-issues.md",
+      "docs-site/operations/configuration.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/quickstart.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/route_vocabulary_test.go",
+      "internal/api/server.go",
+      "internal/config/config.go",
+      "internal/config/docs_env_test.go",
+      "internal/config/env.go",
+      "internal/engine/term_env_docs_test.go",
+      "internal/engine/term_env_validation.go",
+      "internal/plugins/plugin_docs_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1052,
+    "title": "OpenAPI contract suite cannot fail: the duplicate-key detector misses string values and five response tests assert a bare object schema",
+    "state": "CLOSED",
+    "closed_at": "2026-12-07T13:55:31Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:testing",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "17ac29d874d6c5ac3b06cc677c9aff29712dac1b",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1052): document the last eight GET responses and empty the debt map",
+        "in_delta": true
+      },
+      {
+        "sha": "9725ad4b2b90898ee2df5d298098a99d1dcc909b",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1052): document the snapshot summary, age and cost responses",
+        "in_delta": true
+      },
+      {
+        "sha": "66b88f1e27738c9f2e329dd60102e6e892b8a26b",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1052): document the node, GPU and PVC settings responses",
+        "in_delta": true
+      },
+      {
+        "sha": "0fa95699fd0e52b8785aa76ea8b965c5489df48a",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1052): document the quota and cluster-quota responses",
+        "in_delta": true
+      },
+      {
+        "sha": "a96131c3e716c0070a593064ecbc8d46fc93ca22",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1052): document the four history responses and delete their debt pins",
+        "in_delta": true
+      },
+      {
+        "sha": "5097ae56c7b28544fc891c3a4956bcc0317fdfbe",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1052): fail a GET response whose schema documents nothing",
+        "in_delta": true
+      },
+      {
+        "sha": "1b066d5f72a1cef5e6fa3298b09e2003f04fce5f",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1052): describe the container, namespace, PVC, node, GPU, VM and settings bodies the handlers serve",
+        "in_delta": true
+      },
+      {
+        "sha": "5374bb7e121666e7bb33e24217b62ae8f6c6235d",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1052): make the OpenAPI contract assertions fail on an undocumented field",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "17ac29d874d6c5ac3b06cc677c9aff29712dac1b",
+      "9725ad4b2b90898ee2df5d298098a99d1dcc909b",
+      "66b88f1e27738c9f2e329dd60102e6e892b8a26b",
+      "0fa95699fd0e52b8785aa76ea8b965c5489df48a",
+      "a96131c3e716c0070a593064ecbc8d46fc93ca22",
+      "5097ae56c7b28544fc891c3a4956bcc0317fdfbe",
+      "1b066d5f72a1cef5e6fa3298b09e2003f04fce5f",
+      "5374bb7e121666e7bb33e24217b62ae8f6c6235d"
+    ],
+    "files": [
+      "internal/api/openapi_contract_test.go",
+      "openapi.json"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1053,
+    "title": "Three filter/RBAC integration tests pass when the filter or the intersection is removed",
+    "state": "CLOSED",
+    "closed_at": "2026-12-07T02:14:33Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:testing",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "78a9b2eeb3290b8cf379786ade1c41e465b442ba",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1053): make the engine, tag and RBAC filter guards fail when their behaviour is removed",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "78a9b2eeb3290b8cf379786ade1c41e465b442ba"
+    ],
+    "files": [
+      "internal/api/handlers_integration_test.go",
+      "internal/api/handlers_node_recs_integration_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1054,
+    "title": "Tag-filter and detail org-scope tests cannot catch the leak: single-org fixtures and text-only assertions",
+    "state": "CLOSED",
+    "closed_at": "2026-12-07T03:18:07Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:testing",
+      "severity/P2",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "43f41fc11bb5d50fa35d59d0984743544ca5a5e6",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1054): guard the tag-filter org predicates and detail org scopes against cross-org leaks",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "43f41fc11bb5d50fa35d59d0984743544ca5a5e6"
+    ],
+    "files": [
+      "internal/model/recommendation_detail_org_scope_test.go",
+      "internal/model/tag_filters.go",
+      "internal/model/tag_filters_cross_org_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "1a5a9e4e"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1055,
+    "title": "Operator docs state migration ceilings 87-93 behind head (changelog through 000140, runbook version=193), so a correct upgrade reads as failed",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T14:25:26Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): config defaults, migration ceiling and incident queries match the code (#1057 #1055 #1080 #1058)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/docs_contract_test.go",
+      "docs-site/architecture/adrs.md",
+      "docs-site/architecture/cost-integration.md",
+      "docs-site/changelog.md",
+      "docs-site/configuration.md",
+      "docs-site/features/history-and-quality.md",
+      "docs-site/features/index.md",
+      "docs-site/features/robne-cli.md",
+      "docs-site/features/visual-insights.md",
+      "docs-site/operations/dual-write-mode.md",
+      "docs-site/operations/performance-reviews.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/planned-features/machineset-recommendations.md",
+      "docs-site/plugin-reference/hcp.md",
+      "docs-site/plugin-reference/query-parameters.md",
+      "docs-site/testing/validating-native-engine.md",
+      "docs/adr/0322-temporary-dual-write-kruize-robne-saas-migration.md",
+      "docs/features/idle-detection.md",
+      "docs/operations/configuration.md",
+      "docs/operations/runbooks.md",
+      "docs/operations/stale-detection.md",
+      "docs/operations/tag-sync-auth.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/middleware/docs_query_examples_test.go",
+      "internal/config/config.go",
+      "internal/config/docs_defaults_test.go",
+      "internal/config/docs_sweep_test.go",
+      "internal/config/env.go",
+      "internal/engine/migration_sequence_test.go",
+      "internal/engine/runbook_queries_test.go",
+      "internal/plugins/hcp/plugin_test.go",
+      "librobne/types/docs_contract_test.go",
+      "mkdocs.yml"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1056,
+    "title": "Two narrowing down-migrations delete rows instead of refusing, against the fail-loud policy",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:47Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:data-quality",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5848916f31a5b9b63de2c48fc3720d77e60362e7",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1056): refuse the six narrowing down-migrations instead of deleting rows",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5848916f31a5b9b63de2c48fc3720d77e60362e7"
+    ],
+    "files": [
+      "internal/engine/migration_advisories_pk_test.go",
+      "internal/engine/migration_down_populated_test.go",
+      "migrations/000033_add_namespace_percentiles_and_history.down.sql",
+      "migrations/000036_relax_namespace_recommendation_sets_workload_id.down.sql",
+      "migrations/000058_node_recommendations_add_term.down.sql",
+      "migrations/000071_node_recommendations_add_engine.down.sql",
+      "migrations/000110_namespace_recommendation_schedule_type.down.sql",
+      "migrations/000218_hcp_advisories_mgmt_pk.down.sql",
+      "migrations/README.md"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1057,
+    "title": "Documented config knobs and defaults disagree with the code: four wrong defaults and four variables nothing binds",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T14:25:20Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): config defaults, migration ceiling and incident queries match the code (#1057 #1055 #1080 #1058)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/docs_contract_test.go",
+      "docs-site/architecture/adrs.md",
+      "docs-site/architecture/cost-integration.md",
+      "docs-site/changelog.md",
+      "docs-site/configuration.md",
+      "docs-site/features/history-and-quality.md",
+      "docs-site/features/index.md",
+      "docs-site/features/robne-cli.md",
+      "docs-site/features/visual-insights.md",
+      "docs-site/operations/dual-write-mode.md",
+      "docs-site/operations/performance-reviews.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/planned-features/machineset-recommendations.md",
+      "docs-site/plugin-reference/hcp.md",
+      "docs-site/plugin-reference/query-parameters.md",
+      "docs-site/testing/validating-native-engine.md",
+      "docs/adr/0322-temporary-dual-write-kruize-robne-saas-migration.md",
+      "docs/features/idle-detection.md",
+      "docs/operations/configuration.md",
+      "docs/operations/runbooks.md",
+      "docs/operations/stale-detection.md",
+      "docs/operations/tag-sync-auth.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/middleware/docs_query_examples_test.go",
+      "internal/config/config.go",
+      "internal/config/docs_defaults_test.go",
+      "internal/config/docs_sweep_test.go",
+      "internal/config/env.go",
+      "internal/engine/migration_sequence_test.go",
+      "internal/engine/runbook_queries_test.go",
+      "internal/plugins/hcp/plugin_test.go",
+      "librobne/types/docs_contract_test.go",
+      "mkdocs.yml"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1058,
+    "title": "Hand-maintained reference tables are stale: code 8 does not exist, 347 vs 352 ADRs, plugin lists and code counts drift",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T14:25:38Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): config defaults, migration ceiling and incident queries match the code (#1057 #1055 #1080 #1058)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/docs_contract_test.go",
+      "docs-site/architecture/adrs.md",
+      "docs-site/architecture/cost-integration.md",
+      "docs-site/changelog.md",
+      "docs-site/configuration.md",
+      "docs-site/features/history-and-quality.md",
+      "docs-site/features/index.md",
+      "docs-site/features/robne-cli.md",
+      "docs-site/features/visual-insights.md",
+      "docs-site/operations/dual-write-mode.md",
+      "docs-site/operations/performance-reviews.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/planned-features/machineset-recommendations.md",
+      "docs-site/plugin-reference/hcp.md",
+      "docs-site/plugin-reference/query-parameters.md",
+      "docs-site/testing/validating-native-engine.md",
+      "docs/adr/0322-temporary-dual-write-kruize-robne-saas-migration.md",
+      "docs/features/idle-detection.md",
+      "docs/operations/configuration.md",
+      "docs/operations/runbooks.md",
+      "docs/operations/stale-detection.md",
+      "docs/operations/tag-sync-auth.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/middleware/docs_query_examples_test.go",
+      "internal/config/config.go",
+      "internal/config/docs_defaults_test.go",
+      "internal/config/docs_sweep_test.go",
+      "internal/config/env.go",
+      "internal/engine/migration_sequence_test.go",
+      "internal/engine/runbook_queries_test.go",
+      "internal/plugins/hcp/plugin_test.go",
+      "librobne/types/docs_contract_test.go",
+      "mkdocs.yml"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1059,
+    "title": "openapi.json drifts from the router in eight places: error envelope, plugin enums, missing deprecated marker, 404 body",
+    "state": "CLOSED",
+    "closed_at": "2026-12-07T20:25:00Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ce8d5e146c7959852f4233df2effd79d84c93cef",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1059): record the spec-truthfulness deltas a client can observe",
+        "in_delta": true
+      },
+      {
+        "sha": "fec102aa9b722d53404bfece1b5394cbe2068c0d",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1059): fail a spec error answer, enum, parameter or plugin gate the router disagrees with",
+        "in_delta": true
+      },
+      {
+        "sha": "f479b2d02269e4a2d1afb96cb507840c510de8ad",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1059): describe the error bodies, open domains, enums, params and plugin gates the router has",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ce8d5e146c7959852f4233df2effd79d84c93cef",
+      "fec102aa9b722d53404bfece1b5394cbe2068c0d",
+      "f479b2d02269e4a2d1afb96cb507840c510de8ad"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/changelog.md",
+      "internal/api/openapi_contract_test.go",
+      "openapi.json"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1060,
+    "title": "Internal plans and ADRs describe state head contradicts, including two Status: Planned plans whose migration already exists",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T03:01:59Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "811386317edaf751fa0a40f73f7948be2e183abc",
+        "repo": "ros-ocp-backend",
+        "subject": "docs: plans and ADRs stop describing state head contradicts (#1060)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "e8bedbbe9c9e3bc72f9f5011915485d000826902",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#790): cluster filter by alias \u2014 org-scoped ILIKE predicate, currency resolution, 200+empty for unknown aliases",
+        "in_delta": false
+      },
+      {
+        "sha": "f5b5eac0c3a6084505b764361be6b2164c3af50c",
+        "repo": "ros-ocp-backend",
+        "subject": "api(#970): every cluster list and aggregate surface owns the three-mode filter",
+        "in_delta": false
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "811386317edaf751fa0a40f73f7948be2e183abc"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "CONTRIBUTING.md",
+      "docs-site/changelog.md",
+      "docs-site/contributing.md",
+      "docs/adr/0063-centralized-migrations-with-plugin-headers.md",
+      "docs/adr/0285-phase-branch-merge-order-migration-renumbering.md",
+      "docs/adr/0303-library-extraction-librobne.md",
+      "docs/archive/native-engine-notification-gap.md",
+      "docs/archive/performance-analysis.md",
+      "docs/plans/790-cluster-alias-filter.md",
+      "docs/plans/951-956-cluster-filter-resolver-batch-a.md",
+      "docs/plans/gpu-time-slicing-persistence.md",
+      "docs/plans/recommendation-explanations.md",
+      "docs/superpowers/plans/2026-10-28-native-recommendation-worker.md",
+      "scripts/check-docs-drift.sh"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1061,
+    "title": "The remaining mutation-surviving tests: filter, ordering, selector and contract assertions that accept the buggy output",
+    "state": "CLOSED",
+    "closed_at": "2026-12-07T08:39:32Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:testing",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "cited-candidate",
+    "fix_commits": [],
+    "candidates": [
+      {
+        "sha": "137ce946f2ff2bfc769c137a17fa250e59001052",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1131): pin the engine selector, quality and distribution values instead of bounds",
+        "in_delta": true
+      },
+      {
+        "sha": "582d7ae6849e654378ec3c46d609cd79b743029a",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1132): make the API tag, RBAC, ordering and GPU fixtures fail when their behaviour is removed",
+        "in_delta": true
+      },
+      {
+        "sha": "3484828da737457d920f891edcc39a07c59b4d87",
+        "repo": "ros-ocp-backend",
+        "subject": "test(#1133): make the contract, keyset and cache tests fail when their mechanism changes",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": true,
+    "delta_commits": [],
+    "files": [],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1062,
+    "title": "koku-ui request construction and local-state defects: false zero handling, unguarded fetches, lost term on shared links",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T22:55:49Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "053b3bd49076bb16215b53cf9c43723e45614628",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): guard the history explorer's fetches too (#1062)",
+        "in_delta": true
+      },
+      {
+        "sha": "42a7b849928e5b45dccd021d832ebfa60ea8ab31",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): only the newest response may write the view (#1062)",
+        "in_delta": true
+      },
+      {
+        "sha": "9ee9d6ad29275552c42de86e2599f5c96f6ed4da",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): carry the breakdown's term/engine in the URL (#1062)",
+        "in_delta": true
+      },
+      {
+        "sha": "7a264afc50b9eeecce6067acc1ed32b20b4fba16",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): say what the wire and the charts actually carry (#1062)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "e6f45ae278d62414fa482cbe8535678ecd1eb033",
+        "repo": "koku-ui",
+        "subject": "docs(ros): the term PUT upserts, it no longer replaces the set (#1145)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "053b3bd49076bb16215b53cf9c43723e45614628",
+      "42a7b849928e5b45dccd021d832ebfa60ea8ab31",
+      "9ee9d6ad29275552c42de86e2599f5c96f6ed4da",
+      "7a264afc50b9eeecce6067acc1ed32b20b4fba16"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "apps/koku-ui-ros/locales/data.json",
+      "apps/koku-ui-ros/locales/translations.json",
+      "apps/koku-ui-ros/src/api/ros/recommendationHistory.ts",
+      "apps/koku-ui-ros/src/api/ros/termSettings.ts",
+      "apps/koku-ui-ros/src/hooks/useLatestRequest.test.ts",
+      "apps/koku-ui-ros/src/hooks/useLatestRequest.ts",
+      "apps/koku-ui-ros/src/locales/messages.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/historyExplorer/historyExplorer.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/historyExplorer/historyExplorer.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/namespaceBreakdown/namespaceContainerInventory.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/pvcBreakdown/pvcBreakdown.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/pvcBreakdown/pvcBreakdown.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/quotaBreakdown/quotaHeadroomTrend.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/quotaBreakdown/quotaHeadroomTrend.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/useBreakdownProjection.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/useBreakdownProjection.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/visualInsights/containerHistoryChart.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/visualInsights/containerHistoryChart.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/vmBreakdown/visualInsights/vmSizingChart.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/vmBreakdown/visualInsights/vmSizingChart.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsContainersTable/optimizationsContainersDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsHcpTable/optimizationsHcpDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsHcpTable/optimizationsHcpTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsNamespacesTable/optimizationsNamespacesDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsNodesTable/optimizationsNodesDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsProjectsTable/optimizationsProjectsDataTable.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/utils.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/utils.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualityDashboard.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualityDashboard.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/settings/decaySettings.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/settings/decaySettings.tsx",
+      "apps/koku-ui-ros/src/routes/utils/paths.test.ts",
+      "apps/koku-ui-ros/src/routes/utils/paths.ts"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1063,
+    "title": "koku-ui tooling defects: Cypress skips both federated apps, ICU parsing blind spot, an assertion-free debug test, dead chunks",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T15:54:58Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "epic:testing",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "7d2505e21d6e73d95f4c0dc5090c70f622adb7f0",
+        "repo": "koku-ui",
+        "subject": "fix(koku-ui): one federated module list, one ICU branch check, chunk error cards (#1063)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "7f2bee59d4009008b0346d8c174952c85ebf0294",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): read savings from each table's shape (#1087)",
+        "in_delta": true
+      },
+      {
+        "sha": "36aabb47991a90515d058f2709e2e5ac9329c786",
+        "repo": "koku-ui",
+        "subject": "fix(ros-ui): show the snapshot rate as typed (#1092 follow-up)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "7d2505e21d6e73d95f4c0dc5090c70f622adb7f0"
+    ],
+    "files": [
+      ".github/workflows/cypress.yml",
+      "CHANGELOG.md",
+      "apps/koku-ui-hccm/scripts/checkTranslations.js",
+      "apps/koku-ui-hccm/src/routes/optimizations/optimizations.qualityTab.test.tsx",
+      "apps/koku-ui-hccm/src/routes/optimizations/optimizations.tsx",
+      "apps/koku-ui-onprem/src/components/App/AppLayout.tsx",
+      "apps/koku-ui-onprem/src/components/App/AppToolbar.tsx",
+      "apps/koku-ui-onprem/webpack.config.ts",
+      "apps/koku-ui-ros/AGENTS.md",
+      "apps/koku-ui-ros/fec.modules.js",
+      "apps/koku-ui-ros/fed-modules.manifest.js",
+      "apps/koku-ui-ros/locales/data.json",
+      "apps/koku-ui-ros/scripts/checkTranslations.js",
+      "apps/koku-ui-ros/src/components/chunkErrorBoundary/chunkErrorBoundary.tsx",
+      "apps/koku-ui-ros/src/components/chunkErrorBoundary/index.ts",
+      "apps/koku-ui-ros/src/components/notificationWarningIcon/notificationWarningIcon.test.tsx",
+      "apps/koku-ui-ros/src/fed-modules/hostConsumption.test.ts",
+      "apps/koku-ui-ros/src/fed-modules/optimizationsBadgeWrapper.tsx",
+      "apps/koku-ui-ros/src/fed-modules/optimizationsContainersTableWrapper.tsx",
+      "apps/koku-ui-ros/src/fed-modules/optimizationsProjectsTableWrapper.tsx",
+      "apps/koku-ui-ros/src/fed-modules/optimizationsWrapper.chunkError.test.tsx",
+      "apps/koku-ui-ros/src/fed-modules/optimizationsWrapper.tsx",
+      "apps/koku-ui-ros/src/hooks/useRecommendationTermOptions.test.tsx",
+      "apps/koku-ui-ros/src/hooks/useRecommendationTermOptions.ts",
+      "apps/koku-ui-ros/src/locales/messages.ts",
+      "apps/koku-ui-ros/src/locales/translationBranches.test.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsBadge/optimizationsBadge.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsProjectionToolbar.tsx",
+      "apps/koku-ui-ros/src/routes/staging/optimizations/optimizationsBadgeStaging.tsx",
+      "apps/koku-ui-ros/webpack-onprem.config.ts",
+      "libs/token-refresher/src/TokenRefresher.ts",
+      "libs/token-refresher/src/devServerProxy.ts",
+      "libs/token-refresher/src/index.ts",
+      "libs/token-refresher/test/devServerProxy.test.ts",
+      "libs/token-refresher/test/tokenRefresherBackoff.test.ts",
+      "scripts/translation-branches.js"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1064,
+    "title": "koku-ui message catalog: unlabelled filter inputs, a collapsed tooltip, unit-less values and 31 unreferenced ids",
+    "state": "CLOSED",
+    "closed_at": "2026-12-08T16:52:19Z",
+    "repo_hint": "koku-ui",
+    "labels": [
+      "bug",
+      "epic:ui",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "c81127491dd869e4cb706221eddb07f458b9bdf2",
+        "repo": "koku-ui",
+        "subject": "fix(koku-ui): label every filter, un-collapse the tooltip, gate unused ids (#1042, #1064)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "531610bc9b2b60593186b7453dbe9feea2c1706b",
+        "repo": "koku-ui",
+        "subject": "test(pvc): assert the StorageClass term renders, not just that the branch exists (#1042)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "c81127491dd869e4cb706221eddb07f458b9bdf2"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "apps/koku-ui-hccm/locales/data.json",
+      "apps/koku-ui-hccm/locales/translations.json",
+      "apps/koku-ui-hccm/package.json",
+      "apps/koku-ui-hccm/scripts/checkMessages.js",
+      "apps/koku-ui-hccm/scripts/unused-messages.sh",
+      "apps/koku-ui-hccm/src/locales/messages.ts",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceList/components/details/detailContent.tsx",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceList/components/details/utils/utils.test.ts",
+      "apps/koku-ui-hccm/src/routes/settings/priceLists/priceList/components/details/utils/utils.ts",
+      "apps/koku-ui-hccm/src/routes/settings/settings.tsx",
+      "apps/koku-ui-ros/locales/data.json",
+      "apps/koku-ui-ros/package.json",
+      "apps/koku-ui-ros/scripts/checkMessages.js",
+      "apps/koku-ui-ros/scripts/unused-messages.sh",
+      "apps/koku-ui-ros/src/locales/messageSelectValues.test.ts",
+      "apps/koku-ui-ros/src/locales/messageUsage.test.ts",
+      "apps/koku-ui-ros/src/locales/messages.formatting.test.ts",
+      "apps/koku-ui-ros/src/locales/messages.ts",
+      "apps/koku-ui-ros/src/routes/optimizations/fleetHeatmap/fleetHeatmapCell.test.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/fleetHeatmap/fleetHeatmapCell.tsx",
+      "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/rosListFilterKeys.test.ts",
+      "scripts/message-usage.js"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [
+      "a909df3f"
+    ],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1065,
+    "title": "API list-contract residuals: stale doc comment, unvalidated offset, empty last_restored_at, substring project filter, disabled namespace still 200",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:03Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "0af75b6a11f4b97d6ea9ca1f4710bb3f45b25579",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1065): close the API list-contract residuals",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "b853400148376ec06c22838761a8b543f1337bc1",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1013): record the VM run-clock IQE pin and its differential",
+        "in_delta": true
+      },
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "0af75b6a11f4b97d6ea9ca1f4710bb3f45b25579"
+    ],
+    "files": [
+      "internal/api/csv_sanitize.go",
+      "internal/api/csv_sanitize_test.go",
+      "internal/api/disabled_plugin_route_guards_test.go",
+      "internal/api/handlers.go",
+      "internal/api/handlers_cluster_quota_recs.go",
+      "internal/api/handlers_list_csv.go",
+      "internal/api/handlers_machinesets.go",
+      "internal/api/handlers_node_utilization.go",
+      "internal/api/handlers_node_utilization_group.go",
+      "internal/api/handlers_pvc.go",
+      "internal/api/handlers_quota_recs.go",
+      "internal/api/handlers_snapshot.go",
+      "internal/api/handlers_snapshot_integration_test.go",
+      "internal/api/handlers_snapshot_summary.go",
+      "internal/api/handlers_vm_recs.go",
+      "internal/api/list_contract_1065_test.go",
+      "internal/api/listoptions/list_options.go",
+      "internal/api/listoptions/list_options_test.go",
+      "internal/api/server.go",
+      "internal/api/server_test.go",
+      "internal/api/snapshot_csv_1065_test.go",
+      "internal/api/utils.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1066,
+    "title": "Settings writes skip their side effects: DELETE never recalculates, a failed read-back cancels the trigger, bodies are unbounded, an omitted enabled flips it on",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:06Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:security",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ed7b3e2b939ffb07fe71f13440bbe0636ff29f0b",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1066): make settings writes own their side effects",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "b853400148376ec06c22838761a8b543f1337bc1",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1013): record the VM run-clock IQE pin and its differential",
+        "in_delta": true
+      },
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ed7b3e2b939ffb07fe71f13440bbe0636ff29f0b"
+    ],
+    "files": [
+      "docs-site/architecture/configurability.md",
+      "docs-site/configuration.md",
+      "docs-site/features/business-hours.md",
+      "docs-site/operations/configuration.md",
+      "docs/operations/configuration.md",
+      "internal/api/handlers_business_hours_settings.go",
+      "internal/api/handlers_cluster_quota_settings.go",
+      "internal/api/handlers_idle_detection_settings.go",
+      "internal/api/handlers_quota_settings.go",
+      "internal/api/handlers_snapshot_settings.go",
+      "internal/api/handlers_threshold_settings.go",
+      "internal/api/server.go",
+      "internal/api/settings_body_limit.go",
+      "internal/api/settings_write_side_effects_1066_test.go",
+      "internal/bhschedule/store.go",
+      "internal/config/config.go",
+      "internal/engine/business_hours_settings.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1067,
+    "title": "Tag-sync trust is weaker than its allowlist: short-form entries match any namespace, the audience is not pinned, duplicates collide, remote_ip is spoofable",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:50Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:security",
+      "severity/P3",
+      "audit",
+      "security"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "4ec036e5fbe1994f144972389449032a2f247934",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1067): pin tag-sync trust and qualify the allowlist",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "4ec036e5fbe1994f144972389449032a2f247934"
+    ],
+    "files": [
+      "docs-site/architecture/configurability.md",
+      "docs-site/architecture/cost-integration.md",
+      "internal/api/server.go",
+      "internal/api/trusted_proxy.go",
+      "internal/api/trusted_proxy_test.go",
+      "internal/config/config.go",
+      "internal/tags/auth.go",
+      "internal/tags/auth_config.go",
+      "internal/tags/auth_config_test.go",
+      "internal/tags/auth_test.go",
+      "internal/tags/validate.go",
+      "internal/tags/validate_cap_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1068,
+    "title": "Resolvers are bypassed at second call sites, so OOM bumps, PVC thresholds, quota env guards and disabled BH overrides do not reach every path",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:08Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "ee68f961aa7c373f6c3e96d10e642c9fe3da7376",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1068): reach every resolver call site",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      },
+      {
+        "sha": "33d27277933f1edf024c9794219ba7a20f18a7ee",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(engine): apply idle-detection env locks to both request shapes (#1103)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "ee68f961aa7c373f6c3e96d10e642c9fe3da7376"
+    ],
+    "files": [
+      "cmd/start.go",
+      "docs-site/configuration.md",
+      "docs/operations/configuration.md",
+      "internal/bhschedule/cache.go",
+      "internal/bhschedule/pending_marker.go",
+      "internal/bhschedule/pending_marker_test.go",
+      "internal/engine/adoption.go",
+      "internal/engine/adoption_workload_type_1068_test.go",
+      "internal/engine/bench_business_hours_test.go",
+      "internal/engine/oom_bump_parity_1068_test.go",
+      "internal/engine/pvc_notification_thresholds_1068_test.go",
+      "internal/engine/pvc_wrapper.go",
+      "internal/engine/recommend_all.go",
+      "internal/engine/recommend_business_hours.go",
+      "internal/engine/recommend_business_hours_test.go",
+      "internal/engine/threshold_env_validation.go",
+      "internal/engine/threshold_env_validation_test.go",
+      "internal/engine/threshold_recalculate.go",
+      "internal/services/report_processor.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1069,
+    "title": "HCP zombie evaluators ignore cluster incarnation and source, and accept required_days greater than window_days",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:11Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "56d0c8e7eedf22eee1e855c11126442e354beb53",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1069): anchor HCP zombie evidence to the incarnation and one source",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "56d0c8e7eedf22eee1e855c11126442e354beb53"
+    ],
+    "files": [
+      "docs-site/features/hosted-control-plane.md",
+      "internal/api/handlers_hcp_correlation_settings_test.go",
+      "internal/engine/correlate/zombie.go",
+      "internal/engine/correlate/zombie_api_source_1069_test.go",
+      "internal/engine/correlate/zombie_incarnation_1069_test.go",
+      "internal/engine/correlate/zombie_short.go",
+      "internal/engine/correlate/zombie_short_required_1069_test.go",
+      "internal/engine/hcp_correlation_settings_test.go",
+      "librobne/advisory/zombie.go",
+      "librobne/advisory/zombie_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/advisory/zombie.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1070,
+    "title": "Quality and history rows cannot be trusted to describe what they name: arbitrary term, observed zero as NULL, map-order classification",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:14Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:data-quality",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "553657c04a61be7fad168cf2c1e41786c554c17e",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1070): read quality and history from the rows they name",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "b853400148376ec06c22838761a8b543f1337bc1",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(#1013): record the VM run-clock IQE pin and its differential",
+        "in_delta": true
+      },
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "553657c04a61be7fad168cf2c1e41786c554c17e"
+    ],
+    "files": [
+      "docs-site/features/history-and-quality.md",
+      "docs-site/features/snapshot-staleness.md",
+      "internal/engine/gpu/mig_quality.go",
+      "internal/engine/gpu/mig_quality_anchor_1070_test.go",
+      "internal/engine/quota/cluster_quota_rec_history.go",
+      "internal/engine/quota/quota_rec_history.go",
+      "internal/engine/quota/quota_rec_history_1070_test.go",
+      "librobne/snapshot/classify.go",
+      "librobne/snapshot/managed_tool_1070_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/snapshot/classify.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1071,
+    "title": "internal/model: the heavy statement timeout never engages, a guard is triplicated, and tag matches cross workload kinds",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:53Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "a2fe95ec83060da91382ee113bcda8d1b25f57ee",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1071): engage the heavy timeout on window-only lists",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "a2fe95ec83060da91382ee113bcda8d1b25f57ee"
+    ],
+    "files": [
+      "internal/api/heavy_timeout_contract_test.go",
+      "internal/model/eligibility_exists_explain_test.go",
+      "internal/model/native_list_keys.go",
+      "internal/model/native_list_keys_test.go",
+      "internal/model/recommendation_set_native.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1072,
+    "title": "Dead surface with a latent hazard: compat constants that shadow wire values, aliases that never existed, a dead featureflag package holding a dev token",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:22Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:cleanup",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef"
+    ],
+    "files": [
+      "docs/operations/configuration.md",
+      "go.mod",
+      "go.sum",
+      "internal/config/config.go",
+      "internal/engine/compat.go",
+      "internal/engine/compat_contract_test.go",
+      "internal/featureflags/client.go",
+      "internal/featureflags/flags.go",
+      "vendor/github.com/Masterminds/semver/v3/.gitignore",
+      "vendor/github.com/Masterminds/semver/v3/.golangci.yml",
+      "vendor/github.com/Masterminds/semver/v3/CHANGELOG.md",
+      "vendor/github.com/Masterminds/semver/v3/LICENSE.txt",
+      "vendor/github.com/Masterminds/semver/v3/Makefile",
+      "vendor/github.com/Masterminds/semver/v3/README.md",
+      "vendor/github.com/Masterminds/semver/v3/SECURITY.md",
+      "vendor/github.com/Masterminds/semver/v3/collection.go",
+      "vendor/github.com/Masterminds/semver/v3/constraints.go",
+      "vendor/github.com/Masterminds/semver/v3/doc.go",
+      "vendor/github.com/Masterminds/semver/v3/version.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/.gitignore",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/LICENSE",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/Makefile",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/README.md",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/api/constraint.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/api/delta.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/api/feature.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/api/response.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/api/strategy.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/api/variant.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/bootstrap_storage.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/client.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/config.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/context/context.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/debuglistener.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/delta_processor.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/demo_app_toggles.json",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/doc.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/impression.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/api/event.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/api/metrics.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/constraints/check.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/constraints/operator_date.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/constraints/operator_in.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/constraints/operator_num.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/constraints/operator_semver.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/constraints/operator_str.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/impactmetrics/context.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/impactmetrics/metric_types.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/impactmetrics/metrics_api.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/application_hostname.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/default.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/flexible_rollout.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/gradual_rollout_random.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/gradual_rollout_session_id.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/gradual_rollout_user_id.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/helpers.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/remote_addresss.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/internal/strategies/user_with_id.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/metrics.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/nooplistener.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/repository.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/storage.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/strategy/strategy.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/streaming_client.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/unleash.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/unleash_mock.go",
+      "vendor/github.com/Unleash/unleash-go-sdk/v5/utils.go",
+      "vendor/github.com/launchdarkly/eventsource/.gitignore",
+      "vendor/github.com/launchdarkly/eventsource/.golangci.yml",
+      "vendor/github.com/launchdarkly/eventsource/.release-please-manifest.json",
+      "vendor/github.com/launchdarkly/eventsource/CHANGELOG.md",
+      "vendor/github.com/launchdarkly/eventsource/CODEOWNERS",
+      "vendor/github.com/launchdarkly/eventsource/CONTRIBUTING.md",
+      "vendor/github.com/launchdarkly/eventsource/LICENSE.txt",
+      "vendor/github.com/launchdarkly/eventsource/Makefile",
+      "vendor/github.com/launchdarkly/eventsource/README.md",
+      "vendor/github.com/launchdarkly/eventsource/decoder.go",
+      "vendor/github.com/launchdarkly/eventsource/encoder.go",
+      "vendor/github.com/launchdarkly/eventsource/interface.go",
+      "vendor/github.com/launchdarkly/eventsource/normalise.go",
+      "vendor/github.com/launchdarkly/eventsource/release-please-config.json",
+      "vendor/github.com/launchdarkly/eventsource/repository.go",
+      "vendor/github.com/launchdarkly/eventsource/retry_delay.go",
+      "vendor/github.com/launchdarkly/eventsource/server.go",
+      "vendor/github.com/launchdarkly/eventsource/stream.go",
+      "vendor/github.com/launchdarkly/eventsource/stream_options.go",
+      "vendor/github.com/stretchr/objx/.codeclimate.yml",
+      "vendor/github.com/stretchr/objx/.gitignore",
+      "vendor/github.com/stretchr/objx/LICENSE",
+      "vendor/github.com/stretchr/objx/README.md",
+      "vendor/github.com/stretchr/objx/Taskfile.yml",
+      "vendor/github.com/stretchr/objx/accessors.go",
+      "vendor/github.com/stretchr/objx/conversions.go",
+      "vendor/github.com/stretchr/objx/doc.go",
+      "vendor/github.com/stretchr/objx/map.go",
+      "vendor/github.com/stretchr/objx/mutations.go",
+      "vendor/github.com/stretchr/objx/security.go",
+      "vendor/github.com/stretchr/objx/tests.go",
+      "vendor/github.com/stretchr/objx/type_specific.go",
+      "vendor/github.com/stretchr/objx/type_specific_codegen.go",
+      "vendor/github.com/stretchr/objx/value.go",
+      "vendor/github.com/stretchr/testify/mock/doc.go",
+      "vendor/github.com/stretchr/testify/mock/mock.go",
+      "vendor/github.com/twmb/murmur3/.gitignore",
+      "vendor/github.com/twmb/murmur3/LICENSE",
+      "vendor/github.com/twmb/murmur3/README.md",
+      "vendor/github.com/twmb/murmur3/murmur.go",
+      "vendor/github.com/twmb/murmur3/murmur128.go",
+      "vendor/github.com/twmb/murmur3/murmur128_amd64.s",
+      "vendor/github.com/twmb/murmur3/murmur128_decl.go",
+      "vendor/github.com/twmb/murmur3/murmur128_gen.go",
+      "vendor/github.com/twmb/murmur3/murmur32.go",
+      "vendor/github.com/twmb/murmur3/murmur32_gen.go",
+      "vendor/github.com/twmb/murmur3/murmur64.go",
+      "vendor/modules.txt"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1073,
+    "title": "robne CLI: csv/table fail where json succeeds, short_required_days 0 is ignored, the sample drops hcp, a relative XDG path resolves from cwd, extra args are ignored",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:19Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "f124fc4de4f387c0ab1b4c4089022581967d9f42",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1073): align the robne CLI contracts",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "f124fc4de4f387c0ab1b4c4089022581967d9f42"
+    ],
+    "files": [
+      "cmd/robne/cli_contract_1073_test.go",
+      "cmd/robne/config.go",
+      "cmd/robne/explain.go",
+      "cmd/robne/output.go",
+      "cmd/robne/paths.go",
+      "cmd/robne/recommend.go",
+      "cmd/robne/robne.yaml.sample",
+      "docs-site/features/robne-cli.md",
+      "docs/plans/robne-cli-spec.md"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1074,
+    "title": "Ingestion upserts under retry and concurrency: PVC retry double-counts samples, node and VM digest batches deadlock in map order",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:55Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit",
+      "ingestion"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "f3b1cc15866f3ea80b6b6cf2aee5fde41dc5781e",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1074): make the PVC upsert atomic per file and order node/VM batches",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "f3b1cc15866f3ea80b6b6cf2aee5fde41dc5781e"
+    ],
+    "files": [
+      "internal/ingestion/node_hourly_digest.go",
+      "internal/ingestion/pvc.go",
+      "internal/ingestion/retry_concurrency_1074_test.go",
+      "internal/ingestion/vm_hourly_digest.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1075,
+    "title": "Kafka services lose work: the DLQ marks a different file set than was tracked, a failed debounced run is dropped after ack, and the producer initializes twice",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:57Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit",
+      "ingestion"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "93feb59b32f607d87c2a10123c10483738c73fdb",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1075): keep the DLQ, the debounced run and the producer consistent",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "93feb59b32f607d87c2a10123c10483738c73fdb"
+    ],
+    "files": [
+      "internal/kafka/producer.go",
+      "internal/kafka/producer_test.go",
+      "internal/model/report_file_status.go",
+      "internal/services/dlq_file_set_1075_test.go",
+      "internal/services/kafka_retry.go",
+      "internal/services/manifest_recommendation_debouncer.go",
+      "internal/services/manifest_recommendation_debouncer_test.go",
+      "internal/services/report_file_tracker.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1076,
+    "title": "librobne edge math: an idle GPU VM still recommends a GPU instance, API-tax rate and sleep evidence diverge from the server, and three windows/counters are off by one unit",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:17Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "1324586f6765b506a6a09cf6242d4da889e623ff",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1076): correct librobne edge math and share the evidence builders",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "f9cafc97c791941d8a2e83262b96b7af87c77248",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(cluster-quota): store and price freed CPU in millicores (#1096)",
+        "in_delta": true
+      },
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "1324586f6765b506a6a09cf6242d4da889e623ff"
+    ],
+    "files": [
+      "internal/engine/correlate/apitax.go",
+      "internal/engine/correlate/sleep.go",
+      "librobne/advisory/apitax.go",
+      "librobne/advisory/apitax_totals_1076_test.go",
+      "librobne/advisory/sleep.go",
+      "librobne/advisory/sleep_evidence_1076_test.go",
+      "librobne/gpu/group.go",
+      "librobne/gpu/recommend.go",
+      "librobne/gpu/timeslicing.go",
+      "librobne/gpu/timeslicing_datadays_1076_test.go",
+      "librobne/pvc/recommend.go",
+      "librobne/pvc/recommend_test.go",
+      "librobne/vm/vm_gpu.go",
+      "librobne/vm/vm_gpu_idle_instance_1076_test.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/advisory/apitax.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/advisory/sleep.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/group.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/recommend.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/gpu/timeslicing.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/pvc/recommend.go",
+      "vendor/github.com/redhatinsights/ros-ocp-backend/librobne/vm/vm_gpu.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1077,
+    "title": "Two migrations with production-scale edge costs: 000152 rewrites seven large tables in one transaction, and 000209's only index cannot serve its readers",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:24:00Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:data-quality",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "73a59d58af7193cf4eb30e314fa6e3185e2548d1",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1077): bound 000152's rewrite and index the nodepool readers",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "73a59d58af7193cf4eb30e314fa6e3185e2548d1"
+    ],
+    "files": [
+      "docs/operations/large-table-migrations.md",
+      "internal/engine/correlate/nodepool_rollup_index_1077_test.go",
+      "internal/engine/correlate/nodepool_rollup_queries.go",
+      "internal/engine/correlate/sleep.go",
+      "internal/engine/correlate/zombie_short.go",
+      "internal/engine/migration_test_helpers_test.go",
+      "internal/engine/migration_workload_normalize_1077_test.go",
+      "migrations/000152_normalize_workload_type_lowercase.up.sql",
+      "migrations/000209_nodepool_rollup_store.up.sql",
+      "migrations/000233_hosted_nodepool_rollup_read_index.down.sql",
+      "migrations/000233_hosted_nodepool_rollup_read_index.up.sql",
+      "scripts/pre-normalize-workload-type.sh"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1078,
+    "title": "Plugin registry: duplicate names are silent, production links the testing package, unknown allowlist names warn about nothing, and one retention failure skips the rest",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:36Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "95ffe0474ea5ae47dd424d01a657e5c7094ee2c9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1078): make the plugin registry refuse duplicates and testing links",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "95ffe0474ea5ae47dd424d01a657e5c7094ee2c9"
+    ],
+    "files": [
+      "docs-site/architecture/plugin-architecture.md",
+      "docs-site/architecture/plugin-traits.md",
+      "internal/engine/retention.go",
+      "internal/engine/retention_history_trait_test.go",
+      "internal/engine/retention_provider_continue_test.go",
+      "internal/plugin/registry.go",
+      "internal/plugin/registry_uniqueness_test.go",
+      "internal/plugintest/register.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1079,
+    "title": "Money formatting: a half-cent tie yields a value and a cents count one apart, and a one-digit fraction parses as cents 10x too small",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:34Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "9c3c07bb7c8d3ff55fda7b85df1cf16541b3e8f8",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1079): keep money ties and short fractions consistent",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "9c3c07bb7c8d3ff55fda7b85df1cf16541b3e8f8"
+    ],
+    "files": [
+      "internal/money/format.go",
+      "internal/money/format_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1080,
+    "title": "Three operational runbook queries cannot run: updated_at does not exist, and two PromQL expressions group by labels the counters do not carry",
+    "state": "CLOSED",
+    "closed_at": "2026-12-05T14:25:29Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(docs): config defaults, migration ceiling and incident queries match the code (#1057 #1055 #1080 #1058)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5fbde0a52c4e6f4ed1cc29c93215d55c4863d079"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "cmd/robne/docs_contract_test.go",
+      "docs-site/architecture/adrs.md",
+      "docs-site/architecture/cost-integration.md",
+      "docs-site/changelog.md",
+      "docs-site/configuration.md",
+      "docs-site/features/history-and-quality.md",
+      "docs-site/features/index.md",
+      "docs-site/features/robne-cli.md",
+      "docs-site/features/visual-insights.md",
+      "docs-site/operations/dual-write-mode.md",
+      "docs-site/operations/performance-reviews.md",
+      "docs-site/operations/scale-test-plan-perfscale.md",
+      "docs-site/operations/upgrade-runbook.md",
+      "docs-site/planned-features/machineset-recommendations.md",
+      "docs-site/plugin-reference/hcp.md",
+      "docs-site/plugin-reference/query-parameters.md",
+      "docs-site/testing/validating-native-engine.md",
+      "docs/adr/0322-temporary-dual-write-kruize-robne-saas-migration.md",
+      "docs/features/idle-detection.md",
+      "docs/operations/configuration.md",
+      "docs/operations/runbooks.md",
+      "docs/operations/stale-detection.md",
+      "docs/operations/tag-sync-auth.md",
+      "internal/api/docs_routes_test.go",
+      "internal/api/middleware/docs_query_examples_test.go",
+      "internal/config/config.go",
+      "internal/config/docs_defaults_test.go",
+      "internal/config/docs_sweep_test.go",
+      "internal/config/env.go",
+      "internal/engine/migration_sequence_test.go",
+      "internal/engine/runbook_queries_test.go",
+      "internal/plugins/hcp/plugin_test.go",
+      "librobne/types/docs_contract_test.go",
+      "mkdocs.yml"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1081,
+    "title": "Dashboard panels: two success-ratio red thresholds are unreachable at 80 on a 0-1 metric, and 31 stat panels render a green zero when their series is absent",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:44Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "5328c5b262c46fca6e96570652125acfdf01e9df",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(dashboards): repair the general dashboard panels (#1019 #1081)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "5328c5b262c46fca6e96570652125acfdf01e9df"
+    ],
+    "files": [
+      "dashboards/grafana-dashboard-insights-rosocp-general.configmap.yaml",
+      "scripts/dashboard_contract_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1082,
+    "title": "CI and scaffolding: docs-lint's header contradicts its workflow, the ADR reminder watches a path that does not exist, and the scaffolder mangles imports and accepts Go keywords",
+    "state": "CLOSED",
+    "closed_at": "2026-12-04T04:45:13Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "epic:testing",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "a67fe2b2783b9a97c5300f4cfa42ec6d02850318",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(ci): stop keeping hand-written copies of facts the tree owns (#1082)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "a67fe2b2783b9a97c5300f4cfa42ec6d02850318"
+    ],
+    "files": [
+      ".github/workflows/adr-reminder.yml",
+      "CHANGELOG.md",
+      "CONTRIBUTING.md",
+      "cmd/compare/main.go",
+      "cmd/compare/main_test.go",
+      "cmd/newplugin/names.go",
+      "cmd/newplugin/names_test.go",
+      "cmd/newplugin/pluginsgo.go",
+      "docs-site/architecture/plugin-architecture.md",
+      "docs-site/changelog.md",
+      "docs-site/contributing.md",
+      "docs-site/testing/validating-native-engine.md",
+      "docs/kruize-vs-native-comparison.md",
+      "scripts/check-docs-lint.sh",
+      "scripts/ci_scaffolding_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1083,
+    "title": "Plugin ingest hooks never fire: DispatchCSV gates on rows that every plugin returns as nil, so the HCP tripwire counters are permanently zero",
+    "state": "CLOSED",
+    "closed_at": "2026-12-06T07:23:39Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P2",
+      "audit",
+      "ingestion"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "07b419967f7895a230b4c84f52c0cc0aadc8f4d9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1083): fire plugin ingest hooks with a per-file result",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "8131fc555f7979b9e6aaa228ed0bcb87d449a0ef",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(#1072): delete the dead compat surface and the featureflag package",
+        "in_delta": true
+      },
+      {
+        "sha": "0fc694aca8f341d2b0edbcdfdd57e4b11991c999",
+        "repo": "ros-ocp-backend",
+        "subject": "docs(changelog): record the 22-issue batch",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "07b419967f7895a230b4c84f52c0cc0aadc8f4d9"
+    ],
+    "files": [
+      "docs-site/monitoring.md",
+      "docs-site/plugin-reference/hcp.md",
+      "docs/operations/monitoring.md",
+      "internal/ingestion/container_batch.go",
+      "internal/ingestion/container_batch_test.go",
+      "internal/ingestion/models.go",
+      "internal/ingestion/pipeline.go",
+      "internal/ingestion/pipeline_stream.go",
+      "internal/ingestion/pipeline_stream_flush_test.go",
+      "internal/metrics/metrics.go",
+      "internal/plugin/dispatch.go",
+      "internal/plugin/dispatch_test.go",
+      "internal/plugin/plugin.go",
+      "internal/plugin/registry_test.go",
+      "internal/plugins/cluster-quota/plugin.go",
+      "internal/plugins/container/plugin.go",
+      "internal/plugins/disabled_plugin_integration_test.go",
+      "internal/plugins/example/plugin.go",
+      "internal/plugins/gpu/plugin.go",
+      "internal/plugins/gpu/plugin_coverage_test.go",
+      "internal/plugins/hcp/plugin.go",
+      "internal/plugins/hcp/plugin_integration_test.go",
+      "internal/plugins/hcp/plugin_test.go",
+      "internal/plugins/namespace/plugin.go",
+      "internal/plugins/node/plugin.go",
+      "internal/plugins/plugin_lifecycle_integration_test.go",
+      "internal/plugins/pvc/plugin.go",
+      "internal/plugins/slo/plugin.go",
+      "internal/plugins/snapshot/plugin.go",
+      "internal/plugins/vm/plugin.go",
+      "internal/services/parallel_ingest.go",
+      "internal/services/parallel_ingest_hcp_hook_test.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  },
+  {
+    "issue": 1084,
+    "title": "HCP advisory key has no verdict: when zombie and sleep predicates overlap, the later cycle's verdict silently replaces the earlier one",
+    "state": "CLOSED",
+    "closed_at": "2026-12-04T13:48:13Z",
+    "repo_hint": "ros-ocp-backend",
+    "labels": [
+      "bug",
+      "native-engine",
+      "severity/P3",
+      "audit"
+    ],
+    "status": "delta-fix",
+    "fix_commits": [
+      {
+        "sha": "334cf0e4930a89f8ff665fecefb9506d9bd3589a",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(hcp): one verdict per window, zombie wins (#1084)",
+        "in_delta": true
+      }
+    ],
+    "candidates": [
+      {
+        "sha": "66436483d814573c10a1d99822f52429e6ca77f9",
+        "repo": "ros-ocp-backend",
+        "subject": "fix(engine): the sleep veto sees one busy hour per day and rotation fleets (#835)",
+        "in_delta": false
+      },
+      {
+        "sha": "2fb52f1a1f9464fdf6e39616a982cfebd37bdc9a",
+        "repo": "ros-ocp-backend",
+        "subject": "feat(snapshot): clear only the org cost rate (#1092)",
+        "in_delta": true
+      }
+    ],
+    "needs_confirmation": false,
+    "delta_commits": [
+      "334cf0e4930a89f8ff665fecefb9506d9bd3589a"
+    ],
+    "files": [
+      "CHANGELOG.md",
+      "docs-site/architecture/configurability.md",
+      "docs-site/changelog.md",
+      "docs-site/features/hosted-control-plane.md",
+      "docs/adr/0349-hcp-advisories-serving-api-contract.md",
+      "internal/engine/correlate/advisory_key.go",
+      "internal/engine/correlate/sleep.go",
+      "internal/engine/correlate/verdict_collision_test.go",
+      "internal/engine/correlate/zombie.go",
+      "internal/engine/hcp_correlation_settings.go",
+      "internal/engine/hcp_correlation_settings_test.go",
+      "internal/metrics/metrics.go"
+    ],
+    "duplicate_of": null,
+    "unresolved_shas": [],
+    "cited_range_refs": [],
+    "disposition": null,
+    "note": ""
+  }
+]

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Validate V20 review findings files (#995).
+"""Validate adversarial-review findings files (#995, #1159).
 
-The output contract exists so that 45 slices produced by several models compile
-into one report instead of several prose essays.  Every rule here is mechanical;
-nothing is judged on wording.
+The output contract exists so that dozens of slices produced by several models
+compile into one report instead of several prose essays.  Every rule here is
+mechanical; nothing is judged on wording.
 
 A findings file is JSON Lines, one object per line:
 
@@ -20,11 +20,13 @@ Usage::
 
     validate-findings.py docs/audit/v20/findings           # walk a tree
     validate-findings.py path/to/S09.jsonl                 # one file
+    validate-findings.py --campaign v21                    # the V21 tree + ranges
 
 Exit status is 0 only when every record is valid.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -78,8 +80,8 @@ def validate_record(rec, where, rules, errors):
         fail(f"verification {rec['verification']!r} not in {sorted(VERIFICATIONS)}")
 
     repo = slicelib.repo_of(rec["slice"], rules)
-    if not rec["id"].startswith("V20-") or rec["slice"] not in rec["id"]:
-        fail(f"id {rec['id']!r} must start with 'V20-' and contain the slice id")
+    if not rec["id"].startswith(f"{slicelib.PREFIX}-") or rec["slice"] not in rec["id"]:
+        fail(f"id {rec['id']!r} must start with '{slicelib.PREFIX}-' and contain the slice id")
 
     if len(rec["claim"]) < 40:
         fail("claim must state a condition and an observable wrong outcome (>= 40 chars)")
@@ -123,9 +125,20 @@ def iter_jsonl(path):
 
 
 def main(argv):
-    targets = [Path(a) for a in argv[1:]]
+    args = list(argv[1:])
+    campaign = None
+    if "--campaign" in args:
+        idx = args.index("--campaign")
+        if idx + 1 >= len(args):
+            print("--campaign needs a value", file=sys.stderr)
+            return 2
+        campaign = args[idx + 1]
+        del args[idx:idx + 2]
+    slicelib.configure(campaign or os.environ.get("REVIEW_CAMPAIGN"))
+
+    targets = [Path(a) for a in args]
     if not targets:
-        targets = [slicelib.ROOT / "docs" / "audit" / "v20" / "findings"]
+        targets = [slicelib.ROOT.joinpath(*slicelib.CAMPAIGNS[slicelib.CAMPAIGN]["findings"])]
     files = []
     for target in targets:
         files.extend(sorted(target.rglob("*.jsonl")) if target.is_dir() else [target])

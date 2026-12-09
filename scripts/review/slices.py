@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Slice resolver for the V20 adversarial review campaign (#995).
+"""Slice resolver for the adversarial review campaigns (#995, #1159).
 
-The manifest (``slices.tsv``) is an ordered list of rules; the first rule that
-matches a changed path claims it.  This script is the single source of truth for
-"which files belong to slice S09", so a reviewer, the diff emitter and the
-coverage gate can never disagree.
+The manifest (``slices.tsv`` for V20, ``slices-v21.tsv`` for V21) is an ordered
+list of rules; the first rule that matches a changed path claims it.  This
+script is the single source of truth for "which files belong to slice S09", so a
+reviewer, the diff emitter and the coverage gate can never disagree.
 
 Subcommands::
 
@@ -16,30 +16,88 @@ Subcommands::
 Every subcommand works from the pinned base..head range in ``PINS``, never from
 the working tree, so two legs reviewing "S13" are reviewing the same bytes even
 if the checkout moves.
+
+``--campaign v21`` (or ``REVIEW_CAMPAIGN=v21``) selects the V21 pins and
+manifest.  V20 stays the default so the V20 artifacts, tests and report appendix
+keep resolving against the ranges they were written for.
 """
 
 import argparse
 import fnmatch
+import os
 import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = Path(__file__).with_name("slices.tsv")
 
-PINS = {
-    "ros-ocp-backend": {
-        "path": ROOT,
-        "base": "9632aa16d75a907d003b2ed73ce0c782aa10fcc3",
-        "head": "1a5a9e4e8268934c87b91058e48f751906e1c39e",
+CAMPAIGNS = {
+    "v20": {
+        "prefix": "V20",
+        "manifest": "slices.tsv",
+        "findings": ("docs", "audit", "v20", "findings"),
+        "out_of_scope": {},
+        "pins": {
+            "ros-ocp-backend": {
+                "path": ROOT,
+                "base": "9632aa16d75a907d003b2ed73ce0c782aa10fcc3",
+                "head": "1a5a9e4e8268934c87b91058e48f751906e1c39e",
+            },
+            "koku-ui": {
+                "path": ROOT.parent / "koku-ui",
+                "base": "2b167201c5e99d31708da70728e250cd7202b572",
+                "head": "a909df3f3540226393744f5cc4730efe40f2c387",
+            },
+        },
     },
-    "koku-ui": {
-        "path": ROOT.parent / "koku-ui",
-        "base": "2b167201c5e99d31708da70728e250cd7202b572",
-        "head": "a909df3f3540226393744f5cc4730efe40f2c387",
+    # V21 (#1159) reads the delta since V20's head, not the branch: the same
+    # rule ids where the area is the same, so a slice result stays comparable.
+    "v21": {
+        "prefix": "V21",
+        "manifest": "slices-v21.tsv",
+        "findings": ("docs", "audit", "v21", "findings"),
+        # Mapped but not dispatched: every changed file still resolves (the gate
+        # is complete), while these slices are recorded as read-by-mechanism or
+        # out of review scope (plan §4, §5).
+        "out_of_scope": {
+            "S34": "T3 internal prose (plans/superpowers/archive) — drift only, plan §4",
+            "S35": "T3 internal prose (audit/operations/performance/…) — drift only, plan §4",
+            "S36": "T3 dashboards — drift only, plan §4",
+            "K7": "koku-ui non-ROS surfaces (hccm shell, onprem, libs); read only where a K7 path serves ROS (§2.1, §2.3)",
+        },
+        "pins": {
+            "ros-ocp-backend": {
+                "path": ROOT,
+                "base": "1a5a9e4e8268934c87b91058e48f751906e1c39e",
+                "head": "4b9ef1f2",
+            },
+            "koku-ui": {
+                "path": ROOT.parent / "koku-ui",
+                "base": "a909df3f3540226393744f5cc4730efe40f2c387",
+                "head": "f1efa6d0",
+            },
+        },
     },
 }
+
+CAMPAIGN = "v20"
+PREFIX = CAMPAIGNS[CAMPAIGN]["prefix"]
+MANIFEST = Path(__file__).with_name(CAMPAIGNS[CAMPAIGN]["manifest"])
+PINS = CAMPAIGNS[CAMPAIGN]["pins"]
+
+
+def configure(campaign=None):
+    """Bind PINS/MANIFEST/PREFIX to one campaign. Default from the environment."""
+    global CAMPAIGN, PREFIX, MANIFEST, PINS
+    name = campaign or os.environ.get("REVIEW_CAMPAIGN") or "v20"
+    if name not in CAMPAIGNS:
+        sys.exit(f"unknown campaign {name!r}; known: {sorted(CAMPAIGNS)}")
+    CAMPAIGN = name
+    PREFIX = CAMPAIGNS[name]["prefix"]
+    MANIFEST = Path(__file__).with_name(CAMPAIGNS[name]["manifest"])
+    PINS = CAMPAIGNS[name]["pins"]
+    return name
 
 # Not reviewed anywhere: generated third-party trees and lock files.  Recorded
 # here, in one place, so an exclusion cannot be invented per leg.
@@ -117,15 +175,20 @@ def main(argv=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("list", "coverage", "files", "diff"))
     parser.add_argument("slice", nargs="?")
+    parser.add_argument("--campaign", choices=sorted(CAMPAIGNS),
+                        help="pinned range and manifest to resolve (default: $REVIEW_CAMPAIGN or v20)")
     args = parser.parse_args(argv)
 
+    configure(args.campaign)
     rules = load_rules()
 
     if args.command in ("list", "coverage"):
         rows, unmapped = coverage(rules)
+        oos = CAMPAIGNS[CAMPAIGN].get("out_of_scope") or {}
         for slice_id in sorted(rows):
             r = rows[slice_id]
-            print(f"{slice_id}\t{r['repo']}\t{r['files']} files\t{r['lines']} lines")
+            mark = f"\t{'out-of-scope' if slice_id in oos else 'in-scope'}" if oos else ""
+            print(f"{slice_id}\t{r['repo']}\t{r['files']} files\t{r['lines']} lines{mark}")
         if unmapped:
             print(f"\nUNMAPPED ({len(unmapped)}):", file=sys.stderr)
             for item in unmapped:
