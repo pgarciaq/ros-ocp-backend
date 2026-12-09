@@ -106,8 +106,8 @@ tie-break seat was used for adjudication only, never for discovery.
 
 | Verification | Count | What it means |
 |---|---|---|
-| `reproduced` | 16 | a probe, a snippet, or a command was run and its output recorded |
-| `asserted` | 167 | a code read, with the settling check named |
+| `reproduced` | 17 | a probe, a snippet, or a command was run and its output recorded |
+| `asserted` | 166 | a code read, with the settling check named |
 | `refuted` | 3 | a counter-read overturns the claim; recorded with the chain |
 
 Every finding in this campaign is a **code read**. No leg ran `go test`, no leg
@@ -201,10 +201,13 @@ what happens when the hardening is applied per route.
 Stated plainly, because a review that only counts its own findings measures its
 own confidence.
 
-- **No execution.** 167 of 186 findings are code reads with a named settling
-  check; 16 were reproduced with a command, and 3 were refuted by a counter-read. Nothing ran `go test`, the
-  processor, a database, or a cluster. A finding marked `asserted` is a claim
-  about code, not an observation of behaviour.
+- **No execution.** 166 of 186 findings are code reads with a named settling
+  check; 17 were reproduced with a command, and 3 were refuted by a counter-read.
+  The legs ran no `go test`, processor, database or cluster — one finding
+  (`V21-LEG2-S38-04`) was reproduced afterwards, during the tranche-2 filing
+  pass, by scaffolding a plugin in a throwaway worktree and running `go vet` on
+  it. A finding marked `asserted` is a claim about code, not an observation of
+  behaviour.
 - **Single-read dispositions.** Leg 5 judged 89 V20 fixes: 43 `complete`, 40
   `partial`, 6 `bypassed`, 0 `unfixed`. The 46 non-complete verdicts are one
   read each, and a single read can be wrong in either direction. The
@@ -299,7 +302,7 @@ issue**, so its records name a batch and the file it read.
 | S31 | 2 | 0/1/1 | 1 |
 | S32 | 3 | 0/2/1 |  |
 | S33 | 1 | 0/0/1 |  |
-| S38 | 2 | 0/1/1 |  |
+| S38 | 2 | 0/1/1 | 1 |
 | S39 | 5 | 0/0/5 | 1 |
 | **132** | **132** | **3/35/94** | **8** |
 Slices absent from this table were read and filed nothing: `S20`, `S26`, `S27`,
