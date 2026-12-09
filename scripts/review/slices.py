@@ -125,10 +125,16 @@ def is_excluded(path):
 
 
 def repo_of(slice_id, rules):
+    """The repository a slice belongs to, or None when there is no such slice.
+
+    Returning None instead of exiting matters: validate-findings looks this up
+    per record, and one mistyped slice id must fail that record rather than
+    abort the run for every other session's output.
+    """
     for sid, repo, _ in rules:
         if sid == slice_id:
             return repo
-    sys.exit(f"unknown slice {slice_id!r}")
+    return None
 
 
 def changed_file_stats(repo):
@@ -199,6 +205,8 @@ def main(argv=None):
     if not args.slice:
         parser.error(f"{args.command} needs a slice id")
     repo = repo_of(args.slice, rules)
+    if repo is None:
+        sys.exit(f"unknown slice {args.slice!r}")
     paths = sorted(p for p in changed_file_stats(repo)
                    if resolve(p, repo, rules) == args.slice)
     if not paths:

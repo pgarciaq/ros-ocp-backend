@@ -1,0 +1,65 @@
+[
+  {
+    "issue": 1003,
+    "disposition": "partial",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/useGpuTimeslicingRecommendationsReport.ts:44",
+    "test_proof": "fails-pre-fix",
+    "note": "Fresh sorts use valid keys and the GPU fallback is removed, but old HCP, VM, and GPU time-slicing URLs still forward the rejected keys."
+  },
+  {
+    "issue": 1004,
+    "disposition": "complete",
+    "evidence": "apps/koku-ui-ros/src/api/ros/recommendations.ts:456",
+    "test_proof": "does-not",
+    "note": "The PVC detail encoder no longer sends filter[term]; both shipped assertions pass on the old encoder because the fixture supplies no term."
+  },
+  {
+    "issue": 1034,
+    "disposition": "partial",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsHcpTable/optimizationsHcpTable.tsx:90",
+    "test_proof": "fails-pre-fix",
+    "note": "Flat rows are fixed, but the Hosted clusters grouped path still reads the wrong savings field and switches to CPU variation before drill-down."
+  },
+  {
+    "issue": 1035,
+    "disposition": "partial",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/optimizationsOcpBreakdown/optimizationsOcpBreakdown.tsx:61",
+    "test_proof": "fails-pre-fix",
+    "note": "Page selections change the shared projection, but after Containers Next the page-level handlers keep the old cursor, bypassing the page-1 reset."
+  },
+  {
+    "issue": 1036,
+    "disposition": "complete",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/optimizationsTable/optimizationsProjectsTable/optimizationsProjectsDataTable.tsx:145",
+    "test_proof": "fails-pre-fix",
+    "note": "The sole caller passes the effective query term and engine, and the row lookup uses them."
+  },
+  {
+    "issue": 1037,
+    "disposition": "complete",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/optimizationsBreakdown.tsx:196",
+    "test_proof": "fails-pre-fix",
+    "note": "Container and PVC detail use the rejected request's error before rendering success content; the PVC branch is at pvcBreakdown.tsx:100."
+  },
+  {
+    "issue": 1038,
+    "disposition": "complete",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/settings/termSettingsPayload.ts:45",
+    "test_proof": "fails-pre-fix",
+    "note": "Save omits locked terms and both pinned backend PUT handlers preserve omitted rows."
+  },
+  {
+    "issue": 1039,
+    "disposition": "complete",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/qualityDashboard/qualityDashboard.tsx:445",
+    "test_proof": "fails-pre-fix",
+    "note": "KPIs and charts take the server-side period aggregate and no longer read the current page."
+  },
+  {
+    "issue": 1040,
+    "disposition": "complete",
+    "evidence": "apps/koku-ui-ros/src/routes/optimizations/settings/termSettingsPayload.ts:55",
+    "test_proof": "fails-pre-fix",
+    "note": "Save includes the displayed stored minimum; absent values derive the floored half-window with a minimum of one."
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {"issue":1041,"disposition":"complete","evidence":"apps/koku-ui-ros/src/routes/utils/filter.ts:34","test_proof":"fails-pre-fix","note":"The shared wildcard guard tolerates an absent group_by."},
+  {"issue":1042,"disposition":"complete","evidence":"apps/koku-ui-ros/src/locales/messages.ts:300","test_proof":"fails-pre-fix","note":"Both filter labels and the Storage class header resolve in the pinned runtime catalog."},
+  {"issue":1043,"disposition":"complete","evidence":"libs/onprem-cloud-deps/src/unleash/proxy-client-react.ts:24","test_proof":"fails-pre-fix","note":"All four DefinePlugin inputs reach the shim without a browser process gate."},
+  {"issue":1044,"disposition":"complete","evidence":"apps/koku-ui-hccm/src/routes/settings/priceLists/priceListBreakdown/priceListBreakdown.tsx:303","test_proof":"fails-pre-fix","note":"The dedicated rates flag feeds the sole RateApi/Rate render gate."},
+  {"issue":1045,"disposition":"bypassed","evidence":"apps/koku-ui-ros/src/routes/optimizations/optimizationsBreakdown/pvcBreakdown/pvcBreakdown.tsx:208","test_proof":"fails-pre-fix","note":"ROS reads the breadcrumb destination from location state, ignoring the corrected HCCM prop on a stateless link."},
+  {"issue":1062,"disposition":"partial","evidence":"apps/koku-ui-ros/src/routes/optimizations/settings/decaySettings.tsx:195","test_proof":"fails-pre-fix","note":"PVC/VM URLs still lose the projection; delayed mutation reloads and the Quality summary can still overwrite the current view."},
+  {"issue":1063,"disposition":"partial","evidence":"libs/token-refresher/src/TokenRefresher.ts:66","test_proof":"fails-pre-fix","note":"Per-request refresh bypasses scheduled backoff; ICU branch matching can credit the wrong argument."},
+  {"issue":1064,"disposition":"partial","evidence":"apps/koku-ui-hccm/locales/translations.json:654","test_proof":"fails-pre-fix","note":"Labels, tooltip, spacing and runtime catalogs are fixed; 11 removed ids remain in the HCCM translator export and pass the source gate."}
+]

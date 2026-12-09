@@ -1,0 +1,9 @@
+[
+  {"issue":1000,"disposition":"complete","evidence":"internal/costdata/provider.go:252","test_proof":"fails-pre-fix","note":"Lookup and insert use the same UTC-day window that the request sends."},
+  {"issue":1019,"disposition":"complete","evidence":"dashboards/grafana-dashboard-insights-rosocp-general.configmap.yaml:120","test_proof":"fails-pre-fix","note":"Kafka and RDS targets use the declared cloudwatch and DatasourceRDS variables at lines 120 and 5082."},
+  {"issue":1033,"disposition":"partial","evidence":"scripts/lint-migrations.sh:50","test_proof":"fails-pre-fix","note":"Simple quoted targets are caught; PostgreSQL-valid public . \"node_recommendations\" still passes lint."},
+  {"issue":1060,"disposition":"partial","evidence":".github/workflows/docs-drift.yml:6","test_proof":"absent","note":"Shipped plans were corrected, but a migration-only change can bypass the collision gate and the archive repeats the corrected CSV claim."},
+  {"issue":1075,"disposition":"partial","evidence":"internal/services/manifest_recommendation_debouncer.go:230","test_proof":"fails-pre-fix","note":"DLQ set selection and single-flight construction improved; shutdown still discards acked, in-memory recommendation retries."},
+  {"issue":1079,"disposition":"partial","evidence":"internal/money/format.go:151","test_proof":"fails-pre-fix","note":"Ties and unsigned short fractions are corrected; the malformed signed fraction 12.+5 still returns five cents without error."},
+  {"issue":1081,"disposition":"partial","evidence":"dashboards/grafana-dashboard-insights-rosocp-general.configmap.yaml:1048","test_proof":"fails-pre-fix","note":"Thresholds are in range and fake zero is gone, but both ratios still lack a visible red degradation boundary below 80%."}
+]

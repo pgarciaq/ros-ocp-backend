@@ -1,0 +1,12 @@
+[
+  {"issue":1001,"disposition":"partial","evidence":"internal/engine/snapshot/snapshot_settings.go:221","test_proof":"fails-pre-fix","note":"New partial PUTs preserve Auto; upgrade reads still treat a pre-fix $0.05 pin as explicit until the tenant clears it."},
+  {"issue":1007,"disposition":"complete","evidence":"internal/ingestion/apitax_test.go:75","test_proof":"fails-pre-fix","note":"Four same-key replays assert changed values; history retention asserts both removal and survival."},
+  {"issue":1010,"disposition":"complete","evidence":"internal/engine/idle_settings.go:152","test_proof":"fails-pre-fix","note":"GET and classifier take resolved zero as-is; the independent all-zero branch is unchanged."},
+  {"issue":1031,"disposition":"complete","evidence":"internal/engine/pvc/pvc_quality.go:195","test_proof":"fails-pre-fix","note":"Reader and builder both select short; missing short never falls back to medium."},
+  {"issue":1069,"disposition":"partial","evidence":"internal/engine/correlate/zombie.go:324","test_proof":"fails-pre-fix","note":"Both lanes bound UID-aware CPU and reject unsatisfiable coverage; legacy UID-less reads stay unbounded, and same-source counters from different reporters can still mix."},
+  {"issue":1070,"disposition":"complete","evidence":"internal/engine/gpu/mig_quality.go:48","test_proof":"fails-pre-fix","note":"MIG is short-to-short, quota history writes observed zeros, and snapshot precedence is ordered."},
+  {"issue":1076,"disposition":"partial","evidence":"librobne/vm/vm_recommender.go:221","test_proof":"fails-pre-fix","note":"Exact-size recognition bypasses the GPU filter, and CLI API-tax totals can include rows outside the server's range."},
+  {"issue":1077,"disposition":"partial","evidence":"scripts/pre-normalize-workload-type.sh:71","test_proof":"fails-pre-fix","note":"NodePool readers have the index; the documented pre-step's CTID-only join does not bound updates across partitions."},
+  {"issue":1078,"disposition":"complete","evidence":"internal/plugin/registry.go:203","test_proof":"fails-pre-fix","note":"Duplicate names panic, typo-only allowlists warn and fail startup, production has no testing dependency, and retention continues after errors."},
+  {"issue":1084,"disposition":"partial","evidence":"internal/engine/correlate/job.go:34","test_proof":"fails-pre-fix","note":"Zombie beats sleep in either order; the hourly headroom writer can still silently replace a daily sleep row on an identical key."}
+]

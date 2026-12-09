@@ -1,0 +1,10 @@
+[
+  {"issue":1055,"disposition":"partial","evidence":"docs-site/operations/upgrade-runbook.md:138","test_proof":"fails-pre-fix","note":"The ceiling and bad link are gone; Step 5 compares padded 000235 to bigint text 235 and still reports a successful upgrade as a mismatch."},
+  {"issue":1057,"disposition":"partial","evidence":"docs/operations/configuration.md:253","test_proof":"fails-pre-fix","note":"The public plugin list is corrected, but the internal list still omits five plugins and the burst prose misstates the unset fallback."},
+  {"issue":1058,"disposition":"partial","evidence":"docs-site/features/robne-cli.md:592","test_proof":"fails-pre-fix","note":"Generated tables and the version-13 rung landed; the JSON contract summary still says 10 for BH without accounting for the version-11 plugin case."},
+  {"issue":1068,"disposition":"partial","evidence":"internal/bhschedule/pending_marker.go:25","test_proof":"fails-pre-fix","note":"A disabled override survives without a pending timestamp, but the settings handler marks that exact row pending; empty quota env values likewise still lock the fallback."},
+  {"issue":1072,"disposition":"complete","evidence":"internal/engine/compat.go:154","test_proof":"fails-pre-fix","note":"The named aliases, literal copies, featureflags package, and its local configuration are removed."},
+  {"issue":1073,"disposition":"complete","evidence":"cmd/robne/output.go:1313","test_proof":"fails-pre-fix","note":"Post-filter empty renderers agree; all-skew input is rejected uniformly before rendering; zero, sample, XDG and argument fixes remain."},
+  {"issue":1080,"disposition":"complete","evidence":"docs/operations/runbooks.md:239","test_proof":"fails-pre-fix","note":"Both SQL queries use real timestamps; both PromQL aggregations group by labels the collectors expose."},
+  {"issue":1082,"disposition":"partial","evidence":"cmd/compare/main.go:611","test_proof":"fails-pre-fix","note":"Fatal runs registered cleanup, but startup can fail before registration and leave the network attached; mixed-case kind values also miss the new join."}
+]

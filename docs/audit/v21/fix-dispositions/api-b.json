@@ -1,0 +1,13 @@
+[
+  {"issue":1048,"disposition":"complete","evidence":"docs-site/operations/upgrade-runbook.md:174","test_proof":"fails-pre-fix","note":"Uses a registered app health probe plus an authenticated recommendations probe; the route check rejects the old URL."},
+  {"issue":1049,"disposition":"complete","evidence":"docs-site/operations/scale-test-plan-perfscale.md:459","test_proof":"fails-pre-fix","note":"The five manifest names now match the config bindings; the docs guard rejects their former spellings."},
+  {"issue":1050,"disposition":"complete","evidence":"docs-site/quickstart.md:300","test_proof":"fails-pre-fix","note":"Quickstart points to the plugin controls; remaining references describe the old switch as removed."},
+  {"issue":1051,"disposition":"complete","evidence":"docs-site/operations/configuration.md:205","test_proof":"fails-pre-fix","note":"The namespace example preserves every other native plugin, checked independently against the registry."},
+  {"issue":1052,"disposition":"partial","evidence":"openapi.json:5725","test_proof":"fails-pre-fix","note":"The duplicate detector and GET assertions distinguish the old failure; the named settings PUT success schemas remain bare."},
+  {"issue":1053,"disposition":"complete","evidence":"internal/api/handlers_integration_test.go:623","test_proof":"fails-pre-fix","note":"Engine-only controls, an untagged cluster, and disjoint cluster/node grants make the named mutations observable."},
+  {"issue":1059,"disposition":"partial","evidence":"openapi.json:673","test_proof":"fails-pre-fix","note":"Default VM terms are documented; the served enum still advertises VM when it is disabled, and unmarked native-only settings remain advertised in Kruize mode."},
+  {"issue":1061,"disposition":"partial","evidence":"internal/engine/quality_test.go:149","test_proof":"does-not","note":"Always writing adoption_detected=false still satisfies the full-pipeline fixture; the sibling stability test does not check adoption."},
+  {"issue":1065,"disposition":"partial","evidence":"internal/plugins/namespace/plugin.go:116","test_proof":"fails-pre-fix","note":"Native disable is guarded; the legacy Kruize namespace detail parameter still wins over the wildcard 404."},
+  {"issue":1066,"disposition":"partial","evidence":"internal/api/handlers_business_hours_settings.go:340","test_proof":"fails-pre-fix","note":"Serial omitted-enabled writes are fixed; a concurrent explicit disable can be overwritten between the lookup and upsert."},
+  {"issue":1067,"disposition":"partial","evidence":"internal/tags/validate.go:82","test_proof":"fails-pre-fix","note":"The literal duplicate test goes red pre-fix, but UUID spellings that resolve to one cluster still pass validation as distinct keys."}
+]

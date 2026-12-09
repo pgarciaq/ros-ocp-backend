@@ -357,6 +357,134 @@ func TestValidateFindingsV21_RejectsV20Prefix(t *testing.T) {
 	require.Contains(t, out, "must start with 'V21-'")
 }
 
+// Leg 5 audits V20 findings wherever their fix landed, so it files against a
+// file and names its batch in `slice`. The mapping invariant still holds: the
+// file must resolve, and the resolved slice is what the report counts.
+func TestValidateFindingsV21_AcceptsCrossSliceLegRecord(t *testing.T) {
+	rec := validFindingV21()
+	rec["leg"] = "leg5"
+	rec["lens"] = "fix"
+	rec["slice"] = "api-a"
+	rec["batch"] = "api-a"
+	rec["id"] = v21SlicePrefix + "LEG5-API-A-01"
+	rec["file"] = "internal/api/handlers_gpu_summary_integration_test.go"
+	out, err := runValidatorV21(t, rec)
+	require.NoError(t, err, "output: %s", out)
+	require.Contains(t, out, "cross-slice records resolved to their file's slice")
+}
+
+// The batch label is leg 5's privilege, not everyone's: a slice leg must still
+// name the slice its file belongs to.
+func TestValidateFindingsV21_RejectsABatchLabelFromASliceLeg(t *testing.T) {
+	rec := validFindingV21()
+	rec["slice"] = "api-a"
+	rec["id"] = v21SlicePrefix + "LEG1-API-A-01"
+	out, err := runValidatorV21(t, rec)
+	require.Error(t, err, "output: %s", out)
+	require.Contains(t, out, "is not a slice id")
+}
+
+// A cross-slice record is still a record about a mapped file: an unmapped path
+// would fall outside every slice's scope and could never be reviewed.
+func TestValidateFindingsV21_CrossSliceLegStillNeedsAMappedFile(t *testing.T) {
+	rec := validFindingV21()
+	rec["leg"] = "leg5"
+	rec["slice"] = "api-a"
+	rec["id"] = v21SlicePrefix + "LEG5-API-A-01"
+	rec["file"] = "internal/not/a/real/file.go"
+	out, err := runValidatorV21(t, rec)
+	require.Error(t, err, "output: %s", out)
+	require.Contains(t, out, "belongs to no slice")
+}
+
+// repo_of used to sys.exit on an unknown slice, which aborted validation for
+// every other file in the run: one leg's typo would make nine legs' output
+// unjudgeable. The bad record must cost one error, not the process.
+func TestValidateFindingsV21_OneBadSliceDoesNotAbortTheRun(t *testing.T) {
+	bad := validFindingV21()
+	bad["slice"] = "api-a"
+	bad["id"] = v21SlicePrefix + "LEG1-API-A-01"
+	out, err := runValidatorV21(t, bad, validFindingV21())
+	require.Error(t, err, "output: %s", out)
+	require.Contains(t, out, "is not a slice id")
+	require.Contains(t, out, "validated 2 findings",
+		"the second record must still be reached after the first one failed")
+}
+
+// leg 5's dispositions are the campaign's answer to "did the V20 fixes hold",
+// so the merge refuses to report until each of the 89 findings has exactly one
+// judgment — and refuses outright when two batches judged the same finding.
+func runDispositions(t *testing.T, register []int, batches map[string][]map[string]any) (string, error) {
+	t.Helper()
+	root := reviewRoot(t)
+	dir := t.TempDir()
+	reg := make([]map[string]any, 0, len(register))
+	for _, issue := range register {
+		reg = append(reg, map[string]any{"issue": issue, "status": "delta-fix"})
+	}
+	blob, err := json.Marshal(reg)
+	require.NoError(t, err)
+	regPath := filepath.Join(dir, "register.json")
+	require.NoError(t, os.WriteFile(regPath, blob, 0o600)) //nolint:gosec // G306: test fixture
+
+	dispositions := filepath.Join(dir, "d")
+	require.NoError(t, os.Mkdir(dispositions, 0o700))
+	for name, rows := range batches {
+		blob, err := json.Marshal(rows)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dispositions, name+".json"), blob, 0o600)) //nolint:gosec // G306: test fixture
+	}
+
+	cmd := exec.Command("python3", //nolint:gosec // G204: the repo's own merger on a fixture
+		filepath.Join(root, "scripts", "review", "merge-dispositions.py"),
+		"--dir", dispositions, "--register", regPath,
+		"--out", filepath.Join(dir, "out.md"))
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func dispositionRow(issue int, disposition string) map[string]any {
+	return map[string]any{"issue": issue, "disposition": disposition,
+		"evidence": "internal/api/router.go:42", "test_proof": "fails-pre-fix",
+		"note": "fixture"}
+}
+
+func TestMergeDispositions_RequiresEveryFindingJudged(t *testing.T) {
+	out, err := runDispositions(t, []int{1000, 1001},
+		map[string][]map[string]any{"a": {dispositionRow(1000, "complete")}})
+	require.Error(t, err, "output: %s", out)
+	require.Contains(t, out, "#1001", "the unjudged finding must be named")
+}
+
+// Two batches judging one finding is not a tie the merger may break: the first
+// row would win silently and the other read would disappear.
+func TestMergeDispositions_RefusesAFindingJudgedTwice(t *testing.T) {
+	out, err := runDispositions(t, []int{1000},
+		map[string][]map[string]any{
+			"a": {dispositionRow(1000, "complete")},
+			"b": {dispositionRow(1000, "partial")},
+		})
+	require.Error(t, err, "output: %s", out)
+	require.Contains(t, out, "2 dispositions")
+}
+
+func TestMergeDispositions_RejectsAnUnknownDisposition(t *testing.T) {
+	out, err := runDispositions(t, []int{1000},
+		map[string][]map[string]any{"a": {dispositionRow(1000, "mostly-fine")}})
+	require.Error(t, err, "output: %s", out)
+	require.Contains(t, out, "not in")
+}
+
+func TestMergeDispositions_ReportsAFixWithNoRegressionTest(t *testing.T) {
+	row := dispositionRow(1000, "complete")
+	row["test_proof"] = "does-not"
+	out, err := runDispositions(t, []int{1000},
+		map[string][]map[string]any{"a": {row}})
+	require.NoError(t, err, "output: %s", out)
+	require.Contains(t, out, "1/1 judged")
+}
+
 func runFixRegister(t *testing.T, issues, commits []map[string]any) (string, error) {
 	t.Helper()
 	root := reviewRoot(t)

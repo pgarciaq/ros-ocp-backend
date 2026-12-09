@@ -44,6 +44,11 @@ SEVERITIES = {"P1", "P2", "P3"}
 EVIDENCE = {"code-path", "executed", "doc-only"}
 VERIFICATIONS = {"asserted", "reproduced", "refuted"}
 PLACEHOLDERS = {"", "n/a", "na", "none", "todo", "tbd", "not run", "-"}
+# Legs that audit findings rather than a slice. They read wherever a fix landed,
+# so they file against a file and name their batch in `slice` ("api-a"). The
+# mapping invariant is not waived: the file must still resolve to a real slice,
+# and that slice — not the label — is what the report counts.
+BATCH_LEGS = {"leg5"}
 
 MAX_FILE_LINES = {}
 
@@ -79,9 +84,31 @@ def validate_record(rec, where, rules, errors):
     if rec["verification"] not in VERIFICATIONS:
         fail(f"verification {rec['verification']!r} not in {sorted(VERIFICATIONS)}")
 
-    repo = slicelib.repo_of(rec["slice"], rules)
-    if not rec["id"].startswith(f"{slicelib.PREFIX}-") or rec["slice"] not in rec["id"]:
-        fail(f"id {rec['id']!r} must start with '{slicelib.PREFIX}-' and contain the slice id")
+    slice_id = rec["slice"]
+    repo = slicelib.repo_of(slice_id, rules)
+    derived = False
+    if repo is None:
+        if rec["leg"] not in BATCH_LEGS:
+            fail(f"slice {slice_id!r} is not a slice id")
+            return
+        repo = next((r for r in slicelib.PINS
+                     if slicelib.resolve(rec["file"], r, rules)), None)
+        if repo is None:
+            fail(f"file {rec['file']!r} belongs to no slice in any repository")
+            return
+        slice_id = slicelib.resolve(rec["file"], repo, rules)
+        derived = True
+
+    batch = rec.get("batch") or (rec["slice"] if derived else None)
+    if "batch" in rec and not isinstance(rec["batch"], str):
+        fail("field 'batch' must be str")
+    if not rec["id"].startswith(f"{slicelib.PREFIX}-"):
+        fail(f"id {rec['id']!r} must start with '{slicelib.PREFIX}-'")
+    elif derived and batch:
+        if batch.lower() not in rec["id"].lower():
+            fail(f"id {rec['id']!r} must name the batch {batch!r}")
+    elif slice_id not in rec["id"]:
+        fail(f"id {rec['id']!r} must contain the slice id {slice_id!r}")
 
     if len(rec["claim"]) < 40:
         fail("claim must state a condition and an observable wrong outcome (>= 40 chars)")
@@ -100,8 +127,8 @@ def validate_record(rec, where, rules, errors):
         fail(f"line_end {rec['line_end']} past end of {rec['file']!r} ({total} lines)")
 
     mapped = slicelib.resolve(rec["file"], repo, rules)
-    if mapped != rec["slice"]:
-        fail(f"file {rec['file']!r} belongs to slice {mapped!r}, not {rec['slice']!r}")
+    if mapped != slice_id:
+        fail(f"file {rec['file']!r} belongs to slice {mapped!r}, not {slice_id!r}")
 
     if rec["verification"] == "reproduced":
         if rec["reproduction"].strip().lower() in PLACEHOLDERS or len(rec["reproduction"]) < 10:
@@ -111,6 +138,7 @@ def validate_record(rec, where, rules, errors):
     if rec["verification"] == "refuted":
         if not rec.get("supersedes"):
             fail("verification 'refuted' requires the superseded finding id")
+    return derived
 
 
 def iter_jsonl(path):
@@ -147,7 +175,7 @@ def main(argv):
         return 1
 
     rules = slicelib.load_rules()
-    errors, total = [], 0
+    errors, total, derived = [], 0, 0
     for path in files:
         for lineno, rec in iter_jsonl(path):
             total += 1
@@ -155,12 +183,13 @@ def main(argv):
             if isinstance(rec, Exception):
                 errors.append(f"{where}: invalid JSON: {rec}")
                 continue
-            validate_record(rec, where, rules, errors)
+            derived += bool(validate_record(rec, where, rules, errors))
 
     for err in errors:
         print(err, file=sys.stderr)
+    note = f" ({derived} cross-slice records resolved to their file's slice)" if derived else ""
     print(f"validated {total} findings in {len(files)} files: "
-          f"{'OK' if not errors else f'{len(errors)} errors'}")
+          f"{'OK' if not errors else f'{len(errors)} errors'}{note}")
     return 1 if errors else 0
 
 

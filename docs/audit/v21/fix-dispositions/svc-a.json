@@ -1,0 +1,11 @@
+[
+  {"issue":1002,"disposition":"partial","evidence":"internal/engine/gpu/query.go:287","test_proof":"fails-pre-fix","note":"A stable physical count caps savings; an older higher count wins MAX, and missing UUIDs still fall back to advertised slots."},
+  {"issue":1008,"disposition":"partial","evidence":"internal/services/housekeeper/sourcesCleaner.go:124","test_proof":"fails-pre-fix","note":"Normal destroy reads names first; replay after a partially committed workload deletion cannot recover the deleted batch's names."},
+  {"issue":1011,"disposition":"complete","evidence":"cmd/robne/config.go:363","test_proof":"fails-pre-fix","note":"Every file overlay merges supplied idle keys into existing defaults."},
+  {"issue":1012,"disposition":"complete","evidence":"cmd/robne/recommend_hcp_capacity.go:150","test_proof":"fails-pre-fix","note":"Both file-based recommend paths propagate the all-skew-dropped error independent of plugin explicitness."},
+  {"issue":1013,"disposition":"complete","evidence":"librobne/vm/vm_recommender.go:393","test_proof":"fails-pre-fix","note":"The processor, Peak hours enrichment, and CLI pass the run clock as the window anchor; out-of-window VM evidence does not earn a fresh timestamp."},
+  {"issue":1014,"disposition":"partial","evidence":"cmd/robne/advisory_context.go:76","test_proof":"fails-pre-fix","note":"An empty evaluator input now yields medium, but the CLI context loader still passes conflicted namespaces that the server resolves away."},
+  {"issue":1015,"disposition":"bypassed","evidence":"internal/api/handlers_node_recs.go:373","test_proof":"fails-pre-fix","note":"The triple fallback removes the new model before latest selection; the library regression detects the original bug, but the wrapper-only test misses its metric/log change."},
+  {"issue":1016,"disposition":"complete","evidence":"librobne/container/replica_optimization.go:50","test_proof":"fails-pre-fix","note":"CLI validates both container term sources, and the library defaults zero before either division."},
+  {"issue":1017,"disposition":"partial","evidence":"librobne/digest/digest.go:121","test_proof":"fails-pre-fix","note":"Uniform retained weights use unweighted ranks, but accepted tiny positive weights round to zero before the uniformity check."}
+]
