@@ -1,6 +1,6 @@
 # Recommendation Engine Reference
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-09
 
 Complete reference for recommendation thresholds, percentiles, term windows, and
 configuration parameters across all native-engine plugins.
@@ -98,11 +98,13 @@ Adaptive margin: `clamp(1.0 + (p95 − p50) / mean, 1.15, 1.50)` — see
 
 ### Default terms (container, namespace, node, GPU)
 
+<!-- docsgen:begin term-windows:container -->
 | Term | Window | Min data days | Decay half-life |
 |------|--------|---------------|-----------------|
-| short | 1 day | 1 | 0 (no decay) |
-| medium | 7 days | 3 | 168 h (7 d) |
-| long | 15 days | 7 | 360 h (15 d) |
+| short | 1 day | 1 day | none |
+| medium | 7 days | 3 days | 168 h (7 d) |
+| long | 15 days | 7 days | 360 h (15 d) |
+<!-- docsgen:end term-windows:container -->
 
 Plugin defaults: [`internal/plugins/container/plugin.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/container/plugin.go),
 [`internal/plugins/namespace/plugin.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/namespace/plugin.go),
@@ -244,11 +246,13 @@ Source: [`pvc_recommend.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{
 
 ### Default terms (PVC only — longer windows)
 
+<!-- docsgen:begin term-windows:pvc -->
 | Term | Window | Min data days | Decay half-life |
 |------|--------|---------------|-----------------|
-| short | 7 days | 3 | 0 (no decay) |
-| medium | 30 days | 14 | 0 |
-| long | 90 days | 30 | 0 |
+| short | 7 days | 3 days | none |
+| medium | 30 days | 14 days | none |
+| long | 90 days | 30 days | none |
+<!-- docsgen:end term-windows:pvc -->
 
 Plugin defaults: [`internal/plugins/pvc/plugin.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/pvc/plugin.go).
 Max window: **365 days**.
@@ -420,11 +424,13 @@ Defaults: [`DefaultVMRecConfig()`](https://github.com/pgarciaq/ros-ocp-backend/b
 
 ### Default terms (VM only — longer windows)
 
+<!-- docsgen:begin term-windows:vm -->
 | Term | Window | Min data days | Decay half-life |
 |------|--------|---------------|-----------------|
-| short | 7 days | 3 | 0 (no decay) |
-| medium | 15 days | 7 | 0 |
-| long | 30 days | 15 | 0 |
+| short_term | 7 days | 3 days | none |
+| medium_term | 15 days | 7 days | none |
+| long_term | 30 days | 15 days | none |
+<!-- docsgen:end term-windows:vm -->
 
 Plugin defaults: [`internal/plugins/vm/plugin.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/vm/plugin.go).
 Tenant term overrides: `GET/PUT/DELETE .../settings/terms?recommendation_type=vm`.

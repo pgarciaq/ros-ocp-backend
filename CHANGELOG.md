@@ -1862,6 +1862,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **The term-window tables are generated from `DefaultTerms()`, and every
+  documented `filter[term]` route pins its settings family
+  ([#1154](https://github.com/pgarciaq/ros-ocp-backend/issues/1154)):** each
+  per-plugin term table was a hand-typed copy of numbers the code owns (all
+  correct, none tied to the code), and `openapi.json` advertised `filter[term]`
+  on 21 operations with no statement of which settings family any of them
+  reads. `docsgen` now carries each plugin's `window_days` / `min_data_days` /
+  `decay_half_life_hours` from its `TermProvider` and renders the tables on the
+  engines page, the container/namespace/VM feature pages, the PVC plugin page,
+  the query-parameter reference, and — as one cell per row — the 45 per-setting
+  term defaults on the configurability page; the pages that only quoted the
+  numbers in prose link to the canonical table instead. A stale block now names
+  its page **and** block (`docsgen: stale block: <page> (<slug>)`), and
+  `make docs-check-generated` runs that check before the byte comparison.
+  `internal/api` pins every documented term operation to a family
+  (container / namespace / node / gpu / vm / pvc) and fails on a route that
+  advertises the parameter without an entry. The map forces a decision; it does
+  not prove the handler reads the parameter — the per-family integration tests
+  remain that proof. No runtime change; docs and tests only.
+
 - **The VM term windows now say why they are longer than the container
   family's
   ([#1152](https://github.com/pgarciaq/ros-ocp-backend/issues/1152)):** the

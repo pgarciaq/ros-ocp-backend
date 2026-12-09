@@ -312,11 +312,13 @@ See [Dual Engine](dual-engine.md) for the shared cost/performance model.
 
 Default term windows (plugin `TermProvider`):
 
-| Term | Window | Min data days |
-|------|--------|---------------|
-| short_term | 7 days | 3 |
-| medium_term | 15 days | 7 |
-| long_term | 30 days | 15 |
+<!-- docsgen:begin term-windows:vm -->
+| Term | Window | Min data days | Decay half-life |
+|------|--------|---------------|-----------------|
+| short_term | 7 days | 3 days | none |
+| medium_term | 15 days | 7 days | none |
+| long_term | 30 days | 15 days | none |
+<!-- docsgen:end term-windows:vm -->
 
 Max lookback: **90** days. Configure windows via Settings API terms endpoints.
 

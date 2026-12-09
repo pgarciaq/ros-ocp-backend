@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
@@ -22,6 +23,18 @@ type PluginRow struct {
 	Retention     bool
 	Terms         []string
 	MaxWindowDays int
+	// TermWindows is the plugin's default table, in order, from the same
+	// TermProvider the engines resolve through (ADR-0346). The docs render it
+	// rather than restating it (#1154).
+	TermWindows []TermWindowRow
+}
+
+// TermWindowRow is one term of a plugin's default table.
+type TermWindowRow struct {
+	Name               string
+	WindowDays         int
+	MinDataDays        int
+	DecayHalfLifeHours float64
 }
 
 // PluginRows returns the registered production plugins, sorted by name.
@@ -41,6 +54,12 @@ func PluginRows() ([]PluginRow, error) {
 		if terms, ok := p.(plugin.TermProvider); ok {
 			for _, term := range terms.DefaultTerms() {
 				row.Terms = append(row.Terms, term.Name)
+				row.TermWindows = append(row.TermWindows, TermWindowRow{
+					Name:               term.Name,
+					WindowDays:         term.WindowDays,
+					MinDataDays:        term.MinDataDays,
+					DecayHalfLifeHours: term.DecayHalfLifeHours,
+				})
 			}
 			row.MaxWindowDays = terms.MaxWindowDays()
 		}
@@ -197,6 +216,135 @@ func RenderTraitMatrix(_ *Catalog, rows []PluginRow) (string, error) {
 			tick(r.APIEnricher), tick(r.Retention), terms)
 	}
 	return b.String(), nil
+}
+
+// RenderTermWindows renders a plugin's default term table (window, minimum
+// data, decay) from the TermProvider the engine also resolves through, so a
+// docs table cannot drift from the code (#1154).
+func RenderTermWindows(pluginName string) func(*Catalog, []PluginRow) (string, error) {
+	return func(_ *Catalog, rows []PluginRow) (string, error) {
+		row, err := pluginRow(rows, pluginName)
+		if err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		b.WriteString("| Term | Window | Min data days | Decay half-life |\n")
+		b.WriteString("|------|--------|---------------|-----------------|\n")
+		for _, t := range row.TermWindows {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n",
+				t.Name, dayCount(t.WindowDays), dayCount(t.MinDataDays), decayCell(t.DecayHalfLifeHours))
+		}
+		return b.String(), nil
+	}
+}
+
+// Term-field identifiers used by RenderTermField and the inline renderers.
+const (
+	TermFieldWindow  = "window"
+	TermFieldMinData = "min_data"
+	TermFieldDecay   = "decay"
+)
+
+// RenderTermWindowDays renders one family's window days inline, for the pages
+// that quote the values inside a table cell or a sentence.
+func RenderTermWindowDays(pluginName string) func(*Catalog, []PluginRow) (string, error) {
+	return termFieldInline(pluginName, TermFieldWindow, "window days")
+}
+
+// RenderTermMinData renders one family's minimum data days inline.
+func RenderTermMinData(pluginName string) func(*Catalog, []PluginRow) (string, error) {
+	return termFieldInline(pluginName, TermFieldMinData, "minimum data days")
+}
+
+// RenderTermDecay renders one family's decay half-lives inline, in hours.
+func RenderTermDecay(pluginName string) func(*Catalog, []PluginRow) (string, error) {
+	return termFieldInline(pluginName, TermFieldDecay, "decay half-life")
+}
+
+// RenderTermField renders one term's one field as a single value — the shape a
+// settings table needs, where each row documents one env var and its default
+// (a per-cell block on the configurability page, #1154). The term is the env
+// var's ordinal name (`short`), which is not the display name for every family
+// (VM's are `short_term`), so the lookup strips the suffix instead of comparing
+// spellings.
+func RenderTermField(pluginName, field, term string) func(*Catalog, []PluginRow) (string, error) {
+	return func(_ *Catalog, rows []PluginRow) (string, error) {
+		row, err := pluginRow(rows, pluginName)
+		if err != nil {
+			return "", err
+		}
+		for _, t := range row.TermWindows {
+			if strings.TrimSuffix(t.Name, "_term") == term {
+				return termFieldValue(t, field)
+			}
+		}
+		return "", fmt.Errorf("plugin %q carries no term %q, so it has no %s to render", pluginName, term, field)
+	}
+}
+
+func termFieldValue(t TermWindowRow, field string) (string, error) {
+	switch field {
+	case TermFieldWindow:
+		return strconv.Itoa(t.WindowDays), nil
+	case TermFieldMinData:
+		return strconv.Itoa(t.MinDataDays), nil
+	case TermFieldDecay:
+		if t.DecayHalfLifeHours == 0 {
+			return "0", nil
+		}
+		return strconv.FormatFloat(t.DecayHalfLifeHours, 'f', -1, 64), nil
+	default:
+		return "", fmt.Errorf("unknown term field %q", field)
+	}
+}
+
+func termFieldInline(
+	pluginName, field, description string,
+) func(*Catalog, []PluginRow) (string, error) {
+	return func(_ *Catalog, rows []PluginRow) (string, error) {
+		row, err := pluginRow(rows, pluginName)
+		if err != nil {
+			return "", err
+		}
+		if len(row.TermWindows) == 0 {
+			return "", fmt.Errorf("plugin %q carries no terms, so it has no %s to render", pluginName, description)
+		}
+		parts := make([]string, 0, len(row.TermWindows))
+		for _, t := range row.TermWindows {
+			v, err := termFieldValue(t, field)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, v)
+		}
+		return strings.Join(parts, " / "), nil
+	}
+}
+
+func pluginRow(rows []PluginRow, name string) (PluginRow, error) {
+	for _, r := range rows {
+		if r.Name == name {
+			return r, nil
+		}
+	}
+	return PluginRow{}, fmt.Errorf("plugin %q is not registered", name)
+}
+
+func dayCount(days int) string {
+	if days == 1 {
+		return "1 day"
+	}
+	return fmt.Sprintf("%d days", days)
+}
+
+func decayCell(hours float64) string {
+	if hours == 0 {
+		return "none"
+	}
+	if int(hours)%24 == 0 {
+		return fmt.Sprintf("%.0f h (%.0f d)", hours, hours/24)
+	}
+	return fmt.Sprintf("%.0f h", hours)
 }
 
 // RenderADRCount renders the number of ADR files, so the page never carries a

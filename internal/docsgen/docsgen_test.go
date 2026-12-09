@@ -25,7 +25,8 @@ func TestGeneratedBlocksMatchCommittedPages(t *testing.T) {
 	changes, err := Generate(repoRoot, false)
 	require.NoError(t, err)
 	for _, c := range changes {
-		t.Errorf("%s has a stale generated block — run 'make docs-generate' and commit the result", c.Path)
+		t.Errorf("%s has a stale generated block (%s) — run 'make docs-generate' and commit the result",
+			c.Path, strings.Join(c.Slugs, ", "))
 	}
 }
 
@@ -174,6 +175,66 @@ func TestDuplicateMarkerIsRejected(t *testing.T) {
 var termRowRe = regexp.MustCompile(`^\| TermProvider \| (.*) \|$`)
 
 var codeRowRe = regexp.MustCompile(`^\| \*{0,2}[0-9]+`)
+
+// TestConfigurabilityTermDefaultsAreGenerated is the #1154 guard for the one
+// settings page that documents a term default per row: every row that names
+// `terms[].<field>` must take that default from a generated cell, so a new
+// hand-typed value fails here instead of shipping. Rows in the "Suggested
+// value" recipe tables are not defaults and are out of scope — they carry no
+// `terms[].` field and choose a value for a workload.
+//
+// Mutation: replace one generated cell with a literal (e.g. container medium
+// window 10) — this test names the row and the missing marker, and
+// TestGeneratedBlocksMatchCommittedPages reports the page.
+func TestConfigurabilityTermDefaultsAreGenerated(t *testing.T) {
+	const page = "docs-site/architecture/configurability.md"
+	raw, err := os.ReadFile(filepath.Join(repoRoot, page)) //nolint:gosec // G304: fixed page inside the repo
+	require.NoError(t, err)
+
+	envarRe := regexp.MustCompile(`ROS_TERMS_([A-Z]+)_(SHORT|MEDIUM|LONG)_(WINDOW_DAYS|MIN_DATA_DAYS|DECAY_HALFLIFE_HOURS)`)
+	fieldOf := map[string]string{
+		"WINDOW_DAYS":          TermFieldWindow,
+		"MIN_DATA_DAYS":        TermFieldMinData,
+		"DECAY_HALFLIFE_HOURS": TermFieldDecay,
+	}
+	termOf := map[string]string{"SHORT": "short", "MEDIUM": "medium", "LONG": "long"}
+
+	checked := 0
+	for i, line := range strings.Split(string(raw), "\n") {
+		if !strings.Contains(line, "terms[].") {
+			continue
+		}
+		m := envarRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		checked++
+		family := strings.ToLower(m[1])
+		field, term := fieldOf[m[3]], termOf[m[2]]
+		// A row may take its default from a per-cell block, or from the joined
+		// block a family uses when one row documents all three windows (VM).
+		joined := map[string]string{
+			TermFieldWindow:  "term-window-days:" + family,
+			TermFieldMinData: "term-min-data:" + family,
+			TermFieldDecay:   "term-decay:" + family,
+		}
+		slugs := []string{"term:" + family + ":" + field + ":" + term, joined[field]}
+		generated := false
+		for _, slug := range slugs {
+			if strings.Contains(line, "<!-- docsgen:begin "+slug+" -->") {
+				generated = true
+				break
+			}
+		}
+		if !generated {
+			t.Errorf("%s:%d documents the default of %s for %s without a generated cell — use <!-- docsgen:begin %s --> so the value cannot drift from DefaultTerms()",
+				page, i+1, m[0], family, slugs[0])
+		}
+	}
+	if checked < 40 {
+		t.Fatalf("only %d term-default rows matched; the page format changed and this guard is now vacuous", checked)
+	}
+}
 
 // TestPluginReferenceCodeTablesAreGenerated keeps "all sites" honest: a plugin
 // page that states its `filter[plugin]` set and then lists codes is a copy of

@@ -1,6 +1,6 @@
 # robne CLI — Standalone Offline/Batch Recommendations
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-09
 
 !!! success "Status: Phase 1, 2a, container pgdigest INSERT/SELECT, 2b stdout, 2c other-entity rec upsert, other-entity digest INSERT, other-entity Path A SELECT, snapshot stdout, business hours, Phase 3 `diff` / container `explain`, other-entity `explain`, `robne version`, and HCP fleet-capacity ([#700](https://github.com/pgarciaq/ros-ocp-backend/issues/700)) shipped"
     Parent issue: [#99](https://github.com/pgarciaq/ros-ocp-backend/issues/99).
@@ -274,8 +274,9 @@ Every `terms:` / `plugin_terms.container` entry must name `replica_target_utiliz
 that entity’s settings schema unlocks — with one deliberate exception
 (#705, ADR-0346): `plugin_terms:` exposes **term windows per plugin** ahead of
 the full settings schemas. Each term-bearing plugin resolves independently —
-`plugin_terms.<plugin>` when configured, else its documented table (container
-family 1/7/15, VM 7/15/30, PVC 7/30/90 days); a present entry replaces that
+`plugin_terms.<plugin>` when configured, else its documented table (the
+container family, VM and PVC tables are on
+[Recommendation Engines](../architecture/recommendation-engines.md)); a present entry replaces that
 plugin’s whole table (specify every term). The top-level `terms:` list stays
 **container-family-scoped** — it never reaches VM or PVC. Unknown plugin keys
 and the term-less plugins (quota, cluster-quota, snapshot, hcp) are errors;

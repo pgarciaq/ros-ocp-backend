@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/docsgen"
 )
@@ -36,11 +37,12 @@ func main() {
 
 	if *check {
 		for _, c := range changes {
-			fmt.Fprintf(os.Stderr, "docsgen: stale block: %s — run 'make docs-generate' and commit the result\n", c.Path)
+			fmt.Fprintf(os.Stderr, "docsgen: stale block: %s (%s) — run 'make docs-generate' and commit the result\n",
+				c.Path, strings.Join(c.Slugs, ", "))
 		}
 		os.Exit(1)
 	}
 	for _, c := range changes {
-		fmt.Printf("docsgen: rewrote %s\n", c.Path)
+		fmt.Printf("docsgen: rewrote %s (%s)\n", c.Path, strings.Join(c.Slugs, ", "))
 	}
 }

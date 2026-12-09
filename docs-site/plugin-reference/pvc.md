@@ -1,6 +1,6 @@
 # pvc
 
-> **Last verified:** 2026-09-17
+> **Last verified:** 2026-12-09
 
 Package: [`internal/plugins/pvc`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/pvc)
 
@@ -125,11 +125,13 @@ Handlers: [`internal/plugins/pvc/plugin.go`](https://github.com/pgarciaq/ros-ocp
 
 ### Terms
 
-| Term | Window | Min data |
-|------|--------|----------|
-| `short` | 7 days | 3 days |
-| `medium` | 30 days | 14 days |
-| `long` | 90 days | 30 days |
+<!-- docsgen:begin term-windows:pvc -->
+| Term | Window | Min data days | Decay half-life |
+|------|--------|---------------|-----------------|
+| short | 7 days | 3 days | none |
+| medium | 30 days | 14 days | none |
+| long | 90 days | 30 days | none |
+<!-- docsgen:end term-windows:pvc -->
 
 Storage patterns are slow-moving; max window is **365 days** (unlike CPU/memory plugins).
 

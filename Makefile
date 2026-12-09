@@ -293,6 +293,7 @@ docs-generate: ## Assemble docs-site/contributing.md and changelog.md from their
 
 .PHONY: docs-check-generated
 docs-check-generated: ## Verify the generator does not overwrite committed docs-site pages, and Known Limitations is still the real page (#777)
+	go run ./cmd/docsgen -check
 	./scripts/check-generated-docs.sh
 
 .PHONY: docs-check-rendered

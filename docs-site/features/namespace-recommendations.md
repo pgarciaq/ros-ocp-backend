@@ -1,6 +1,6 @@
 # Namespace Recommendations
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-09
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/namespaces` (list),
@@ -57,11 +57,13 @@ flowchart TD
 | `cost` | P60 | P95 |
 | `performance` | P98 | Max (P100) |
 
-| Term | Window | Min data days |
-|------|--------|---------------|
-| `short_term` | 1 day | 1 |
-| `medium_term` | 7 days | 3 |
-| `long_term` | 15 days | 7 |
+<!-- docsgen:begin term-windows:container -->
+| Term | Window | Min data days | Decay half-life |
+|------|--------|---------------|-----------------|
+| short | 1 day | 1 day | none |
+| medium | 7 days | 3 days | 168 h (7 d) |
+| long | 15 days | 7 days | 360 h (15 d) |
+<!-- docsgen:end term-windows:container -->
 
 List and detail responses nest engines under
 `recommendations.recommendation_terms.{short|medium|long}_term.{cost|performance}`.

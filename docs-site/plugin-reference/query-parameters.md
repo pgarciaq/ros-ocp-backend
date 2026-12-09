@@ -283,7 +283,9 @@ order:
    `[today - days, today]`, capped at 90 (the `hourly_*_digests` retention).
 2. **`term`** (flat or `filter[term]`; `short_term` / `medium_term` /
    `long_term`) sets the width from that term's lookback — the VM plugin's
-   7 / 15 / 30 days, the container family's 1 / 7 / 15 — **floored at one
+   <!-- docsgen:begin term-window-days:vm -->7 / 15 / 30<!-- docsgen:end term-window-days:vm --> days,
+   the container family's
+   <!-- docsgen:begin term-window-days:container -->1 / 7 / 15<!-- docsgen:end term-window-days:container --> — **floored at one
    week**: the grid is day-of-week × hour, so the container family's 1-day
    `short_term` would otherwise draw a single row of it (#1150).
 3. Neither: 14 days.

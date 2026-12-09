@@ -1,6 +1,6 @@
 # Container Right-Sizing
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-09
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift` (list),
@@ -84,11 +84,13 @@ repeated OOM loops while capping runaway memory suggestions.
 
 Recommendations are emitted for three **terms** (short / medium / long):
 
-| Term | Default window | Min data days |
-|------|----------------|---------------|
-| short | 1 day | 1 |
-| medium | 7 days | 3 |
-| long | 15 days | 7 |
+<!-- docsgen:begin term-windows:container -->
+| Term | Window | Min data days | Decay half-life |
+|------|--------|---------------|-----------------|
+| short | 1 day | 1 day | none |
+| medium | 7 days | 3 days | 168 h (7 d) |
+| long | 15 days | 7 days | 360 h (15 d) |
+<!-- docsgen:end term-windows:container -->
 
 When `data_days / window_days` falls below `low_confidence_threshold` (default
 0.5), a low-confidence notification is appended.

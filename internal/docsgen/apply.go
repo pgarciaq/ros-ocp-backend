@@ -16,11 +16,25 @@ type block struct {
 	render func(*Catalog, []PluginRow) (string, error)
 }
 
+// termCellFamilies, termCellFields and termCellTerms enumerate the single-value
+// term-default cells on the configurability page. The page documents one
+// setting per row (`ROS_TERMS_<FAMILY>_<TERM>_<FIELD>`, Default column), so each
+// cell needs its own block; generating them here keeps the registry a loop
+// instead of 45 literals (#1154).
+var (
+	// VM is absent on purpose: its per-setting table documents all three
+	// windows per row, so it uses the joined inline blocks
+	// (term-window-days:vm and friends) instead of one block per cell.
+	termCellFamilies = []string{"container", "namespace", "node", "gpu", "pvc"}
+	termCellFields   = []string{TermFieldWindow, TermFieldMinData, TermFieldDecay}
+	termCellTerms    = []string{"short", "medium", "long"}
+)
+
 // blockRegistry is the registry of generated regions. A marker on a page that
 // is not listed here fails generation, so a typo or a dropped renderer cannot
 // leave a stale block unmanaged.
 func blockRegistry(root string) []block {
-	return []block{
+	blocks := []block{
 		{
 			path:   "docs-site/architecture/notification-codes.md",
 			slug:   "notification-catalog",
@@ -127,16 +141,93 @@ func blockRegistry(root string) []block {
 			render: RenderTraitMatrix,
 		},
 		{
+			path:   "docs-site/architecture/recommendation-engines.md",
+			slug:   "term-windows:container",
+			render: RenderTermWindows("container"),
+		},
+		{
+			path:   "docs-site/architecture/recommendation-engines.md",
+			slug:   "term-windows:pvc",
+			render: RenderTermWindows("pvc"),
+		},
+		{
+			path:   "docs-site/architecture/recommendation-engines.md",
+			slug:   "term-windows:vm",
+			render: RenderTermWindows("vm"),
+		},
+		{
+			path:   "docs-site/features/container-recommendations.md",
+			slug:   "term-windows:container",
+			render: RenderTermWindows("container"),
+		},
+		{
+			path:   "docs-site/features/namespace-recommendations.md",
+			slug:   "term-windows:container",
+			render: RenderTermWindows("container"),
+		},
+		{
+			path:   "docs-site/features/virtual-machines.md",
+			slug:   "term-windows:vm",
+			render: RenderTermWindows("vm"),
+		},
+		{
+			path:   "docs-site/plugin-reference/pvc.md",
+			slug:   "term-windows:pvc",
+			render: RenderTermWindows("pvc"),
+		},
+		{
+			path:   "docs-site/architecture/configurability.md",
+			slug:   "term-window-days:vm",
+			render: RenderTermWindowDays("vm"),
+		},
+		{
+			path:   "docs-site/architecture/configurability.md",
+			slug:   "term-min-data:vm",
+			render: RenderTermMinData("vm"),
+		},
+		{
+			path:   "docs-site/architecture/configurability.md",
+			slug:   "term-decay:vm",
+			render: RenderTermDecay("vm"),
+		},
+		{
+			path:   "docs-site/plugin-reference/query-parameters.md",
+			slug:   "term-window-days:vm",
+			render: RenderTermWindowDays("vm"),
+		},
+		{
+			path:   "docs-site/plugin-reference/query-parameters.md",
+			slug:   "term-window-days:container",
+			render: RenderTermWindowDays("container"),
+		},
+		{
 			path:   "docs-site/architecture/adrs.md",
 			slug:   "adr-count",
 			render: RenderADRCount(root),
 		},
 	}
+
+	for _, family := range termCellFamilies {
+		for _, field := range termCellFields {
+			for _, term := range termCellTerms {
+				blocks = append(blocks, block{
+					path:   "docs-site/architecture/configurability.md",
+					slug:   "term:" + family + ":" + field + ":" + term,
+					render: RenderTermField(family, field, term),
+				})
+			}
+		}
+	}
+
+	return blocks
 }
 
-// Change is one page whose generated region is stale.
+// Change is one page whose generated region is stale, with the blocks that
+// moved. A page can carry several (#1154): naming them shortens the hunt to
+// the table the code owns, not the whole page.
 type Change struct {
-	Path string
+	Path  string
+	Slugs []string
 }
 
 var beginRe = regexp.MustCompile(`<!-- docsgen:begin ([a-z0-9:-]+) -->`)
@@ -179,14 +270,19 @@ func Generate(root string, write bool) ([]Change, error) {
 			return nil, err
 		}
 
+		var changed []string
 		for _, b := range byPath[path] {
 			rendered, err := b.render(cat, rows)
 			if err != nil {
 				return nil, fmt.Errorf("%s [%s]: %w", path, b.slug, err)
 			}
+			before := text
 			text, err = applyBlock(path, text, b.slug, rendered)
 			if err != nil {
 				return nil, err
+			}
+			if text != before {
+				changed = append(changed, b.slug)
 			}
 		}
 
@@ -198,7 +294,7 @@ func Generate(root string, write bool) ([]Change, error) {
 				return nil, err
 			}
 		}
-		changes = append(changes, Change{Path: path})
+		changes = append(changes, Change{Path: path, Slugs: changed})
 	}
 	return changes, nil
 }

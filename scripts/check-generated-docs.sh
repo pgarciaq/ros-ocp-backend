@@ -60,6 +60,12 @@ GATED_PAGES=(
     "docs-site/plugin-reference/cluster-quota.md"
     "docs-site/plugin-reference/index.md"
     "docs-site/architecture/adrs.md"
+    "docs-site/architecture/recommendation-engines.md"
+    "docs-site/architecture/configurability.md"
+    "docs-site/features/container-recommendations.md"
+    "docs-site/features/namespace-recommendations.md"
+    "docs-site/features/virtual-machines.md"
+    "docs-site/plugin-reference/query-parameters.md"
     "docs/architecture/notification-codes.md"
 )
 
