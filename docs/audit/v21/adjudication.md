@@ -120,7 +120,24 @@ have `dataClusterScope` consult `dataProjectScope` /
 resolved-detail entry point deny project-only — so no handler can omit it the
 way snapshot, PVC detail and cluster list each do today.
 
-## 5. Reproduce
+## 5. Counter-reads outside the sample
+
+Two claims were overturned after filing. Neither was part of the P1/P2 sample;
+both were caught by the coordinator while turning the findings into issues, and
+both are recorded here rather than only in the refutation log, because a
+`refuted` count that does not say what was refuted is not auditable.
+
+| Refuted | Supersedes | Why it looked right | Why it is wrong |
+|---|---|---|---|
+| `V21-LEG7-S19-03` | `V21-LEG3-S19-03` | the parser really does reject a fractional `restart_count` | the producer averages that field into a CSV with no such column |
+| `V21-LEG7-S30-02` | `V21-LEG2-S32-02` | the tree has 353 entries and the page renders 352 | the 353rd is `README.md`; the generator counts only `NNNN-` names, so 352 = 352 and the gate is green |
+
+Both chains are in `slices/leg7/coordinator-refutation.md`. They count in the
+report's `refuted` total (3) and its numbers were regenerated after them. The
+lesson each carries is in the chain: read *the* producer path, and run the gate
+you claim is red.
+
+## 6. Reproduce
 
 ```bash
 docs/audit/v21/slices/leg6/refute-security.md      # C1-C4, per claim

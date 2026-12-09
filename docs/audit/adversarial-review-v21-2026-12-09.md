@@ -89,26 +89,26 @@ files. Roughly twenty sessions died that way; no finding was lost, because none
 of the dead sessions had written yet.
 
 **Model allocation.** Free seats (`glm-5-3`, `deepseek-v4.1-flash`,
-`muse-spark-open`) carried the breadth reading: 145 of 185 findings. The paid
+`muse-spark-open`) carried the breadth reading: 132 of 186 findings. The paid
 seat (`gpt-6.2-sol`) carried the fix audit — 54 findings, all 89 dispositions —
 because that leg had to hold a V20 verdict and a 2026 code read in one head. The
 tie-break seat was used for adjudication only, never for discovery.
 
 ## 3. Results
 
-185 findings: 131 from the breadth legs across 38 slices, and 54 from the fix audit across 9 batches, in 58 record files.
+186 findings: 132 from the breadth and refutation legs across 38 slices, and 54 from the fix audit across 9 batches, in 58 record files.
 
 | Severity | Count | Meaning applied |
 |---|---|---|
 | P1 | **6** | data loss, wrong money, or a silent wrong answer at scale |
 | P2 | 65 | demonstrated user impact below that bar |
-| P3 | 114 | latent, cosmetic, or a guard that cannot fail |
+| P3 | 115 | latent, cosmetic, or a guard that cannot fail |
 
 | Verification | Count | What it means |
 |---|---|---|
 | `reproduced` | 16 | a probe, a snippet, or a command was run and its output recorded |
 | `asserted` | 167 | a code read, with the settling check named |
-| `refuted` | 2 | a counter-read overturns the claim; recorded with the chain |
+| `refuted` | 3 | a counter-read overturns the claim; recorded with the chain |
 
 Every finding in this campaign is a **code read**. No leg ran `go test`, no leg
 touched a container or a cluster. That is the campaign's central limitation and
@@ -201,8 +201,8 @@ what happens when the hardening is applied per route.
 Stated plainly, because a review that only counts its own findings measures its
 own confidence.
 
-- **No execution.** 167 of 185 findings are code reads with a named settling
-  check; 16 were reproduced with a command. Nothing ran `go test`, the
+- **No execution.** 167 of 186 findings are code reads with a named settling
+  check; 16 were reproduced with a command, and 3 were refuted by a counter-read. Nothing ran `go test`, the
   processor, a database, or a cluster. A finding marked `asserted` is a claim
   about code, not an observation of behaviour.
 - **Single-read dispositions.** Leg 5 judged 89 V20 fixes: 43 `complete`, 40
@@ -259,7 +259,7 @@ issue**, so its records name a batch and the file it read.
 
 `f` = findings, `P1/P2/P3` = severity split, `rep` = reproduced.
 
-### A.1 Breadth legs (1–4, 6, 7) — 131 findings, 38 slices
+### A.1 Breadth and refutation legs (1–4, 6, 7) — 132 findings, 38 slices
 
 | Slice | f | P1/P2/P3 | rep |
 |---|---|---|---|
@@ -295,14 +295,13 @@ issue**, so its records name a batch and the file it read.
 | S25 | 4 | 0/2/2 | 2 |
 | S28 | 3 | 1/1/1 |  |
 | S29 | 7 | 0/1/6 |  |
-| S30 | 2 | 0/0/2 |  |
+| S30 | 3 | 0/0/3 |  |
 | S31 | 2 | 0/1/1 | 1 |
 | S32 | 3 | 0/2/1 |  |
 | S33 | 1 | 0/0/1 |  |
 | S38 | 2 | 0/1/1 |  |
 | S39 | 5 | 0/0/5 | 1 |
-| **131** | **131** | **3/35/93** | **8** |
-
+| **132** | **132** | **3/35/94** | **8** |
 Slices absent from this table were read and filed nothing: `S20`, `S26`, `S27`,
 `S37`, `K8`. `S34`–`S36` and `K7` were excluded (see §1).
 
