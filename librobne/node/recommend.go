@@ -1135,9 +1135,12 @@ func emaSmooth(ys []float64, alpha float64) []float64 {
 		return ys
 	}
 	smoothed := make([]float64, len(ys))
-	smoothed[0] = ys[0]
-	for i := 1; i < len(ys); i++ {
-		smoothed[i] = alpha*ys[i] + (1-alpha)*smoothed[i-1]
+	for i, y := range ys {
+		if i == 0 {
+			smoothed[i] = y
+			continue
+		}
+		smoothed[i] = alpha*y + (1-alpha)*smoothed[i-1]
 	}
 	return smoothed
 }
