@@ -17,8 +17,14 @@ import (
 // predecessor writer had already truncated, so a 1500 mC saving was stored as
 // 1000 and a sub-1000 mC saving was stored as NULL. Both operands were written
 // in exact millicores, so 000237 re-derives the saving as
-// cpu_request_hard - cpu_request_recommended — the identity the writer itself
+// cpu_request_hard - cpu_request_recommended — the identity librobne/quota
 // uses — for truncated rows and for rows whose saving the truncation destroyed.
+//
+// The fixture is seeded in the pre-000228 representation (whole cores in
+// savings_cpu_cores_freed), because that is where the truncation happened: a
+// recommendation that freed 1500 mC wrote 1. Seeding at 236 instead would skip
+// the ×1000 and could not distinguish the migration fixing the value from the
+// value having been exact all along.
 //
 // Every case below except the last two is a row shape the predecessor writer or
 // the current writer actually produces. The last two are the residual census
@@ -31,28 +37,27 @@ func TestMigrationClusterQuotaSavingsRepair(t *testing.T) {
 	ctx := context.Background()
 	connStr := setupMigratePostgres(t)
 
-	runMigrationsTo(t, connStr, 236)
+	runMigrationsTo(t, connStr, 227)
 
 	type seeded struct {
 		hard, rec *int64 // millicores, as the writer stores them
-		savings   *int64 // value 000228 produced
+		cores     *int64 // pre-000228 saving: whole cores, truncated by the writer
 	}
-	// Truncation baseline: hard - rec is the exact freed CPU in millicores.
 	rows := map[string]seeded{
-		// 1500 mC freed, predecessor wrote 1 core, 000228 wrote 1000.
-		"truncated": {int64Ptr(4000), int64Ptr(2500), int64Ptr(1000)},
+		// 1500 mC freed, predecessor wrote 1 core; 000228 made it 1000.
+		"truncated": {int64Ptr(4000), int64Ptr(2500), int64Ptr(1)},
 		// 500 mC freed, predecessor wrote 0 → NULL; scope B recovers it.
 		"truncated_to_null": {int64Ptr(3000), int64Ptr(2500), nil},
-		// A row the current writer produced: already the same delta.
-		"already_exact": {int64Ptr(6000), int64Ptr(2000), int64Ptr(4000)},
+		// A row the current writer produces: the stored value already is the delta.
+		"already_exact": {int64Ptr(6000), int64Ptr(2000), int64Ptr(4)},
 		// No tighten (rec == hard): the writer stores NULL, and so must this.
 		"not_tightened": {int64Ptr(2000), int64Ptr(2000), nil},
 		// rec == 0 fails the writer's guard, so no saving was ever recorded.
 		"zero_recommended": {int64Ptr(4000), int64Ptr(0), nil},
 		// Residual: no usable operand pair, but a saving is stored. No writer
 		// produces this shape; the migration leaves it and the census counts it.
-		"missing_hard":  {nil, int64Ptr(2500), int64Ptr(7000)},
-		"over_reported": {int64Ptr(2000), int64Ptr(2500), int64Ptr(900)},
+		"missing_hard":  {nil, int64Ptr(2500), int64Ptr(7)},
+		"over_reported": {int64Ptr(2000), int64Ptr(2500), int64Ptr(1)},
 	}
 
 	pool, err := pgxpool.New(ctx, connStr)
@@ -61,27 +66,31 @@ func TestMigrationClusterQuotaSavingsRepair(t *testing.T) {
 		_, err := pool.Exec(ctx, `
 			INSERT INTO cluster_quota_recommendation_sets
 				(org_id, cluster_uuid, cluster_quota_name,
-				 cpu_request_hard, cpu_request_recommended, savings_cpu_millicores_freed)
+				 cpu_request_hard, cpu_request_recommended, savings_cpu_cores_freed)
 			VALUES ('org-mig-repair', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', $1, $2, $3, $4)`,
-			name, s.hard, s.rec, s.savings)
+			name, s.hard, s.rec, s.cores)
 		require.NoError(t, err, "seed %s", name)
 	}
+	pool.Close()
 
-	// Pre-000237 state: this is what the P1 shows. Reading it here is what makes
-	// the assertions below fail for the mechanism (1000 instead of 1500) rather
-	// than for a missing column or an empty table.
-	wantBefore := map[string]*int64{
+	// 000228 renamed and multiplied. This is the state the P1 shows the customer:
+	// 1500 mC of freed CPU stored as 1000, and 500 mC stored as nothing at all.
+	runMigrationsTo(t, connStr, 236)
+
+	pool, err = pgxpool.New(ctx, connStr)
+	require.NoError(t, err)
+	wantAt236 := map[string]*int64{
 		"truncated":         int64Ptr(1000),
 		"truncated_to_null": nil,
 		"already_exact":     int64Ptr(4000),
 		"not_tightened":     nil,
 		"zero_recommended":  nil,
 		"missing_hard":      int64Ptr(7000),
-		"over_reported":     int64Ptr(900),
+		"over_reported":     int64Ptr(1000),
 	}
-	for name, want := range wantBefore {
+	for name, want := range wantAt236 {
 		requireSaving(t, ctx, pool, name, want,
-			"the seeded state must be the truncated saving 000228 stored")
+			"000228 must still produce the truncated saving (the state 000237 repairs)")
 	}
 	pool.Close()
 
@@ -89,16 +98,16 @@ func TestMigrationClusterQuotaSavingsRepair(t *testing.T) {
 
 	pool, err = pgxpool.New(ctx, connStr)
 	require.NoError(t, err)
-	wantAfter := map[string]*int64{
+	wantAt237 := map[string]*int64{
 		"truncated":         int64Ptr(1500),
 		"truncated_to_null": int64Ptr(500),
 		"already_exact":     int64Ptr(4000),
 		"not_tightened":     nil,
 		"zero_recommended":  nil,
 		"missing_hard":      int64Ptr(7000),
-		"over_reported":     int64Ptr(900),
+		"over_reported":     int64Ptr(1000),
 	}
-	for name, want := range wantAfter {
+	for name, want := range wantAt237 {
 		requireSaving(t, ctx, pool, name, want, "000237 must store hard - rec exactly")
 	}
 
@@ -131,7 +140,7 @@ func TestMigrationClusterQuotaSavingsRepair(t *testing.T) {
 	pool, err = pgxpool.New(ctx, connStr)
 	require.NoError(t, err)
 	defer pool.Close()
-	for name, want := range wantAfter {
+	for name, want := range wantAt237 {
 		requireSaving(t, ctx, pool, name, want, "the no-op down migration must not re-truncate")
 	}
 }
