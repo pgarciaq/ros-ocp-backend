@@ -77,8 +77,10 @@ func enrichTimeslicingDetailCluster(
 
 	// Node GPU card inventory bounds the time-slicing totals (#1002). It is an
 	// input to the bound, not a gate: on failure every node counts as one card,
-	// which understates but never leaves the total unbounded.
-	cards, err := QueryNodeGPUCards(ctx, pool, orgID, clusterUUID, start, now)
+	// which understates but never leaves the total unbounded. This page is one
+	// node, so the inventory read is one probe for it rather than a scan of the
+	// cluster's window (#1189).
+	cards, err := QueryNodeGPUCards(ctx, pool, orgID, clusterUUID, start, now, []string{nodeName})
 	if err != nil {
 		logging.ForOrg(orgID, clusterUUID).Warnf(
 			"node GPU card inventory unavailable; business-hours time-slicing savings bounded to one card per node: %v", err)

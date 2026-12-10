@@ -275,7 +275,51 @@ func countGPURecs(m map[GPUContainerKey][]*GPURec) int {
 	return n
 }
 
-// QueryNodeGPUCards returns each node's card bound for the window, from the
+// nodeGPUCardsSQL is the node card-inventory read: one LATERAL probe per name,
+// each a backward index scan over the node's digest days with LIMIT 1. It is a
+// constant so the plan test reads the shipped statement rather than a copy
+// (#1189).
+const nodeGPUCardsSQL = `
+	SELECT d.node, d.bucket_date, d.node_gpu_cards, d.node_gpu_count, d.node_gpu_cards_physical
+	FROM unnest($5::text[]) AS k(node)
+	CROSS JOIN LATERAL (
+		SELECT node, bucket_date, node_gpu_cards, node_gpu_count, node_gpu_cards_physical
+		FROM daily_node_digests
+		WHERE org_id = $1
+		  AND cluster_uuid = $2
+		  AND node = k.node
+		  AND bucket_date >= $3 AND bucket_date <= $4
+		  AND schedule_type = 'all_hours'
+		ORDER BY bucket_date DESC
+		LIMIT 1
+	) d`
+
+// nodeGPUCardsNames is the node list a caller's set becomes: empty names and
+// duplicates dropped, order preserved. Shared with the plan test, which passes
+// a repeated node and asserts it costs one probe.
+func nodeGPUCardsNames(nodes []string) []string {
+	names := make([]string, 0, len(nodes))
+	seen := make(map[string]struct{}, len(nodes))
+	for _, n := range nodes {
+		if n == "" {
+			continue
+		}
+		if _, ok := seen[n]; ok {
+			continue
+		}
+		seen[n] = struct{}{}
+		names = append(names, n)
+	}
+	return names
+}
+
+// nodeGPUCardsArgs is the argument list of nodeGPUCardsSQL, shared with the
+// plan test so the two cannot drift.
+func nodeGPUCardsArgs(orgID, clusterUUID string, start, end time.Time, names []string) []any {
+	return []any{orgID, clusterUUID, start.Format("2006-01-02"), end.Format("2006-01-02"), names}
+}
+
+// QueryNodeGPUCards returns the card bound for each named node, from the
 // all-hours node digests. This is the inventory that bounds node-level GPU
 // savings: a node cannot save more GPU spend than its cards are worth, and
 // time-slicing routinely produces more candidate containers than the node has
@@ -288,36 +332,32 @@ func countGPURecs(m map[GPUContainerKey][]*GPURec) int {
 // therefore always >= 1, and a node absent from the map has no GPU evidence at
 // all (callers bound that to one card the same way).
 //
-// The read is ordered node DESC, bucket_date DESC because that is the only
-// ordering the primary key (org, cluster, node, bucket_date, schedule_type) can
-// satisfy while it also filters the window: a backward PK scan yields node
-// descending for free. The ASC ordering (`node, bucket_date DESC`) needs
-// bucket_date descending *within* an ascending node, which the PK cannot
-// produce, so it sorts (measured on a production-shaped month partition,
-// 150,000 node-days across 20 tenants: 200 nodes 2.7 ms DESC vs 4.7 ms ASC).
-// The result is a map, so the descending node order is not observable to
-// callers.
+// nodes is the set the caller is about to price, and it is required: there is
+// no "every node in the cluster" mode (#1189). Every call site already holds
+// the set — a page's triples, the recommendation query's container→node map,
+// the detail page's one node — and the whole-cluster read is what the old
+// shape cost. Empty names and duplicates are dropped here, so callers can pass
+// what they hold without deduplicating; an empty set issues no query.
 //
-// The read is not free: "latest row per node" must touch the whole window,
-// where the window MAX it replaced aggregated two columns without a sort. The
-// measured cost is 2.1 → 2.7 ms for 200 nodes (6,000 node-days) and 8.9 →
-// 27.8 ms for 1,000 nodes (30,000 node-days) on that partition. An index
-// (org, cluster, schedule_type, node, bucket_date DESC) was measured and
-// rejected: it cannot serve this ordering at all (a backward scan of it flips
-// bucket_date as well), the planner prefers the PK sort even for the ASC
-// ordering, and it changed no measured read while adding ~79 B of index per
-// node-day.
-func QueryNodeGPUCards(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, start, end time.Time) (map[string]int, error) {
-	rows, err := pool.Query(ctx, `
-		SELECT DISTINCT ON (node)
-		       node, bucket_date, node_gpu_cards, node_gpu_count, node_gpu_cards_physical
-		FROM daily_node_digests
-		WHERE org_id = $1
-		  AND cluster_uuid = $2
-		  AND bucket_date >= $3 AND bucket_date <= $4
-		  AND schedule_type = 'all_hours'
-		ORDER BY node DESC, bucket_date DESC`,
-		orgID, clusterUUID, start.Format("2006-01-02"), end.Format("2006-01-02"))
+// The read is one index probe per node: a LATERAL subquery per name, each a
+// backward scan with LIMIT 1 over a digest index that orders one node's days by
+// bucket_date — the primary key (org, cluster, node, bucket_date, schedule_type)
+// or the 000186 index (org, cluster, schedule_type, bucket_date, node), whichever
+// the planner picks. The plan is a Nested Loop over unnest, so the window length
+// does not change the rows touched. Reading the whole window and reducing it
+// with DISTINCT ON — the shape that shipped with #1163 — was O(node-days):
+// 28.2 ms at 1,000 nodes over 30 days and 95.3 ms over 90 days on a
+// production-shaped month partition (150,000 node-days, 20 tenants), against
+// 5.5 ms and 5.2 ms for this form. No supporting index: one was measured and
+// rejected on #1163 (it cannot serve this ordering, the planner ignores it, and
+// it adds ~79 B per node-day).
+func QueryNodeGPUCards(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, start, end time.Time, nodes []string) (map[string]int, error) {
+	names := nodeGPUCardsNames(nodes)
+	if len(names) == 0 {
+		return map[string]int{}, nil
+	}
+
+	rows, err := pool.Query(ctx, nodeGPUCardsSQL, nodeGPUCardsArgs(orgID, clusterUUID, start, end, names)...)
 	if err != nil {
 		return nil, fmt.Errorf("query node gpu card counts: %w", err)
 	}
@@ -341,6 +381,27 @@ func QueryNodeGPUCards(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUU
 		cards[name] = inv.Bound()
 	}
 	return cards, nil
+}
+
+// ContainerNodes returns the distinct node names a container→node map reports,
+// sorted. It is the node set QueryNodeGPUCards takes: the callers that hold a
+// map instead of a node list (the persist path and the node list) already have
+// exactly these names, so nothing needs to query for them (#1189).
+func ContainerNodes(nodeMap map[GPUContainerKey]string) []string {
+	out := make([]string, 0, len(nodeMap))
+	seen := make(map[string]struct{}, len(nodeMap))
+	for _, name := range nodeMap {
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // MarkContainersWithGPU sets has_gpu = TRUE and gpu_model_name on recommendation_sets

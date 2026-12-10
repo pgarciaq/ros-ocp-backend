@@ -343,6 +343,16 @@ func expandNodeGPURecsFromTriples(
 	clusterRates := make(map[string]*float32)
 	// Node GPU card inventory bounds each node's total savings (#1002); keyed by
 	// cluster so one query serves every node × model triple of that cluster.
+	// The nodes are the page's own triples — the page is what asks for them —
+	// so the read is one probe per node instead of a scan of each cluster's
+	// window (#1189). Duplicates are dropped by the query, so appending per
+	// triple is enough.
+	clusterNodes := make(map[string][]string, len(triples))
+	for _, t := range triples {
+		if t.NodeName != "" {
+			clusterNodes[t.ClusterUUID] = append(clusterNodes[t.ClusterUUID], t.NodeName)
+		}
+	}
 	clusterCards := make(map[string]map[string]int)
 	var gpuClusterErrors []error
 	for _, t := range triples {
@@ -359,7 +369,7 @@ func expandNodeGPURecsFromTriples(
 			}
 		}
 		clusterRates[t.ClusterUUID] = gpuRate
-		cards, err := engine.QueryNodeGPUCards(ctx, pool, orgIDStr, t.ClusterUUID, start, now)
+		cards, err := engine.QueryNodeGPUCards(ctx, pool, orgIDStr, t.ClusterUUID, start, now, clusterNodes[t.ClusterUUID])
 		if err != nil {
 			// Unknown inventory is still bounded (one card per node); warn so the
 			// payload does not look like a full inventory reading.
@@ -588,8 +598,10 @@ func collectNodeGPURecsForCluster(
 
 	// Node GPU card inventory bounds the per-node totals (#1002). An unavailable
 	// inventory is not fatal: every node then counts as one card, which
-	// understates but never leaves the total unbounded.
-	cards, err := engine.QueryNodeGPUCards(ctx, pool, orgIDStr, clusterUUID, start, now)
+	// understates but never leaves the total unbounded. The nodes are the ones
+	// the recommendation query just reported, so this is one probe per node
+	// rather than a scan of the cluster's window (#1189).
+	cards, err := engine.QueryNodeGPUCards(ctx, pool, orgIDStr, clusterUUID, start, now, engine.ContainerNodes(nodeMap))
 	if err != nil {
 		logging.ForOrg(orgIDStr, clusterUUID).Warnf(
 			"node GPU card inventory unavailable; time-slicing savings bounded to one card per node: %v", err)

@@ -57,7 +57,10 @@ func ComputeAndPersistNodeGPUTimeSlicingRecs(
 	// The card inventory bounds each node's total savings (#1002). It is an
 	// input to the bound, not a gate: when it is unavailable every node counts
 	// as one card, which understates but never leaves the total unbounded.
-	cards, err := QueryNodeGPUCards(ctx, pool, orgID, clusterUUID, start, now)
+	// The nodes are the ones the recommendation query just reported, so the
+	// inventory read costs one probe per node instead of the whole window
+	// (#1189).
+	cards, err := QueryNodeGPUCards(ctx, pool, orgID, clusterUUID, start, now, ContainerNodes(nodeMap))
 	if err != nil {
 		logging.ForOrg(orgID, clusterUUID).Warnf(
 			"node GPU card inventory unavailable; time-slicing savings bounded to one card per node: %v", err)

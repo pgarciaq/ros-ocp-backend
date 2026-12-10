@@ -177,6 +177,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The node card-inventory read costs one index probe per node, not the
+  cluster's whole window
+  ([#1189](https://github.com/pgarciaq/ros-ocp-backend/issues/1189)):** #1163
+  made "the latest digest day wins" the rule, and the read that answers it
+  scanned every node-day in the term's window — `DISTINCT ON (node)` over the
+  window's rows — so its cost grew with the window and the cluster's node count
+  at once: 28 ms at 1,000 nodes over 30 days and 95 ms over 90, paid once per
+  cluster per node-list page and twice per recommendation cycle. It also read a
+  whole cluster to answer for a single node: the detail page's read, and each
+  page of node triples. Every caller already holds the nodes it is about to
+  price — a page's triples, the recommendation query's container→node map, the
+  detail page's one node — so `QueryNodeGPUCards` now takes that set and probes
+  each node once with a backward index scan and `LIMIT 1`; an empty set issues
+  no query and there is no "every node" mode. Cost: 28.2 ms → 5.5 ms at 1,000
+  nodes over 30 days and 95.3 ms → 5.2 ms over a 90-day window, 1.4 ms → 1.2 ms
+  at 200 nodes, and on a 5,000-node cluster 157 ms → 0.30 ms when the 16 GPU
+  nodes are named (12.5 ms when all 5,000 are); rows touched fall from one per
+  node-day to one per node, and the rows touched no longer change with the
+  window's length. Measured min-of-20/30 interleaved on a production-shaped
+  month partition (150,000 node-days across 20 tenants). No new index, and no
+  number changes: the inventory map is only ever read at the nodes passed in.
+
 - **GPU savings are bounded by the cards a node has now, once
   ([#1163](https://github.com/pgarciaq/ros-ocp-backend/issues/1163)):** the
   bound on "how many cards can this node's time-slicing save" had five owners
@@ -214,9 +236,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `bucket_date` too), the planner does not choose it for the ascending
   ordering either, it left the 1,000-node read unchanged and doubled the
   200-node one (2.7 → 5.1 ms), cost no measurable write throughput, and added
-  79 B of index per node-day. Row-level savings that were overstated on
-  multi-model, multi-term or card-removal clusters are now lower, which is the
-  point.
+  79 B of index per node-day. That whole-window read does not ship: #1189
+  replaced it with one index probe per node before the release, so the inventory
+  now costs less than the window maximum it replaced. Row-level savings that were
+  overstated on multi-model, multi-term or card-removal clusters are now lower,
+  which is the point.
 
 - **Freed-CPU savings are re-derived exactly, not from the truncated cores
   000228 repriced

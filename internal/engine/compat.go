@@ -274,6 +274,7 @@ var (
 	GroupGPURecsByNodeAndModel                   = gpu.GroupGPURecsByNodeAndModel
 	BoundNodeTimeslicingRecs                     = gpu.BoundNodeTimeslicingRecs
 	QueryNodeGPUCards                            = gpu.QueryNodeGPUCards
+	ContainerNodes                               = gpu.ContainerNodes
 	ComputeNodeTimeslicingRecForOrg              = gpu.ComputeNodeTimeslicingRecForOrg
 	ComputeNodeTimeslicingRecWithSettings        = gpu.ComputeNodeTimeslicingRecWithSettings
 	ListNodeGPUTimeslicingRecommendationHistory  = gpu.ListNodeGPUTimeslicingRecommendationHistory
