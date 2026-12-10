@@ -94,26 +94,32 @@ jobs:
           echo "OK: rate limiter precedes Rbac (lines $limiter_line < $rbac_line)"
       - name: Run golangci-lint
         run: make lint
-      - name: Fetch the V20 koku-ui pins for the slice coverage check
+      - name: Fetch the V20/V21 koku-ui pins for the slice coverage check
         run: |
           # scripts/review_findings_test.go resolves every changed file in the
-          # V20 pinned ranges of BOTH reviewed repositories, and expects
-          # koku-ui as a sibling checkout (ROOT.parent/koku-ui) — the layout a
-          # local dev tree already has (#995).
+          # pinned ranges of BOTH reviewed repositories, and expects koku-ui as
+          # a sibling checkout (ROOT.parent/koku-ui) — the layout a local dev
+          # tree already has (#995).
           #
-          # The audited tree is this fork's phase branch, and the two pins are
-          # on no advertised upstream ref (checked: none of upstream's 5,455
-          # refs contains either SHA; upstream happened to serve them as
+          # The audited tree is this fork's phase branch, and the pins are on
+          # no advertised upstream ref (checked for V20: none of upstream's
+          # 5,455 refs contains either SHA; upstream happened to serve them as
           # unadvertised objects, which is not a guarantee). So fetch exactly
-          # the two commits, by SHA, from the branch that carries them. That is
-          # ~12 MB in ~3s, and enough for both scripts: the coverage check runs
+          # the commits, by SHA, from the branch that carries them. That is
+          # ~5 MB in ~2s, and enough for both scripts: the coverage check runs
           # `git diff base..head`, the validator `git show head:path`.
+          #
+          # V20 range: 2b167201..a909df3f. V21 range: a909df3f..f1efa6d0 — a
+          # third pin, added when the V21 campaign landed; without it the V21
+          # slice/validator tests fail closed with "pinned revision f1efa6d0
+          # is not in …/koku-ui" (CI run 48432106904).
           DEST="${RUNNER_WORKSPACE:-$(dirname "$GITHUB_WORKSPACE")}/koku-ui"
           git init --quiet "$DEST"
           git -C "$DEST" remote add origin https://github.com/pgarciaq/koku-ui.git
           git -C "$DEST" fetch --quiet --depth 1 origin \
             2b167201c5e99d31708da70728e250cd7202b572 \
-            a909df3f3540226393744f5cc4730efe40f2c387
+            a909df3f3540226393744f5cc4730efe40f2c387 \
+            f1efa6d0ce84d879026203346a4a954b1e0524c5
       - name: Run unit tests
         run: make test
       - name: Race-detector regressions (kafka concurrency core, #804)
