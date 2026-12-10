@@ -177,6 +177,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A VM with one idle and one busy GPU is no longer resized to a CPU-only
+  instance ([#1160](https://github.com/pgarciaq/ros-ocp-backend/issues/1160)):**
+  `remove_gpu` speaks for the worst-scoring device, and with an idle card beside
+  a busy one the idle card wins — but `RequireGPUInstance` was decided from that
+  action alone, never from the active count. The recommendation therefore said
+  `recommended_gpu_action: remove_gpu` and `gpu_count: 1` while naming a
+  CPU-only instance type, so applying it removed the GPU the workload was still
+  using. The flag now consults the active count, and the equal-size shortcut
+  applies the same rule instead of copying the current GPU type: the
+  recommended instance carries a GPU if and only if the recommendation still
+  requires one. Applies to the server, the `robne` CLI and the packaged
+  `librobne` copy.
 - **`duration_in_hours` reports the window the p95 was computed over
   ([#1155](https://github.com/pgarciaq/ros-ocp-backend/issues/1155)):** both
   detail builders read a fixed `24` / `168` / `360` table, so an org or
