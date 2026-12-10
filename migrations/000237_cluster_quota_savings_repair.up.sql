@@ -45,3 +45,7 @@ WHERE cpu_request_hard IS NOT NULL
   AND cpu_request_recommended > 0
   AND cpu_request_hard > cpu_request_recommended
   AND savings_cpu_millicores_freed IS DISTINCT FROM cpu_request_hard - cpu_request_recommended;
+
+-- Rollout note: none required. The column, its name and its unit are unchanged,
+-- and this statement only rewrites stored values, so readers and writers on
+-- either side of the rollout are unaffected.
