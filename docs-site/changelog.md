@@ -177,6 +177,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Freed-CPU savings are re-derived exactly, not from the truncated cores
+  000228 repriced
+  ([#1164](https://github.com/pgarciaq/ros-ocp-backend/issues/1164)):** the
+  cluster-quota writer stored `capacity_freed` as whole cores and divided
+  `CapacityFreed.CPUMillicores` before storing it, so a 1500 mC saving recorded
+  `1` and a 900 mC saving recorded `0`, which the nullable helper turned into
+  `NULL`. `000228` renamed the column to millicores and multiplied the whole
+  cores by 1000, which preserved the truncation: repricing that row before the
+  next recommendation cycle shows 1000 mC instead of 1500. Both operands —
+  `cpu_request_hard` and `cpu_request_recommended` — were written in exact
+  millicores all along, so migration `000237` re-derives the saving as their
+  delta, which is the identity the writer itself uses (`hard > 0`, `rec > 0`,
+  `rec < hard`, `0` → `NULL`). It repairs truncated values and, deliberately,
+  the sub-1000 mC savings the truncation destroyed outright, which had been
+  reported as no saving at all. The predicate is the writer's own invariant, so
+  the migration is a no-op on a fresh install, touches no row the current writer
+  produced, and re-running it updates nothing. Rows with an unusable operand
+  pair keep their value and are counted by the census documented in the
+  migration. The down migration is a deliberate no-op: nothing distinguishes a
+  legacy row from a correct one, and re-truncating would restore the defect it
+  removes.
 - **A completed reship no longer turns its own placeholder into a disabled
   cluster override
   ([#1161](https://github.com/pgarciaq/ros-ocp-backend/issues/1161)):** an

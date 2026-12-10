@@ -1,0 +1,15 @@
+-- #1164 has no lossless inverse, so this executes nothing.
+--
+-- The up migration replaces a truncated saving with the exact one. Nothing in
+-- the row distinguishes a legacy value from one the current writer produced
+-- correctly, so any reverse has to guess. Re-truncating every row
+-- (savings / 1000 * 1000, NULL when the result is 0) would reintroduce the very
+-- understatement this repair removes — on exact rows too, including ones written
+-- after the upgrade — and would make the down migration the defect it is meant
+-- to undo.
+--
+-- 000228's down migration already restores the predecessor representation
+-- (whole cores, NULL for no saving) and remains the only path back to it; it is
+-- reached by downgrading past 228, which this migration cannot pre-empt.
+-- TestMigrationClusterQuotaSavingsRepair exercises the no-op and asserts the
+-- repaired values survive it.
