@@ -24,6 +24,13 @@
 //
 // Lookup misses fail open at request time: a route with no entry is not
 // checked. The coverage test is what keeps the table in step with the router.
+//
+// Each row also declares its Grain — the RBAC dimension the route's data is
+// bounded by (#1162 §5). That is a second, independent contract: not "what may
+// a client send" but "which grant narrows what comes back". It is checked for
+// completeness, never enforced, and it exists because the #1162 findings were
+// not buggy helpers but undeclared decisions — each surface answered "does RBAC
+// narrow me?" on its own, and several answered wrong.
 package queryvocab
 
 import (
@@ -33,8 +40,52 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
 )
 
+// Grain is the RBAC dimension a route's served data must be bounded by. It is
+// the written-down answer to "which grant narrows this route?" — the question
+// #1162 found answered differently, or not at all, at each surface.
+//
+// The values are the lattice's dimensions, not the payload's columns:
+//
+//   - GrainCluster rows are one cluster or an aggregate over clusters; an
+//     openshift.cluster grant narrows them.
+//   - GrainNamespace rows carry a namespace (project); an openshift.project
+//     grant narrows them. Container and workload rows are namespace grain
+//     (#1020): openshift.node names nodes, not containers.
+//   - GrainNode rows carry a node; an openshift.node grant narrows them.
+//   - GrainOrg covers the org's own data that no OpenShift data grant narrows:
+//     settings, capabilities, reference material scoped to the tenant.
+//   - GrainNone serves no org data at all: the served spec, health probes,
+//     static metadata.
+//
+// This is a declaration, not an enforcement input. The gate at request time
+// still reads the vocabulary lists above; the grain is checked only for
+// completeness (every registered route declares one) so that a new surface's
+// grain is a reviewable decision rather than an accident of which helper it
+// happened to call. The behavioral half is per-surface probes — no generic
+// proof follows from the declaration.
+type Grain string
+
+const (
+	GrainOrg       Grain = "org"
+	GrainCluster   Grain = "cluster"
+	GrainNamespace Grain = "namespace"
+	GrainNode      Grain = "node"
+	GrainNone      Grain = "none"
+)
+
+// Known reports whether g is one of the five declared grains.
+func (g Grain) Known() bool {
+	switch g {
+	case GrainOrg, GrainCluster, GrainNamespace, GrainNode, GrainNone:
+		return true
+	}
+	return false
+}
+
 // Rule is the query vocabulary of one route pattern.
 type Rule struct {
+	// Grain is the RBAC dimension the route's served data is bounded by.
+	Grain Grain
 	// Params are parameters read only as top-level query parameters: ?limit=10.
 	Params []string
 	// Filters are logical filter names. A name is accepted as ?<name>=,
@@ -85,106 +136,135 @@ func RouteKey(method, path string) string { return method + " " + path }
 // pattern (":recommendation-id"), not a request path.
 var Routes = map[string]Rule{
 	"GET /api/cost-management/v1/recommendations/openshift": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
 		Filters: []string{"category", "cluster", "container", "engine", "gpu_classification", "gpu_idle_state", "gpu_model", "has_gpu", "idle_state", "project", "stale", "term", "workload", "workload_type"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/container": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
 		Filters: []string{"cluster", "container", "engine", "project", "stale", "term", "workload", "workload_type"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/:recommendation-id": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
 		Filters: []string{"engine", "term"},
 		Note:    "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/container/:recommendation-id": {
+		Grain:  GrainNamespace,
 		Params: []string{"cpu-unit", "memory-unit", "true-units"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespaces": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
 		Filters: []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespace": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
 		Filters: []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/openshift/namespace/recommendations": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
 		Filters: []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespaces/:recommendation-id": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
 		Filters: []string{"engine", "term"},
 		Note:    "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespace/:recommendation-id": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
 		Filters: []string{"engine", "term"},
 		Note:    "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespaces/:recommendation-id/history": {
+		Grain:   GrainNamespace,
 		Params:  []string{"limit"},
 		Filters: []string{"engine", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/history": {
+		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container", "engine", "hosted_cluster_id", "project", "term", "workload"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality": {
+		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container", "engine", "project", "term", "workload"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/containers": {
+		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container", "engine", "project", "term", "workload"},
 	},
 	// Fleet/period aggregate for the dashboard header (#1039). It reads the same
 	// filters as the containers list but no pagination, ordering or format.
 	"GET /api/cost-management/v1/recommendations/openshift/quality/summary": {
+		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "start_date"},
 		Filters: []string{"cluster", "container", "engine", "project", "workload"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/pvcs": {
+		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "engine", "project", "pvc_name", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/vms": {
+		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "engine", "project", "term", "vm_name"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/gpu": {
+		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container_name", "engine", "project", "term", "workload"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/snapshots": {
+		Grain:   GrainCluster,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "engine", "snapshot_name", "term"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/workload-types": {Note: "static metadata; no query parameters are read"},
+	"GET /api/cost-management/v1/recommendations/openshift/workload-types": {
+		Grain: GrainNamespace,
+		Note:  "data-derived from org_container_keys and namespace-scoped (#1162); no query parameters are read",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/notification-codes": {
+		Grain:   GrainNone,
 		Filters: []string{"plugin"},
 		Note:    "reference table served before the identity middleware; filter[plugin] narrows by plugin",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/openapi.json": {
-		Note: "serves the OpenAPI document; no query parameters are read",
+		Grain: GrainNone,
+		Note:  "serves the OpenAPI document; no query parameters are read",
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/fleet-summary": {Note: "fleet aggregate, RBAC-scoped; no query parameters are read"},
+	"GET /api/cost-management/v1/recommendations/openshift/fleet-summary": {
+		Grain: GrainNamespace,
+		Note:  "fleet aggregate, RBAC-scoped; no query parameters are read",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/savings-summary": {
+		Grain:   GrainNamespace,
 		Params:  []string{"format"},
 		Filters: []string{"cluster", "engine", "project", "term"},
 		GroupBy: []string{"idle_state", "tag:*"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/clusters": {
+		Grain:   GrainCluster,
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{"category", "cluster", "cluster_uuid", "engine", "idle_state", "stale", "term"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/clusters/:cluster": {
+		Grain: GrainCluster,
 		// No limit/offset/order_by: the row is one object and namespaces[] is a
 		// fixed savings-desc slice sized by namespaces_limit. Declaring paging
 		// keys here would accept them and ignore them.
@@ -194,131 +274,210 @@ var Routes = map[string]Rule{
 		Note:    "filter[cluster] resolves the path identity (include), so a second, different cluster is an ambiguous request (400); the namespaces[] slice narrows by the same namespace filters as /namespaces",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/fleet-heatmap": {
+		Grain:   GrainCluster,
 		Params:  []string{"metric"},
 		Filters: []string{"cluster", "engine", "term"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/capabilities": {Note: "static capability metadata; no query parameters are read"},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/capabilities": {
+		Grain: GrainOrg,
+		Note:  "static capability metadata; no query parameters are read",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/containers/:recommendation-id/oom-timeline": {
+		Grain:  GrainNamespace,
 		Params: []string{"end_date", "start_date"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quota/:quota-id/trend": {
+		Grain:  GrainNamespace,
 		Params: []string{"end_date", "start_date"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/settings/terms": {
+		Grain:  GrainOrg,
 		Params: []string{"recommendation_type"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/idle-detection":  {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/quota":           {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/cluster-quota":   {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/vm":              {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/vm/terms":        {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/hcp-correlation": {Note: "settings reader: path parameters only, no query parameters"},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/idle-detection": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/quota": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/cluster-quota": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/vm": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/vm/terms": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/hcp-correlation": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/settings/thresholds": {
+		Grain:  GrainOrg,
 		Params: []string{"recommendation_type"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/snapshot":       {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/container":      {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/namespace":      {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/node":           {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/gpu":            {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/pvc":            {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/business-hours": {Note: "settings reader: path parameters only, no query parameters"},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/snapshot": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/container": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/namespace": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/node": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/gpu": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/pvc": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/business-hours": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/settings/business-hours/effective": {
+		Grain:  GrainOrg,
 		Params: []string{"cluster_id", "namespace"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id":                       {Note: "settings reader: path parameters only, no query parameters"},
-	"GET /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace": {Note: "settings reader: path parameters only, no query parameters"},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
+	"GET /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace": {
+		Grain: GrainOrg,
+		Note:  "settings reader: path parameters only, no query parameters",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/nodes": {
+		Grain:   GrainNode,
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{"category", "cluster", "engine", "instance_type", "machineset_name", "node", "term"},
 		GroupBy: []string{"cluster"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/nodes/utilization": {
+		Grain:   GrainNode,
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{"category", "cluster", "engine", "instance_type", "machineset_name", "node", "term"},
 		GroupBy: []string{"cluster"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/nodes/:node": {
+		Grain:   GrainNode,
 		Params:  []string{"cluster", "cluster_uuid", "end_date", "include", "start_date"},
 		Filters: []string{"cluster", "cluster_uuid", "engine", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/machinesets": {
+		Grain:   GrainCluster,
 		Params:  []string{"after", "cluster_uuid", "format", "limit", "machineset_name", "offset", "term"},
 		Filters: []string{"cluster", "machineset_name", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/node/:id/hourly-utilization": {
+		Grain:   GrainNode,
 		Params:  []string{"cluster", "cluster_uuid", "days", "term"},
 		Filters: []string{"cluster", "cluster_uuid", "days", "term"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/gpu": {Note: "fleet-wide GPU summary; no query parameters are read"},
+	"GET /api/cost-management/v1/recommendations/openshift/gpu": {
+		Grain: GrainCluster,
+		Note:  "fleet-wide GPU summary; no query parameters are read",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing": {
+		Grain:   GrainNode,
 		Params:  []string{"after", "format", "include", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{"cluster", "engine", "gpu_model", "node", "term"},
 		GroupBy: []string{"cluster"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing/history": {
+		Grain:   GrainNode,
 		Params:  []string{"cluster", "cluster_id", "cluster_uuid", "gpu_model", "limit", "node_name", "offset", "order_by", "order_how", "term"},
 		Filters: []string{"cluster", "cluster_uuid", "engine", "gpu_model", "node", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing/:node": {
+		Grain:   GrainNode,
 		Params:  []string{"cluster", "cluster_uuid", "include"},
 		Filters: []string{"cluster", "cluster_uuid", "gpu_model", "term"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/mig": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{"cluster", "engine", "gpu_idle_state", "project", "term", "workload"},
 		GroupBy: []string{"cluster", "namespace", "project"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/pvcs": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how", "persistentvolumeclaim"},
 		Filters: []string{"classification", "cluster", "engine", "project", "pvc_name", "recommendation_type", "storageclass", "term"},
 		GroupBy: []string{"cluster", "namespace", "project"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/pvcs/detail": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cluster", "cluster_uuid", "include", "namespace", "persistentvolumeclaim", "pvc_name"},
 		Filters: []string{"cluster", "cluster_uuid", "project"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quota": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{"cluster", "engine", "project", "quota_name", "recommendation_type", "resource_quota_name", "risk_level", "term"},
 		GroupBy: []string{"cluster", "project"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quota/detail": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cluster", "cluster_uuid", "include", "namespace", "quota_name"},
 		Filters: []string{"cluster", "cluster_uuid", "engine", "project", "quota_name", "resource_quota_name", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/cluster-quota": {
+		Grain:   GrainCluster,
 		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "crq", "engine", "project", "recommendation_type", "risk_level", "term"},
 		GroupBy: []string{"cluster"},
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/cluster-quota/detail": {
+		Grain:   GrainCluster,
 		Params:  []string{"cluster", "cluster_quota_name", "cluster_uuid", "include"},
 		Filters: []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "cluster_uuid", "crq", "engine", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots": {
+		Grain:   GrainNamespace,
 		Params:  []string{"after", "format", "include", "limit", "offset", "order_by", "order_how", "source_pvc_name"},
 		Filters: []string{"classification", "cluster", "engine", "project", "pvc_name", "recommendation_type", "term"},
 		GroupBy: []string{"cluster", "namespace", "project"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots/summary": {
+		Grain:   GrainNamespace,
 		Params:  []string{"limit", "offset", "order_by", "order_how"},
 		Filters: []string{"cluster", "engine", "project", "recommendation_type", "term"},
 		GroupBy: []string{"cluster", "namespace", "project"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots/age-distribution": {
+		Grain:  GrainNamespace,
 		Params: []string{"bucket_boundaries"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/snapshots/cost-by-type": {Note: "aggregate over the caller's snapshots; no query parameters are read"},
+	"GET /api/cost-management/v1/recommendations/openshift/snapshots/cost-by-type": {
+		Grain: GrainNamespace,
+		Note:  "aggregate over the caller's snapshots; no query parameters are read",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm": {
+		Grain:  GrainNamespace,
 		Params: []string{"after", "format", "limit", "offset", "order_by", "order_how"},
 		Filters: []string{
 			"category", "cluster", "confidence", "engine", "guest_agent_detected",
@@ -330,14 +489,17 @@ var Routes = map[string]Rule{
 		Tags:    true,
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/detail": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cluster", "cluster_uuid", "engine", "include", "namespace", "vm_name"},
 		Filters: []string{"cluster", "cluster_uuid", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vms/:vm_name/history": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cluster", "cluster_id", "cluster_uuid", "engine", "format", "limit", "namespace", "offset", "vm_name"},
 		Filters: []string{"cluster", "cluster_uuid", "project", "term"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/instance-types": {
+		Grain: GrainCluster,
 		// #979: the catalog is cluster-grain, so this is a one-cluster surface —
 		// the identity spellings plus the three filter modes (see
 		// query-parameters.md#cluster-filter).
@@ -345,71 +507,176 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity": {
+		Grain:   GrainNamespace,
 		Params:  []string{"cluster", "cluster_uuid", "days", "namespace", "term", "vm_name"},
 		Filters: []string{"cluster", "cluster_uuid", "days", "project", "term", "vm_name"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp": {
+		Grain:   GrainCluster,
 		Params:  []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
 		Filters: []string{"cluster", "container", "engine", "hosted_cluster_id", "project", "scope", "stale", "term", "workload", "workload_type"},
 		GroupBy: []string{"hosted_cluster_id", "namespace"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/fleet-capacity": {
+		Grain:   GrainCluster,
 		Params:  []string{"cluster", "cluster_uuid"},
 		Filters: []string{"cluster", "cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/fleet-capacity/history": {
+		Grain:   GrainCluster,
 		Params:  []string{"cluster", "cluster_uuid", "limit", "offset"},
 		Filters: []string{"cluster", "cluster_uuid"},
 	},
-	"GET /api/cost-management/v1/recommendations/openshift/hcp/advisories": {Note: "advisory catalog; no query parameters are read"},
+	"GET /api/cost-management/v1/recommendations/openshift/hcp/advisories": {
+		Grain: GrainCluster,
+		Note:  "advisory catalog; no query parameters are read",
+	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/:recommendation-id": {
+		Grain:   GrainCluster,
 		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
 		Filters: []string{"engine", "scope", "term"},
 		Note:    "term and engine shape the response; scope selects the HCP scope of the lookup",
 	},
 	"PUT /api/cost-management/v1/recommendations/openshift/settings/terms": {
+		Grain:  GrainOrg,
 		Params: []string{"recommendation_type"},
 	},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/idle-detection":  {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/quota":           {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/cluster-quota":   {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/vm":              {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/vm/terms":        {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/hcp-correlation": {Note: "settings mutation: request body, no query parameters"},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/idle-detection": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/quota": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/cluster-quota": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/vm": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/vm/terms": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/hcp-correlation": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
 	"PUT /api/cost-management/v1/recommendations/openshift/settings/thresholds": {
+		Grain:  GrainOrg,
 		Params: []string{"recommendation_type"},
 	},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/snapshot":                                                  {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/business-hours":                                            {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id":                       {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace": {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/container":                                                 {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/namespace":                                                 {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/node":                                                      {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/gpu":                                                       {Note: "settings mutation: request body, no query parameters"},
-	"PUT /api/cost-management/v1/recommendations/openshift/settings/pvc":                                                       {Note: "settings mutation: request body, no query parameters"},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/snapshot": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/business-hours": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/container": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/namespace": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/node": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/gpu": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"PUT /api/cost-management/v1/recommendations/openshift/settings/pvc": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
 	"DELETE /api/cost-management/v1/recommendations/openshift/settings/terms": {
+		Grain:  GrainOrg,
 		Params: []string{"recommendation_type"},
 	},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/idle-detection":  {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/quota":           {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/cluster-quota":   {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/vm":              {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/vm/terms":        {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/hcp-correlation": {Note: "settings mutation: request body, no query parameters"},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/idle-detection": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/quota": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/cluster-quota": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/vm": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/vm/terms": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/hcp-correlation": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
 	"DELETE /api/cost-management/v1/recommendations/openshift/settings/thresholds": {
+		Grain:  GrainOrg,
 		Params: []string{"recommendation_type"},
 	},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot":                                                  {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate":                                        {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours":                                            {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id":                       {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace": {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/container":                                                 {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/namespace":                                                 {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/node":                                                      {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/gpu":                                                       {Note: "settings mutation: request body, no query parameters"},
-	"DELETE /api/cost-management/v1/recommendations/openshift/settings/pvc":                                                       {Note: "settings mutation: request body, no query parameters"},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/snapshot/cost-rate": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/business-hours/clusters/:cluster_id/namespaces/:namespace": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/container": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/namespace": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/node": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/gpu": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
+	"DELETE /api/cost-management/v1/recommendations/openshift/settings/pvc": {
+		Grain: GrainOrg,
+		Note:  "settings mutation: request body, no query parameters",
+	},
 }
 
 // Lookup returns the vocabulary for a matched route pattern.

@@ -340,3 +340,64 @@ func splitRouteKey(t *testing.T, key string) (method, path string) {
 	}
 	return method, path
 }
+
+// TestRouteVocabularyDeclaresGrain is the §5 half of the #1162 contract: every
+// route the server registers must declare the RBAC grain its data is bounded
+// by, so a new surface's grain is a reviewed decision instead of whatever
+// helper it happened to call. This is the one gate that would have failed before
+// #1162 — the surfaces that issue fixed were wrong not because a helper was
+// buggy in isolation but because nobody had written down which grant was
+// supposed to narrow them.
+//
+// Honest limit, repeated here because a reader will look for it: this checks the
+// declaration, not the behavior. Nothing generically proves that a route
+// declaring GrainNamespace actually applies the namespace predicate — the
+// behavioral coverage is the per-surface probes (#1162's section 4 tests, #1188
+// for the VM family).
+func TestRouteVocabularyDeclaresGrain(t *testing.T) {
+	registered := registeredV1Routes(t)
+
+	var undeclared []string
+	for key := range registered {
+		method, path := splitRouteKey(t, key)
+		rule, ok := queryvocab.Lookup(method, path)
+		if !ok {
+			// Covered (and reported) by TestRouteVocabularyCoversEveryRegisteredRoute.
+			continue
+		}
+		if rule.Grain == "" {
+			undeclared = append(undeclared, key)
+			continue
+		}
+		if !rule.Grain.Known() {
+			t.Errorf("%s: unknown grain %q (want one of org, cluster, namespace, node, none)", key, rule.Grain)
+		}
+	}
+	sort.Strings(undeclared)
+	if len(undeclared) > 0 {
+		t.Fatalf("%d registered route(s) declare no RBAC grain in internal/api/queryvocab/vocab.go:\n  %s\n\n"+
+			"Add Grain to the row: GrainNone for a route serving no org data (spec, health, "+
+			"static reference), GrainOrg for org-scoped configuration no OpenShift grant "+
+			"narrows, or the grant dimension the served rows carry.",
+			len(undeclared), strings.Join(undeclared, "\n  "))
+	}
+}
+
+// TestGrainVocabularyIsClosed pins the declared vocabulary. A sixth grain would
+// silently exempt a surface from the review the five existing values describe.
+func TestGrainVocabularyIsClosed(t *testing.T) {
+	for _, g := range []queryvocab.Grain{
+		queryvocab.GrainOrg,
+		queryvocab.GrainCluster,
+		queryvocab.GrainNamespace,
+		queryvocab.GrainNode,
+		queryvocab.GrainNone,
+	} {
+		if !g.Known() {
+			t.Errorf("declared constant %q does not report Known()", g)
+		}
+	}
+	if queryvocab.Grain("workload").Known() {
+		t.Error("an undeclared grain reports Known(); the vocabulary is not closed")
+	}
+}
