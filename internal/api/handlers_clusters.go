@@ -23,6 +23,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 )
 
 // ClusterListItem is one row of GET .../clusters (#978): the cluster dimension
@@ -250,6 +251,15 @@ func GetClusterDetail(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "cluster is required"})
 	}
 
+	// #1162: this row IS the cluster, so the grain is answered here rather than
+	// by the shared detail resolver (which answers "which cluster"). ModeNone —
+	// a project-only identity, a project wildcard, a node-only identity,
+	// settings only, or an explicitly empty cluster grant — is not-found,
+	// matching the list's empty page.
+	if clusterGrainDenied(userPerms) {
+		return c.JSON(http.StatusNotFound, echo.Map{"status": "error", "message": "cluster not found"})
+	}
+
 	scope, scopeErr := detailScopeForIdentity(ctx, pool, orgID, userPerms, identity, c)
 	if scopeErr != nil {
 		return respondClusterFilterScopeError(c, scopeErr, "unable to fetch cluster")
@@ -408,13 +418,24 @@ func clusterIdleStateFilters(c echo.Context) ([]string, error) {
 // recommendation rows for, including a cluster missing from `clusters`
 // (the fleet rollup's LEFT JOIN behaviour). empty means the request resolved
 // to nothing and renders the non-disclosing empty page.
+//
+// #1162: the grain is Scope.ClusterGrain. ModeNone — a project-only identity, a
+// project wildcard, a node-only identity, settings only, or an explicitly empty
+// cluster grant — is the empty page, the same answer GetClusterDetail gives
+// through the same predicate. Before this, the list asked
+// fleetSummaryNeedsClusterFilter, which reports "no filter" for every identity
+// holding no cluster grant, so the list and the detail disagreed about one
+// grain (V21-LEG1-S03-01/S03-02).
 func clusterListRBACScope(ctx context.Context, pool *pgxpool.Pool, orgID string, userPerms map[string][]string, c echo.Context) ([]string, bool, error) {
-	restricted := fleetSummaryNeedsClusterFilter(userPerms)
+	grain := rbac.ResolveScope(userPerms).ClusterGrain
 	scope, err := resolveClusterFilterScope(ctx, pool, orgID, c)
 	if err != nil {
 		return nil, false, err
 	}
-	if !restricted && !scope.Active() {
+	if grain.Mode == rbac.ModeNone {
+		return nil, true, nil
+	}
+	if grain.Mode == rbac.ModeAll && !scope.Active() {
 		return nil, false, nil
 	}
 	all, err := getClustersForOrg(ctx, orgID)

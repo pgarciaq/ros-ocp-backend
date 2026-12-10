@@ -18,6 +18,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 )
 
 // clusterFilterScope is a client cluster filter resolved to cluster UUIDs
@@ -550,11 +551,20 @@ func detailScopeForRequest(
 // for the per-cluster history routes: they also accept the legacy cluster_id
 // spelling, which no other route reads.
 //
-// #1119: a node-only identity holds no cluster-grain grant, so the resolved
-// detail is not-found. The empty allowed set still runs the full resolution so
-// an invalid filter value keeps its 400 before the empty-scope answer, the #977
-// precedence. Node-grain history surfaces opt out through the node-grain
-// variants below.
+// The question here is "which cluster does this row live on", so the answer is
+// the cluster BOUND (Scope.Clusters), not cluster grain: a project-only
+// identity holds the unqualified cluster bound and may still resolve its own
+// namespace's quota, PVC or VM on any cluster (#998). What it may not do is
+// read a row that IS the cluster; those routes deny through clusterGrainDenied
+// themselves (the cluster detail, cluster-quota) because grain is per surface,
+// not per resolver (#1162).
+//
+// #1119: a caller with no namespace grant — node-only, settings-only, or an
+// explicitly empty project grant — resolves to not-found, since every row this
+// resolves is container- or namespace-grain. The empty allowed set still runs
+// the full resolution so an invalid filter value keeps its 400 before the
+// empty-scope answer, the #977 precedence. Node-grain history surfaces opt out
+// through the node-grain variants below.
 func detailScopeForIdentity(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -563,7 +573,7 @@ func detailScopeForIdentity(
 	identity string,
 	c echo.Context,
 ) (detailClusterScope, error) {
-	if workloadGrainDenied(userPerms) {
+	if rbac.ResolveScope(userPerms).Namespaces.Mode == rbac.ModeNone {
 		return resolveDetailClusterScope(ctx, pool, orgID, []string{}, false, []string{identity}, c)
 	}
 	return detailScopeForNodeGrainIdentity(ctx, pool, orgID, userPerms, identity, c)

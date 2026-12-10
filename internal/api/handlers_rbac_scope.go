@@ -82,19 +82,30 @@ func dataProjectScope(userPerms map[string][]string) ([]string, bool) {
 	return projectPerms, true
 }
 
-// readerClusterAllowed reports whether the caller's server-owned cluster
-// scope admits the given cluster (#752). Detail and trend paths use this to
-// return their not-found response for out-of-scope resolves —
-// indistinguishable from unknown IDs (Koku's queryset convention: an
-// RBAC-filtered queryset makes get_object 404).
+// readerClusterAllowed reports whether the caller may resolve a row in the
+// given cluster (#752). Detail and trend paths use this to return their
+// not-found response for out-of-scope resolves — indistinguishable from
+// unknown IDs (Koku's queryset convention: an RBAC-filtered queryset makes
+// get_object 404).
+//
+// The rows these paths resolve are container- and namespace-grain, so the
+// question is two decisions from the #1162 lattice, not one: does the caller
+// hold a namespace grant at all, and does the cluster bound admit this
+// cluster. Namespaces = ModeNone is what denies a node-only identity here
+// (#1119); a project-only identity holds Namespaces = Some and
+// Clusters = All (unqualified), which is why it keeps resolving its own
+// namespace on every cluster.
 func readerClusterAllowed(c echo.Context, cluster string) bool {
 	userPerms := get_user_permissions(c)
-	// #1119: node-only is denied at cluster/namespace grain outright.
-	if workloadGrainDenied(userPerms) {
+	scope := rbac.ResolveScope(userPerms)
+	if scope.Namespaces.Mode == rbac.ModeNone {
 		return false
 	}
-	if !fleetSummaryNeedsClusterFilter(userPerms) {
+	if scope.Clusters.Mode == rbac.ModeAll {
 		return true
+	}
+	if scope.Clusters.Mode == rbac.ModeNone {
+		return false
 	}
 	return len(filterClustersByRBAC([]string{cluster}, userPerms)) > 0
 }
@@ -112,19 +123,21 @@ func readerProjectAllowed(c echo.Context, namespace string) bool {
 	return utils.StringInSlice(namespace, allowed)
 }
 
-// clusterGrainDeniedForProjectOnly reports whether the caller holds a project
-// scope but no cluster grant at all (#998). Cluster-grain rows aggregate every
-// namespace on the cluster — and carry the cluster's whole namespace list — so
-// a project grant does not imply its parent cluster: widening one to the other
-// would expose the rest of the cluster, the widening this predicate prevents.
-// Project-only identities therefore get no cluster-grain data, which is also
-// Koku's lattice (no openshift.cluster grant, no cluster-grain access; #753)
-// and the #789 grain split. Handlers pick their own empty shape: SQL readers
-// append `AND 1 = 0`, resolved detail paths return their not-found response.
-func clusterGrainDeniedForProjectOnly(userPerms map[string][]string) bool {
-	if _, projectScoped := dataProjectScope(userPerms); !projectScoped {
-		return false
-	}
-	clusterPerms, ok := userPerms["openshift.cluster"]
-	return !ok || len(clusterPerms) == 0
+// clusterGrainDenied reports whether the caller may read cluster-grain rows at
+// all (#998, #1162).
+//
+// Cluster-grain rows describe a whole cluster — its count, its savings, its
+// whole namespace list, its cluster quota — so they are readable only by a
+// caller holding an openshift.cluster grant. Before #1162 this was answered by
+// asking the namespace-grain helper dataProjectScope, which reports a project
+// wildcard as "unscoped": the wildcard therefore read as a cluster grant and
+// cleared the deny (V21-LEG5-API-A-02). The lattice answers it directly:
+// ClusterGrain is ModeNone for project-only, project-wildcard, node-only,
+// settings-only and an explicitly empty cluster grant, and only ModeSome or
+// ModeAll for a real openshift.cluster grant.
+//
+// Handlers pick their own empty shape: SQL readers append `AND 1 = 0`,
+// resolved detail paths return their not-found response.
+func clusterGrainDenied(userPerms map[string][]string) bool {
+	return rbac.ResolveScope(userPerms).ClusterGrain.Mode == rbac.ModeNone
 }

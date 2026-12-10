@@ -189,7 +189,7 @@ func GetClusterQuotaRecommendations(c echo.Context) error {
 	// imply its parent cluster — a project-only identity gets no cluster-grain
 	// data. Deny clause rather than an early return so the count, the grouped
 	// branch and the CSV path all keep their correct empty shapes.
-	if clusterGrainDeniedForProjectOnly(get_user_permissions(c)) {
+	if clusterGrainDenied(get_user_permissions(c)) {
 		filterSQL += ` AND 1 = 0`
 	}
 	if crqFilter != "" {

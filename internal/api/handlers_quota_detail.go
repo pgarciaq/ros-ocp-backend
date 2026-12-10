@@ -339,7 +339,7 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 	// #998: cluster-grain rows aggregate every namespace on the cluster, so a
 	// project-only identity gets no cluster-quota detail — same decision as the
 	// list, expressed as not-found.
-	if clusterGrainDeniedForProjectOnly(get_user_permissions(c)) {
+	if clusterGrainDenied(get_user_permissions(c)) {
 		return c.JSON(http.StatusNotFound, echo.Map{
 			"status":  "error",
 			"message": "cluster-quota recommendation not found",
