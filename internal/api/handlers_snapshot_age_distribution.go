@@ -53,9 +53,11 @@ func GetSnapshotAgeDistribution(c echo.Context) error {
 
 	ctx := c.Request().Context()
 
+	userPerms := get_user_permissions(c)
+
 	// #753 review: this route previously bypassed every RBAC data helper —
 	// scope it to the caller's allowed clusters.
-	allowedClusters, scoped, scopeErr := dataClusterScope(ctx, orgID, get_user_permissions(c))
+	allowedClusters, scoped, scopeErr := dataClusterScope(ctx, orgID, userPerms)
 	if scopeErr != nil {
 		hlog.Errorf("snapshot age distribution: cluster scope failed: %v", scopeErr)
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -80,7 +82,15 @@ func GetSnapshotAgeDistribution(c echo.Context) error {
 	if scoped {
 		clusterFilter = allowedClusters
 	}
-	query, args := buildSnapshotAgeDistributionQuery(orgID, boundaries, clusterFilter)
+	// #1162: snapshot rows are namespace-grain, so a project grant narrows the
+	// buckets to its namespaces. dataProjectScope keeps dataClusterScope's
+	// encoding: nil is unscoped, and a non-nil empty set is the deny
+	// (ANY('{}') matches no row).
+	var namespaceFilter []string
+	if allowedNamespaces, nsScoped := dataProjectScope(userPerms); nsScoped {
+		namespaceFilter = allowedNamespaces
+	}
+	query, args := buildSnapshotAgeDistributionQuery(orgID, boundaries, clusterFilter, namespaceFilter)
 	rows, err := pool.Query(ctx, query, args...)
 	if err != nil {
 		hlog.Errorf("snapshot age distribution query failed: %v", err)
@@ -164,16 +174,21 @@ func parseSnapshotAgeBoundaries(raw string) ([]int, error) {
 
 // buildSnapshotAgeDistributionQuery builds the SQL query for bucketing snapshot ages.
 // allowedClusters is nil for unscoped queries; non-nil scopes the histogram
-// to those clusters (#753).
-func buildSnapshotAgeDistributionQuery(orgID string, boundaries []int, allowedClusters []string) (string, []interface{}) {
+// to those clusters (#753). namespaces follows the same encoding for the
+// namespace half (#1162): nil is unscoped, and a non-nil empty set matches no
+// row, which is the deny.
+func buildSnapshotAgeDistributionQuery(orgID string, boundaries []int, allowedClusters, namespaces []string) (string, []interface{}) {
 	args := []interface{}{orgID}
-	clusterPred := ""
-	paramBase := 2
+	pred := ""
 	if allowedClusters != nil {
 		args = append(args, allowedClusters)
-		clusterPred = ` AND cluster_uuid::text = ANY($2)`
-		paramBase = 3
+		pred += fmt.Sprintf(` AND cluster_uuid::text = ANY($%d)`, len(args))
 	}
+	if namespaces != nil {
+		args = append(args, namespaces)
+		pred += fmt.Sprintf(` AND namespace = ANY($%d::text[])`, len(args))
+	}
+	paramBase := len(args) + 1
 
 	caseParts := make([]string, 0, len(boundaries)+1)
 	for i, b := range boundaries {
@@ -187,7 +202,7 @@ func buildSnapshotAgeDistributionQuery(orgID string, boundaries []int, allowedCl
 		FROM (
 			SELECT CASE ` + strings.Join(caseParts, " ") + ` END AS bucket_idx
 			FROM snapshot_recommendation_sets
-			WHERE org_id = $1` + clusterPred + `
+			WHERE org_id = $1` + pred + `
 		) bucketed
 		GROUP BY bucket_idx
 		ORDER BY bucket_idx`

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -40,10 +41,11 @@ func GetSnapshotCostByType(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
+	userPerms := get_user_permissions(c)
 
 	// #753 review: this route previously bypassed every RBAC data helper —
 	// scope it to the caller's allowed clusters.
-	allowedClusters, scoped, scopeErr := dataClusterScope(ctx, orgID, get_user_permissions(c))
+	allowedClusters, scoped, scopeErr := dataClusterScope(ctx, orgID, userPerms)
 	if scopeErr != nil {
 		hlog.Errorf("snapshot cost-by-type: cluster scope failed: %v", scopeErr)
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -54,6 +56,16 @@ func GetSnapshotCostByType(c echo.Context) error {
 	if scoped && len(allowedClusters) == 0 {
 		return c.JSON(http.StatusOK, SnapshotCostByTypeResponse{Data: []SnapshotCostByTypeItem{}})
 	}
+	// #1162: snapshot rows are namespace-grain. A project grant narrows the
+	// dollars to its namespaces; a caller holding none (node-only,
+	// settings-only) gets the empty shape above instead of the org's totals.
+	var namespaceFilter []string
+	if allowedNamespaces, nsScoped := dataProjectScope(userPerms); nsScoped {
+		if len(allowedNamespaces) == 0 {
+			return c.JSON(http.StatusOK, SnapshotCostByTypeResponse{Data: []SnapshotCostByTypeItem{}})
+		}
+		namespaceFilter = allowedNamespaces
+	}
 
 	query := `
 		SELECT recommendation_type,
@@ -63,8 +75,12 @@ func GetSnapshotCostByType(c echo.Context) error {
 		WHERE org_id = $1`
 	args := []interface{}{orgID}
 	if scoped {
-		query += ` AND cluster_uuid::text = ANY($2)`
+		query += fmt.Sprintf(` AND cluster_uuid::text = ANY($%d)`, len(args)+1)
 		args = append(args, allowedClusters)
+	}
+	if namespaceFilter != nil {
+		query += fmt.Sprintf(` AND namespace = ANY($%d::text[])`, len(args)+1)
+		args = append(args, namespaceFilter)
 	}
 	query += `
 		GROUP BY recommendation_type

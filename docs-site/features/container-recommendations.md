@@ -233,8 +233,11 @@ Tag filters: `filter[tag:<key>]` (requires `ROS_TAGS_ENABLED=true`). See [Tag Fi
 
 ### Workload types
 
-Distinct `workload_type` values for the authenticated org — populate
-`filter[workload_type]` dropdowns dynamically instead of hardcoding kinds:
+Distinct `workload_type` values the caller may read — populate
+`filter[workload_type]` dropdowns dynamically instead of hardcoding kinds. The
+vocabulary is container-grain (`org_container_keys` carries a namespace), so
+`openshift.project` narrows it to the caller's namespaces and `openshift.cluster`
+bounds it to the caller's clusters (#1162); an identity holding neither gets `[]`.
 
 ```http
 GET /api/cost-management/v1/recommendations/openshift/workload-types
@@ -242,7 +245,7 @@ GET /api/cost-management/v1/recommendations/openshift/workload-types
 
 No query parameters. Handler: `GetWorkloadTypes` (`internal/api/handlers_workload_types.go`);
 reads distinct non-empty `workload_type` from `org_container_keys`, sorted ascending.
-Returns `{"data": [...]}` (empty array when the org has no container keys).
+Returns `{"data": [...]}` (empty array when the caller may read no container keys).
 
 Live response (recorded 2026-09-14, org `3340851`):
 

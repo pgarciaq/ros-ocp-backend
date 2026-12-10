@@ -1,6 +1,6 @@
 # Snapshot Staleness
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-10
 
 !!! info "Quick Facts"
     **What it does:** Classifies VolumeSnapshots as orphaned, never-restored, redundant, stale, managed, or active  
@@ -193,7 +193,18 @@ caller may read (`openshift.cluster:*:*`, consistent with quota, PVC, and node p
   `meta.count` of **0** (not **403**), matching other ROS list APIs.
 - **No ROS permissions:** Identity middleware returns **403**.
 
-Project-level filtering via `openshift.project` applies where configured on shared list patterns.
+Snapshot rows are **namespace-grain** (`snapshot_recommendation_sets` carries a
+namespace), so `openshift.project` narrows the list, summary, age-distribution and
+cost-by-type paths to the caller's namespaces — the same grain as container and PVC
+lists (#1162). A project-restricted caller sees only its namespaces' snapshots; an
+empty project grant set denies; a `*` grant names every namespace. `openshift.cluster`
+still bounds the clusters (the two compose).
+
+The one exception is snapshot **recommendation quality**
+(`/quality/snapshots`): migration 000162 stores one row per cluster × snapshot with
+no namespace column, so a project grant is a **deny** there rather than a narrowing —
+there is nothing to narrow by. Pinned by
+`TestGetSnapshotRecommendationQuality_RBACScope`.
 
 A node-only identity (`openshift.node` with no cluster or project grant) names no namespace and no cluster, so the snapshot list, summary, age-distribution, cost-by-type and quality paths answer their empty shape (#1119), never an unfiltered organization inventory.
 

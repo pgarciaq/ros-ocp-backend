@@ -35,27 +35,55 @@ func TestGpuMIGEntryRBACVisible_Eligibility(t *testing.T) {
 		"node grant does not extend to other nodes")
 }
 
-func TestSnapshotRBACClusterFilter_Eligibility(t *testing.T) {
+func TestSnapshotRBACFilter_Grain(t *testing.T) {
 	t.Setenv("RBAC_ENABLE", "true")
 	config.ResetForTest()
 	t.Cleanup(config.ResetForTest) // rebuild config from restored env — no RBACEnabled leak into later tests
 
 	// Settings-only: deny (pre-fix: !hasCluster → no restriction).
-	_, args, _, deny := snapshotRBACClusterFilter(map[string][]string{"settings.write": {"*"}}, 1)
+	_, args, _, deny := snapshotRBACFilter(map[string][]string{"settings.write": {"*"}}, 1)
 	assert.True(t, deny,
 		"settings-only must be denied snapshot rows (pre-fix: absent cluster grant treated as unrestricted)")
 	assert.Empty(t, args)
 
 	// Positive controls.
-	_, _, _, deny = snapshotRBACClusterFilter(map[string][]string{"*": {}}, 1)
+	_, _, _, deny = snapshotRBACFilter(map[string][]string{"*": {}}, 1)
 	assert.False(t, deny, "global wildcard stays unrestricted")
 
-	sql, args, _, deny := snapshotRBACClusterFilter(map[string][]string{"openshift.cluster": {testutil.TestClusterUUID}}, 1)
+	sql, args, next, deny := snapshotRBACFilter(map[string][]string{"openshift.cluster": {testutil.TestClusterUUID}}, 1)
 	require.False(t, deny, "cluster-scoped user is restricted, not denied")
 	require.NotEmpty(t, sql, "cluster scope produces a filter clause")
 	require.Len(t, args, 1)
+	assert.Equal(t, 2, next)
 
 	// Explicit-empty grant: deny (existing behavior — the :311 guard).
-	_, _, _, deny = snapshotRBACClusterFilter(map[string][]string{"openshift.cluster": {}}, 1)
+	_, _, _, deny = snapshotRBACFilter(map[string][]string{"openshift.cluster": {}}, 1)
 	assert.True(t, deny, "explicitly empty cluster grant denies")
+
+	// #1162: snapshot rows are namespace-grain. A project grant used to fall
+	// through to "no restriction" (no cluster key) and now bounds the
+	// namespace; a node-only identity names no namespace and is denied.
+	sql, args, next, deny = snapshotRBACFilter(map[string][]string{"openshift.project": {"ns-a", "ns-b"}}, 1)
+	require.False(t, deny, "a project grant narrows, it does not deny")
+	assert.Equal(t, " AND namespace = ANY($1::text[])", sql)
+	assert.Equal(t, []interface{}{[]string{"ns-a", "ns-b"}}, args)
+	assert.Equal(t, 2, next)
+
+	_, _, _, deny = snapshotRBACFilter(map[string][]string{"openshift.node": {"node-a"}}, 1)
+	assert.True(t, deny, "a node grant names no namespace, so snapshot rows are not its")
+
+	sql, _, _, deny = snapshotRBACFilter(map[string][]string{"openshift.project": {"*"}}, 1)
+	assert.False(t, deny)
+	assert.Empty(t, sql, "a project wildcard is every namespace and bounds nothing")
+
+	// Both grants compose: cluster first, then namespace, with the namespace
+	// placeholder after the cluster ones.
+	sql, args, next, deny = snapshotRBACFilter(map[string][]string{
+		"openshift.cluster": {testutil.TestClusterUUID},
+		"openshift.project": {"ns-a"},
+	}, 1)
+	require.False(t, deny)
+	assert.Equal(t, " AND cluster_uuid IN ($1) AND namespace = ANY($2::text[])", sql)
+	assert.Equal(t, []interface{}{testutil.TestClusterUUID, []string{"ns-a"}}, args)
+	assert.Equal(t, 3, next)
 }

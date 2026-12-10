@@ -1,6 +1,6 @@
 # PVC Right-Sizing
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-10
 
 !!! info "Quick Facts"
     **What it does:** Identifies over-provisioned, under-provisioned (near-full), and orphaned PersistentVolumeClaims  
@@ -427,3 +427,9 @@ no cluster and no namespace, so the PVC list, group-by and CSV paths answer
 their empty shape (`200` with `data: []`), never an unfiltered organization
 inventory (#1119). The same rule governs the `/pvcs/detail` and
 `/quality/pvcs` siblings.
+
+`/pvcs/detail` resolves one PVC in one namespace, so the namespace must also be
+inside the caller's project scope: a project-restricted caller naming another
+namespace's PVC gets `404` — indistinguishable from a PVC that does not exist, the
+same convention the quota detail route follows (#1162). Pinned by
+`TestPVCDetail_ProjectGrantCannotReadAnotherNamespace`.

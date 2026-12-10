@@ -109,6 +109,20 @@ func GetPVCRecommendationDetail(c echo.Context) error {
 	}
 	id.clusterUUID = detailScope.Clusters[0]
 
+	// #1162: PVC recommendations are namespace-grain, so the requested
+	// namespace must also be inside the caller's project scope. Without this a
+	// project-only caller resolved its own cluster (the cluster half is
+	// unqualified for a project grant) and then read any namespace's PVC by
+	// naming it. Out-of-scope stays indistinguishable from not-found, the
+	// #752 convention the quota detail route already follows
+	// (V21-LEG1-S01-02).
+	if !readerProjectAllowed(c, id.namespace) {
+		return c.JSON(http.StatusNotFound, echo.Map{
+			"status":  "not_found",
+			"message": "PVC recommendation not found",
+		})
+	}
+
 	termQuery := pvcRecommendationSelectSQL + `
 		FROM pvc_recommendation_sets` + model.ClusterAliasJoin("pvc_recommendation_sets.org_id", "pvc_recommendation_sets.cluster_uuid", "ca") + `
 		WHERE org_id = $1 AND cluster_uuid = $2 AND namespace = $3 AND persistentvolumeclaim = $4

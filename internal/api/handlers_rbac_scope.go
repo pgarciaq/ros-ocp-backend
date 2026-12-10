@@ -77,16 +77,21 @@ func dataClusterScope(ctx context.Context, orgID string, userPerms map[string][]
 // applies these grants; node-grain surfaces are not project-scoped (#873
 // grain rule).
 func dataProjectScope(userPerms map[string][]string) ([]string, bool) {
-	// #1119: node-only holds no namespace grant — scope to nothing rather than
-	// reading the absent openshift.project key as unrestricted.
-	if workloadGrainDenied(userPerms) {
+	// #1162: one answer to the namespace grain, from the same resolver every
+	// other reader uses. ModeNone covers both #1119's node-only identity and
+	// the settings-only one, and also the combination that used to slip
+	// through: an explicitly empty openshift.cluster grant beside a project
+	// grant reads as no access at any grain (#753), because the cluster
+	// predicate Koku renders for it matches no row.
+	namespaces := rbac.ResolveScope(userPerms).Namespaces
+	switch namespaces.Mode {
+	case rbac.ModeAll:
+		return nil, false
+	case rbac.ModeSome:
+		return namespaces.Values, true
+	default:
 		return []string{}, true
 	}
-	projectPerms, ok := userPerms["openshift.project"]
-	if !ok || utils.StringInSlice("*", projectPerms) {
-		return nil, false
-	}
-	return projectPerms, true
 }
 
 // readerClusterAllowed reports whether the caller may resolve a row in the

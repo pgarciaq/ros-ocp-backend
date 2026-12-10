@@ -141,7 +141,7 @@ func GetSnapshotSummary(c echo.Context) error {
 	args := []interface{}{orgID}
 	argIdx := 2
 
-	rbacSQL, rbacArgs, rbacIdx, rbacDeny := snapshotRBACClusterFilter(userPerms, argIdx)
+	rbacSQL, rbacArgs, rbacIdx, rbacDeny := snapshotRBACFilter(userPerms, argIdx)
 	if rbacDeny {
 		// No readable cluster, so no cluster currency to label the empty page:
 		// pass "" for the org default (a UUID here is not one the caller may read).

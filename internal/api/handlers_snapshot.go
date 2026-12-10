@@ -17,7 +17,6 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 	"github.com/redhatinsights/ros-ocp-backend/internal/notifications"
 	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
-	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 )
 
 // SnapshotRecommendationResponse is a single snapshot recommendation in the API response.
@@ -135,7 +134,7 @@ func GetSnapshotRecommendations(c echo.Context) error {
 	args := []interface{}{orgID}
 	argIdx := 2
 
-	rbacSQL, rbacArgs, rbacIdx, rbacDeny := snapshotRBACClusterFilter(userPerms, argIdx)
+	rbacSQL, rbacArgs, rbacIdx, rbacDeny := snapshotRBACFilter(userPerms, argIdx)
 	if rbacDeny {
 		emptyDisplayCurrency, _ := resolveDisplayCurrency(ctx, orgID, clusterFilter)
 		resp := emptySnapshotListResponse(limit, offset, emptyDisplayCurrency)
@@ -342,41 +341,48 @@ func emptySnapshotListResponse(limit, offset int, currency string) SnapshotRecom
 	return resp
 }
 
-// snapshotRBACClusterFilter returns SQL AND args restricting snapshot rows to clusters
-// the user may read when RBAC is enabled. rbacDeny is true when the user has cluster
-// scope but no permitted clusters.
-func snapshotRBACClusterFilter(userPerms map[string][]string, argIdx int) (sql string, args []interface{}, nextIdx int, deny bool) {
+// snapshotRBACFilter returns the SQL AND args restricting snapshot rows to the
+// caller's readable clusters and namespaces, and rbacDeny when the caller reads
+// none at all.
+//
+// Snapshot rows are namespace-grain (#1162): snapshot_recommendation_sets
+// carries a namespace, so it is the pair the lattice answers — Scope.Clusters
+// for the cluster half and Scope.Namespaces for the namespace half — rather
+// than the cluster-grain ClusterGrain used by snapshot *quality*, whose table
+// (migration 000162) has no namespace column.
+//
+// The cluster half keeps the IN shape the pre-#1162 helper used: the values are
+// text parameters against a uuid column, so PostgreSQL resolves them to uuid
+// and the index still applies, and an uppercase grant still matches (#951).
+func snapshotRBACFilter(userPerms map[string][]string, argIdx int) (sql string, args []interface{}, nextIdx int, deny bool) {
+	scope := rbac.ResolveScope(userPerms)
+	// The two grains are checked separately rather than relying on the
+	// resolver to zero the whole scope together: an explicitly empty cluster
+	// grant does zero it, but a future change there must not silently turn
+	// this adapter into "no cluster clause" for a caller that holds no
+	// cluster.
+	if scope.Namespaces.Mode == rbac.ModeNone || scope.Clusters.Mode == rbac.ModeNone {
+		return "", nil, argIdx, true
+	}
 	nextIdx = argIdx
-	if !config.GetConfig().RBACEnabled {
-		return "", nil, nextIdx, false
+	if scope.Clusters.Mode == rbac.ModeSome {
+		placeholders := make([]string, len(scope.Clusters.Values))
+		args = make([]interface{}, len(scope.Clusters.Values))
+		for i, cu := range scope.Clusters.Values {
+			placeholders[i] = "$" + strconv.Itoa(argIdx+i)
+			args[i] = cu
+		}
+		nextIdx = argIdx + len(scope.Clusters.Values)
+		sql = " AND cluster_uuid IN (" + strings.Join(placeholders, ",") + ")"
 	}
-	if _, ok := userPerms["*"]; ok {
-		return "", nil, nextIdx, false
+	if scope.Namespaces.Mode == rbac.ModeSome {
+		sql += " AND namespace = ANY($" + strconv.Itoa(nextIdx) + "::text[])"
+		args = append(args, scope.Namespaces.Values)
+		nextIdx++
 	}
-	// #1119: node-only holds no workload-grain grant — deny (same shape as the
-	// explicit-empty branch below). The cluster/namespace lattice predicate is
-	// the #1020 discriminator, shared with the container/namespace builders.
-	if !rbac.OpenShiftContainerNamespaceEligible(userPerms) {
-		return "", nil, nextIdx, true
+	if sql == "" {
+		return "", nil, argIdx, false
 	}
-	clusterPerms, hasCluster := userPerms["openshift.cluster"]
-	if !hasCluster {
-		return "", nil, nextIdx, false
-	}
-	if utils.StringInSlice("*", clusterPerms) {
-		return "", nil, nextIdx, false
-	}
-	if len(clusterPerms) == 0 {
-		return "", nil, nextIdx, true
-	}
-	placeholders := make([]string, len(clusterPerms))
-	args = make([]interface{}, len(clusterPerms))
-	for i, cu := range clusterPerms {
-		placeholders[i] = "$" + strconv.Itoa(argIdx+i)
-		args[i] = cu
-	}
-	nextIdx = argIdx + len(clusterPerms)
-	sql = " AND cluster_uuid IN (" + strings.Join(placeholders, ",") + ")"
 	return sql, args, nextIdx, false
 }
 

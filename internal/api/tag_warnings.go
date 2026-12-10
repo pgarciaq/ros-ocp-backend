@@ -14,7 +14,6 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 	"github.com/redhatinsights/ros-ocp-backend/internal/tags"
-	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 )
 
 const (
@@ -58,30 +57,32 @@ type tagWarningScopeResolver func(ctx context.Context) (tagWarningScope, error)
 // (nil); an explicit list scopes; an EMPTY grant is no access (the empty
 // list, not nil) — Koku treats an empty grant as no access.
 //
-// Eligibility is deliberately NOT checked here, and that skip is safe only
-// through an invariant: an ineligible identity either has no project grant
-// (nil here) or an empty one ([] — scoped to nothing), and in the first
-// case the CLUSTER dimension transitively catches the deny, because every
-// caller derives its cluster-scoped flag from Scope.Clusters.Narrowed()
-// (ModeNone for an ineligible identity) or from dataClusterScope, which
-// returns scoped-with-empty for them; requestTagWarningScope adds the
-// #1119 node-only case explicitly. A future caller passing clusterScoped=false
-// for an ineligible, project-absent identity would resurrect the #828 bug class
-// through the requestTagWarningScope gate — do not add such a caller without
-// re-checking this.
+// #1162 removed the invariant this comment used to carry. It said an
+// ineligible identity either had no project grant (nil here, unscoped) or an
+// empty one, leaving the cluster dimension to catch the deny transitively.
+// Scope.Namespaces now answers that directly — an identity holding no
+// namespace grant is ModeNone and returns the empty slice here — so no
+// dimension has to catch a deny the other missed. The nil/empty contract is
+// unchanged and still the one rule callers rely on: nil is unscoped, an empty
+// slice scopes to nothing.
 func projectNamespaceScope(userPerms map[string][]string) []string {
-	cfg := config.GetConfig()
-	if !cfg.RBACEnabled {
+	// #1162: Scope.Namespaces is the one answer to this grain. The three
+	// cases map onto the catalog's nil/empty contract: ModeAll → nil
+	// (unscoped), ModeSome → the granted namespaces, ModeNone → the empty
+	// slice (no access, never unscoped). ModeNone now also covers the
+	// node-only identity this helper used to report as unscoped (nil); the
+	// data-derived catalog is container-grain, so denying it to a caller
+	// holding no namespace grant is the same safe over-warning direction the
+	// cluster deny already takes (#834, #1119).
+	namespaces := rbac.ResolveScope(userPerms).Namespaces
+	switch namespaces.Mode {
+	case rbac.ModeAll:
 		return nil
+	case rbac.ModeSome:
+		return namespaces.Values
+	default:
+		return []string{}
 	}
-	if _, ok := userPerms["*"]; ok {
-		return nil
-	}
-	projectPerms, ok := userPerms["openshift.project"]
-	if !ok || utils.StringInSlice("*", projectPerms) {
-		return nil
-	}
-	return projectPerms
 }
 
 // staticTagWarningScope wraps an already-resolved scope (callers that hold
