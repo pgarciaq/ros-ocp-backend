@@ -1188,3 +1188,55 @@ func TestGetEffectiveSchedule_None(t *testing.T) {
 	assert.Equal(t, "none", resp.ResolvedFrom)
 	assert.False(t, resp.Enabled)
 }
+
+// #1161 S28-02: an org-level PUT marks every cluster reship-pending, and
+// ClearReshipPending cleared only the flag. The leftover marker row then
+// answered "what is stored at this cluster scope" as a disabled schedule, so a
+// later cluster PUT that omitted `enabled` inherited false — 202 with
+// {"enabled": false} for a caller who never asked for that, and the cluster
+// kept producing no business-hours digests.
+func TestSettingsAPI_ClusterPutOmittingEnabledAfterOrgReshipEnables(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	pool := testutil.SetupTestDB(t)
+	orgID := "org-bh-1161-reship-put"
+	clusterID := testutil.TestClusterUUID
+	cleanupBHSchedules(t, pool, orgID)
+	t.Cleanup(func() { cleanupBHSchedules(t, pool, orgID) })
+	seedBHCluster(t, pool, orgID, clusterID)
+
+	e := setupBHTestEcho(t, pool, &recordingReshipTrigger{}, orgID)
+
+	// 1. Org default enabled: the PUT marks every cluster reship-pending.
+	rec := serveBH(t, e, http.MethodPut, settingsBasePath+"/business-hours", validBHPayload())
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+
+	// 2. The reship completes.
+	require.NoError(t, reship.ClearReshipPending(context.Background(), pool, orgID, uuid.MustParse(clusterID)))
+
+	// 3. A cluster PUT that never mentions enabled.
+	omitted := validBHPayload()
+	delete(omitted, "enabled")
+	omitted["schedule"] = map[string]interface{}{
+		"days": []string{"tuesday"}, "start_time": "09:00", "end_time": "18:00",
+	}
+	rec = serveBH(t, e, http.MethodPut, settingsBasePath+"/business-hours/clusters/"+clusterID, omitted)
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+
+	var resp struct {
+		Enabled bool `json:"enabled"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.True(t, resp.Enabled,
+		"a PUT that never mentions enabled must not inherit a system row's false")
+
+	// 4. The stored row is the customer's override and says enabled.
+	var stored, marker bool
+	require.NoError(t, pool.QueryRow(t.Context(), `
+		SELECT enabled, reship_marker FROM business_hours_schedules
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = ''`,
+		orgID, clusterID).Scan(&stored, &marker))
+	assert.True(t, stored)
+	assert.False(t, marker, "a customer write must convert the marker row into an override")
+}

@@ -785,3 +785,102 @@ func TestMigration_ClustersOrgIDSetNotNullFailsOnOrphans(t *testing.T) {
 			strings.Contains(strings.ToLower(err.Error()), "violat"),
 		"expected null/constraint violation, got: %v", err)
 }
+
+// #1161: the reship marker bit and its backfill.
+//
+// The column is NOT NULL DEFAULT false, so every pre-existing row starts as a
+// customer row; the two backfill statements in the migration then claim the
+// rows the reship machinery created. This test runs that migration's actual DML
+// against fixture rows, so a wrong predicate fails here rather than in a
+// customer's deployment.
+func TestMigration_BusinessHoursReshipMarkerBackfill(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	require.True(t, columnExists(t, pool, "business_hours_schedules", "reship_marker"))
+	var nullable, columnDefault string
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT is_nullable, coalesce(column_default, '')
+		FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'business_hours_schedules'
+		  AND column_name = 'reship_marker'
+	`).Scan(&nullable, &columnDefault))
+	assert.Equal(t, "NO", nullable)
+	assert.Equal(t, "false", columnDefault,
+		"a pre-existing row must not be claimed by the backfill without evidence")
+
+	const orgID = "org-bh-marker-backfill"
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM business_hours_schedules WHERE org_id = $1`, orgID) })
+	_, err := pool.Exec(ctx, `DELETE FROM business_hours_schedules WHERE org_id = $1`, orgID)
+	require.NoError(t, err)
+
+	sentinel := "00000000-0000-0000-0000-000000000000"
+	markerShape := []string{"monday"}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	insert := func(cluster, namespace, timezone string, days []string, start, end string, enabled bool, pending *time.Time, updated time.Time) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `
+			INSERT INTO business_hours_schedules (
+				org_id, cluster_uuid, namespace, timezone, days, start_time, end_time,
+				off_hours_weight, enabled, reship_pending_since, updated_at
+			) VALUES ($1, $2::uuid, $3, $4, $5, $6::time, $7::time, 0, $8, $9, $10)`,
+			orgID, cluster, namespace, timezone, days, start, end, enabled, pending, updated)
+		require.NoError(t, err)
+	}
+
+	// A marker still in flight: MarkReshipPending writes updated_at and
+	// reship_pending_since from the same NOW().
+	insert("aaaaaaaa-0000-0000-0000-000000000001", "", "UTC", markerShape, "00:00", "23:59", false, &now, now)
+	// A real override re-armed by a reship: its updated_at is the PUT that wrote
+	// it, strictly before the mark.
+	insert("aaaaaaaa-0000-0000-0000-000000000002", "", "UTC", markerShape, "00:00", "23:59", false, &now, now.Add(-time.Hour))
+	// A marker whose reship completed before the upgrade: indistinguishable from
+	// a saved override by anything but the shape, and the shape is all there is.
+	insert("aaaaaaaa-0000-0000-0000-000000000003", "", "UTC", markerShape, "00:00", "23:59", false, nil, now)
+	// A real disabled override with its own window.
+	insert("aaaaaaaa-0000-0000-0000-000000000004", "", "America/New_York", []string{"monday"}, "08:00", "17:00", false, nil, now)
+	// An enabled row of the marker shape is a schedule, not a marker.
+	insert("aaaaaaaa-0000-0000-0000-000000000005", "", "UTC", markerShape, "00:00", "23:59", true, nil, now)
+	// Namespace rows never carry the marker.
+	insert("aaaaaaaa-0000-0000-0000-000000000006", "apps", "UTC", markerShape, "00:00", "23:59", false, nil, now)
+	// The org default is a customer row even when disabled.
+	insert(sentinel, "", "UTC", markerShape, "00:00", "23:59", false, nil, now)
+
+	raw, err := os.ReadFile(testutil.MigrationsPath() + "/000236_business_hours_reship_marker.up.sql")
+	require.NoError(t, err)
+	idx := strings.Index(string(raw), "UPDATE business_hours_schedules")
+	require.GreaterOrEqual(t, idx, 0, "migration must contain the backfill statements")
+	_, err = pool.Exec(ctx, string(raw[idx:]))
+	require.NoError(t, err)
+
+	want := map[string]bool{
+		"aaaaaaaa-0000-0000-0000-000000000001|":     true,  // in-flight marker
+		"aaaaaaaa-0000-0000-0000-000000000002|":     false, // re-armed real override
+		"aaaaaaaa-0000-0000-0000-000000000003|":     true,  // completed-reship leftover
+		"aaaaaaaa-0000-0000-0000-000000000004|":     false, // distinct real override
+		"aaaaaaaa-0000-0000-0000-000000000005|":     false, // enabled row
+		"aaaaaaaa-0000-0000-0000-000000000006|apps": false, // namespace row
+		sentinel + "|": false, // org default
+	}
+
+	rows, err := pool.Query(ctx, `
+		SELECT cluster_uuid::text, namespace, reship_marker
+		FROM business_hours_schedules WHERE org_id = $1`, orgID)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	seen := make(map[string]bool, len(want))
+	for rows.Next() {
+		var cluster, namespace string
+		var marker bool
+		require.NoError(t, rows.Scan(&cluster, &namespace, &marker))
+		key := cluster + "|" + namespace
+		wantMarker, ok := want[key]
+		require.True(t, ok, "unexpected fixture row %s", key)
+		assert.Equal(t, wantMarker, marker, "backfill verdict for %s", key)
+		seen[key] = true
+	}
+	require.NoError(t, rows.Err())
+	assert.Len(t, seen, len(want), "every fixture row must be checked")
+}

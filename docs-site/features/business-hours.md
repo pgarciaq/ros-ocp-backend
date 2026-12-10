@@ -60,8 +60,11 @@ flowchart TD
 ```
 
 1. An administrator configures a weekly schedule (timezone, days, start/end time) at org, cluster, or namespace scope.
-2. **Schedule change** sets `reship_pending_since` and calls masu `reship_ros`
-   to re-list S3 ROS CSVs and republish Kafka messages.
+2. **Schedule change** sets `reship_pending_since` on a system marker row at
+   cluster scope and calls masu `reship_ros` to re-list S3 ROS CSVs and
+   republish Kafka messages. The marker row is never a schedule: readers ignore
+   it, and it is deleted when the reship completes (see [Upgrading from a
+   release without 000236](#upgrading-from-a-release-without-000236)).
 3. **Ingestion** writes dual **usage digest** streams (`all_hours` and `business_hours`).
 4. The engine persists **all-hours** recommendations from the all-hours digest
    stream. There is no second persisted Peak hours recommendation.
@@ -370,10 +373,30 @@ skips the sample; any positive weight includes it at full strength.
 4. `000069_add_reship_forward_only_since`
 5. `000185_vm_business_hours` (`daily_vm_digests.schedule_type` + catalog **82**)
 6. `000186_bh_cluster_digest_indexes` (node + GPU cluster-wide `schedule_type` reads)
+7. `000236_business_hours_reship_marker` (`reship_marker` column, plus the
+   backfill that claims the placeholder rows earlier reships left behind)
 
-Deploy order: **koku masu** (`reship_ros`) → **ros-ocp-backend** (migrations 066–069) →
+Deploy order: **koku masu** (`reship_ros`) → **ros-ocp-backend** (migrations 066–069, later ones by release) →
 **cost-onprem-chart** (Helm values). If ros deploys before koku, the pending-flag
 poller retries until masu is available.
+
+### Upgrading from a release without 000236
+
+Before 000236 a reship-pending placeholder was an ordinary row at cluster scope,
+and completing the reship only cleared its pending flag. The row stayed behind as
+a disabled cluster override, which **stopped business-hours digests for every
+cluster the org-level change touched** (an org PUT marks every cluster). The
+migration marks those rows and every reader ignores them, so digest production
+resumes with the next ingestion cycle.
+
+The migration cannot start a reship. Historical business-hours digests for the
+affected clusters remain absent until one happens, so **re-PUT the org schedule
+once after upgrading** (or PUT each affected cluster) to re-arm the reship.
+
+The marker row is system state: it is not returned by the settings `GET`, not
+editable by `PUT` (a customer write at that scope replaces it), and not deleted
+by `DELETE` (which reports `404` because no override exists there). It
+disappears when the reship completes.
 
 ### Helm values (cost-onprem)
 
@@ -390,8 +413,9 @@ No koku-metrics-operator changes required.
 | Settings 404 | Kill-switch off | Set `ROS_BUSINESS_HOURS_ENABLED=true`, restart ros-api |
 | `reship_status: pending` stuck | masu down / S3 errors | Check masu logs, `ros_reship_failures_total`; scale masu; poller retries every 60s |
 | `reship_status: forward_only` | Retries exhausted with fallback enabled | PUT schedule again to re-arm full reship, or fix masu/S3 root cause |
-| BH nest missing on detail | Reship not finished | Wait for `reship_pending_since` NULL and dual usage-digest streams in DB |
+| BH nest missing on detail | Reship not finished | Wait for `reship_status: complete` and dual usage-digest streams in DB |
 | Only `all_hours` digests | `enabled: false` or no schedule | Verify GET shows `enabled: true` |
+| `all_hours` only after upgrade from a pre-000236 release | The reship the org PUT ran completed, so no re-arm happened | Re-PUT the org schedule once after upgrading (see [Upgrading from a release without 000236](#upgrading-from-a-release-without-000236)) |
 | Storage growth | Expected ~2× **digest** rows | Documented in PUT warning; prune via DELETE schedule + re-ingest. Rec and History tables stay all-hours. |
 | PUT/DELETE returns 403 | Global settings lock | Check `ROS_SETTINGS_LOCKED` and `ROS_SETTINGS_LOCKED_BUSINESS_HOURS` |
 

@@ -140,15 +140,15 @@ func (h *BusinessHoursSettingsHandler) GetEffective(c echo.Context) error {
 	ctx := c.Request().Context()
 
 	if clusterID == "" {
-		row, found, err := loadScheduleRow(ctx, pool, orgID, engine.OrgClusterSentinelUUID, "")
+		row, err := engine.LoadBusinessHoursScheduleAtScope(ctx, pool, orgID, engine.OrgClusterSentinelUUID, "")
 		if err != nil {
 			requestLogger(c, orgID).Errorf("load org business hours schedule: %v", err)
 			return serviceUnavailable(c, "unable to read business hours settings")
 		}
-		if !found {
+		if row == nil {
 			return c.JSON(http.StatusOK, scheduleToEffectiveResponse(engine.AllHoursSchedule(), "none"))
 		}
-		return c.JSON(http.StatusOK, scheduleToEffectiveResponse(row, "org"))
+		return c.JSON(http.StatusOK, scheduleToEffectiveResponse(*row, "org"))
 	}
 
 	if err := h.ensureClusterExists(ctx, pool, orgID, clusterID); err != nil {
@@ -271,19 +271,19 @@ func (h *BusinessHoursSettingsHandler) getSettings(c echo.Context, clusterUUID, 
 		return c.JSON(http.StatusOK, resp)
 	}
 
-	row, found, err := loadScheduleRow(ctx, pool, orgID, clusterUUID, namespace)
+	row, err := engine.LoadBusinessHoursScheduleAtScope(ctx, pool, orgID, clusterUUID, namespace)
 	if err != nil {
 		requestLogger(c, orgID).Errorf("load business hours row: %v", err)
 		return serviceUnavailable(c, "unable to read business hours settings")
 	}
-	if !found {
+	if row == nil {
 		resp := businessHoursSettingsResponse{Enabled: false}
 		if includeReshipStatus {
 			enrichReshipStatus(ctx, pool, orgID, clusterUUID, &resp)
 		}
 		return c.JSON(http.StatusOK, resp)
 	}
-	resp := scheduleToResponse(row)
+	resp := scheduleToResponse(*row)
 	if includeReshipStatus {
 		enrichReshipStatus(ctx, pool, orgID, clusterUUID, &resp)
 	}
@@ -646,38 +646,6 @@ func enrichReshipStatus(ctx context.Context, pool *pgxpool.Pool, orgID, clusterU
 		ts := status.Since.UTC()
 		resp.ReshipStatusSince = &ts
 	}
-}
-
-func loadScheduleRow(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace string) (engine.BusinessHoursSchedule, bool, error) {
-	var sched engine.BusinessHoursSchedule
-	err := pool.QueryRow(ctx, `
-		SELECT timezone, days,
-			to_char(start_time, 'HH24:MI') AS start_time,
-			to_char(end_time, 'HH24:MI') AS end_time,
-			off_hours_weight, enabled
-		FROM business_hours_schedules
-		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = $3`,
-		orgID, clusterUUID, namespace,
-	).Scan(&sched.Timezone, &sched.Days, &sched.StartTime, &sched.EndTime, &sched.OffHoursWeight, &sched.Enabled)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return sched, false, nil
-	}
-	if err != nil {
-		return sched, false, err
-	}
-	sched.OrgID = orgID
-	sched.ClusterUUID = clusterUUID
-	sched.Namespace = namespace
-	sched.Days = normalizeDaysForResponse(sched.Days)
-	return sched, true, nil
-}
-
-func normalizeDaysForResponse(days []string) []string {
-	out := make([]string, len(days))
-	for i, d := range days {
-		out[i] = strings.ToLower(strings.TrimSpace(d))
-	}
-	return out
 }
 
 func clusterExistsForOrg(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) (bool, error) {

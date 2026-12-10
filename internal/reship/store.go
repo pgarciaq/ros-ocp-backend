@@ -20,16 +20,22 @@ type PendingCluster struct {
 }
 
 // MarkReshipPending sets reship_pending_since for the cluster-level row (namespace=”).
-// When no override row exists yet, inserts a pending-marker stub that LoadSchedules ignores
-// for inheritance so DELETE still falls back to org defaults.
+// When no override row exists yet, inserts a pending-marker stub that every
+// reader ignores (reship_marker = true) so DELETE still falls back to org
+// defaults.
+//
+// The marker bit is written only by the INSERT branch: on conflict the row
+// already exists, and either it is a real override being re-armed (keeping its
+// own identity, #1068) or it is a marker being re-armed (keeping its). Clearing
+// it here would convert a system row into a customer one on the second reship.
 func MarkReshipPending(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUID uuid.UUID) error {
 	_, err := pool.Exec(ctx, `
 		INSERT INTO business_hours_schedules (
 			org_id, cluster_uuid, namespace, timezone, days, start_time, end_time,
-			off_hours_weight, enabled, reship_pending_since, updated_at
+			off_hours_weight, enabled, reship_pending_since, reship_marker, updated_at
 		) VALUES (
 			$1, $2::uuid, '', $3, $4, $5::time, $6::time,
-			0.0, false, NOW(), NOW()
+			0.0, false, NOW(), true, NOW()
 		)
 		ON CONFLICT (org_id, cluster_uuid, namespace)
 		DO UPDATE SET
@@ -45,9 +51,28 @@ func MarkReshipPending(ctx context.Context, pool *pgxpool.Pool, orgID string, cl
 	return nil
 }
 
-// ClearReshipPending clears reship_pending_since and reship_forward_only_since for the cluster scope.
+// ClearReshipPending clears reship_pending_since and reship_forward_only_since
+// for the cluster scope. Marker rows are deleted rather than cleared: their only
+// reason to exist was the pending state, and a cleared marker would survive as a
+// disabled cluster override that shadows the org schedule (#1161).
 func ClearReshipPending(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUID uuid.UUID) error {
-	_, err := pool.Exec(ctx, `
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("clear reship pending: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM business_hours_schedules
+		WHERE org_id = $1
+		  AND cluster_uuid = $2::uuid
+		  AND reship_marker`,
+		orgID, clusterUUID.String(),
+	); err != nil {
+		return fmt.Errorf("clear reship pending: delete marker rows: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
 		UPDATE business_hours_schedules
 		SET reship_pending_since = NULL,
 		    reship_forward_only_since = NULL
@@ -55,16 +80,23 @@ func ClearReshipPending(ctx context.Context, pool *pgxpool.Pool, orgID string, c
 		  AND (
 		    cluster_uuid = $2::uuid
 		    OR cluster_uuid = $3::uuid
-		  )`,
+		  )
+		  AND NOT reship_marker`,
 		orgID, clusterUUID.String(), bhschedule.OrgClusterSentinelUUID,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("clear reship pending: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("clear reship pending: commit: %w", err)
 	}
 	return nil
 }
 
 // MarkReshipForwardOnly clears reship_pending_since and records forward-only fallback time.
+// A marker row keeps its marker bit: the status surface still reports
+// forward_only for the cluster, while every schedule reader ignores the row and
+// the cluster keeps inheriting the org default.
 func MarkReshipForwardOnly(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUID uuid.UUID) error {
 	_, err := pool.Exec(ctx, `
 		UPDATE business_hours_schedules

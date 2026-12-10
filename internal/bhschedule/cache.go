@@ -25,8 +25,7 @@ func LoadSchedules(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID s
 		SELECT cluster_uuid::text, namespace, timezone, days,
 			to_char(start_time, 'HH24:MI') AS start_time,
 			to_char(end_time, 'HH24:MI') AS end_time,
-			off_hours_weight, enabled,
-			reship_pending_since IS NOT NULL AS reship_pending
+			off_hours_weight, enabled, reship_marker
 		FROM business_hours_schedules
 		WHERE org_id = $1
 		  AND (cluster_uuid = $2::uuid OR cluster_uuid = $3::uuid)`,
@@ -53,13 +52,21 @@ func LoadSchedules(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID s
 			endTime        string
 			offHoursWeight float32
 			enabled        bool
-			reshipPending  bool
+			reshipMarker   bool
 		)
 		if err := rows.Scan(
 			&rowClusterUUID, &namespace, &timezone, &days,
-			&startTime, &endTime, &offHoursWeight, &enabled, &reshipPending,
+			&startTime, &endTime, &offHoursWeight, &enabled, &reshipMarker,
 		); err != nil {
 			return nil, fmt.Errorf("scanning business hours schedule: %w", err)
+		}
+
+		// A reship-marker row is system state, never a customer schedule: it is
+		// skipped at every scope, whether its pending flag is set or the reship
+		// already completed (#1161). Real overrides re-armed by a reship keep
+		// their marker bit false and still win (#1068).
+		if reshipMarker {
+			continue
 		}
 
 		sched := Schedule{
@@ -82,9 +89,6 @@ func LoadSchedules(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID s
 			s := sched
 			cache.org = &s
 		case rowClusterUUID == clusterUUID && namespace == "":
-			if IsPendingMarkerStub(sched, reshipPending) {
-				continue
-			}
 			s := sched
 			cache.cluster = &s
 		case rowClusterUUID == clusterUUID && namespace != "":
@@ -109,8 +113,7 @@ func LoadSchedulesForClusters(ctx context.Context, pool *pgxpool.Pool, orgID str
 		SELECT cluster_uuid::text, namespace, timezone, days,
 			to_char(start_time, 'HH24:MI') AS start_time,
 			to_char(end_time, 'HH24:MI') AS end_time,
-			off_hours_weight, enabled,
-			reship_pending_since IS NOT NULL AS reship_pending
+			off_hours_weight, enabled, reship_marker
 		FROM business_hours_schedules
 		WHERE org_id = $1
 		  AND (cluster_uuid = ANY($2::uuid[]) OR cluster_uuid = $3::uuid)`,
@@ -135,13 +138,18 @@ func LoadSchedulesForClusters(ctx context.Context, pool *pgxpool.Pool, orgID str
 			endTime        string
 			offHoursWeight float32
 			enabled        bool
-			reshipPending  bool
+			reshipMarker   bool
 		)
 		if err := rows.Scan(
 			&rowClusterUUID, &namespace, &timezone, &days,
-			&startTime, &endTime, &offHoursWeight, &enabled, &reshipPending,
+			&startTime, &endTime, &offHoursWeight, &enabled, &reshipMarker,
 		); err != nil {
 			return nil, fmt.Errorf("scanning business hours schedule: %w", err)
+		}
+
+		// System marker rows are skipped at every scope (#1161); see LoadSchedules.
+		if reshipMarker {
+			continue
 		}
 
 		sched := Schedule{
@@ -164,9 +172,6 @@ func LoadSchedulesForClusters(ctx context.Context, pool *pgxpool.Pool, orgID str
 			s := sched
 			orgDefault = &s
 		case namespace == "":
-			if IsPendingMarkerStub(sched, reshipPending) {
-				continue
-			}
 			s := sched
 			clusterLevel[rowClusterUUID] = &s
 		default:

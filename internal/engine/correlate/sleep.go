@@ -102,7 +102,7 @@ func resolveSleepSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, hcID s
 	err := pool.QueryRow(ctx, `
 		SELECT timezone, days, EXTRACT(EPOCH FROM start_time)/60::int, EXTRACT(EPOCH FROM end_time)/60::int
 		FROM business_hours_schedules
-		WHERE org_id = $1 AND enabled AND namespace = ''
+		WHERE org_id = $1 AND enabled AND namespace = '' AND NOT reship_marker
 		  AND (cluster_uuid = $2::uuid OR cluster_uuid = '`+sleepScheduleSentinel+`'::uuid)
 		ORDER BY (cluster_uuid = $2::uuid) DESC, updated_at DESC
 		LIMIT 1`,

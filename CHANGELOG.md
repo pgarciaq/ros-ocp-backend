@@ -177,6 +177,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A completed reship no longer turns its own placeholder into a disabled
+  cluster override
+  ([#1161](https://github.com/pgarciaq/ros-ocp-backend/issues/1161)):** an
+  org-level schedule change marks every cluster reship-pending, and with no
+  cluster row to re-arm the marker inserted one. Completing the reship only
+  cleared `reship_pending_since`, so the row survived and the settings reader —
+  which told a marker from an override by row shape *and* that flag — served it
+  as a deliberate `enabled: false` cluster schedule. Every cluster without its
+  own override stopped producing **business_hours** digests, and a later cluster
+  PUT that omitted `enabled` inherited the false (`202 {"enabled": false}`). The
+  new `reship_marker` column records "this row is system state" on the row
+  itself: readers ignore it, `ClearReshipPending` deletes it, a customer write
+  replaces it, and shape is no longer used as identity anywhere (the #1068
+  distinction — a real disabled override wins over an org default — is
+  preserved and still covered). Migration `000236` backfills the markers earlier
+  releases left behind; on a pre-000236 deployment, re-PUT the org schedule once
+  after upgrading so the affected clusters reship their historical
+  business-hours digests. Cost: one boolean per scanned row replaces the four-field
+  shape comparison on the read path; one PK-indexed delete per cluster at reship
+  completion.
 - **A VM with one idle and one busy GPU is no longer resized to a CPU-only
   instance ([#1160](https://github.com/pgarciaq/ros-ocp-backend/issues/1160)):**
   `remove_gpu` speaks for the worst-scoring device, and with an idle card beside
