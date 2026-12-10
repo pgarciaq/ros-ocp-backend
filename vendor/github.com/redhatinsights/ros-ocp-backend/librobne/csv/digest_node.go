@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/redhatinsights/ros-ocp-backend/librobne/gpu"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/node"
 )
 
@@ -28,7 +29,11 @@ type nodeDayAccumulator struct {
 	// node-day (a time-sliced replica shares its card's UUID). It is the
 	// inventory the time-slicing bound and the Tier-B rate use (#1094);
 	// MaxGPUAllocatable stays the operator's advertised slot count.
-	gpuUUIDs       map[string]struct{}
+	gpuUUIDs map[string]struct{}
+	// gpuMIG records that a GPU row on this node-day carried an accelerator
+	// profile, i.e. a MIG slice. The UUID set on such a day names slices, not
+	// cards, so the day has no physical card count (#1163, Q2).
+	gpuMIG         bool
 	InstanceType   string
 	MachineSetName string
 	NodeRole       string
@@ -98,6 +103,9 @@ func (a *nodeDayAccumulator) addWeighted(r Row, weight float64) {
 			a.gpuUUIDs = make(map[string]struct{})
 		}
 		a.gpuUUIDs[r.GPUUUID] = struct{}{}
+	}
+	if r.GPUProfile != "" {
+		a.gpuMIG = true
 	}
 	if s := PressureOrdinal(r.NodePressureMemory, r.NodePressureDisk, r.NodePressurePID); s > a.PressureState {
 		a.PressureState = s
@@ -189,14 +197,11 @@ func nodeGPUCount(maxGPU int64) *int64 {
 
 // nodeGPUCardCount returns the physical GPU-card count observed on the
 // node-day: the distinct gpu_uuid values across the day's GPU container rows.
-// nil when no row carried a UUID, so consumers fall back to the operator's
-// reported allocatable count (#1094).
-func nodeGPUCardCount(uuids map[string]struct{}) *int64 {
-	if len(uuids) == 0 {
-		return nil
-	}
-	n := int64(len(uuids))
-	return &n
+// nil when no row carried a UUID, or when the day carries a MIG slice whose
+// UUID names a slice rather than a card — the rule lives in
+// gpu.PhysicalNodeCards so the ingestion path cannot answer differently.
+func nodeGPUCardCount(uuids map[string]struct{}, migObserved bool) *int64 {
+	return gpu.PhysicalNodeCards(uuids, migObserved)
 }
 
 // DailyNodeDigests groups container ROS rows by (node, day). Rows with an empty
@@ -237,28 +242,33 @@ func DailyNodeDigestsWeighted(rows []Row, allocatableFactor float64, weightFn Sa
 		if sampleCount == 0 {
 			continue
 		}
+		// One value, two fields: the marker says whether this row's count is
+		// physical, so it is derived from the same call that produced the count
+		// rather than from a second look at the UUID set (#1163).
+		gpuCards := nodeGPUCardCount(acc.gpuUUIDs, acc.gpuMIG)
 		out = append(out, node.DigestRow{
-			BucketDate:        key.day,
-			Node:              key.node,
-			CPUUsageP50MC:     cpuP50,
-			CPUUsageP95MC:     cpuP95,
-			CPUUsageMaxMC:     cpuMax,
-			MemUsageP50KiB:    memP50,
-			MemUsageP95KiB:    memP95,
-			MemUsageMaxKiB:    memMax,
-			MaxCPUAllocMC:     nodeDigestAllocatable(acc.MaxCPUAllocatableMC, acc.MaxCPUCapacityMC, allocatableFactor),
-			MaxMemAllocKiB:    nodeDigestAllocatable(acc.MaxMemAllocatableKiB, acc.MaxMemCapacityKiB, allocatableFactor),
-			MaxCPURequestsMC:  maxCPUReq,
-			MaxMemRequestsKiB: maxMemReq,
-			MaxPodCount:       maxPods,
-			PodCapacity:       acc.MaxPodCapacity,
-			InstanceType:      acc.InstanceType,
-			MachineSetName:    acc.MachineSetName,
-			NodeRole:          acc.NodeRole,
-			SampleCount:       sampleCount,
-			NodeGPUCount:      nodeGPUCount(acc.MaxGPUAllocatable),
-			NodeGPUCards:      nodeGPUCardCount(acc.gpuUUIDs),
-			PressureState:     acc.PressureState,
+			BucketDate:           key.day,
+			Node:                 key.node,
+			CPUUsageP50MC:        cpuP50,
+			CPUUsageP95MC:        cpuP95,
+			CPUUsageMaxMC:        cpuMax,
+			MemUsageP50KiB:       memP50,
+			MemUsageP95KiB:       memP95,
+			MemUsageMaxKiB:       memMax,
+			MaxCPUAllocMC:        nodeDigestAllocatable(acc.MaxCPUAllocatableMC, acc.MaxCPUCapacityMC, allocatableFactor),
+			MaxMemAllocKiB:       nodeDigestAllocatable(acc.MaxMemAllocatableKiB, acc.MaxMemCapacityKiB, allocatableFactor),
+			MaxCPURequestsMC:     maxCPUReq,
+			MaxMemRequestsKiB:    maxMemReq,
+			MaxPodCount:          maxPods,
+			PodCapacity:          acc.MaxPodCapacity,
+			InstanceType:         acc.InstanceType,
+			MachineSetName:       acc.MachineSetName,
+			NodeRole:             acc.NodeRole,
+			SampleCount:          sampleCount,
+			NodeGPUCount:         nodeGPUCount(acc.MaxGPUAllocatable),
+			NodeGPUCards:         gpuCards,
+			NodeGPUCardsPhysical: gpuCards != nil,
+			PressureState:        acc.PressureState,
 		})
 	}
 	slices.SortFunc(out, func(a, b node.DigestRow) int {

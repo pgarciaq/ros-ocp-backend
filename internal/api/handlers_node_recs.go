@@ -368,7 +368,7 @@ func expandNodeGPURecsFromTriples(
 		clusterCards[t.ClusterUUID] = cards
 	}
 
-	var allRecs []model.NodeGPURecommendation
+	var byCluster = make(map[string][]*engine.TimeslicingRec, len(clusterCards))
 	for _, tr := range triples {
 		f := &engine.GPUQueryFilters{NodeNameExact: tr.NodeName, GPUModelExact: tr.GPUModel}
 		gpuRecs, nodeMap, nodeLastSeen, err := engine.QueryGPURecommendations(ctx, pool, orgIDStr, tr.ClusterUUID, start, now, terms, f)
@@ -389,7 +389,26 @@ func expandNodeGPURecsFromTriples(
 			if tsRec == nil {
 				continue
 			}
-			currency := fetchClusterCurrency(ctx, orgIDStr, tr.ClusterUUID)
+			byCluster[tr.ClusterUUID] = append(byCluster[tr.ClusterUUID], tsRec)
+		}
+	}
+
+	// The node bound is applied once across models and terms (#1163), the same
+	// post-pass the persist path runs. This path answers per (node, model,
+	// term), so bounding each answer separately is what let a two-model node
+	// claim two cards and a three-term node claim its cap three times.
+	clusters := make([]string, 0, len(byCluster))
+	for clusterUUID := range byCluster {
+		clusters = append(clusters, clusterUUID)
+	}
+	sort.Strings(clusters)
+
+	var allRecs []model.NodeGPURecommendation
+	for _, clusterUUID := range clusters {
+		recs := byCluster[clusterUUID]
+		engine.BoundNodeTimeslicingRecs(recs, clusterCards[clusterUUID])
+		currency := fetchClusterCurrency(ctx, orgIDStr, clusterUUID)
+		for _, tsRec := range recs {
 			allRecs = append(allRecs, toNodeGPURecommendation(tsRec, currency))
 		}
 	}

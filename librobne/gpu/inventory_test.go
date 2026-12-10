@@ -20,7 +20,19 @@ func digestDay(name string, date string, cards, allocatable *int64) node.DigestR
 		Node:         name,
 		NodeGPUCards: cards,
 		NodeGPUCount: allocatable,
+		// The writer marks the count physical exactly when it counted distinct
+		// gpu_uuid values; a fixture with a count is a verified row unless the
+		// test says otherwise (see digestDayUnverified).
+		NodeGPUCardsPhysical: cards != nil,
 	}
+}
+
+// digestDayUnverified is a pre-#1163 row: it carries a number the writer never
+// classified, so readers may not treat it as a physical card count.
+func digestDayUnverified(name string, date string, cards, allocatable *int64) node.DigestRow {
+	d := digestDay(name, date, cards, allocatable)
+	d.NodeGPUCardsPhysical = false
+	return d
 }
 
 func int64p(v int64) *int64 { return &v }
@@ -109,6 +121,33 @@ func TestNodeGPUCardsNow_ShuffledInputIsStable(t *testing.T) {
 	}
 
 	assert.Equal(t, want, NodeGPUCardsNow(reversed))
+}
+
+// Q1 of #1163: a number the writer never classified is not a card count. A
+// pre-upgrade row carrying 8 could be cards, slots or MIG slices, so it reads
+// as unknown and bounds to one card.
+func TestNodeGPUCardsNow_UnverifiedCountIsUnknown(t *testing.T) {
+	inv := NodeGPUCardsNow([]node.DigestRow{
+		digestDayUnverified("gpu-0", "2026-11-24", int64p(8), int64p(8)),
+	})["gpu-0"]
+
+	assert.False(t, inv.Known(), "an unmarked count cannot be trusted as physical")
+	assert.Equal(t, 0, inv.Cards)
+	assert.Equal(t, 1, inv.Bound())
+}
+
+// The newest answer wins even when it is "unknown". The alternative — falling
+// back to the last verified day — would reintroduce the staleness the
+// latest-day rule exists to remove, and would overstate the bound; the repair
+// has to fail towards understating it.
+func TestNodeGPUCardsNow_UnverifiedLatestDayBeatsVerifiedOlderDay(t *testing.T) {
+	inv := NodeGPUCardsNow([]node.DigestRow{
+		digestDay("gpu-0", "2026-11-20", int64p(4), int64p(4)),
+		digestDayUnverified("gpu-0", "2026-11-24", int64p(4), int64p(4)),
+	})["gpu-0"]
+
+	assert.False(t, inv.Known())
+	assert.Equal(t, 1, inv.Bound(), "the stale four-card day must not bound today's saving")
 }
 
 // An absent entry is the zero value at the call site, and it has to bound to

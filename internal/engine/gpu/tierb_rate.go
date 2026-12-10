@@ -11,22 +11,28 @@ import (
 )
 
 // ClusterGPUCountMonths returns the cluster's GPU inventory over the window
-// in GPU-count-months (#942): Σ card-days across the daily node digests
-// (all_hours schedule) ÷ 30. The card count is the physical count from
-// distinct gpu_uuid when present (#1094) — the same cards koku charges
-// cost_model_gpu_cost for, prorated by pod uptime — with the reported
-// allocatable count as the fallback for payloads without UUIDs. Missing days
-// simply contribute nothing — the spend the rate is divided against comes from
-// the same operator payloads, so both sides cover the same observed days.
+// in GPU-count-months (#942): Σ verified card-days across the daily node
+// digests (all_hours schedule) ÷ 30.
+//
+// Only a node-day whose writer marked its count physical contributes (#1163):
+// node_gpu_count is the operator's allocatable count, which on a time-sliced
+// node is cards × replicas (#1094), and a MIG day's UUIDs are slices (Q2) — so
+// neither can stand in for a card here. Days that cannot contribute are simply
+// absent, and a window with no verified day returns 0, which
+// DeriveTierBGPURate treats as "no rate" rather than as a zero-rate. The
+// direction is deliberate: the rate disappears until digests are re-verified,
+// instead of being divided by an inventory that is too large.
 func ClusterGPUCountMonths(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, start, end time.Time) (float64, error) {
 	var gpuDays int64
 	err := pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(COALESCE(node_gpu_cards, node_gpu_count)), 0)
+		SELECT COALESCE(SUM(node_gpu_cards), 0)
 		FROM daily_node_digests
 		WHERE org_id = $1
 		  AND cluster_uuid = $2
 		  AND bucket_date >= $3 AND bucket_date <= $4
-		  AND schedule_type = 'all_hours'`,
+		  AND schedule_type = 'all_hours'
+		  AND node_gpu_cards_physical
+		  AND node_gpu_cards > 0`,
 		orgID, clusterUUID, start.Format("2006-01-02"), end.Format("2006-01-02"),
 	).Scan(&gpuDays)
 	if err != nil {

@@ -63,8 +63,8 @@ func queueNodeInsert(batch *pgx.Batch, orgID, clusterUUID, scheduleType string, 
 				max_cpu_allocatable_mc, max_mem_allocatable_kib,
 				max_cpu_requests_mc, max_mem_requests_kib,
 				max_pod_count, pod_capacity, instance_type, machineset_name, node_role, sample_count, node_gpu_count,
-				node_gpu_cards
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+				node_gpu_cards, node_gpu_cards_physical
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 			ON CONFLICT (org_id, cluster_uuid, node, bucket_date, schedule_type)
 			DO UPDATE SET
 				cpu_usage_p50_mc = EXCLUDED.cpu_usage_p50_mc,
@@ -84,7 +84,8 @@ func queueNodeInsert(batch *pgx.Batch, orgID, clusterUUID, scheduleType string, 
 				node_role = EXCLUDED.node_role,
 				sample_count = EXCLUDED.sample_count,
 				node_gpu_count = EXCLUDED.node_gpu_count,
-				node_gpu_cards = EXCLUDED.node_gpu_cards`,
+				node_gpu_cards = EXCLUDED.node_gpu_cards,
+				node_gpu_cards_physical = EXCLUDED.node_gpu_cards_physical`,
 		d.BucketDate.Format("2006-01-02"), orgID, clusterUUID, d.Node, scheduleType,
 		d.CPUUsageP50MC, d.CPUUsageP95MC, d.CPUUsageMaxMC,
 		d.MemUsageP50KiB, d.MemUsageP95KiB, d.MemUsageMaxKiB,
@@ -92,6 +93,6 @@ func queueNodeInsert(batch *pgx.Batch, orgID, clusterUUID, scheduleType string, 
 		d.MaxCPURequestsMC, d.MaxMemRequestsKiB,
 		d.MaxPodCount, nullInt64PodCapacity(d.PodCapacity),
 		nullableString(d.InstanceType), nullableString(d.MachineSetName), nullableString(d.NodeRole),
-		d.SampleCount, d.NodeGPUCount, d.NodeGPUCards,
+		d.SampleCount, d.NodeGPUCount, d.NodeGPUCards, d.NodeGPUCardsPhysical,
 	)
 }

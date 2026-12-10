@@ -23,10 +23,12 @@ type TimeslicingRec struct {
 	Term                string
 	RecommendedReplicas int
 	SavingsPerGPU       *float32
-	// TotalNodeSavings is the achievable monthly saving for this node × model
-	// group: SavingsPerGPU times the number of candidate containers, capped by
-	// the node's GPU card count (min(candidates, cards)), so it can never exceed
-	// the node's own GPU cost. nil when no GPU rate is known.
+	// TotalNodeSavings is the achievable monthly saving for this row:
+	// SavingsPerGPU times the cards the row claims. The per-row computation caps
+	// the claim at min(candidates, cards), and BoundNodeTimeslicingRecs then
+	// apportions the node's one claim across its models and terms (#1163), so
+	// the rows of a node sum to at most the node's own GPU card cost. nil when
+	// no GPU rate is known.
 	TotalNodeSavings    *float32
 	Confidence          float32
 	CandidateContainers []GPUContainerRef
@@ -52,13 +54,13 @@ type NodeGPUGroup struct {
 	GPUModel    string
 	Term        string
 	LastSeen    time.Time
-	// GPUCards is the node's allocatable GPU card count (nvidia.com/gpu on the
-	// node), from the node digest inventory. It bounds the node-level savings
-	// this group can claim: a node cannot save more GPU spend than its cards are
-	// worth. On a node with heterogeneous models it is the node-wide count (the
-	// digest carries no per-model inventory), so it stays an upper bound rather
-	// than a per-model one. Zero means the inventory is unknown; savings then
-	// assume one card, matching the per-container GPUCount fallback.
+	// GPUCards is the node's physical GPU card count, from the node digest
+	// inventory. It bounds the node-level savings: a node cannot save more GPU
+	// spend than its cards are worth. It is the node-wide count (the node digest
+	// carries no per-model inventory), so this group does not own the bound —
+	// BoundNodeTimeslicingRecs apportions the node's claim across its models and
+	// terms (#1163). Zero means the inventory is unknown; savings then assume
+	// one card, matching the per-container GPUCount fallback.
 	GPUCards   int
 	Containers []NodeGPUContainer
 	// DataDays is the group's observed-day coverage — the weakest observation
@@ -117,6 +119,10 @@ func computeTimeslicingConfidence(avgCandidateConf float32, nImpacted, nTotal in
 // containers than the node has physical GPUs, and a node cannot save more GPU
 // spend than its cards are worth. Cards < 1 (unknown inventory) counts as one
 // card, matching maxGPUCount's backward-compat fallback.
+// computeTimeslicingSavings prices this row on its own: the per-card saving at
+// the recommended replica count, times min(candidates, cards). It is the row's
+// claim before the node-level bound: BoundNodeTimeslicingRecs reduces it so a
+// node's models and terms share one card inventory instead of each carrying it.
 func computeTimeslicingSavings(replicas, nCandidates, cards int, gpuMonthlyRate *float32) (perGPU, total *float32) {
 	if gpuMonthlyRate == nil {
 		return nil, nil

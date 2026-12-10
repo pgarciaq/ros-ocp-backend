@@ -502,33 +502,28 @@ func attachGPUNodeMaps(fl *fileLoad) {
 	fl.gpuNodeCards = nodeGPUCards(fl.nodeDigests)
 }
 
-// nodeGPUCards maps each node to its GPU card count from the node digests.
-// It is the inventory that bounds node-level time-slicing savings (#1002); an
-// absent node (node plugin not loaded, or no count reported) stays unknown and
-// counts as one card. The physical card count from distinct gpu_uuid (#1094)
-// is preferred; the reported allocatable count is the fallback for payloads
-// that carry no UUIDs, where it may be cards × replicas. Note the CLI
-// currently passes no GPU rate, so time-slicing savings are nil there today —
-// the bound keeps a future CLI rate honest.
+// nodeGPUCards maps each node to its current GPU card count from the node
+// digests. It is the inventory that bounds node-level time-slicing savings
+// (#1002); an absent node (node plugin not loaded, or no verified count) stays
+// unknown and counts as one card.
+//
+// The definition is not decided here: gpu.NodeGPUCardsNow owns it — latest day
+// wins, only a count the writer marked physical is a card count, an unknown
+// inventory bounds to one. This function reads the same rows as the server and
+// hands them over, which is what makes the CLI and the server agree when the
+// columns disagree across days (#1163, V21-LEG3-S16-04). The old per-node
+// maximum over the window is exactly the staleness the P1 was.
 func nodeGPUCards(digests []node.DigestRow) map[string]int {
 	if len(digests) == 0 {
 		return nil
 	}
-	cards := make(map[string]int, len(digests))
-	for _, d := range digests {
-		count := d.NodeGPUCards
-		if count == nil {
-			count = d.NodeGPUCount
-		}
-		if count == nil || *count <= 0 {
-			continue
-		}
-		if n := int(*count); n > cards[d.Node] {
-			cards[d.Node] = n
-		}
-	}
-	if len(cards) == 0 {
+	inventory := gpu.NodeGPUCardsNow(digests)
+	if len(inventory) == 0 {
 		return nil
+	}
+	cards := make(map[string]int, len(inventory))
+	for name, inv := range inventory {
+		cards[name] = inv.Bound()
 	}
 	return cards
 }
@@ -1427,12 +1422,18 @@ func recommendGPUsFrom(fl fileLoad, grouped map[gpu.GPUContainerKey][]gpu.GPUDig
 		return rows[i].Rec.Term < rows[j].Rec.Term
 	})
 	groups := gpu.GroupGPURecsByNodeAndModel(byKey, nodeMap, nodeLastSeen, fl.gpuNodeCards, fl.clusterID)
-	var ts []gpu.TimeslicingRec
+	tsPtrs := make([]*gpu.TimeslicingRec, 0, len(groups))
 	for _, g := range groups {
-		rec := gpu.ComputeNodeTimeslicingRecWithSettings(g, nil, fl.now, settings)
-		if rec != nil {
-			ts = append(ts, *rec)
+		if rec := gpu.ComputeNodeTimeslicingRecWithSettings(g, nil, fl.now, settings); rec != nil {
+			tsPtrs = append(tsPtrs, rec)
 		}
+	}
+	// The node bound is applied once, across models and terms (#1163), the same
+	// post-pass the server runs, so the two paths cannot differ.
+	gpu.BoundNodeTimeslicingRecs(tsPtrs, fl.gpuNodeCards)
+	ts := make([]gpu.TimeslicingRec, 0, len(tsPtrs))
+	for _, rec := range tsPtrs {
+		ts = append(ts, *rec)
 	}
 	sort.Slice(ts, func(i, j int) bool {
 		if ts[i].NodeName != ts[j].NodeName {

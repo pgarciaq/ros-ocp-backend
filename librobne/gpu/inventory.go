@@ -53,6 +53,29 @@ func (i NodeGPUCardInventory) Bound() int {
 	return unknownGPUCards
 }
 
+// PhysicalNodeCards returns the node-day's physical card count from the
+// distinct gpu_uuid set observed on it, or nil when that set cannot answer.
+//
+// Two cases answer nothing:
+//
+//   - no UUID was observed, so the payload carries no card evidence at all;
+//   - the node-day carries a MIG slice (accelerator_profile_name set, the
+//     payload's own "MIG profile name if applicable"), where the UUID names a
+//     slice and not a card. Counting slices raises the time-slicing bound and
+//     divides the Tier-B per-card rate by slices, so one unit cannot be both;
+//     until the payload carries a parent-card identity the honest answer is
+//     "unknown" (decision Q2 of #1163).
+//
+// Both digest writers call this, so the two paths cannot disagree about what a
+// card count is.
+func PhysicalNodeCards(distinctUUIDs map[string]struct{}, migObserved bool) *int64 {
+	if migObserved || len(distinctUUIDs) == 0 {
+		return nil
+	}
+	n := int64(len(distinctUUIDs))
+	return &n
+}
+
 // NodeGPUCardsNow answers "how many physical GPU cards does this node have now"
 // from the node digests. It is the one owner of that definition; callers must
 // not re-derive it.
@@ -68,6 +91,14 @@ func (i NodeGPUCardInventory) Bound() int {
 //     as a card count it is wrong by exactly the factor this bound controls.
 //     A day carrying only that number yields an unknown inventory, never a card
 //     count (decision Q4 of #1163).
+//   - Verified, not merely present. A count is used only on a node-day whose
+//     writer marked it physical (node_gpu_cards_physical, #1163). A row written
+//     before that marker existed is unknown even when it carries a number,
+//     because the number may be an allocatable or MIG-slice count. This is the
+//     one case where the newest day can answer "unknown" while an older day
+//     answers 4: the newest answer wins, because trusting the older number is
+//     exactly the staleness the latest-day rule removes, and the repair must
+//     fail towards understating the bound, never overstating it.
 //
 // A node appears in the result when any day reported GPU evidence, either a
 // physical count or an allocatable one. Nodes with no GPU evidence are absent,
@@ -90,12 +121,18 @@ func NodeGPUCardsNow(digests []node.DigestRow) map[string]NodeGPUCardInventory {
 			marks[d.Node] = m
 		}
 
-		var cards int64
+		var rawCards int64
 		if d.NodeGPUCards != nil && *d.NodeGPUCards > 0 {
-			cards = *d.NodeGPUCards
+			rawCards = *d.NodeGPUCards
 		}
-		if cards > 0 || (d.NodeGPUCount != nil && *d.NodeGPUCount > 0) {
+		if rawCards > 0 || (d.NodeGPUCount != nil && *d.NodeGPUCount > 0) {
+			// Evidence that the node has GPUs, independent of whether the count
+			// can be trusted: an unverified row still says "GPUs here".
 			m.evidence = true
+		}
+		var cards int64
+		if d.NodeGPUCardsPhysical {
+			cards = rawCards
 		}
 
 		switch {

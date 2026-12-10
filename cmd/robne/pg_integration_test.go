@@ -1626,53 +1626,94 @@ func TestSleepAttestationParity_CoverageOnlyUserRowIsUnknown(t *testing.T) {
 		"a coverage-only USER workload-day reads unknown — the server never advises over it (#847 review P3)")
 }
 
-// TestPersist_NodeGPUCardsRoundTrip pins #1094 across the CLI boundary: the
-// physical card count must survive persist → read, and nodeGPUCards must prefer
-// it over the advertised allocatable count (which on a time-sliced node is
-// cards × replicas). The fixture keeps the numbers apart (2 cards / 8 slots).
+// TestPersist_NodeGPUCardsRoundTrip pins the card-inventory contract across the
+// CLI boundary (#1094, then #1163): the physical card count and its marker must
+// survive persist → read, and nodeGPUCards must answer with the same inventory
+// the server reads.
+//
+// The fixture separates every rule of the definition, so no two of them can be
+// satisfied by one number:
+//
+//   - gpu-sliced advertises 8 slots for 2 physical cards → 2, never the slots;
+//   - gpu-slots-only advertises 8 slots and carries no card count → 1 (unknown),
+//     where the pre-#1163 fallback answered 8 (decision Q4);
+//   - gpu-dropped has 4 cards on day 0 and 1 on day 3 → 1, because the latest
+//     day wins and a window MAX (or a per-row preference) answers 4
+//     (V21-LEG5-SVC-A-01-S10);
+//   - gpu-legacy carries 4 in node_gpu_cards with no marker (a pre-upgrade row)
+//     → 1 (unknown), because a stored count without provenance may be an
+//     allocatable or MIG-slice count.
+//
+// The server side of the same fixture is pinned in
+// internal/engine/gpu/node_gpu_cards_test.go (TestQueryNodeGPUCards_*): the two
+// suites share the expected numbers, which is how the CLI and server agreement
+// (V21-LEG3-S16-04) is checked without the CLI test importing the engine.
 func TestPersist_NodeGPUCardsRoundTrip(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	day := time.Date(2024, 2, 15, 0, 0, 0, 0, time.UTC)
+	later := day.AddDate(0, 0, 3)
 
 	slots := int64(8)
-	cards := int64(2)
+	two := int64(2)
+	four := int64(4)
+	one := int64(1)
 	sliced := node.DigestRow{
 		BucketDate: day, Node: "gpu-sliced", SampleCount: 24,
-		NodeGPUCount: &slots, NodeGPUCards: &cards,
+		NodeGPUCount: &slots, NodeGPUCards: &two, NodeGPUCardsPhysical: true,
 	}
 	slotsOnly := node.DigestRow{
 		BucketDate: day, Node: "gpu-slots-only", SampleCount: 24, NodeGPUCount: &slots,
 	}
+	droppedBefore := node.DigestRow{
+		BucketDate: day, Node: "gpu-dropped", SampleCount: 24,
+		NodeGPUCount: &slots, NodeGPUCards: &four, NodeGPUCardsPhysical: true,
+	}
+	droppedAfter := node.DigestRow{
+		BucketDate: later, Node: "gpu-dropped", SampleCount: 24,
+		NodeGPUCount: &slots, NodeGPUCards: &one, NodeGPUCardsPhysical: true,
+	}
+	legacy := node.DigestRow{
+		BucketDate: day, Node: "gpu-legacy", SampleCount: 24,
+		NodeGPUCount: &slots, NodeGPUCards: &four,
+	}
+	digests := []node.DigestRow{sliced, slotsOnly, droppedBefore, droppedAfter, legacy}
 	require.NoError(t, persistRecommendations(ctx, commonFlags{output: poolDSN(t, pool, "")}, recommendResult{
 		OrgID:         orgID,
 		ClusterID:     cluster,
-		Now:           day,
-		NodeDigests:   []node.DigestRow{sliced, slotsOnly},
-		BHNodeDigests: []node.DigestRow{sliced, slotsOnly},
+		Now:           later,
+		NodeDigests:   digests,
+		BHNodeDigests: digests,
 	}))
 
-	got, err := pgdigest.ReadNodeDigests(ctx, pool, orgID, cluster, day, day)
+	got, err := pgdigest.ReadNodeDigests(ctx, pool, orgID, cluster, day, later)
 	require.NoError(t, err)
-	require.Len(t, got, 2)
+	require.Len(t, got, 5, "five node-days over two dates")
 
-	byNode := map[string]node.DigestRow{}
+	byNodeDay := map[string]node.DigestRow{}
 	for _, d := range got {
-		byNode[d.Node] = d
+		byNodeDay[d.Node+"/"+d.BucketDate.Format("2006-01-02")] = d
 	}
 
-	require.NotNil(t, byNode["gpu-sliced"].NodeGPUCards, "the physical card count must round-trip")
-	assert.Equal(t, int64(2), *byNode["gpu-sliced"].NodeGPUCards)
-	require.NotNil(t, byNode["gpu-sliced"].NodeGPUCount)
-	assert.Equal(t, int64(8), *byNode["gpu-sliced"].NodeGPUCount, "the slot count stays as reported")
-	assert.Nil(t, byNode["gpu-slots-only"].NodeGPUCards, "no UUID evidence leaves the card count unknown")
+	roundTrip := byNodeDay["gpu-sliced/"+day.Format("2006-01-02")]
+	require.NotNil(t, roundTrip.NodeGPUCards, "the physical card count must round-trip")
+	assert.Equal(t, int64(2), *roundTrip.NodeGPUCards)
+	require.NotNil(t, roundTrip.NodeGPUCount)
+	assert.Equal(t, int64(8), *roundTrip.NodeGPUCount, "the slot count stays as reported")
+	assert.True(t, roundTrip.NodeGPUCardsPhysical, "the physical marker must round-trip, or the count reads unknown")
+	assert.Nil(t, byNodeDay["gpu-slots-only/"+day.Format("2006-01-02")].NodeGPUCards,
+		"no UUID evidence leaves the card count unknown")
+	assert.False(t, byNodeDay["gpu-legacy/"+day.Format("2006-01-02")].NodeGPUCardsPhysical,
+		"a digest built without the marker reads as unverified")
 
 	assert.Equal(t, map[string]int{
 		"gpu-sliced":     2, // physical cards win over the 8 advertised slots
-		"gpu-slots-only": 8, // fallback when the payload carries no UUIDs
-	}, nodeGPUCards(got), "the CLI time-slicing bound prefers physical cards")
+		"gpu-slots-only": 1, // no card evidence: unknown, never the slot count
+		"gpu-dropped":    1, // latest day (1), not the window maximum (4)
+		"gpu-legacy":     1, // a count without provenance is not a card count
+	}, nodeGPUCards(got), "the CLI time-slicing inventory is the server's inventory")
 }
 
 // TestGPUKind_FromDigestToPersistedRow is #1129 acceptance 4 on the CLI leg:

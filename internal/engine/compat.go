@@ -272,6 +272,7 @@ var (
 	CountOrgGPUInventory                         = gpu.CountOrgGPUInventory
 	GPUOrderColumnSupportsTriplePagination       = gpu.GPUOrderColumnSupportsTriplePagination
 	GroupGPURecsByNodeAndModel                   = gpu.GroupGPURecsByNodeAndModel
+	BoundNodeTimeslicingRecs                     = gpu.BoundNodeTimeslicingRecs
 	QueryNodeGPUCards                            = gpu.QueryNodeGPUCards
 	ComputeNodeTimeslicingRecForOrg              = gpu.ComputeNodeTimeslicingRecForOrg
 	ComputeNodeTimeslicingRecWithSettings        = gpu.ComputeNodeTimeslicingRecWithSettings

@@ -47,6 +47,7 @@ var (
 	GPUConfidenceWithSettings      = libgpu.GPUConfidenceWithSettings
 	ComputeNodeTimeslicingRec      = libgpu.ComputeNodeTimeslicingRec
 	GroupGPURecsByNodeAndModel     = libgpu.GroupGPURecsByNodeAndModel
+	BoundNodeTimeslicingRecs       = libgpu.BoundNodeTimeslicingRecs
 	RecommendVGPUProfile           = libgpu.RecommendVGPUProfile
 	MatchVGPUModel                 = libgpu.MatchVGPUModel
 	VGPUProfileFBMiB               = libgpu.VGPUProfileFBMiB

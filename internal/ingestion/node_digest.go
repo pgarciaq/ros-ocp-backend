@@ -11,6 +11,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	libcsv "github.com/redhatinsights/ros-ocp-backend/librobne/csv"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/gpu"
 )
 
 // NodeDayKey uniquely identifies a node-day combination for aggregation.
@@ -40,7 +41,11 @@ type NodeDayAccumulator struct {
 	// node-day (a time-sliced replica shares its card's UUID). It is the
 	// inventory the time-slicing bound and the Tier-B rate use (#1094);
 	// MaxGPUAllocatable stays the operator's advertised slot count.
-	gpuUUIDs       map[string]struct{}
+	gpuUUIDs map[string]struct{}
+	// gpuMIG records that a GPU row on this node-day carried an accelerator
+	// profile, i.e. a MIG slice. The UUID set on such a day names slices, not
+	// cards, so the day has no physical card count (#1163, Q2).
+	gpuMIG         bool
 	InstanceType   string
 	MachineSetName string
 	// PressureState is the worst node-pressure ordinal observed all day:
@@ -117,6 +122,9 @@ func (a *NodeDayAccumulator) AddRowWeighted(r MetricRow, weight float64) {
 			a.gpuUUIDs = make(map[string]struct{})
 		}
 		a.gpuUUIDs[r.GPUUUID] = struct{}{}
+	}
+	if r.GPUProfile != "" {
+		a.gpuMIG = true
 	}
 	if s := libcsv.PressureOrdinal(r.NodePressureMemory, r.NodePressureDisk, r.NodePressurePID); s > a.PressureState {
 		a.PressureState = s
@@ -354,6 +362,7 @@ func flushNodeDigestsOnSender(
 				podCapacityVal = &acc.MaxPodCapacity
 			}
 
+			gpuCards := nodeGPUCards(acc.gpuUUIDs, acc.gpuMIG)
 			batch.Queue(`
 			INSERT INTO daily_node_digests (
 				bucket_date, org_id, cluster_uuid, node, schedule_type,
@@ -362,8 +371,8 @@ func flushNodeDigestsOnSender(
 				max_cpu_allocatable_mc, max_mem_allocatable_kib,
 				max_cpu_requests_mc, max_mem_requests_kib,
 				max_pod_count, pod_capacity, instance_type, machineset_name, sample_count, node_gpu_count,
-				node_gpu_cards, pressure_state
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+				node_gpu_cards, node_gpu_cards_physical, pressure_state
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 			ON CONFLICT (org_id, cluster_uuid, node, bucket_date, schedule_type)
 			DO UPDATE SET
 				cpu_usage_p50_mc = EXCLUDED.cpu_usage_p50_mc,
@@ -383,12 +392,13 @@ func flushNodeDigestsOnSender(
 				sample_count = EXCLUDED.sample_count,
 				node_gpu_count = EXCLUDED.node_gpu_count,
 				node_gpu_cards = EXCLUDED.node_gpu_cards,
+				node_gpu_cards_physical = EXCLUDED.node_gpu_cards_physical,
 				pressure_state = EXCLUDED.pressure_state`,
 				key.BucketDate.Format("2006-01-02"), orgID, clusterUUID, key.Node, string(scheduleType),
 				cpuP50, cpuP95, cpuMax, memP50, memP95, memMax,
 				allocCPU, allocMem,
 				maxCPUReq, maxMemReq, maxPods, podCapacityVal, instanceType, machinesetName, sampleCount,
-				nodeGPUCount(acc.MaxGPUAllocatable), nodeGPUCards(acc.gpuUUIDs), acc.PressureState,
+				nodeGPUCount(acc.MaxGPUAllocatable), gpuCards, gpuCards != nil, acc.PressureState,
 			)
 			queued++
 		}
@@ -427,13 +437,9 @@ func nodeGPUCount(maxGPU int64) *int64 {
 }
 
 // nodeGPUCards returns the physical GPU-card count observed on the node-day:
-// the distinct gpu_uuid values across the day's GPU container rows. nil when
-// no row carried a UUID, so consumers fall back to the operator's reported
-// allocatable count (#1094).
-func nodeGPUCards(uuids map[string]struct{}) *int64 {
-	if len(uuids) == 0 {
-		return nil
-	}
-	n := int64(len(uuids))
-	return &n
+// the distinct gpu_uuid values across the day's GPU container rows. nil when no
+// row carried a UUID, or when the day carries a MIG slice — the rule lives in
+// gpu.PhysicalNodeCards so the two digest writers cannot answer differently.
+func nodeGPUCards(uuids map[string]struct{}, migObserved bool) *int64 {
+	return gpu.PhysicalNodeCards(uuids, migObserved)
 }

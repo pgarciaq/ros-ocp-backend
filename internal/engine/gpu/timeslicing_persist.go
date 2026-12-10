@@ -71,6 +71,11 @@ func ComputeAndPersistNodeGPUTimeSlicingRecs(
 			recs = append(recs, tsRec)
 		}
 	}
+	// The node bound is applied once, across the models and the terms (#1163):
+	// each group above was capped on its own, which lets a two-model node claim
+	// two cards and lets the three term rows of one node claim the full cap
+	// three times.
+	BoundNodeTimeslicingRecs(recs, cards)
 
 	if err := pgrec.WriteNodeGPUTimeslicingRecs(ctx, pool, orgID, clusterUUID, derefTimeslicing(recs), validTerms, nodeLastSeen); err != nil {
 		return err

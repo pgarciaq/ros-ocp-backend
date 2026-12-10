@@ -98,6 +98,12 @@ type DigestRow struct {
 	// savings and the Tier-B rate use it; NodeGPUCount is the operator's
 	// advertised allocatable count and the fallback (#1094).
 	NodeGPUCards *int64
+	// NodeGPUCardsPhysical is true when NodeGPUCards came from distinct gpu_uuid
+	// values on the node-day — a physical card count. False means the count is
+	// unverified or absent (a pre-#1163 row, or a payload with no UUIDs), and
+	// readers must treat the inventory as unknown rather than fall back to
+	// NodeGPUCount, which is a slot count on a time-sliced node.
+	NodeGPUCardsPhysical bool
 	// PressureState is the worst node-pressure ordinal observed all day
 	// (0 none, 1 PID, 2 Disk, 3 Memory). See nodePressureOrdinal.
 	PressureState int

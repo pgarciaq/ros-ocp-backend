@@ -15,6 +15,8 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/core"
 	"github.com/redhatinsights/ros-ocp-backend/internal/ingestion"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
+	libgpu "github.com/redhatinsights/ros-ocp-backend/librobne/gpu"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/node"
 )
 
 // GPUQueryFilters narrows gpu_container_digests rows (optional).
@@ -273,43 +275,72 @@ func countGPURecs(m map[GPUContainerKey][]*GPURec) int {
 	return n
 }
 
-// QueryNodeGPUCards returns each node's physical GPU card count over the
-// window, from the all-hours node digests. This is the inventory that bounds
-// node-level GPU savings: a node cannot save more GPU spend than its cards are
-// worth, and time-slicing routinely produces more candidate containers than the
-// node has cards (#1002). The count is the distinct gpu_uuid observed on the
-// node-day (#1094) — the same cards koku charges cost_model_gpu_cost for;
-// node_gpu_count (advertised allocatable = cards × replicas on a time-sliced
-// node) is the fallback for payloads that carry no UUIDs. Nodes without a
-// reported count are absent from the map; callers treat that as unknown.
+// QueryNodeGPUCards returns each node's card bound for the window, from the
+// all-hours node digests. This is the inventory that bounds node-level GPU
+// savings: a node cannot save more GPU spend than its cards are worth, and
+// time-slicing routinely produces more candidate containers than the node has
+// cards (#1002).
+//
+// The definition — latest digest wins, only a verified physical count counts, a
+// MIG slice day has none, an unknown inventory bounds to one card — lives in
+// gpu.NodeGPUCardsNow (#1163). This function reads the latest digest row per
+// node and hands it over; it does not re-derive any of it. A present entry is
+// therefore always >= 1, and a node absent from the map has no GPU evidence at
+// all (callers bound that to one card the same way).
+//
+// The read is ordered node DESC, bucket_date DESC because that is the only
+// ordering the primary key (org, cluster, node, bucket_date, schedule_type) can
+// satisfy while it also filters the window: a backward PK scan yields node
+// descending for free. The ASC ordering (`node, bucket_date DESC`) needs
+// bucket_date descending *within* an ascending node, which the PK cannot
+// produce, so it sorts (measured on a production-shaped month partition,
+// 150,000 node-days across 20 tenants: 200 nodes 2.7 ms DESC vs 4.7 ms ASC).
+// The result is a map, so the descending node order is not observable to
+// callers.
+//
+// The read is not free: "latest row per node" must touch the whole window,
+// where the window MAX it replaced aggregated two columns without a sort. The
+// measured cost is 2.1 → 2.7 ms for 200 nodes (6,000 node-days) and 8.9 →
+// 27.8 ms for 1,000 nodes (30,000 node-days) on that partition. An index
+// (org, cluster, schedule_type, node, bucket_date DESC) was measured and
+// rejected: it cannot serve this ordering at all (a backward scan of it flips
+// bucket_date as well), the planner prefers the PK sort even for the ASC
+// ordering, and it changed no measured read while adding ~79 B of index per
+// node-day.
 func QueryNodeGPUCards(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, start, end time.Time) (map[string]int, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT node, COALESCE(MAX(node_gpu_cards), MAX(node_gpu_count))
+		SELECT DISTINCT ON (node)
+		       node, bucket_date, node_gpu_cards, node_gpu_count, node_gpu_cards_physical
 		FROM daily_node_digests
 		WHERE org_id = $1
 		  AND cluster_uuid = $2
 		  AND bucket_date >= $3 AND bucket_date <= $4
 		  AND schedule_type = 'all_hours'
-		  AND (node_gpu_cards > 0 OR node_gpu_count > 0)
-		GROUP BY node`,
+		ORDER BY node DESC, bucket_date DESC`,
 		orgID, clusterUUID, start.Format("2006-01-02"), end.Format("2006-01-02"))
 	if err != nil {
 		return nil, fmt.Errorf("query node gpu card counts: %w", err)
 	}
 	defer rows.Close()
 
-	cards := make(map[string]int, 8)
+	digests := make([]node.DigestRow, 0, 16)
 	for rows.Next() {
-		var node string
-		var count int64
-		if err := rows.Scan(&node, &count); err != nil {
+		var d node.DigestRow
+		if err := rows.Scan(&d.Node, &d.BucketDate, &d.NodeGPUCards, &d.NodeGPUCount, &d.NodeGPUCardsPhysical); err != nil {
 			return nil, fmt.Errorf("scan node gpu card count: %w", err)
 		}
-		if count > 0 {
-			cards[node] = int(count)
-		}
+		digests = append(digests, d)
 	}
-	return cards, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate node gpu card counts: %w", err)
+	}
+
+	inventory := libgpu.NodeGPUCardsNow(digests)
+	cards := make(map[string]int, len(inventory))
+	for name, inv := range inventory {
+		cards[name] = inv.Bound()
+	}
+	return cards, nil
 }
 
 // MarkContainersWithGPU sets has_gpu = TRUE and gpu_model_name on recommendation_sets
