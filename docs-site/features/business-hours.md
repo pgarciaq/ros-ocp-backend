@@ -1,6 +1,6 @@
 # Business Hours Recommendations
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-10
 
 !!! info "Quick Facts"
     **What it does:** Adds a second **detail-only** sizing perspective (Peak hours) from in-window usage; lists, fleet savings, and History stay 24/7 **all_hours**  
