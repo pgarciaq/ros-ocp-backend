@@ -348,9 +348,18 @@ func RecommendGPUWithSettings(digests []GPUDigestRow, settings GPUThresholdSetti
 	// row — the feeding query orders interval_start ASC, so digests[0] is
 	// the OLDEST row. A mixed window is flagged instead of silently
 	// labelled with that oldest model.
-	latest := LatestGPUDigest(digests)
-	modelName := latest.GPUModelName
-	profileName := latest.GPUProfileName
+	// #1163 (V21-LEG1-S25-01): an ingestion gap leaves the newest row's model or
+	// profile empty, and taking that row outright erased the model — and with it
+	// the MIG recommendation — for the whole window. An empty field is missing
+	// information about the same hardware, not a different device, so the model
+	// and profile come from the newest row that actually carries them.
+	// #1163 (V21-LEG1-S25-01): an ingestion gap leaves the newest row's model or
+	// profile empty, and taking that row outright erased the model — and with it
+	// the MIG recommendation — for the whole window. An empty field is missing
+	// information about the same hardware, not a different device, so the model
+	// and profile come from the newest row that actually carries them.
+	modelName := latestNonEmptyGPUField(digests, func(d GPUDigestRow) string { return d.GPUModelName })
+	profileName := latestNonEmptyGPUField(digests, func(d GPUDigestRow) string { return d.GPUProfileName })
 	mixedGPUModels := hasMixedGPUModels(digests)
 
 	gpuCount := maxGPUCount(digests)
@@ -486,6 +495,26 @@ func FilterGPUByWindow(rows []GPUDigestRow, endDate time.Time, windowDays int) [
 }
 
 // LatestGPUDigest returns the GPUDigestRow with the most recent IntervalStart.
+// latestNonEmptyGPUField returns the value from the newest digest whose field
+// is non-empty, or "" when no row carries it. It is the model/profile analogue
+// of LatestGPUDigest: the newest observation that actually says something
+// (#1163, V21-LEG1-S25-01).
+func latestNonEmptyGPUField(rows []GPUDigestRow, field func(GPUDigestRow) string) string {
+	best := ""
+	var bestAt time.Time
+	for _, r := range rows {
+		v := field(r)
+		if v == "" {
+			continue
+		}
+		if best == "" || r.IntervalStart.After(bestAt) {
+			best = v
+			bestAt = r.IntervalStart
+		}
+	}
+	return best
+}
+
 func LatestGPUDigest(rows []GPUDigestRow) GPUDigestRow {
 	if len(rows) == 0 {
 		return GPUDigestRow{}
