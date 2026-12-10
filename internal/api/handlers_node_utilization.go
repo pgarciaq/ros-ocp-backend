@@ -22,6 +22,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 	"github.com/redhatinsights/ros-ocp-backend/internal/notifications"
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 )
 
 const defaultNodeUtilLimit = 10
@@ -588,7 +589,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	// server-owned cluster set — the list is already in hand from the data
 	// query, so this adds no query.
 	attachTagWarningsToNodeUtil(&resp, c, orgID, len(pagedRecs),
-		staticTagWarningScope(userPerms, fleetSummaryNeedsClusterFilter(userPerms), allowedClusters))
+		staticTagWarningScope(userPerms, rbac.ResolveScope(userPerms).Clusters.Narrowed(), allowedClusters))
 	resp.Warnings = resp.Meta.Warnings
 
 	setRecommendationNoStore(c)

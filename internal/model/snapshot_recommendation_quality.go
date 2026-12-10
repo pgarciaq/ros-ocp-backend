@@ -4,10 +4,8 @@ import (
 	"time"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
-	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
-	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 	"gorm.io/gorm"
 )
 
@@ -36,40 +34,27 @@ const qualitySnapshotSelect = `q.measured_at, q.cluster_uuid, c.cluster_alias,
 // snapshot and carries NO namespace column (the namespace lives only in
 // snapshot_recommendation_sets, which reconciliation deletes at adoption —
 // exactly the rows this table records), so openshift.project grants neither
-// narrow nor deny it.
+// narrow nor deny it (#1162, owner decision: deny).
 //
-// #1026: this used to call ApplyNativeRBAC(query, perms, ""), whose empty
-// nsColumn falls through to the default "rs.namespace". The query joins only
-// q and c, so every project-scoped caller got PostgreSQL's "missing
-// FROM-clause entry for table rs" and the endpoint answered 503. Passing
-// "q.namespace" is not possible — that column does not exist — so the scope is
-// built here instead of widening ApplyNativeRBAC's default.
+// The scope is Scope.ClusterGrain, the lattice answer to "may this caller read
+// rows that describe a whole cluster": ModeNone for project-only,
+// project-wildcard, node-only, settings-only and an explicitly empty cluster
+// grant. Before #1162 a project-only identity was unrestricted here, because
+// an absent openshift.cluster key read as "no filter" and the eligibility
+// check below passed on the project grant alone.
 func applySnapshotQualityRBAC(query *gorm.DB, userPerms map[string][]string) *gorm.DB {
-	if !config.GetConfig().RBACEnabled {
+	grain := rbac.ResolveScope(userPerms).ClusterGrain
+	switch grain.Mode {
+	case rbac.ModeAll:
 		return query
-	}
-	if _, ok := userPerms["*"]; ok {
-		return query
-	}
-	// #753: Koku's lattice starts empty — absent OpenShift grants are not
-	// unrestricted access. Settings-only identities get a deny-all clause.
-	// #1119: node-only names nodes, not clusters — snapshot quality is
-	// cluster-grain, so a node-only identity is denied here too (the same
-	// per-resource predicate as the container/namespace builders, #1020).
-	if !rbac.OpenShiftContainerNamespaceEligible(userPerms) {
+	case rbac.ModeSome:
+		// The grant list compares against a uuid column, so PostgreSQL casts
+		// the text values and an uppercase grant still matches (#951 without
+		// a text-level canonicalisation).
+		return query.Where("c.cluster_uuid IN (?)", grain.Values)
+	default:
 		return query.Where("1 = 0")
 	}
-	clusterPerms, hasCluster := userPerms["openshift.cluster"]
-	if !hasCluster || utils.StringInSlice("*", clusterPerms) {
-		return query
-	}
-	// An explicitly empty cluster grant denies, matching
-	// snapshotRBACClusterFilter's deny branch (an eligible identity whose
-	// cluster list is empty holds no cluster, even with node grants).
-	if len(clusterPerms) == 0 {
-		return query.Where("1 = 0")
-	}
-	return query.Where("c.cluster_uuid IN (?)", clusterPerms)
 }
 
 func GetSnapshotRecommendationQuality(

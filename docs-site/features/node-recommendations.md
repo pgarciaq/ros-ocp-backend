@@ -543,11 +543,20 @@ PVCs, per #873, are aligned to it; node-grain surfaces are not).
 Koku's `openshift.node` grant names nodes only, so a node-only identity holds
 no cluster- or namespace-grain data grant. The workload-grain surfaces that
 scope through the shared cluster/project helpers — PVC, ResourceQuota,
-ClusterResourceQuota, VM, snapshot, workload-type, HCP capacity and HCP
-advisory lists, plus their detail/trend/quality siblings — answer their empty
-shape to a node-only identity (#1119), the same rule containers and namespaces
-follow (#1020). Node-grain surfaces (this page, machinesets, GPU MIG, the
-fleet heatmap) keep serving node-only callers. The fleet summary and savings
-rollup are container-grain, so they answer their empty shape to an identity
-naming no namespace (#1162, which supersedes the #789 exception). All of these
-are deliberate, not leftovers of the helper gap.
+ClusterResourceQuota, VM, snapshot, workload-type and HCP capacity lists, plus
+their detail/trend/quality siblings — answer their empty shape to a node-only
+identity (#1119), the same rule containers and namespaces follow (#1020).
+Node-grain surfaces (this page, machinesets, GPU MIG, the fleet heatmap) keep
+serving node-only callers. The fleet summary and savings rollup are
+container-grain, so they answer their empty shape to an identity naming no
+namespace (#1162, which supersedes the #789 exception). All of these are
+deliberate, not leftovers of the helper gap.
+
+Three surfaces go further and **deny a project grant** rather than narrowing it,
+because their rows carry no namespace to narrow by (#1162, owner decision):
+snapshot recommendation quality, HCP advisories, and the fleet heatmap. A
+project grant names namespaces; none of these rows belongs to one, so serving
+the org's rows would be the alternative. Each keeps serving the grant that
+actually names its rows — cluster for quality and advisories, node or cluster
+for the heatmap. Pinned by `TestGetSnapshotRecommendationQuality_RBACScope`,
+`TestHCPAdvisories_ProjectOnlyDenied` and `TestFleetHeatmap_ProjectOnlyDenied`.

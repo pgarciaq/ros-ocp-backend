@@ -309,6 +309,63 @@ func TestScopeNarrowed(t *testing.T) {
 	}
 }
 
+// TestDecisionNarrowed pins the replacement for the retired boolean helpers
+// (fleetSummaryNeedsClusterFilter and its four copies): Narrowed answers "does
+// this grain admit less than everything", which is false for ModeAll only. The
+// rows below are the identities the boolean got wrong — each of them holds no
+// cluster grant, so the boolean said "no filter" and the readers served the
+// org's rows.
+func TestDecisionNarrowed(t *testing.T) {
+	cases := []struct {
+		name    string
+		dec     Decision
+		want    bool
+		ruleOut string
+	}{
+		{"ModeAll is not narrowed", allD(), false,
+			"a wildcard or RBAC-disabled caller reads everything"},
+		{"ModeSome narrows", someD("c1"), true,
+			"a listed grant excludes everything outside it"},
+		{"ModeNone narrows", Decision{}, true,
+			"a deny must not read as unrestricted — the #1162 failure class"},
+		{"a Some decision with no values still narrows", Decision{Mode: ModeSome}, true,
+			"an empty grant matches nothing and must key a scoped response"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.dec.Narrowed(), tc.ruleOut)
+		})
+	}
+
+	// The identities, end to end: a project-only and a node-only caller are
+	// not cluster-narrowed (their grants are not cluster-qualified) but they
+	// are not unrestricted either — the distinction the boolean collapsed.
+	for _, tc := range []struct {
+		name        string
+		perms       map[string][]string
+		clusterWant bool
+		ruleOut     string
+	}{
+		{"project-only is not cluster-narrowed", map[string][]string{"openshift.project": {"ns-a"}}, false,
+			"a project grant names no cluster; its readers narrow at the namespace grain"},
+		{"node-only is not cluster-narrowed", map[string][]string{"openshift.node": {"node-a"}}, false,
+			"a node grant names no cluster"},
+		{"cluster grant narrows", map[string][]string{"openshift.cluster": {"c1"}}, true,
+			"a cluster grant excludes the org's other clusters"},
+		{"settings-only is narrowed to nothing", map[string][]string{"settings.read": {"*"}}, true,
+			"a settings-only identity holds no data grant"},
+		{"global wildcard is not narrowed", map[string][]string{"*": {"*"}}, false,
+			"the global wildcard is unrestricted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("RBAC_ENABLE", "true")
+			config.ResetForTest()
+			t.Cleanup(config.ResetForTest)
+			assert.Equal(t, tc.clusterWant, ResolveScope(tc.perms).Clusters.Narrowed(), tc.ruleOut)
+		})
+	}
+}
+
 // TestDecisionAllows pins the three modes and the wildcard that ResolveScope
 // normalises away. Allows is what resolved-detail paths call, so a Some grant
 // that forgets the wildcard would deny an org admin on those paths only.

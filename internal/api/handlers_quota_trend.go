@@ -17,21 +17,21 @@ import (
 // quotaTrendScope resolves the caller's allowed clusters for scoped
 // quota-ID resolution (#752): an out-of-scope ID and an unknown ID must be
 // indistinguishable through the resolver itself, not just the handler guard.
+//
+// It delegates to dataClusterScope rather than carrying a second copy of the
+// rule (#1162): the trend is namespace-grain, so its cluster half is the
+// Clusters bound and its namespace half is readerProjectAllowed below. The copy
+// this replaces also read a cluster-resolution failure as "unscoped" and let
+// the resolver match every cluster; an unresolved set now matches nothing.
 func quotaTrendScope(c echo.Context, orgID string) []string {
-	userPerms := get_user_permissions(c)
-	// #1119: node-only holds no namespace-grain grant; a non-nil empty scope
-	// makes the resolver match nothing (indistinguishable from an unknown ID).
-	if workloadGrainDenied(userPerms) {
+	allowed, scoped, err := dataClusterScope(c.Request().Context(), orgID, get_user_permissions(c))
+	if err != nil {
 		return []string{}
 	}
-	if !fleetSummaryNeedsClusterFilter(userPerms) {
+	if !scoped {
 		return nil
 	}
-	all, err := getClustersForOrg(c.Request().Context(), orgID)
-	if err != nil {
-		return nil // resolution error surfaces as 503 via the handler's error path
-	}
-	return filterClustersByRBAC(all, userPerms)
+	return allowed
 }
 
 // GetQuotaTrend handles GET /recommendations/openshift/quota/:quota-id/trend.

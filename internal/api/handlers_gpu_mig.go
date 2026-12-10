@@ -57,7 +57,7 @@ func GetGPUMIGRecommendations(c echo.Context) error {
 	// cluster filter composes — a client filter narrows data, never the
 	// tag-key catalog's scope.
 	rbacAllowedClusters := clusterUUIDs
-	warningScope := staticTagWarningScope(userPerms, fleetSummaryNeedsClusterFilter(userPerms), rbacAllowedClusters)
+	warningScope := staticTagWarningScope(userPerms, rbac.ResolveScope(userPerms).Clusters.Narrowed(), rbacAllowedClusters)
 
 	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] narrow
 	// the readable set (a repeat unions); before this only the first plain

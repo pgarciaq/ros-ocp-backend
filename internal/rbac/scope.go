@@ -178,12 +178,23 @@ func (d Decision) SQLBound(col string, startIdx int) (sql string, args []any, ne
 	}
 }
 
+// Narrowed reports whether this decision admits less than everything at its
+// grain: ModeSome bounds it to a listed set, ModeNone admits nothing at all.
+//
+// It is the direct replacement for the boolean helpers that asked "does a
+// filter apply" (fleetSummaryNeedsClusterFilter and friends): the boolean
+// answered "no" for a caller that holds no grant at that grain, which read as
+// unrestricted. Narrowed() answers "no" only for ModeAll — a real wildcard.
+func (d Decision) Narrowed() bool {
+	return d.Mode != ModeAll
+}
+
 // Narrowed reports whether the caller reads less than the whole organization at
 // the namespace grain: either the cluster bound or the namespace bound excludes
 // rows. A deny counts as narrowed, so a cache keyed on this never lets a denied
 // caller share the org-wide entry.
 func (s Scope) Narrowed() bool {
-	return s.Clusters.Mode != ModeAll || s.Namespaces.Mode != ModeAll
+	return s.Clusters.Narrowed() || s.Namespaces.Narrowed()
 }
 
 // grantDecision normalises a raw grant list: empty is no access (#753), a

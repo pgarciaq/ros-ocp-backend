@@ -2,14 +2,16 @@ package model_test
 
 // #1026: the snapshot recommendation-quality list must not fail with a SQL
 // error for project-scoped identities. snapshot_recommendation_quality is
-// cluster-grain (migration 000162 has no namespace column), so the scope
-// mirrors the snapshot list handler: cluster grants narrow, project grants
-// neither narrow nor deny, and ineligible (settings-only) identities are
-// denied.
+// cluster-grain (migration 000162 has no namespace column), so the scope is
+// Scope.ClusterGrain: a cluster grant narrows to its clusters, and every
+// identity holding no cluster grant — project-only, project-wildcard,
+// node-only, settings-only, empty grant — is denied (#1162, owner decision:
+// deny rather than narrow, because the rows carry no namespace to narrow by).
 
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,10 +88,21 @@ func TestGetSnapshotRecommendationQuality_RBACScope(t *testing.T) {
 		ruleOut  string
 	}{
 		{
-			name:     "project-only identity", // the #1026 reproduction
+			// #1026 fixed a SQL error here (empty nsColumn defaulted to
+			// rs.namespace, which the q/c join does not have); #1162 changed
+			// the answer. A project grant names namespaces and this table
+			// stores none, so it is a deny — 0 rows, still without a SQL
+			// error, which is what this case keeps pinning.
+			name:     "project-only identity is denied",
 			perms:    map[string][]string{"openshift.project": {"ns-a"}},
-			wantRows: 1,
-			ruleOut:  "pre-fix this returned a SQL error (missing FROM-clause entry for table \"rs\") and the endpoint answered 503",
+			wantRows: 0,
+			ruleOut:  "pre-fix this served the org's cluster-grain quality rows (after #1026 it no longer errored, but it did not deny either)",
+		},
+		{
+			name:     "project wildcard is not a cluster grant",
+			perms:    map[string][]string{"openshift.project": {"*"}},
+			wantRows: 0,
+			ruleOut:  "the #789-era shape read a project wildcard as unscoped and served every cluster",
 		},
 		{
 			name:     "cluster grant for the fixture cluster",
@@ -100,6 +113,16 @@ func TestGetSnapshotRecommendationQuality_RBACScope(t *testing.T) {
 			name:     "cluster grant for another cluster",
 			perms:    map[string][]string{"openshift.cluster": {otherClusterUUID}},
 			wantRows: 0,
+		},
+		{
+			// #951: the bound compares text grants against a uuid column, so
+			// PostgreSQL casts and an uppercase grant still matches. The other
+			// cluster-grain paths needed canonicalisation because they compare
+			// text to text; this one must not lose the property the lattice
+			// inherited.
+			name:     "uppercase cluster grant still matches",
+			perms:    map[string][]string{"openshift.cluster": {strings.ToUpper(clusterUUID)}},
+			wantRows: 1,
 		},
 		{
 			name:     "cluster wildcard ignores project grants",

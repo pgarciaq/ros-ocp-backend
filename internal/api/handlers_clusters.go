@@ -422,10 +422,10 @@ func clusterIdleStateFilters(c echo.Context) ([]string, error) {
 // #1162: the grain is Scope.ClusterGrain. ModeNone — a project-only identity, a
 // project wildcard, a node-only identity, settings only, or an explicitly empty
 // cluster grant — is the empty page, the same answer GetClusterDetail gives
-// through the same predicate. Before this, the list asked
-// fleetSummaryNeedsClusterFilter, which reports "no filter" for every identity
-// holding no cluster grant, so the list and the detail disagreed about one
-// grain (V21-LEG1-S03-01/S03-02).
+// through the same predicate. Before this, the list asked a boolean helper
+// that reported "no filter" for every identity holding no cluster grant, so
+// the list and the detail disagreed about one grain
+// (V21-LEG1-S03-01/S03-02).
 func clusterListRBACScope(ctx context.Context, pool *pgxpool.Pool, orgID string, userPerms map[string][]string, c echo.Context) ([]string, bool, error) {
 	grain := rbac.ResolveScope(userPerms).ClusterGrain
 	scope, err := resolveClusterFilterScope(ctx, pool, orgID, c)

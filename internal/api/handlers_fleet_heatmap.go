@@ -18,6 +18,7 @@ import (
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/fleetheatmap"
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 )
 
 var heatmapScanErrors = promauto.NewCounter(prometheus.CounterOpts{
@@ -169,6 +170,25 @@ func GetFleetHeatmap(c echo.Context) error {
 	}
 	dataWindow := dataWindowLabel(term, nodeTerms)
 
+	// #1162 (owner decision): a heatmap row is one node and carries no
+	// namespace, so a project grant neither orders nor narrows it — it is
+	// denied rather than served the org's node population. A node or cluster
+	// grant keeps the surface, scoped as before.
+	if nodePopulationDenied(userPerms) {
+		setRecommendationNoStore(c)
+		return c.JSON(http.StatusOK, FleetHeatmapResponse{
+			Meta: FleetHeatmapMeta{
+				Count:      0,
+				Metric:     metric,
+				Term:       term,
+				Engine:     engineFilter,
+				DataWindow: dataWindow,
+				Currency:   resolveListCurrencyFromRequest(c, orgID),
+			},
+			Data: []FleetHeatmapNode{},
+		})
+	}
+
 	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] are
 	// resolved once. The cache key carries the whole scope (family tags plus
 	// values, sorted), so a filtered request can never read an unfiltered entry
@@ -179,7 +199,8 @@ func GetFleetHeatmap(c echo.Context) error {
 		return respondClusterFilterScopeError(c, clusterScopeErr, "unable to resolve clusters for organization")
 	}
 
-	rbacScoped := fleetSummaryNeedsClusterFilter(userPerms)
+	scope := rbac.ResolveScope(userPerms)
+	rbacScoped := scope.Clusters.Narrowed()
 	cacheKey := fleetheatmap.CacheKey(orgID, rbacScoped, userPerms, metric, term, engineFilter, clusterScope.Signature())
 	maxNodes := config.GetConfig().FleetHeatmapMaxNodes
 	if cached, ok := fleetheatmap.Get(cacheKey); ok {
@@ -192,7 +213,7 @@ func GetFleetHeatmap(c echo.Context) error {
 	}
 
 	var allowedClusters []string
-	needsClusterFilter := fleetSummaryNeedsClusterFilter(userPerms) || clusterScope.Active()
+	needsClusterFilter := scope.Clusters.Narrowed() || clusterScope.Active()
 
 	if needsClusterFilter {
 		allClusters, clErr := getClustersForOrg(ctx, orgID)

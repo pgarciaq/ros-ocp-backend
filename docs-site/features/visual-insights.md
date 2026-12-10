@@ -447,6 +447,17 @@ p95)"`. Unknown cluster / RBAC-narrowed callers get HTTP 200 with
 `count: 0` and `data: []` (handler code path; integration test
 `TestGetFleetHeatmap_EmptyState` covers the empty-DB shape).
 
+**RBAC grain (#1162, owner decision):** a heatmap row is one node and carries
+no namespace, so the grant that admits this surface names a node
+(`openshift.node`) or a cluster (`openshift.cluster`) — those callers keep
+reading it, narrowed as above. A caller holding only `openshift.project` (or a
+project wildcard, or settings only) is **denied the empty shape**, because a
+project grant neither orders nor narrows a node population and serving the
+org's nodes instead is the leak this rule removes. Pinned by
+`TestFleetHeatmap_ProjectOnlyDenied` /
+`TestFleetHeatmap_ProjectWildcardDenied` and the node/cluster positive control
+beside them.
+
 **Errors (honestly triggerable, all verified live):**
 
 | Status | When | Evidence |

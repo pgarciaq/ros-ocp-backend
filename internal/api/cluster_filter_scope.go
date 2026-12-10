@@ -601,7 +601,7 @@ func detailScopeForNodeGrainIdentity(
 	identity string,
 	c echo.Context,
 ) (detailClusterScope, error) {
-	unrestricted := !fleetSummaryNeedsClusterFilter(userPerms)
+	unrestricted := !rbac.ResolveScope(userPerms).Clusters.Narrowed()
 	var allowed []string
 	if !unrestricted {
 		all, err := getClustersForOrg(ctx, orgID)

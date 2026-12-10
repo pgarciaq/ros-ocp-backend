@@ -188,6 +188,13 @@ func GetHCPAdvisories(c echo.Context) error {
 		advQuery += ` AND (management_cluster_uuid::text = ANY($2) OR hc_cluster_id::text = ANY($2))`
 		advArgs = append(advArgs, allowedClusters)
 	}
+	// #1162 (owner decision): an advisory names its management cluster and its
+	// hosted cluster, never a namespace, so a project grant is not a grant to
+	// it — deny rather than narrow. A node-only or settings-only identity holds
+	// no cluster grant either; the deny clause leaves the empty shape.
+	if clusterGrainDenied(get_user_permissions(c)) {
+		advQuery += ` AND 1 = 0`
+	}
 	advQuery += `
 		ORDER BY window_start DESC, hc_cluster_id, management_cluster_uuid
 		LIMIT $` + strconv.Itoa(len(advArgs)+1)

@@ -5,13 +5,11 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/fleetsummary"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
-	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 )
 
 // FleetSummaryResponse is the JSON payload for GET /recommendations/openshift/fleet-summary.
@@ -23,27 +21,6 @@ type FleetSummaryResponse struct {
 	TotalMonthlySavings money.MoneyAmount `json:"total_monthly_savings"`
 	ClusterCount        int               `json:"cluster_count"`
 	Currency            string            `json:"currency"`
-}
-
-func fleetSummaryNeedsClusterFilter(userPerms map[string][]string) bool {
-	cfg := config.GetConfig()
-	if !cfg.RBACEnabled {
-		return false
-	}
-	if _, ok := userPerms["*"]; ok {
-		return false
-	}
-	// #753: absent-grant identities route through cluster resolution, which
-	// filters to an empty set (and keys them to their own org:rbac:<hash>
-	// cache entry instead of sharing org:all).
-	if !rbac.OpenShiftDataAccessEligible(userPerms) {
-		return true
-	}
-	clusterPerms, ok := userPerms["openshift.cluster"]
-	if !ok || utils.StringInSlice("*", clusterPerms) {
-		return false
-	}
-	return true
 }
 
 // GetFleetSummary returns aggregate recommendation statistics across every

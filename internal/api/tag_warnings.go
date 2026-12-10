@@ -12,6 +12,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 	"github.com/redhatinsights/ros-ocp-backend/internal/tags"
 	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 )
@@ -61,9 +62,9 @@ type tagWarningScopeResolver func(ctx context.Context) (tagWarningScope, error)
 // through an invariant: an ineligible identity either has no project grant
 // (nil here) or an empty one ([] — scoped to nothing), and in the first
 // case the CLUSTER dimension transitively catches the deny, because every
-// caller derives its cluster-scoped flag from fleetSummaryNeedsClusterFilter
-// or dataClusterScope, both of which return scoped for ineligible
-// identities (filterClustersByRBAC → empty); requestTagWarningScope adds the
+// caller derives its cluster-scoped flag from Scope.Clusters.Narrowed()
+// (ModeNone for an ineligible identity) or from dataClusterScope, which
+// returns scoped-with-empty for them; requestTagWarningScope adds the
 // #1119 node-only case explicitly. A future caller passing clusterScoped=false
 // for an ineligible, project-absent identity would resurrect the #828 bug class
 // through the requestTagWarningScope gate — do not add such a caller without
@@ -122,7 +123,7 @@ func requestTagWarningScope(c echo.Context, orgID string) tagWarningScopeResolve
 	// direction — the alternative reveals the org catalog on the denied
 	// workload surfaces.
 	workloadDenied := workloadGrainDenied(userPerms)
-	clusterScoped := fleetSummaryNeedsClusterFilter(userPerms) || workloadDenied
+	clusterScoped := rbac.ResolveScope(userPerms).Clusters.Narrowed() || workloadDenied
 	namespaces := projectNamespaceScope(userPerms)
 	if !clusterScoped && namespaces == nil {
 		return func(context.Context) (tagWarningScope, error) { return tagWarningScope{}, nil }

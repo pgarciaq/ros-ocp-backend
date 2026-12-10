@@ -88,11 +88,18 @@ Koku's `openshift.node` grant names nodes only, so a node-only identity holds
 no cluster- or namespace-grain data grant. The workload-grain surfaces that
 scope through the shared `dataClusterScope` / `dataProjectScope` /
 `readerClusterAllowed` / `detailScope*` helpers — PVC, ResourceQuota,
-ClusterResourceQuota, VM, snapshot, workload-type, HCP capacity and HCP
-advisory lists, plus their detail/trend/quality siblings — answer their empty
-shape to a node-only identity (#1119), the same rule the container and
-namespace builders enforce (#1020). Node-grain surfaces (this page,
-machinesets, GPU MIG, the fleet heatmap) keep serving node-only callers, while
-`fleet-summary` / `savings-summary` — container-grain rollups — answer their
-empty shape to an identity naming no namespace (#1162, superseding the #789
-exception).
+ClusterResourceQuota, VM, snapshot, workload-type and HCP capacity lists, plus
+their detail/trend/quality siblings — answer their empty shape to a node-only
+identity (#1119), the same rule the container and namespace builders enforce
+(#1020). Node-grain surfaces (this page, machinesets, GPU MIG, the fleet
+heatmap) keep serving node-only callers, while `fleet-summary` /
+`savings-summary` — container-grain rollups — answer their empty shape to an
+identity naming no namespace (#1162, superseding the #789 exception).
+
+Three surfaces deny a project grant rather than narrowing it, because their
+rows carry no namespace (#1162, owner decision): snapshot recommendation
+quality, HCP advisories, and the fleet heatmap. The grant that names their rows
+still works — cluster for quality and advisories, node or cluster for the
+heatmap. The site page is the public statement; probes are
+`TestGetSnapshotRecommendationQuality_RBACScope`,
+`TestHCPAdvisories_ProjectOnlyDenied`, `TestFleetHeatmap_ProjectOnlyDenied`.

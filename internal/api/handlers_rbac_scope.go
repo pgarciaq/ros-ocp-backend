@@ -51,7 +51,14 @@ func dataClusterScope(ctx context.Context, orgID string, userPerms map[string][]
 	if workloadGrainDenied(userPerms) {
 		return []string{}, true, nil
 	}
-	if !fleetSummaryNeedsClusterFilter(userPerms) {
+	// #1162: the cluster dimension is scoped exactly when the lattice bounds
+	// it. A project-only caller holds Clusters = All — its grant is not
+	// cluster-qualified, so there is no cluster set to filter by — and its
+	// readers narrow at the namespace grain instead. The boolean this
+	// replaces answered the same question by inspecting the raw grant keys,
+	// which is how "holds no cluster grant" came to mean "unrestricted" on
+	// the surfaces that needed a deny.
+	if !rbac.ResolveScope(userPerms).Clusters.Narrowed() {
 		return nil, false, nil
 	}
 	all, err := getClustersForOrg(ctx, orgID)
@@ -159,4 +166,19 @@ func canonicalClusterDecision(d rbac.Decision) rbac.Decision {
 // resolved detail paths return their not-found response.
 func clusterGrainDenied(userPerms map[string][]string) bool {
 	return rbac.ResolveScope(userPerms).ClusterGrain.Mode == rbac.ModeNone
+}
+
+// nodePopulationDenied reports whether a read of the org's node population is
+// outside the caller's grants (#1162).
+//
+// The fleet heatmap is one row per node, so the grant that admits it names a
+// node (openshift.node) or a cluster (openshift.cluster). A project grant names
+// namespaces, and a heatmap row carries no namespace — narrowing it to a
+// namespace set is not possible, and serving the whole node population instead
+// is what a project-only identity read before this. Owner decision, #1162:
+// deny rather than narrow. Node-only keeps the surface (#1020), which is why
+// this is not ClusterGrain.
+func nodePopulationDenied(userPerms map[string][]string) bool {
+	scope := rbac.ResolveScope(userPerms)
+	return scope.ClusterGrain.Mode == rbac.ModeNone && scope.Nodes.Mode == rbac.ModeNone
 }
