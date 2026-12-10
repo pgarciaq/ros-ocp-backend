@@ -177,6 +177,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **GPU savings are bounded by the cards a node has now, once
+  ([#1163](https://github.com/pgarciaq/ros-ocp-backend/issues/1163)):** the
+  bound on "how many cards can this node's time-slicing save" had five owners
+  and four multipliers. `QueryNodeGPUCards` applied `MAX(node_gpu_cards)` over
+  the window, so a node that dropped from four cards to one still reported four
+  cards' worth of savings; the node-wide count was copied onto **every** model
+  group, so a two-model one-card node claimed a card twice; the whole
+  computation ran once **per term** and the grouped cluster list sums the term
+  rows, so one node's cap was counted three times; and the same column carried
+  physical cards on UUID days and advertised slots — `cards × replicas` on
+  exactly the time-sliced nodes the bound exists for — on days without UUIDs, so
+  a window straddling that rollout summed two units. The definition now lives in
+  one place, `librobne/gpu.NodeGPUCardsNow`, consumed by the persist path, the
+  live node list and the robne CLI: the **latest** digest day wins rather than
+  the window maximum, only a count the writer marked physical is a card count
+  (new column `node_gpu_cards_physical`, migration `000238`, no backfill — the
+  UUID set is gone once the day is aggregated, so a pre-upgrade row reads
+  unknown rather than as a number that may be slots), an allocatable count is
+  never a card count, a MIG day's slice UUIDs are not cards, and an unknown
+  inventory bounds to one card. `BoundNodeTimeslicingRecs` then applies that one
+  claim per node: it is apportioned across the node's terms by demand and each
+  term's share across its models by the same rule, so `Σ_models × Σ_terms` is
+  the node's card count instead of six claims on a one-card node, and the
+  Tier-B per-card rate divides by verified physical card-days only. A node-day
+  whose newest digest has an empty `gpu_model_name` no longer erases the model —
+  and the MIG recommendation with it — since the model now comes from the newest
+  row that carries one. Cost: the inventory read now touches the whole window
+  to find each node's latest day, where the window maximum it replaced
+  aggregated two columns without a sort — measured min-of-30 on a
+  production-shaped month partition (150,000 node-days across 20 tenants,
+  30-day window): 2.1 ms → 2.7 ms for 200 nodes (6,000 node-days) and 8.9 ms →
+  27.8 ms for 1,000 nodes (30,000 node-days). A supporting index
+  `(org, cluster, schedule_type, node, bucket_date DESC)` was measured and
+  rejected: it cannot serve this ordering (a backward scan of it flips
+  `bucket_date` too), the planner does not choose it for the ascending
+  ordering either, it left the 1,000-node read unchanged and doubled the
+  200-node one (2.7 → 5.1 ms), cost no measurable write throughput, and added
+  79 B of index per node-day. Row-level savings that were overstated on
+  multi-model, multi-term or card-removal clusters are now lower, which is the
+  point.
+
 - **Freed-CPU savings are re-derived exactly, not from the truncated cores
   000228 repriced
   ([#1164](https://github.com/pgarciaq/ros-ocp-backend/issues/1164)):** the
