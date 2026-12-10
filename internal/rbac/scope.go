@@ -1,6 +1,8 @@
 package rbac
 
 import (
+	"fmt"
+
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 )
 
@@ -141,6 +143,47 @@ func ResolveScope(userPerms map[string][]string) Scope {
 		scope.Nodes = grantDecision(nodeGrant)
 	}
 	return scope
+}
+
+// SQLBound renders this decision as a SQL predicate over col, with parameters
+// numbered from startIdx. It returns the fragment, its arguments, and the next
+// free parameter index.
+//
+// col is a SQL expression, not a bare identifier: a uuid column passes
+// "cluster_uuid::text" (the column is uuid and the values bind as text[]), a
+// text column passes "namespace" bare. Keeping text columns bare is for
+// clarity, not plan shape — PostgreSQL strips the no-op ::text cast, so both
+// forms reach the same index (measured: 20k-row org, namespace-bound fleet
+// summary 1.9 ms either way, via idx_ros_rs_org_workload_type_namespace).
+//
+// ModeNone renders `AND 1 = 0` rather than an empty string. A handler that
+// forgets its empty-shape branch then runs a query that matches nothing,
+// instead of the org-wide read the previous boolean helpers produced — the
+// failure #1162 exists to remove. ModeSome binds the values; nothing is
+// interpolated.
+func (d Decision) SQLBound(col string, startIdx int) (sql string, args []any, next int) {
+	switch d.Mode {
+	case ModeAll:
+		return "", nil, startIdx
+	case ModeSome:
+		// A non-nil copy, empty or not: nil would bind SQL NULL, and
+		// `x = ANY(NULL)` is NULL rather than a no-match predicate. The empty
+		// list is the honest encoding of "no values granted".
+		values := make([]string, len(d.Values))
+		copy(values, d.Values)
+		return fmt.Sprintf(" AND %s = ANY($%d::text[])", col, startIdx),
+			[]any{values}, startIdx + 1
+	default:
+		return " AND 1 = 0", nil, startIdx
+	}
+}
+
+// Narrowed reports whether the caller reads less than the whole organization at
+// the namespace grain: either the cluster bound or the namespace bound excludes
+// rows. A deny counts as narrowed, so a cache keyed on this never lets a denied
+// caller share the org-wide entry.
+func (s Scope) Narrowed() bool {
+	return s.Clusters.Mode != ModeAll || s.Namespaces.Mode != ModeAll
 }
 
 // grantDecision normalises a raw grant list: empty is no access (#753), a

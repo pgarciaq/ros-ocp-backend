@@ -19,9 +19,55 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/fleetsummary"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
+	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 )
 
 const gpuSavingsFleetSummaryNote = "GPU savings are computed at API read time and are not included in this fleet summary. Query container GPU recommendations or node GPU endpoints for per-workload dollar estimates."
+
+// fleetSavingsBound is the RBAC bound for one savings-summary query (#1162).
+//
+// ClusterUUIDs is the cluster set the rows must fall in (nil = no cluster
+// bound); Namespaces is the namespace set (nil = no namespace bound); Nodes is
+// the node grant, applied to node_recommendations — the one savings table with
+// no namespace column, so it is bounded by the node grain instead.
+type fleetSavingsBound struct {
+	ClusterUUIDs []string
+	Namespaces   []string
+	Nodes        rbac.Decision
+}
+
+// nodeFilterSQL appends the caller's node bound to node_recommendations and
+// returns the predicate to splice into the query, prefixed with the cluster
+// filter. A caller naming no nodes gets a no-match predicate rather than the
+// cluster's whole node population: a project grant names namespaces, not the
+// nodes they run on (#1162).
+func (b fleetSavingsBound) nodeFilterSQL(clusterFilter string, args []interface{}) (string, []interface{}) {
+	switch b.Nodes.Mode {
+	case rbac.ModeAll:
+		return clusterFilter, args
+	case rbac.ModeSome:
+		return clusterFilter + fmt.Sprintf(" AND node = ANY($%d::text[])", len(args)+1),
+			append(args, b.Nodes.Values)
+	default:
+		return " AND 1 = 0", args
+	}
+}
+
+// namespaceFilterSQL appends the RBAC namespace bound over column and returns
+// the predicate to splice into the query. Call it once the query's own
+// arguments are final, so the placeholder number is len(args)+1.
+//
+// The column is already text, so no ::text cast is emitted. Measured at 20k
+// rows for one org: the bound uses idx_ros_rs_org_workload_type_namespace
+// (fleet summary, 15.7 ms org-wide → 1.9 ms) and idx_rs_keyset_page (savings
+// sum, 9.1 ms → 1.3 ms).
+func (b fleetSavingsBound) namespaceFilterSQL(column string, args []interface{}) (string, []interface{}) {
+	if len(b.Namespaces) == 0 || column == "" {
+		return "", args
+	}
+	return fmt.Sprintf(" AND %s = ANY($%d::text[])", column, len(args)+1),
+		append(args, b.Namespaces)
+}
 
 // FleetSavingsByPlugin breaks down persisted savings by recommendation plugin.
 type FleetSavingsByPlugin struct {
@@ -161,7 +207,44 @@ func GetFleetSavingsSummary(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	rbacScoped := fleetSummaryNeedsClusterFilter(userPerms)
+	scope := rbac.ResolveScope(userPerms)
+	rbacScoped := scope.Narrowed()
+
+	// renderEmpty answers with the response shape the request asked for and
+	// zeroes throughout: the grouped shapes, CSV and the default JSON must not
+	// silently become the default shape when the caller reads nothing
+	// (#753 review).
+	renderEmpty := func() error {
+		emptyCurrency := resolveListCurrencyFromRequest(c, orgID)
+		zero := money.FormatCentsToAmount(0, emptyCurrency)
+		setRecommendationNoStore(c)
+		if queryparams.GroupByIdleState(c) {
+			return c.JSON(http.StatusOK, FleetSavingsByIdleStateResponse{
+				Data: []FleetIdleStateSavingsRow{},
+				Meta: FleetSavingsByIdleMeta{Count: 0},
+			})
+		}
+		if queryparams.GroupByTagKey(c) != "" && config.TagsFeatureEnabled() {
+			return c.JSON(http.StatusOK, FleetSavingsByTagResponse{
+				Data: []FleetTagSavingsRow{},
+				Meta: FleetSavingsByTagMeta{Count: 0},
+			})
+		}
+		resp := FleetSavingsSummaryResponse{
+			Currency:                emptyCurrency,
+			EstimatedMonthlySavings: zero,
+			ByCluster:               []FleetClusterSavings{},
+			ByPlugin:                fleetSavingsByPluginZeros(emptyCurrency),
+			ByPluginBreakdown:       fleetSavingsBreakdownZeros(emptyCurrency),
+			GPUSavingsNote:          gpuSavingsFleetSummaryNote,
+		}
+		if responseFormat == listoptions.ResponseFormatCSV {
+			return streamCSV(c, csvFilename("savings-summary"), func(ctx context.Context, w io.Writer) error {
+				return generateFleetSavingsSummaryCSV(ctx, w, resp)
+			})
+		}
+		return c.JSON(http.StatusOK, resp)
+	}
 
 	if !queryparams.GroupByIdleState(c) && (queryparams.GroupByTagKey(c) == "" || !config.TagsFeatureEnabled()) {
 		if cached, ok := fleetsummary.GetSavings(orgID, rbacScoped, userPerms, engineProfile, termProfile); ok {
@@ -176,8 +259,17 @@ func GetFleetSavingsSummary(c echo.Context) error {
 		}
 	}
 
+	// #1162: every row these rollups count is container-grain, so the summary
+	// is readable only inside a namespace grant. A node-only identity names no
+	// namespace — the #789 reversal (owner decision) — and a settings-only or
+	// explicitly empty grant reads nothing (#753). Both get zeroes, not the
+	// org's savings.
+	if scope.Namespaces.Mode == rbac.ModeNone || scope.Clusters.Mode == rbac.ModeNone {
+		return renderEmpty()
+	}
+
 	var clusterUUIDs []string
-	if fleetSummaryNeedsClusterFilter(userPerms) {
+	if scope.Clusters.Mode == rbac.ModeSome {
 		allClusters, qerr := getClustersForOrg(ctx, orgID)
 		if qerr != nil {
 			hlog.Errorf("fleet savings summary: get clusters failed: %v", qerr)
@@ -188,41 +280,19 @@ func GetFleetSavingsSummary(c echo.Context) error {
 		}
 		clusterUUIDs = filterClustersByRBAC(allClusters, userPerms)
 		if len(clusterUUIDs) == 0 {
-			emptyCurrency := resolveListCurrencyFromRequest(c, orgID)
-			zero := money.FormatCentsToAmount(0, emptyCurrency)
-			setRecommendationNoStore(c)
-			// #753 review: preserve the requested response shape on the
-			// empty path — grouped and CSV consumers must not receive the
-			// default JSON shape. (The early return must also stay: the
-			// grouped query builders treat an empty cluster slice as NO
-			// filter, which would serve org-wide grouped data.)
-			if queryparams.GroupByIdleState(c) {
-				return c.JSON(http.StatusOK, FleetSavingsByIdleStateResponse{
-					Data: []FleetIdleStateSavingsRow{},
-					Meta: FleetSavingsByIdleMeta{Count: 0},
-				})
-			}
-			if queryparams.GroupByTagKey(c) != "" && config.TagsFeatureEnabled() {
-				return c.JSON(http.StatusOK, FleetSavingsByTagResponse{
-					Data: []FleetTagSavingsRow{},
-					Meta: FleetSavingsByTagMeta{Count: 0},
-				})
-			}
-			resp := FleetSavingsSummaryResponse{
-				Currency:                emptyCurrency,
-				EstimatedMonthlySavings: zero,
-				ByCluster:               []FleetClusterSavings{},
-				ByPlugin:                fleetSavingsByPluginZeros(emptyCurrency),
-				ByPluginBreakdown:       fleetSavingsBreakdownZeros(emptyCurrency),
-				GPUSavingsNote:          gpuSavingsFleetSummaryNote,
-			}
-			if responseFormat == listoptions.ResponseFormatCSV {
-				return streamCSV(c, csvFilename("savings-summary"), func(ctx context.Context, w io.Writer) error {
-					return generateFleetSavingsSummaryCSV(ctx, w, resp)
-				})
-			}
-			return c.JSON(http.StatusOK, resp)
+			// The grouped query builders treat an empty cluster slice as NO
+			// filter, which would serve org-wide grouped data (#753 review).
+			return renderEmpty()
 		}
+	}
+	var namespaces []string
+	if scope.Namespaces.Mode == rbac.ModeSome {
+		namespaces = scope.Namespaces.Values
+	}
+	bound := fleetSavingsBound{
+		ClusterUUIDs: clusterUUIDs,
+		Namespaces:   namespaces,
+		Nodes:        scope.Nodes,
 	}
 
 	if queryparams.GroupByIdleState(c) {
@@ -236,7 +306,12 @@ func GetFleetSavingsSummary(c echo.Context) error {
 			return respondClusterFilterScopeError(c, clusterScopeErr, "unable to fetch fleet savings summary")
 		}
 		if clusterScope.Active() {
-			if !rbacScoped {
+			// The caller's own cluster bound (a cluster grant) is already in
+			// clusterUUIDs; a caller without one — a project-only identity —
+			// must start from the org's clusters before the filter narrows
+			// them, or intersect(nil, given) would render an empty page
+			// (#1162).
+			if scope.Clusters.Mode != rbac.ModeSome {
 				allClusters, clErr := getClustersForOrg(ctx, orgID)
 				if clErr != nil {
 					hlog.Errorf("fleet savings by idle_state: get clusters failed: %v", clErr)
@@ -256,8 +331,9 @@ func GetFleetSavingsSummary(c echo.Context) error {
 				})
 			}
 		}
+		bound.ClusterUUIDs = clusterUUIDs
 		byIdle, qerr := runHeavyFleetSavingsQuery(ctx, pool, func(ctx context.Context, q db.QueryRower) (FleetSavingsByIdleStateResponse, error) {
-			return queryFleetSavingsByIdleState(ctx, q, orgID, clusterUUIDs, engineProfile, termProfile)
+			return queryFleetSavingsByIdleState(ctx, q, orgID, bound, engineProfile, termProfile)
 		})
 		if qerr != nil {
 			hlog.Errorf("fleet savings by idle_state query failed: %v", qerr)
@@ -278,7 +354,7 @@ func GetFleetSavingsSummary(c echo.Context) error {
 			return respondClusterFilterScopeError(c, clusterScopeErr, "unable to fetch fleet savings summary")
 		}
 		if clusterScope.Active() {
-			if !rbacScoped {
+			if scope.Clusters.Mode != rbac.ModeSome {
 				allClusters, clErr := getClustersForOrg(ctx, orgID)
 				if clErr != nil {
 					hlog.Errorf("fleet savings by tag: get clusters failed: %v", clErr)
@@ -299,10 +375,12 @@ func GetFleetSavingsSummary(c echo.Context) error {
 			}
 		}
 		namespaceFilter := queryparams.FirstFilter(c, "project")
+		bound.ClusterUUIDs = clusterUUIDs
 		byTag, qerr := runHeavyFleetSavingsQuery(ctx, pool, func(ctx context.Context, q db.QueryRower) (FleetSavingsByTagResponse, error) {
 			return queryFleetSavingsByTag(ctx, q, fleetSavingsByTagQuery{
 				OrgID:           orgID,
-				ClusterUUIDs:    clusterUUIDs,
+				ClusterUUIDs:    bound.ClusterUUIDs,
+				Namespaces:      bound.Namespaces,
 				NamespaceFilter: namespaceFilter,
 				EngineProfile:   engineProfile,
 				TermProfile:     termProfile,
@@ -320,9 +398,9 @@ func GetFleetSavingsSummary(c echo.Context) error {
 		return c.JSON(http.StatusOK, byTag)
 	}
 
-	storedCurrency := resolveFleetCurrency(ctx, orgID, clusterUUIDs)
+	storedCurrency := resolveFleetCurrency(ctx, orgID, bound.ClusterUUIDs)
 	summary, qerr := runHeavyFleetSavingsQuery(ctx, pool, func(ctx context.Context, q db.QueryRower) (FleetSavingsSummaryResponse, error) {
-		return queryFleetSavingsSummary(ctx, q, orgID, clusterUUIDs, engineProfile, termProfile, storedCurrency)
+		return queryFleetSavingsSummary(ctx, q, orgID, bound, engineProfile, termProfile, storedCurrency)
 	})
 	if qerr != nil {
 		hlog.Errorf("fleet savings summary query failed: %v", qerr)
@@ -468,7 +546,7 @@ func fromCachedBreakdown(cached fleetsummary.CachedSavingsBreakdownByPlugin) Fle
 	}
 }
 
-func queryFleetSavingsSummary(ctx context.Context, q db.QueryRower, orgID string, clusterUUIDs []string, engineProfile, termProfile, currency string) (FleetSavingsSummaryResponse, error) {
+func queryFleetSavingsSummary(ctx context.Context, q db.QueryRower, orgID string, bound fleetSavingsBound, engineProfile, termProfile, currency string) (FleetSavingsSummaryResponse, error) {
 	if currency == "" {
 		currency = costdata.DefaultCurrency
 	}
@@ -477,7 +555,7 @@ func queryFleetSavingsSummary(ctx context.Context, q db.QueryRower, orgID string
 		ByCluster: []FleetClusterSavings{},
 	}
 
-	byPlugin, breakdown, totalCents, err := queryFleetSavingsByPlugin(ctx, q, orgID, clusterUUIDs, engineProfile, termProfile, currency)
+	byPlugin, breakdown, totalCents, err := queryFleetSavingsByPlugin(ctx, q, orgID, bound, engineProfile, termProfile, currency)
 	if err != nil {
 		return resp, err
 	}
@@ -485,7 +563,7 @@ func queryFleetSavingsSummary(ctx context.Context, q db.QueryRower, orgID string
 	resp.ByPluginBreakdown = breakdown
 	resp.EstimatedMonthlySavings = money.FormatCentsToAmount(totalCents, currency)
 
-	byCluster, err := queryFleetSavingsByCluster(ctx, q, orgID, clusterUUIDs, engineProfile, termProfile, currency)
+	byCluster, err := queryFleetSavingsByCluster(ctx, q, orgID, bound, engineProfile, termProfile, currency)
 	if err != nil {
 		return resp, err
 	}
@@ -516,16 +594,23 @@ func fleetSavingsBreakdownZeros(currency string) FleetSavingsBreakdownByPlugin {
 	}
 }
 
-func queryFleetSavingsByPlugin(ctx context.Context, q db.QueryRower, orgID string, clusterUUIDs []string, engineProfile, termProfile, currency string) (FleetSavingsByPlugin, FleetSavingsBreakdownByPlugin, int64, error) {
+func queryFleetSavingsByPlugin(ctx context.Context, q db.QueryRower, orgID string, bound fleetSavingsBound, engineProfile, termProfile, currency string) (FleetSavingsByPlugin, FleetSavingsBreakdownByPlugin, int64, error) {
 	var out FleetSavingsByPlugin
 	var split FleetSavingsBreakdownByPlugin
 	if currency == "" {
 		currency = costdata.DefaultCurrency
 	}
-	clusterFilter, args, engineParam, termParam, vmTermParam := savingsSummaryQueryArgs(orgID, clusterUUIDs, engineProfile, termProfile)
+	clusterFilter, args, engineParam, termParam, vmTermParam := savingsSummaryQueryArgs(orgID, bound.ClusterUUIDs, engineProfile, termProfile)
 	engineRef := fmt.Sprintf("$%d", engineParam)
 	termRef := fmt.Sprintf("$%d", termParam)
 	vmTermRef := fmt.Sprintf("$%d", vmTermParam)
+
+	// Namespace membership applies to every table here except
+	// node_recommendations, which carries no namespace column; its rows are
+	// governed by the node grant instead (#1162).
+	namespaceFilter, args := bound.namespaceFilterSQL("namespace", args)
+	scopedFilter := clusterFilter + namespaceFilter
+	nodeFilter, args := bound.nodeFilterSQL(clusterFilter, args)
 
 	var containerCents, nodeCents, pvcCents, snapshotCents, vmCents int64
 	var containerSave, containerCost, nodeSave, nodeCost, pvcSave, pvcCost, snapshotSave, snapshotCost, vmSave, vmCost int64
@@ -535,48 +620,48 @@ func queryFleetSavingsByPlugin(ctx context.Context, q db.QueryRower, orgID strin
 			COALESCE((
 				SELECT SUM(estimated_savings_cents)
 				FROM recommendation_sets
-				WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false`+clusterFilter+`
+				WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false`+scopedFilter+`
 			), 0),
 			COALESCE((
 				SELECT SUM(estimated_savings_cents)
 				FROM node_recommendations
-				WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+clusterFilter+`
+				WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+nodeFilter+`
 			), 0),
 			COALESCE((
 				SELECT SUM(estimated_savings_cents)
 				FROM pvc_recommendation_sets
-				WHERE org_id = $1 AND term = `+termRef+clusterFilter+`
+				WHERE org_id = $1 AND term = `+termRef+scopedFilter+`
 			), 0),
 			COALESCE((
 				SELECT SUM(estimated_cost_cents)
 				FROM snapshot_recommendation_sets
-				WHERE org_id = $1`+clusterFilter+`
+				WHERE org_id = $1`+scopedFilter+`
 			), 0),
 			COALESCE((
 				SELECT SUM(estimated_savings_cents)
 				FROM vm_recommendations
-				WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+clusterFilter+`
+				WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+scopedFilter+`
 			), 0),
-			COALESCE((SELECT SUM(estimated_savings_cents) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT -SUM(estimated_savings_cents) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT SUM(estimated_savings_cents) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT -SUM(estimated_savings_cents) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT SUM(estimated_savings_cents) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT -SUM(estimated_savings_cents) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT SUM(estimated_cost_cents) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT -SUM(estimated_cost_cents) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT SUM(estimated_savings_cents) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT -SUM(estimated_savings_cents) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+clusterFilter+`), 0),
-			COALESCE((SELECT COUNT(*) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+clusterFilter+`), 0)`,
+			COALESCE((SELECT SUM(estimated_savings_cents) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT -SUM(estimated_savings_cents) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents < 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND stale = false AND estimated_savings_cents < 0`+scopedFilter+`), 0),
+			COALESCE((SELECT SUM(estimated_savings_cents) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+nodeFilter+`), 0),
+			COALESCE((SELECT -SUM(estimated_savings_cents) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+nodeFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+nodeFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM node_recommendations WHERE org_id = $1 AND term = `+termRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+nodeFilter+`), 0),
+			COALESCE((SELECT SUM(estimated_savings_cents) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT -SUM(estimated_savings_cents) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents < 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = `+termRef+` AND estimated_savings_cents < 0`+scopedFilter+`), 0),
+			COALESCE((SELECT SUM(estimated_cost_cents) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT -SUM(estimated_cost_cents) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents < 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM snapshot_recommendation_sets WHERE org_id = $1 AND estimated_cost_cents < 0`+scopedFilter+`), 0),
+			COALESCE((SELECT SUM(estimated_savings_cents) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT -SUM(estimated_savings_cents) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents > 0`+scopedFilter+`), 0),
+			COALESCE((SELECT COUNT(*) FROM vm_recommendations WHERE org_id = $1 AND term = `+vmTermRef+` AND engine = `+engineRef+` AND estimated_savings_cents < 0`+scopedFilter+`), 0)`,
 		args...,
 	).Scan(&containerCents, &nodeCents, &pvcCents, &snapshotCents, &vmCents,
 		&containerSave, &containerCost, &containerSaveN, &containerCostN,
@@ -632,17 +717,19 @@ func breakdownZeros(currency string) FleetPluginSavingsBreakdown {
 	}
 }
 
-func queryFleetSavingsByCluster(ctx context.Context, q db.QueryRower, orgID string, clusterUUIDs []string, engineProfile, termProfile, currency string) ([]FleetClusterSavings, error) {
+func queryFleetSavingsByCluster(ctx context.Context, q db.QueryRower, orgID string, bound fleetSavingsBound, engineProfile, termProfile, currency string) ([]FleetClusterSavings, error) {
 	if currency == "" {
 		currency = costdata.DefaultCurrency
 	}
-	clusterFilter, args, engineParam, termParam, vmTermParam := savingsSummaryQueryArgs(orgID, clusterUUIDs, engineProfile, termProfile)
+	clusterFilter, args, engineParam, termParam, vmTermParam := savingsSummaryQueryArgs(orgID, bound.ClusterUUIDs, engineProfile, termProfile)
 	engineRef := fmt.Sprintf("$%d", engineParam)
 	termRef := fmt.Sprintf("$%d", termParam)
 	vmTermRef := fmt.Sprintf("$%d", vmTermParam)
 	noCostCode := fmt.Sprintf("%d", engine.NotifNoCostData)
+	namespaceFilter, args := bound.namespaceFilterSQL("namespace", args)
+	nodeFilter, args := bound.nodeFilterSQL(clusterFilter, args)
 
-	rows, err := q.Query(ctx, fleetSavingsByClusterSQL(clusterFilter, engineRef, termRef, vmTermRef, noCostCode), args...)
+	rows, err := q.Query(ctx, fleetSavingsByClusterSQL(clusterFilter+namespaceFilter, nodeFilter, engineRef, termRef, vmTermRef, noCostCode), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -679,76 +766,81 @@ func queryFleetSavingsByCluster(ctx context.Context, q db.QueryRower, orgID stri
 // is on recommendation tables (org_id = $1). clusters is joined only for
 // cluster_alias, predicated on c.org_id so a colliding UUID cannot pick
 // another tenant's alias (#445 slice B).
-func fleetSavingsByClusterSQL(clusterFilter, engineRef, termRef, vmTermRef, noCostCode string) string {
+//
+// Two bounds: scopedFilter (cluster + namespace) applies to every table that
+// carries a namespace, and nodeFilter applies to node_recommendations, which
+// carries none — it is the caller's cluster bound plus node grant, or a
+// no-match predicate when they name no nodes (#1162).
+func fleetSavingsByClusterSQL(scopedFilter, nodeFilter, engineRef, termRef, vmTermRef, noCostCode string) string {
 	return `
 		WITH rec_clusters AS (
 			SELECT DISTINCT cluster_uuid::text AS cluster_uuid
 			FROM recommendation_sets
-			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + ` AND stale = false` + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + ` AND stale = false` + scopedFilter + `
 			UNION
 			SELECT DISTINCT cluster_uuid::text
 			FROM node_recommendations
-			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + nodeFilter + `
 			UNION
 			SELECT DISTINCT cluster_uuid::text
 			FROM pvc_recommendation_sets
-			WHERE org_id = $1 AND term = ` + termRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + scopedFilter + `
 			UNION
 			SELECT DISTINCT cluster_uuid::text
 			FROM snapshot_recommendation_sets
-			WHERE org_id = $1` + clusterFilter + `
+			WHERE org_id = $1` + scopedFilter + `
 			UNION
 			SELECT DISTINCT cluster_uuid::text
 			FROM vm_recommendations
-			WHERE org_id = $1 AND term = ` + vmTermRef + ` AND engine = ` + engineRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + vmTermRef + ` AND engine = ` + engineRef + scopedFilter + `
 		),
 		container_savings AS (
 			SELECT cluster_uuid::text AS cluster_uuid,
 			       COALESCE(SUM(estimated_savings_cents), 0)::float / 100.0 AS savings
 			FROM recommendation_sets
-			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + ` AND stale = false` + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + ` AND stale = false` + scopedFilter + `
 			GROUP BY cluster_uuid
 		),
 		node_savings AS (
 			SELECT cluster_uuid::text AS cluster_uuid,
 			       COALESCE(SUM(estimated_savings_cents), 0)::float / 100.0 AS savings
 			FROM node_recommendations
-			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + nodeFilter + `
 			GROUP BY cluster_uuid
 		),
 		pvc_savings AS (
 			SELECT cluster_uuid::text AS cluster_uuid,
 			       COALESCE(SUM(estimated_savings_cents), 0)::float / 100.0 AS savings
 			FROM pvc_recommendation_sets
-			WHERE org_id = $1 AND term = ` + termRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + scopedFilter + `
 			GROUP BY cluster_uuid
 		),
 		snapshot_savings AS (
 			SELECT cluster_uuid::text AS cluster_uuid,
 			       COALESCE(SUM(estimated_cost_cents), 0)::float / 100.0 AS savings
 			FROM snapshot_recommendation_sets
-			WHERE org_id = $1` + clusterFilter + `
+			WHERE org_id = $1` + scopedFilter + `
 			GROUP BY cluster_uuid
 		),
 		vm_savings AS (
 			SELECT cluster_uuid::text AS cluster_uuid,
 			       COALESCE(SUM(estimated_savings_cents), 0)::float / 100.0 AS savings
 			FROM vm_recommendations
-			WHERE org_id = $1 AND term = ` + vmTermRef + ` AND engine = ` + engineRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + vmTermRef + ` AND engine = ` + engineRef + scopedFilter + `
 			GROUP BY cluster_uuid
 		),
 		cost_recs AS (
 			SELECT cluster_uuid::text AS cluster_uuid, notification_codes
 			FROM recommendation_sets
-			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + ` AND stale = false` + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + ` AND stale = false` + scopedFilter + `
 			UNION ALL
 			SELECT cluster_uuid::text, notification_codes
 			FROM node_recommendations
-			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + ` AND engine = ` + engineRef + nodeFilter + `
 			UNION ALL
 			SELECT cluster_uuid::text, notification_codes
 			FROM pvc_recommendation_sets
-			WHERE org_id = $1 AND term = ` + termRef + clusterFilter + `
+			WHERE org_id = $1 AND term = ` + termRef + scopedFilter + `
 		),
 		cost_data AS (
 			SELECT cluster_uuid,
@@ -826,12 +918,12 @@ func popVMTermArg(args []interface{}, termProfile string) ([]interface{}, error)
 	return args[:len(args)-1], nil
 }
 
-func queryFleetSavingsByIdleState(ctx context.Context, q db.QueryRower, orgID string, clusterUUIDs []string, engineProfile, termProfile string) (FleetSavingsByIdleStateResponse, error) {
+func queryFleetSavingsByIdleState(ctx context.Context, q db.QueryRower, orgID string, bound fleetSavingsBound, engineProfile, termProfile string) (FleetSavingsByIdleStateResponse, error) {
 	resp := FleetSavingsByIdleStateResponse{
 		Data: []FleetIdleStateSavingsRow{},
 		Meta: FleetSavingsByIdleMeta{Count: 0},
 	}
-	clusterFilter, args, engineParam, termParam, _ := savingsSummaryQueryArgs(orgID, clusterUUIDs, engineProfile, termProfile)
+	clusterFilter, args, engineParam, termParam, _ := savingsSummaryQueryArgs(orgID, bound.ClusterUUIDs, engineProfile, termProfile)
 	// This query never references vmTerm: pop it through the checked helper
 	// so a future helper reorder/removal errors instead of silently dropping
 	// a real arg (#565; pgx rejected the silent surplus before, #540).
@@ -841,6 +933,9 @@ func queryFleetSavingsByIdleState(ctx context.Context, q db.QueryRower, orgID st
 	}
 	engineRef := fmt.Sprintf("$%d", engineParam)
 	termRef := fmt.Sprintf("$%d", termParam)
+	// The idle-state table is recommendation_sets, which carries a namespace,
+	// so the RBAC namespace bound applies (#1162).
+	namespaceFilter, args := bound.namespaceFilterSQL("namespace", args)
 
 	rows, err := q.Query(ctx, `
 		SELECT idle_state,
@@ -851,7 +946,7 @@ func queryFleetSavingsByIdleState(ctx context.Context, q db.QueryRower, orgID st
 		  AND term = `+termRef+`
 		  AND engine = `+engineRef+`
 		  AND stale = false
-		  AND idle_state IN ('idle', 'zombie')`+clusterFilter+`
+		  AND idle_state IN ('idle', 'zombie')`+clusterFilter+namespaceFilter+`
 		GROUP BY idle_state
 		ORDER BY idle_state`,
 		args...,
@@ -861,7 +956,7 @@ func queryFleetSavingsByIdleState(ctx context.Context, q db.QueryRower, orgID st
 	}
 	defer rows.Close()
 
-	storedCurrency := resolveFleetCurrency(ctx, orgID, clusterUUIDs)
+	storedCurrency := resolveFleetCurrency(ctx, orgID, bound.ClusterUUIDs)
 	for rows.Next() {
 		var row FleetIdleStateSavingsRow
 		var wasteUSD float64

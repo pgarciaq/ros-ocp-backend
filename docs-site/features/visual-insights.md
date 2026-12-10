@@ -1,6 +1,6 @@
 # Visual Insights (Shipped)
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-10
 
 !!! success "Status: Complete — All Phases Shipped"
     Visual Insights adds charts, gauges, and heatmaps to recommendation detail
@@ -261,7 +261,8 @@ MachineSet, giving platform teams a single-glance view of fleet health.
 GET /api/cost-management/v1/recommendations/openshift/fleet-summary
 ```
 
-Organization-wide container health rollup. Counts only **medium-term,
+Container health rollup for the caller's
+RBAC scope. Counts only **medium-term,
 cost-engine**, **non-stale** rows in `recommendation_sets`; `active_containers`
 and `idle_containers` are mutually exclusive (idle = rows with notification
 code **5**; active = rows without code 5), so `active + idle` equals
@@ -315,17 +316,18 @@ curl -s -H "x-rh-identity: $IDENTITY" \
 |--------|------|----------|
 | `401` | Missing or unparseable `x-rh-identity` | Verified live: no header → `{"message":"Unable to unmarshal X-Rh-Identity into struct"}` |
 | `503` | DB pool unavailable or summary query fails (`database connection unavailable` / `unable to fetch fleet summary`) | From handler code paths; not triggered against the healthy local DB |
-| `200` with zeroed counts | RBAC cluster filter matches nothing (scoped caller, no allowed clusters) | From handler code path; not triggered live (local caller is org admin) |
+| `200` with zeroed counts | The caller's RBAC grain answers nothing: a denied grain (node-only, settings-only) or a scoped caller whose cluster filter matches no allowed cluster | From handler code path; the node-only and settings-only zeroes are pinned by `TestContainerRollup_*`; not triggered live (local caller is org admin) |
 
-**RBAC grain (owner decision, #789, 2026-11-20):** the fleet summary is
-**org-level by design** under `openshift.cluster` read. `openshift.node`
-grants scope node-grain detail surfaces (the fleet heatmap, node and GPU
-details, machinesets) — not this aggregate. A user with a narrow node grant
-sees org-wide counts and savings by design. This matches Koku's permission
-model, where `openshift.node` is a view gate on node listings
-(`resource_types/openshift_nodes`) and the OCP cost summaries are gated by
-`openshift.cluster` only — no aggregate recomputation by node grants exists
-anywhere in Koku.
+**RBAC grain (owner decision #1162, 2026-12-10 — supersedes the #789 exception
+of 2026-11-20):** the fleet summary counts container-grain rows, so it is
+readable only inside a namespace grant. `openshift.cluster` bounds the clusters
+counted and `openshift.project` narrows the counts and dollars to the caller's
+namespaces; `openshift.project: ["*"]` names every namespace and reads the
+org's container rows, and still opens no cluster-grain surface. `openshift.node`
+names nodes and no namespace, so a node-only identity receives the empty card
+(zero counts, `0.00`) rather than the organization's totals. The fleet
+**heatmap** stays node-grain and keeps serving node-only callers (#754) — its
+rows are nodes, which is why it is the exception rather than the rule.
 
 **Cache:** in-memory LRU+TTL (`internal/fleetsummary/cache.go`, ADR-0112
 pattern). Key is org + RBAC scope (`CacheKey`: `orgID:all` or

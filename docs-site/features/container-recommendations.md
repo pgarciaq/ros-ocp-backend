@@ -1,6 +1,6 @@
 # Container Right-Sizing
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-10
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift` (list),
@@ -458,7 +458,7 @@ namespace — so a node-only identity receives an empty list (`200` with
 `data: []`), never an unfiltered one (#1020). This is the same owner decision
 that keeps node surfaces node-grain
 ([node recommendations](node-recommendations.md#rbac-grain)) and the fleet
-savings rollup org-level
+rollups empty for a caller naming no namespace
 ([savings estimations](savings-estimations.md#rbac-grain)).
 
 ## Related

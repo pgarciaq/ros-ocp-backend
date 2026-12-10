@@ -31,6 +31,7 @@ type FleetSavingsByTagResponse struct {
 type fleetSavingsByTagQuery struct {
 	OrgID           string
 	ClusterUUIDs    []string
+	Namespaces      []string
 	NamespaceFilter string
 	EngineProfile   string
 	TermProfile     string
@@ -61,6 +62,14 @@ func queryFleetSavingsByTag(
 	if params.NamespaceFilter != "" {
 		namespaceFilter = fmt.Sprintf(" AND ock.namespace = $%d", argIdx)
 		args = append(args, params.NamespaceFilter)
+		argIdx++
+	}
+	// The caller's own namespace grant is a second, non-negotiable bound: a
+	// project reader groups only their namespaces, whatever the request filters
+	// ask for (#1162).
+	if len(params.Namespaces) > 0 {
+		namespaceFilter += fmt.Sprintf(" AND ock.namespace = ANY($%d::text[])", argIdx)
+		args = append(args, params.Namespaces)
 		argIdx++
 	}
 

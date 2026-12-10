@@ -1,6 +1,6 @@
 # GPU MIG Recommendations
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-10
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/gpu/mig`  
@@ -328,6 +328,6 @@ gating. See [Configuration](../configuration.md) and
 **Owner decision (#873, 2026-11-20):** GPU MIG list results are **node-grain
 by design** — scoped by `openshift.cluster` (and the node grants where the
 surface applies them), and **not** narrowed by `openshift.project` grants:
-GPUs and MIG profiles attach to nodes, which do not belong to projects. Same
-grain split as #789: project grants scope namespace-scoped resources
-(containers, namespaces, PVCs as of #873), not node-grain surfaces.
+GPUs and MIG profiles attach to nodes, which do not belong to projects. This
+is the #873 grain rule: project grants scope namespace-scoped resources
+(containers, namespaces, PVCs), not node-grain surfaces.

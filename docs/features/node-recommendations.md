@@ -81,7 +81,7 @@ Gated behind the `ROS_VISUAL_INSIGHTS_ENABLED` Unleash feature toggle.
 
 Owner decision (#873, 2026-11-20): node-utilization results are node-grain —
 scoped by `openshift.cluster` and `openshift.node`, **not** narrowed by
-`openshift.project` (nodes do not belong to projects; #789's grain split;
+`openshift.project` (nodes do not belong to projects; the #873 grain split;
 Koku's OCP reports carry no project access filtering).
 
 Koku's `openshift.node` grant names nodes only, so a node-only identity holds
@@ -92,5 +92,7 @@ ClusterResourceQuota, VM, snapshot, workload-type, HCP capacity and HCP
 advisory lists, plus their detail/trend/quality siblings — answer their empty
 shape to a node-only identity (#1119), the same rule the container and
 namespace builders enforce (#1020). Node-grain surfaces (this page,
-machinesets, GPU MIG, the fleet heatmap) keep serving node-only callers, and
-`fleet-summary` / `savings-summary` stay org-level by the #789 decision.
+machinesets, GPU MIG, the fleet heatmap) keep serving node-only callers, while
+`fleet-summary` / `savings-summary` — container-grain rollups — answer their
+empty shape to an identity naming no namespace (#1162, superseding the #789
+exception).

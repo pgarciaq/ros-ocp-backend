@@ -492,27 +492,29 @@ func TestNodeOnlyGrant_ControlsUnchanged(t *testing.T) {
 		assert.Equal(t, 2, count, "a management-cluster grant keeps its own and its HCs' advisories")
 	})
 
-	// The fleet aggregates are the documented exception (#789 owner decision,
-	// 2026-11-20): they stay org-level under a node grant by design, so #1119
-	// must not narrow them. Pinned here so a later "fix" cannot drift them
-	// without a decision.
-	t.Run("node-only keeps org-level fleet aggregates", func(t *testing.T) {
-		// The unscoped identity's aggregate cache key is the shared orgID:all
-		// entry, so drop it first — an earlier test in this package can leave a
-		// summary built from a narrower fixture behind.
+	// The fleet aggregates were the documented exception under #789
+	// (2026-11-20) — org-level for a node grant by design. The owner reversed
+	// that decision on 2026-12-10 (#1162): openshift.node names nodes, never
+	// namespaces, so the container-grain rollups are the empty shape. Pinned
+	// here so a later "fix" cannot silently widen them back.
+	t.Run("node-only gets the empty fleet aggregates", func(t *testing.T) {
+		// The aggregate cache is keyed per identity, but an earlier test in
+		// this package can leave a summary behind; drop the org's entries so
+		// this subtest reads a freshly computed answer.
 		fleetsummary.InvalidateOrg(testutil.TestOrgID)
 		app := nodeOnlyScopeApp(nodeOnlyPerms())
 
 		code, body := nodeOnlyGET(t, app, "/api/cost-management/v1/recommendations/openshift/fleet-summary")
 		require.Equal(t, http.StatusOK, code, "body: %s", body)
-		assert.Contains(t, body, `"cluster_count":2`,
-			"fleet summary stays org-level for a node grant (#789 owner decision)")
+		assert.Contains(t, body, `"cluster_count":0`,
+			"a node grant names no namespace, so fleet summary is the empty shape (#789 reversal)")
+		assert.Contains(t, body, `"total_containers":0`,
+			"no container counts may be served under a node grant")
 
 		code, body = nodeOnlyGET(t, app, "/api/cost-management/v1/recommendations/openshift/savings-summary")
 		require.Equal(t, http.StatusOK, code, "body: %s", body)
-		assert.ElementsMatch(t, []string{testutil.TestClusterUUID, nodeOnlyClusterB},
-			savingsClusterUUIDsOf(t, body),
-			"savings summary stays org-level for a node grant (#789 owner decision)")
+		assert.Empty(t, savingsClusterUUIDsOf(t, body),
+			"savings summary is the empty shape under a node grant (#789 reversal)")
 	})
 
 	t.Run("node-only keeps node-grain surface", func(t *testing.T) {

@@ -111,9 +111,11 @@ the absent-grant semantics kept invisible.
 
 ## Related Decisions
 
-- #789 tracks the open product question of whether fleet/savings summary
-  *aggregates* should be node-scoped (no filter exists there today — a
-  separate question from this ADR's mechanism).
+- #1162 resolved #789's open product question on 2026-12-10: fleet/savings
+  summary *aggregates* narrow by `openshift.project` and answer their empty
+  shape to an identity naming no namespace, superseding #789's org-level
+  exception. This ADR's mechanism (per-request scope, scope-free caches) is
+  unchanged and now carries those two surfaces too.
 - #752 tracks the six readers (PVC, quota, cluster-quota, HCP
   advisories, OOM timeline) still to be wired through the helpers this
   ADR makes trustworthy.

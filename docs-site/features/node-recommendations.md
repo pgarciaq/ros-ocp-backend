@@ -1,6 +1,6 @@
 # Node Consolidation & Right-Sizing
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-10
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/nodes`  
@@ -547,6 +547,7 @@ ClusterResourceQuota, VM, snapshot, workload-type, HCP capacity and HCP
 advisory lists, plus their detail/trend/quality siblings — answer their empty
 shape to a node-only identity (#1119), the same rule containers and namespaces
 follow (#1020). Node-grain surfaces (this page, machinesets, GPU MIG, the
-fleet heatmap) keep serving node-only callers, and the fleet summary and
-savings rollup stay org-level by the #789 decision. All three are deliberate,
-not leftovers of the helper gap.
+fleet heatmap) keep serving node-only callers. The fleet summary and savings
+rollup are container-grain, so they answer their empty shape to an identity
+naming no namespace (#1162, which supersedes the #789 exception). All of these
+are deliberate, not leftovers of the helper gap.

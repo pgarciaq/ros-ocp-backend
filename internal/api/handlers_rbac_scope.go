@@ -67,8 +67,8 @@ func dataClusterScope(ctx context.Context, orgID string, userPerms map[string][]
 // unscoped (the org-admin shape); an explicitly empty grant list scopes to
 // nothing (callers compose with ANY, which matches no rows). PVCs are
 // namespace-scoped resources — the same grain as containers, whose list
-// applies these grants; node-grain surfaces are not project-scoped (#789
-// grain split).
+// applies these grants; node-grain surfaces are not project-scoped (#873
+// grain rule).
 func dataProjectScope(userPerms map[string][]string) ([]string, bool) {
 	// #1119: node-only holds no namespace grant — scope to nothing rather than
 	// reading the absent openshift.project key as unrestricted.
@@ -121,6 +121,25 @@ func readerProjectAllowed(c echo.Context, namespace string) bool {
 		return true
 	}
 	return utils.StringInSlice(namespace, allowed)
+}
+
+// canonicalClusterDecision canonicalises the UUID-shaped values of a cluster
+// grant before they are compared as SQL text (#951). Every cluster column is a
+// UUID that renders as lowercase canonical text, so an uppercase grant would
+// match nothing; the pre-#1162 path went through filterClustersByRBAC, which
+// canonicalised, and the SQL-bound path must keep that behaviour.
+func canonicalClusterDecision(d rbac.Decision) rbac.Decision {
+	if d.Mode != rbac.ModeSome {
+		return d
+	}
+	values := make([]string, 0, len(d.Values))
+	for _, v := range d.Values {
+		if canon, ok := canonicalClusterUUID(v); ok {
+			v = canon
+		}
+		values = append(values, v)
+	}
+	return rbac.Decision{Mode: rbac.ModeSome, Values: values}
 }
 
 // clusterGrainDenied reports whether the caller may read cluster-grain rows at

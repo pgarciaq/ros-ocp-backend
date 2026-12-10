@@ -19,12 +19,43 @@ import (
 )
 
 func TestFleetSavingsByClusterSQL_NoRHAccountsJoin(t *testing.T) {
-	sql := fleetSavingsByClusterSQL("", "$2", "$3", "$4", "1")
+	sql := fleetSavingsByClusterSQL("", "", "$2", "$3", "$4", "1")
 	lower := strings.ToLower(sql)
 	assert.Contains(t, lower, "left join clusters")
 	assert.Contains(t, lower, "cluster_alias")
 	assert.Contains(t, lower, "c.org_id = $1")
 	assert.NotContains(t, lower, "rh_accounts")
+}
+
+// #1162: the by-cluster rollup must carry the RBAC bounds into every CTE. The
+// namespace bound has no column on node_recommendations, so the node arms take
+// the node bound instead — one forgotten arm is an org-wide dollar figure in a
+// project reader's response.
+func TestFleetSavingsByClusterSQL_AppliesEveryRBACBound(t *testing.T) {
+	const (
+		clusterBound   = " AND cluster_uuid::text = ANY($2::text[])"
+		namespaceBound = " AND namespace = ANY($3::text[])"
+		nodeBound      = " AND node = ANY($4::text[])"
+	)
+	sql := fleetSavingsByClusterSQL(
+		clusterBound+namespaceBound,
+		clusterBound+nodeBound,
+		"$5", "$6", "$7", "1",
+	)
+	assert.Equal(t, strings.Count(sql, namespaceBound), strings.Count(sql, "FROM recommendation_sets")+
+		strings.Count(sql, "FROM pvc_recommendation_sets")+
+		strings.Count(sql, "FROM snapshot_recommendation_sets")+
+		strings.Count(sql, "FROM vm_recommendations"),
+		"every namespace-bearing table must carry the namespace bound")
+	assert.Equal(t, strings.Count(sql, "FROM node_recommendations"), strings.Count(sql, nodeBound),
+		"every node arm must carry the node grant, not just the cluster bound")
+	for _, arm := range strings.Split(sql, "FROM node_recommendations")[1:] {
+		if i := strings.Index(arm, "FROM "); i >= 0 {
+			arm = arm[:i]
+		}
+		assert.Contains(t, arm, nodeBound,
+			"a node arm without the node bound serves the cluster's whole node population")
+	}
 }
 
 func TestGetSavingsSummary_Unauthorized_Returns401(t *testing.T) {

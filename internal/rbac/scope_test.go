@@ -219,6 +219,96 @@ func TestScopeZeroValueFailsClosed(t *testing.T) {
 	}
 }
 
+// TestDecisionSQLBound pins the three modes as SQL. The `AND 1 = 0` row is the
+// one that matters: ModeNone must deny inside the query as well as in the
+// handler's early return, so a surface that forgets the empty-shape branch
+// returns no rows instead of the org-wide read (#1162).
+func TestDecisionSQLBound(t *testing.T) {
+	cases := []struct {
+		name     string
+		dec      Decision
+		start    int
+		wantSQL  string
+		wantArgs []any
+		wantNext int
+		ruleOut  string
+	}{
+		{
+			name: "all renders no predicate",
+			dec:  allD(), start: 3,
+			wantSQL: "", wantArgs: nil, wantNext: 3,
+			ruleOut: "ModeAll is the unrestricted grain; any fragment would narrow an org admin",
+		},
+		{
+			name: "none renders a no-match predicate",
+			dec:  noneD(), start: 4,
+			wantSQL: " AND 1 = 0", wantArgs: nil, wantNext: 4,
+			ruleOut: "ModeNone must match no row even when a handler skips its empty shape",
+		},
+		{
+			name: "some binds the values at startIdx",
+			dec:  someD("ns-a", "ns-b"), start: 2,
+			wantSQL:  " AND namespace = ANY($2::text[])",
+			wantArgs: []any{[]string{"ns-a", "ns-b"}}, wantNext: 3,
+			ruleOut: "a listed grant must be bound as a parameter, numbered from startIdx",
+		},
+		{
+			name: "some with no values matches nothing",
+			dec:  Decision{Mode: ModeSome}, start: 2,
+			wantSQL:  " AND namespace = ANY($2::text[])",
+			wantArgs: []any{[]string{}}, wantNext: 3,
+			ruleOut: "Some+empty is a mis-built decision; an empty ANY list must not fall open",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sql, args, next := tc.dec.SQLBound("namespace", tc.start)
+			assert.Equal(t, tc.wantSQL, sql, tc.ruleOut)
+			assert.Equal(t, tc.wantArgs, args, tc.ruleOut)
+			assert.Equal(t, tc.wantNext, next, "the next parameter index must follow the args actually bound")
+		})
+	}
+}
+
+// TestDecisionSQLBoundCopiesValues pins that a bound fragment cannot be changed
+// after it was built: callers hand these to a query while their permissions map
+// is still reachable, and a later mutation must not alter an in-flight filter.
+func TestDecisionSQLBoundCopiesValues(t *testing.T) {
+	values := []string{"ns-a"}
+	dec := Decision{Mode: ModeSome, Values: values}
+	_, args, _ := dec.SQLBound("namespace", 2)
+	values[0] = "ns-b"
+	assert.Equal(t, []any{[]string{"ns-a"}}, args,
+		"SQLBound must copy the grant list; a mutated permissions map would otherwise retarget a built query")
+}
+
+// TestScopeNarrowed pins which scopes may share the org-wide cache entry. A
+// project-only or denied caller is narrowed even though its Clusters bound is
+// All (it holds no cluster grant to narrow by), which is exactly the identity
+// the pre-#1162 boolean called unscoped.
+func TestScopeNarrowed(t *testing.T) {
+	cases := []struct {
+		name    string
+		scope   Scope
+		want    bool
+		ruleOut string
+	}{
+		{"everything is not narrowed", Scope{Clusters: allD(), Namespaces: allD()}, false,
+			"an unrestricted caller may share the org-wide entry"},
+		{"cluster bound narrows", Scope{Clusters: someD("c1"), Namespaces: allD()}, true,
+			"a cluster grant excludes the org's other clusters"},
+		{"namespace bound narrows", Scope{Clusters: allD(), Namespaces: someD("ns-a")}, true,
+			"a project grant excludes the org's other namespaces"},
+		{"deny narrows", Scope{}, true,
+			"a denied caller must never share the org-wide entry"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.scope.Narrowed(), tc.ruleOut)
+		})
+	}
+}
+
 // TestDecisionAllows pins the three modes and the wildcard that ResolveScope
 // normalises away. Allows is what resolved-detail paths call, so a Some grant
 // that forgets the wildcard would deny an org admin on those paths only.

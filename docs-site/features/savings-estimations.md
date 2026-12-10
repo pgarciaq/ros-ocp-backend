@@ -1,6 +1,6 @@
 # Savings estimations
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-10
 
 !!! info "Quick Facts"
     **Fleet savings API:** `GET /api/cost-management/v1/recommendations/openshift/savings-summary`  
@@ -270,12 +270,15 @@ matching more than one cluster is a `400` naming the count.
 
 ## RBAC grain
 
-**Owner decision (#789, 2026-11-20):** the `savings-summary` aggregate is
-**org-level by design** under `openshift.cluster` read. `openshift.node`
-grants scope node-grain detail surfaces — not this rollup: a user with a
-narrow node grant sees org-wide savings totals by design. This matches
-Koku's permission model, where `openshift.node` is a view gate on node
-listings and the OCP cost summaries are gated by `openshift.cluster` only.
+**Owner decision (#1162, 2026-12-10 — supersedes the #789 exception of
+2026-11-20):** `savings-summary` counts container- and resource-grain rows, so
+it follows the grant that names those rows. `openshift.cluster` bounds the
+clusters whose rows are counted and `openshift.project` narrows the rollup to
+the caller's namespaces. `openshift.node` names nodes and no namespace, so a
+node-only identity receives the empty shape — `200`, `0.00` total, empty
+`by_cluster` and zeroed `by_plugin` — rather than the organization's dollars.
+Node-grain surfaces (node recommendations, machinesets, GPU MIG, the fleet
+heatmap) keep serving node-only callers, because those rows *are* nodes.
 
 ## Cost data source
 

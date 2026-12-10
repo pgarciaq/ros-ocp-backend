@@ -26,12 +26,14 @@ See [cost-integration.md](../../docs-site/architecture/cost-integration.md) for 
 
 ## RBAC grain
 
-**Owner decision (#789, 2026-11-20):** the `savings-summary` aggregate is
-org-level by design under `openshift.cluster` read — `openshift.node` grants
-scope node-grain detail surfaces, not this rollup. Matches Koku's permission
-model (`openshift.node` is a view gate on node listings; OCP summaries are
-`openshift.cluster`-gated only). Recorded on
-[#789](https://github.com/pgarciaq/ros-ocp-backend/issues/789).
+**Owner decision (#1162, 2026-12-10 — supersedes the #789 exception):** the
+`savings-summary` aggregate counts container- and resource-grain rows, so it
+follows the grant naming those rows. `openshift.cluster` bounds the clusters
+counted; `openshift.project` narrows the rollup to the caller's namespaces;
+`openshift.node` names nodes and no namespace, so a node-only identity gets the
+empty shape rather than the organization's dollars. Node-grain surfaces keep
+serving node-only callers. Recorded on
+[#1162](https://github.com/pgarciaq/ros-ocp-backend/issues/1162).
 
 ## Public Documentation
 

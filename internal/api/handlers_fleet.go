@@ -46,8 +46,11 @@ func fleetSummaryNeedsClusterFilter(userPerms map[string][]string) bool {
 	return true
 }
 
-// GetFleetSummary returns aggregate recommendation statistics across all clusters
-// for the authenticated organization.
+// GetFleetSummary returns aggregate recommendation statistics across every
+// cluster the caller's RBAC scope admits: openshift.cluster bounds the
+// clusters, openshift.project narrows to the caller's namespaces, and an
+// identity naming no namespace (node-only, settings-only) gets the empty card
+// (#1162).
 //
 // Every counter describes the live fleet: a row is counted only while stale is
 // false. The card divides idle_containers and abandoned_containers by
@@ -77,7 +80,8 @@ func GetFleetSummary(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	rbacScoped := fleetSummaryNeedsClusterFilter(userPerms)
+	scope := rbac.ResolveScope(userPerms)
+	rbacScoped := scope.Narrowed()
 
 	if cached, ok := fleetsummary.Get(orgID, rbacScoped, userPerms); ok {
 		return c.JSON(http.StatusOK, cached)
@@ -85,66 +89,47 @@ func GetFleetSummary(c echo.Context) error {
 
 	var summary FleetSummaryResponse
 	var totalSavingsUSD float64
-	var orgClusters []string
 
-	if fleetSummaryNeedsClusterFilter(userPerms) {
-		clusterUUIDs, qerr := getClustersForOrg(ctx, orgID)
-		if qerr != nil {
-			hlog.Errorf("fleet summary: get clusters failed: %v", qerr)
-			return c.JSON(http.StatusServiceUnavailable, echo.Map{
-				"status":  "error",
-				"message": "unable to fetch fleet summary",
-			})
-		}
-		orgClusters = clusterUUIDs
-		allowed := filterClustersByRBAC(clusterUUIDs, userPerms)
-		if len(allowed) == 0 {
-			summary.Currency = resolveListCurrencyFromRequest(c, orgID)
-			summary.TotalMonthlySavings = money.FormatUSDToAmount(0, summary.Currency)
-			return c.JSON(http.StatusOK, summary)
-		}
-		err = pool.QueryRow(ctx, `
-			SELECT
-				COUNT(*) FILTER (WHERE stale = false) AS total_containers,
-				COUNT(*) FILTER (WHERE stale = false AND NOT (notification_codes @> ARRAY[5::smallint])) AS active_containers,
-				COUNT(*) FILTER (WHERE stale = false AND notification_codes @> ARRAY[5::smallint]) AS idle_containers,
-				COUNT(*) FILTER (WHERE stale = false AND idle_state = 'zombie') AS abandoned_containers,
-				COALESCE(SUM(estimated_savings_cents) FILTER (WHERE stale = false), 0)::float / 100.0 AS total_monthly_savings_usd,
-				COUNT(DISTINCT cluster_uuid) FILTER (WHERE stale = false) AS cluster_count
-			FROM recommendation_sets
-			WHERE org_id = $1 AND term = 'medium' AND engine = 'cost'
-			  AND cluster_uuid::text = ANY($2::text[])`,
-			orgID, allowed,
-		).Scan(
-			&summary.TotalContainers,
-			&summary.ActiveContainers,
-			&summary.IdleContainers,
-			&summary.AbandonedContainers,
-			&totalSavingsUSD,
-			&summary.ClusterCount,
-		)
-	} else {
-		orgClusters, _ = getClustersForOrg(ctx, orgID)
-		err = pool.QueryRow(ctx, `
-			SELECT
-				COUNT(*) FILTER (WHERE stale = false) AS total_containers,
-				COUNT(*) FILTER (WHERE stale = false AND NOT (notification_codes @> ARRAY[5::smallint])) AS active_containers,
-				COUNT(*) FILTER (WHERE stale = false AND notification_codes @> ARRAY[5::smallint]) AS idle_containers,
-				COUNT(*) FILTER (WHERE stale = false AND idle_state = 'zombie') AS abandoned_containers,
-				COALESCE(SUM(estimated_savings_cents) FILTER (WHERE stale = false), 0)::float / 100.0 AS total_monthly_savings_usd,
-				COUNT(DISTINCT cluster_uuid) FILTER (WHERE stale = false) AS cluster_count
-			FROM recommendation_sets
-			WHERE org_id = $1 AND term = 'medium' AND engine = 'cost'`,
-			orgID,
-		).Scan(
-			&summary.TotalContainers,
-			&summary.ActiveContainers,
-			&summary.IdleContainers,
-			&summary.AbandonedContainers,
-			&totalSavingsUSD,
-			&summary.ClusterCount,
-		)
+	// #1162: the card counts container-grain rows, so it is readable only
+	// inside a namespace grant. A node-only identity names no namespace — the
+	// #789 reversal (owner decision) — and a settings-only or explicitly empty
+	// grant reads nothing (#753). Both get the empty card rather than the org's
+	// container counts and dollar totals.
+	if scope.Namespaces.Mode == rbac.ModeNone || scope.Clusters.Mode == rbac.ModeNone {
+		summary.Currency = resolveListCurrencyFromRequest(c, orgID)
+		summary.TotalMonthlySavings = money.FormatUSDToAmount(0, summary.Currency)
+		return c.JSON(http.StatusOK, summary)
 	}
+
+	// One query, bounded by whichever grains the caller holds: a cluster grant
+	// narrows cluster_uuid, a project grant narrows namespace, and a wildcard
+	// or an RBAC-disabled deployment renders neither predicate. Before #1162
+	// this was two hand-copied queries selected by a boolean that read "no
+	// cluster grant" as "no filter" — which served a project reader the org's
+	// counts.
+	clusterBound, boundArgs, next := canonicalClusterDecision(scope.Clusters).SQLBound("cluster_uuid::text", 2)
+	namespaceBound, namespaceArgs, _ := scope.Namespaces.SQLBound("namespace", next)
+	boundArgs = append(boundArgs, namespaceArgs...)
+
+	err = pool.QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE stale = false) AS total_containers,
+			COUNT(*) FILTER (WHERE stale = false AND NOT (notification_codes @> ARRAY[5::smallint])) AS active_containers,
+			COUNT(*) FILTER (WHERE stale = false AND notification_codes @> ARRAY[5::smallint]) AS idle_containers,
+			COUNT(*) FILTER (WHERE stale = false AND idle_state = 'zombie') AS abandoned_containers,
+			COALESCE(SUM(estimated_savings_cents) FILTER (WHERE stale = false), 0)::float / 100.0 AS total_monthly_savings_usd,
+			COUNT(DISTINCT cluster_uuid) FILTER (WHERE stale = false) AS cluster_count
+		FROM recommendation_sets
+		WHERE org_id = $1 AND term = 'medium' AND engine = 'cost'`+clusterBound+namespaceBound,
+		append([]any{orgID}, boundArgs...)...,
+	).Scan(
+		&summary.TotalContainers,
+		&summary.ActiveContainers,
+		&summary.IdleContainers,
+		&summary.AbandonedContainers,
+		&totalSavingsUSD,
+		&summary.ClusterCount,
+	)
 	if err != nil {
 		hlog.Errorf("fleet summary query failed: %v", err)
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -153,6 +138,7 @@ func GetFleetSummary(c echo.Context) error {
 		})
 	}
 
+	orgClusters, _ := getClustersForOrg(ctx, orgID)
 	storedCurrency := costdata.DefaultCurrency
 	if len(orgClusters) > 0 {
 		storedCurrency = fetchClusterCurrency(ctx, orgID, orgClusters[0])
