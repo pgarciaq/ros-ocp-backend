@@ -164,7 +164,7 @@ Full tracking table:
 
 | # | Item | Consumer | Why deferred |
 |---|------|----------|--------------|
-| 1 | Node GPU inventory: `node_gpu_cards` (physical cards, distinct `gpu_uuid` on the node-day) with `node_gpu_count` (advertised allocatable slots) as fallback | Node time-slicing savings bound; Tier-B GPU rate denominator; Tier 2 MachineSet GPU-aware consolidation | **No longer deferred (#1002, #1094):** physical cards bound node GPU savings and split the observed GPU spend. The allocatable count is cards × replicas on a time-sliced node, so it is only the fallback when a payload carries no UUIDs |
+| 1 | Node GPU inventory: `node_gpu_cards` (physical cards, distinct `gpu_uuid` on the node-day), accepted only on a day `node_gpu_cards_physical` marks verified | Node time-slicing savings bound; Tier-B GPU rate denominator; Tier 2 MachineSet GPU-aware consolidation | **No longer deferred (#1002, #1094, #1163):** physical cards bound node GPU savings and split the observed GPU spend. `node_gpu_count` is the advertised allocatable, which is cards × replicas on a time-sliced node, so it is never a card count: a day with no verified physical count — including every day written before the marker existed — reads as unknown and bounds to one card |
 | 2 | Multi-GPU / cross-GPU consolidation (per-device DCGM; no node bin-packing) | ML pods requesting 4–8 GPUs; containers each using a slice on a different GPU | <5% of workloads; engine sizes MIG per container only; VMs have notification **54** |
 | 3 | MIG list API SQL-backed pagination (`GET .../gpu/mig` loads all rows then paginates in Go) | Fleets with 10k+ MIG-capable containers | Tens–low hundreds of MIG containers today; in-memory path is <50ms |
 
