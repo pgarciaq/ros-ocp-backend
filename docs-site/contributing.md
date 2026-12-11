@@ -886,10 +886,18 @@ The spec is **maintained manually** (not auto-generated). Edit `openapi.json` di
 2. Add any new schemas under `components.schemas`
 3. If the endpoint belongs to a plugin, add `"x-plugin-required": "pluginname"` to the
    operation object — this enables automatic filtering when the plugin is disabled
-4. Validate: `curl http://localhost:8000/api/cost-management/v1/recommendations/openshift/openapi.json | python3 -m json.tool`
+4. If the route is registered only while a config switch is on (for example
+   `config.VisualInsightsEnabled()`), add `"x-requires-config": ["<token>", ...]` naming
+   every switch it needs. The token vocabulary lives in `configRequirements`
+   (`internal/api/server.go`); a new switch needs an entry there, an entry in
+   `configGatedRoutes`, and a 404 description naming the environment variable —
+   `internal/api/openapi_config_gate_test.go` fails until all three agree
+5. Validate: `curl http://localhost:8000/api/cost-management/v1/recommendations/openshift/openapi.json | python3 -m json.tool`
 
 The API server serves the spec via `ServeFilteredOpenAPI` which dynamically removes
-paths for disabled plugins based on the `x-plugin-required` extension.
+paths whose plugin is disabled (`x-plugin-required`) or whose config switch is off
+(`x-requires-config`). A request that still reaches a switch-gated path answers the
+documented `404` with the switch named in `message`.
 
 ---
 

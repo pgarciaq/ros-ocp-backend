@@ -177,6 +177,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A path in the served spec is a path the process can answer
+  ([#1194](https://github.com/pgarciaq/ros-ocp-backend/issues/1194)):** three
+  config switches remove routes while the owning plugin stays enabled —
+  `ROS_VISUAL_INSIGHTS_ENABLED` (seven documented paths),
+  `ROS_HOURLY_NODE_DIGESTS_ENABLED` (the node hourly-utilization path) and
+  `ROS_HOURLY_VM_DIGESTS_ENABLED` (the VM hourly-activity path) — and
+  `/openapi.json` filters only on `x-plugin-required`, so a deployment with a
+  switch off advertised paths it did not register. The request reached Echo's
+  default `404` page instead of the `not_found` error body the operation
+  documents. Those seven operations now carry
+  `x-requires-config: [<switch>, ...]`; the serve filter withholds a path when
+  any named switch is off (an unknown token withholds, so a typo fails closed
+  rather than promising a dead path), and a request that still arrives answers
+  the documented `not_found` body with the environment variable named in
+  `message`. Both halves are derived, not restated: a guard reads the
+  registrations in `internal/api/router.go` and `internal/plugins/*/plugin.go`,
+  maps each config accessor to its token, and fails when the source, the
+  `configGatedRoutes` table and the spec's `x-requires-config` disagree — so a
+  new gated registration cannot ship undeclared. `info.description` documents
+  the second marker beside `x-plugin-required`. Cost: document only; the served
+  `openapi.json` grows 592,378 B → 593,933 B, and the filter adds one map
+  lookup per operation per request to `/openapi.json`.
+
 - **Every success schema now describes the body its handler sends
   ([#1190](https://github.com/pgarciaq/ros-ocp-backend/issues/1190)):** twelve
   `PUT`s under `/settings/*` documented their `200` as `{"type": "object"}`, so

@@ -150,6 +150,7 @@ func RegisterV1Routes(v1 *echo.Group, bhTrigger reship.Triggerer) {
 	}
 
 	registerDisabledPluginRouteGuards(v1)
+	registerConfigGatedRouteGuards(v1)
 
 	// Visual insights endpoints (native engine only, gated by ROS_VISUAL_INSIGHTS_ENABLED).
 	visualInsightsActive := nativeRecommendationRoutes && config.VisualInsightsEnabled()

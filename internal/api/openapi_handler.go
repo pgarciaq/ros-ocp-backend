@@ -80,7 +80,10 @@ func filterPaths(pathsRaw interface{}) interface{} {
 }
 
 // shouldIncludePath checks all HTTP methods in a path item; if ANY operation
-// has x-plugin-required pointing to a disabled plugin, the entire path is excluded.
+// names a disabled plugin in x-plugin-required, or a config switch that is off
+// in x-requires-config, the entire path is excluded. The second check is what
+// keeps the promise the spec's plugin-system note makes: a path in the served
+// copy is a path the process can answer (#1194).
 func shouldIncludePath(methodsRaw interface{}) bool {
 	methods, ok := methodsRaw.(map[string]interface{})
 	if !ok {
@@ -93,13 +96,38 @@ func shouldIncludePath(methodsRaw interface{}) bool {
 		if !ok {
 			continue
 		}
-		pluginName, ok := op["x-plugin-required"].(string)
-		if !ok || pluginName == "" {
-			continue
+		if pluginName, ok := op["x-plugin-required"].(string); ok && pluginName != "" {
+			if !pluginRecommendationRoutesActive(pluginName) {
+				return false
+			}
 		}
-		if !pluginRecommendationRoutesActive(pluginName) {
+		tokens, ok := configRequirementsFromSpec(op["x-requires-config"])
+		if !ok || !configRequirementsActive(tokens) {
 			return false
 		}
 	}
 	return true
+}
+
+// configRequirementsFromSpec reads an x-requires-config value as a token list.
+// Absent means "no extra requirement"; a malformed value (not an array of
+// strings) is reported as unsatisfiable, so the served copy withholds the path
+// rather than promising one the process may not register (#1194).
+func configRequirementsFromSpec(raw interface{}) ([]string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	items, ok := raw.([]interface{})
+	if !ok {
+		return nil, false
+	}
+	tokens := make([]string, 0, len(items))
+	for _, item := range items {
+		token, ok := item.(string)
+		if !ok || token == "" {
+			return nil, false
+		}
+		tokens = append(tokens, token)
+	}
+	return tokens, true
 }

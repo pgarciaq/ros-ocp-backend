@@ -152,6 +152,129 @@ func registerDisabledPluginRouteGuards(v1 *echo.Group) {
 	registerBusinessHoursRouteGuards(v1)
 }
 
+// configRequirement is one x-requires-config token: the switch that gates a
+// route registration, and the environment variable that sets it.
+type configRequirement struct {
+	envVar  string
+	enabled func() bool
+}
+
+// configRequirements maps the tokens openapi.json uses in x-requires-config to
+// the switch the route registration actually reads. A token with no entry fails
+// closed (see configRequirementsActive): advertising a path the process may not
+// register is the defect this guards (#1194).
+var configRequirements = map[string]configRequirement{
+	"visual-insights":     {envVar: "ROS_VISUAL_INSIGHTS_ENABLED", enabled: config.VisualInsightsEnabled},
+	"hourly-node-digests": {envVar: "ROS_HOURLY_NODE_DIGESTS_ENABLED", enabled: config.HourlyNodeDigestsEnabled},
+	"hourly-vm-digests":   {envVar: "ROS_HOURLY_VM_DIGESTS_ENABLED", enabled: config.HourlyVMDigestsEnabled},
+}
+
+// configRequirementsActive reports whether every named switch is on. An unknown
+// token is not satisfied, so the caller withholds rather than promises.
+func configRequirementsActive(tokens []string) bool {
+	for _, token := range tokens {
+		requirement, ok := configRequirements[token]
+		if !ok || !requirement.enabled() {
+			return false
+		}
+	}
+	return true
+}
+
+// configGate404 answers the documented not_found body for a path the process
+// does not register because a config switch is off. The message names the
+// switches, so the caller can act on it without reading the deployment. Every
+// requirement is a boolean that defaults true, which is why the message states
+// the "=true" value that turns the path on.
+func configGate404(tokens ...string) echo.HandlerFunc {
+	names := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		if requirement, ok := configRequirements[token]; ok {
+			names = append(names, requirement.envVar)
+			continue
+		}
+		names = append(names, token)
+	}
+	message := "feature disabled: this path requires "
+	for i, name := range names {
+		if i > 0 {
+			message += " and "
+		}
+		message += name + "=true"
+	}
+	return func(c echo.Context) error {
+		return c.JSON(http.StatusNotFound, echo.Map{
+			"status":  "not_found",
+			"message": message,
+		})
+	}
+}
+
+// configGatedRoute is a route whose registration depends on a config switch
+// beyond its plugin marker. When the plugin is active but the switch is off the
+// handler is not registered, so the request would reach Echo's default 404; the
+// guard registered below answers the documented not_found body instead (#1194).
+type configGatedRoute struct {
+	method  string
+	pattern string
+	// plugin is the x-plugin-required marker the path carries, empty when the
+	// route is registered by RegisterV1Routes rather than a plugin.
+	plugin  string
+	configs []string
+	// nativeOnly marks routes RegisterV1Routes registers only when the native
+	// engine owns recommendations. In Kruize mode they are absent for that
+	// reason, not for the config switch, so the guard stays out of the way and
+	// that separate gap is not claimed here.
+	nativeOnly bool
+}
+
+// configGatedRoutes is the declared set: every documented path whose handler a
+// config switch can remove. openapi_config_gate_test.go derives the same set
+// from the registration source and fails when this table, the spec's
+// x-requires-config and the code disagree, so a new gated registration cannot
+// ship until it is declared in all three places.
+var configGatedRoutes = []configGatedRoute{
+	{http.MethodGet, "/recommendations/openshift/node/:id/hourly-utilization", "node",
+		[]string{"visual-insights", "hourly-node-digests"}, false},
+	{http.MethodGet, "/recommendations/openshift/snapshots/age-distribution", "snapshot",
+		[]string{"visual-insights"}, false},
+	{http.MethodGet, "/recommendations/openshift/snapshots/cost-by-type", "snapshot",
+		[]string{"visual-insights"}, false},
+	{http.MethodGet, "/recommendations/openshift/vm/hourly-activity", "vm",
+		[]string{"visual-insights", "hourly-vm-digests"}, false},
+	{http.MethodGet, "/recommendations/openshift/fleet-heatmap", "",
+		[]string{"visual-insights"}, true},
+	{http.MethodGet, "/recommendations/openshift/containers/:recommendation-id/oom-timeline", "",
+		[]string{"visual-insights"}, true},
+	{http.MethodGet, "/recommendations/openshift/quota/:quota-id/trend", "quota",
+		[]string{"visual-insights"}, true},
+}
+
+// registerConfigGatedRouteGuards installs the guard for every config-gated route
+// whose handler this process does not register.
+func registerConfigGatedRouteGuards(v1 *echo.Group) {
+	for _, gated := range configGatedRoutes {
+		if gated.nativeOnly && !nativeRecommendationRoutesActive() {
+			continue
+		}
+		if gated.plugin != "" && !pluginRecommendationRoutesActive(gated.plugin) {
+			continue // the plugin guard already answers the documented 404
+		}
+		if configRequirementsActive(gated.configs) {
+			continue // the handler itself is registered
+		}
+		guard := configGate404(gated.configs...)
+		switch gated.method {
+		case http.MethodGet:
+			v1.GET(gated.pattern, guard)
+		case http.MethodPut:
+			v1.PUT(gated.pattern, guard)
+		case http.MethodDelete:
+			v1.DELETE(gated.pattern, guard)
+		}
+	}
+}
+
 // registerBusinessHoursRouteGuards installs 404 handlers for business-hours settings paths when
 // ROS_BUSINESS_HOURS_ENABLED is false (or the native engine is off). Real handlers register in
 // Phase 3 when the feature is enabled.

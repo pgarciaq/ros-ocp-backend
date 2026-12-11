@@ -1,6 +1,6 @@
 # snapshot
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-11
 
 Package: [`internal/plugins/snapshot`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/snapshot)
 
@@ -64,8 +64,10 @@ See [Recommendation History & Quality](../features/history-and-quality.md#qualit
 
 The age-distribution and cost-by-type aggregates are Visual Insights endpoints
 (gated by `ROS_VISUAL_INSIGHTS_ENABLED`, default `true`; with the gate off the
-routes are unregistered and fall through to the detail catch-all → **400**
-`bad recommendation_id`, verified live). They are org-scoped aggregates over
+routes are unregistered, `/openapi.json` omits them and a request answers
+**404** `not_found` naming the switch — `configGate404` keeps a registered guard
+ahead of the detail catch-all, so this is no longer a `400 bad recommendation_id`;
+pinned by `TestConfigGatedRoutesAnswerDocumented404`). They are org-scoped aggregates over
 `snapshot_recommendation_sets` — no `filter[*]`, `limit`/`offset`, or `order_by`
 parameters. Detail: [Age distribution](#age-distribution-histogram) and
 [Cost by type](#cost-by-type) below; UI context in
@@ -153,11 +155,12 @@ Custom boundaries (`?bucket_boundaries=14,60`, same org/data — 84 snapshots):
 | **200** | Success (including empty org — all `count: 0`, default 4 buckets) | see above |
 | **400** | Bad `bucket_boundaries` — recorded live: `?bucket_boundaries=abc` → `{"status":"error","message":"bucket_boundaries must be comma-separated positive integers"}`; `?bucket_boundaries=30,7,90` → `{"status":"error","message":"bucket_boundaries must be in strictly ascending order"}`. Code-verified siblings: non-positive values (`must be positive integers`), duplicates (same ascending-order error), >20 values (`must not exceed 20 values`) | `{"status":"error","message":"..."}` |
 | **401** | Missing/invalid `x-rh-identity` — recorded live | `{"message":"Unable to unmarshal X-Rh-Identity into struct"}` |
-| **400** | `ROS_VISUAL_INSIGHTS_ENABLED=false` (route unregistered — falls through to the detail catch-all, ADR-0168; recorded live) or `snapshot` plugin disabled (no guard covers these VI-only paths — same fall-through by inspection) | `{"status":"error","message":"bad recommendation_id"}` |
+| **404** | `ROS_VISUAL_INSIGHTS_ENABLED=false` (route unregistered; the config gate answers ahead of the detail catch-all) or `snapshot` plugin disabled (the plugin guard answers) | `{"status":"not_found","message":"feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true"}` — pinned by `TestConfigGatedRoutesAnswerDocumented404`; plugin-off body: `plugin 'snapshot' is not enabled` |
 | **503** | Code path only (not triggered live): DB pool unavailable or query/scan failure → `unable to fetch/read snapshot age distribution` | `{"status":"error","message":"unable to fetch snapshot age distribution"}` |
 
 Gating: registered only when `config.VisualInsightsEnabled()` — default `true`
-(`ROS_VISUAL_INSIGHTS_ENABLED`). See [Visual insights — Snapshots](../features/visual-insights.md#snapshots).
+(`ROS_VISUAL_INSIGHTS_ENABLED`), and the operation carries
+`x-requires-config: ["visual-insights"]`. See [Visual insights — Snapshots](../features/visual-insights.md#snapshots).
 
 ### Cost by type
 
@@ -196,10 +199,11 @@ Live example (org `3340851`, 2026-09-14 — 5 types, 84 snapshots):
 |--------|------|--------------|
 | **200** | Success (including empty org → `{"data": []}`) | see above |
 | **401** | Missing/invalid `x-rh-identity` — recorded live | `{"message":"Unable to unmarshal X-Rh-Identity into struct"}` |
-| **400** | `ROS_VISUAL_INSIGHTS_ENABLED=false` (route unregistered — falls through to the detail catch-all, ADR-0168; recorded live) or `snapshot` plugin disabled (no guard covers these VI-only paths — same fall-through by inspection) | `{"status":"error","message":"bad recommendation_id"}` |
+| **404** | `ROS_VISUAL_INSIGHTS_ENABLED=false` (route unregistered; the config gate answers ahead of the detail catch-all) or `snapshot` plugin disabled (the plugin guard answers) | `{"status":"not_found","message":"feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true"}` — pinned by `TestConfigGatedRoutesAnswerDocumented404`; plugin-off body: `plugin 'snapshot' is not enabled` |
 | **503** | Code path only (not triggered live): DB pool unavailable, query failure, or heavy-statement timeout → `unable to fetch snapshot cost by type` | `{"status":"error","message":"unable to fetch snapshot cost by type"}` |
 
-Gating: same Visual Insights gate as age-distribution (default on). See
+Gating: same Visual Insights gate as age-distribution (default on), same
+`x-requires-config` marker. See
 [Visual insights — Snapshots](../features/visual-insights.md#snapshots).
 
 ## Notification codes

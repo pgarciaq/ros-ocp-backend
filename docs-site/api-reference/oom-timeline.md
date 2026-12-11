@@ -1,6 +1,6 @@
 # OOM Timeline API
 
-> **Last verified:** 2026-09-14
+> **Last verified:** 2026-12-11
 
 Returns per-day OOM (Out of Memory) kill counts for a container recommendation.
 Only days with at least one OOM event are included (sparse response).
@@ -8,6 +8,11 @@ Only days with at least one OOM event are included (sparse response).
 **ADR:** [0302-oom-timeline-endpoint](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/adr/0302-oom-timeline-endpoint.md)
 
 ---
+
+**Gating:** the route is registered only while `ROS_VISUAL_INSIGHTS_ENABLED` is on.
+With the switch off, `GET /openapi.json` omits the path and the route answers `404`
+`not_found` with `feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true`
+— distinct from the handler 404 below.
 
 ## Endpoint
 

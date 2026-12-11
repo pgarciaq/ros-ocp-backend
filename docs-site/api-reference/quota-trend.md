@@ -1,12 +1,17 @@
 # Quota Headroom Trend API
 
-> **Last verified:** 2026-09-14
+> **Last verified:** 2026-12-11
 
 Returns per-day quota hard limit vs actual used values for CPU request and memory
 request, enabling a headroom trend chart. The gap between hard and used represents
 how much capacity remains before the namespace hits its quota ceiling.
 
 ---
+
+**Gating:** the route needs both the `quota` plugin and `ROS_VISUAL_INSIGHTS_ENABLED`.
+With the switch off, `GET /openapi.json` omits the path and the route answers `404`
+`not_found` with `feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true`
+— distinct from the handler 404 below.
 
 ## Endpoint
 

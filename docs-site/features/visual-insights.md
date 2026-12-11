@@ -1,6 +1,6 @@
 # Visual Insights (Shipped)
 
-> **Last verified:** 2026-12-10
+> **Last verified:** 2026-12-11
 
 !!! success "Status: Complete — All Phases Shipped"
     Visual Insights adds charts, gauges, and heatmaps to recommendation detail
@@ -360,11 +360,15 @@ else `hot`).
 
 **Gating:** registered only when the native recommendation routes are active
 **and** `ROS_VISUAL_INSIGHTS_ENABLED=true`
-(`internal/api/server.go`: `if nativeRecommendationRoutes &&
+(`internal/api/router.go`: `if nativeRecommendationRoutes &&
 config.VisualInsightsEnabled()`). Default is **on** here
-(`ROS_VISUAL_INSIGHTS_ENABLED` defaults to `true`). When the toggle is off
-the route is not registered and falls through to the detail catch-all →
-**400** `bad recommendation_id` (verified live; ADR-0168 catch-all design).
+(`ROS_VISUAL_INSIGHTS_ENABLED` defaults to `true`). When the toggle is off the
+route is not registered: `GET /openapi.json` omits the path
+(`x-requires-config: ["visual-insights"]`), and a request that still arrives
+answers **404** `not_found` with
+`feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true`
+(`configGate404`; ADR-0168 keeps a registered guard ahead of the detail
+catch-all, which is why this is no longer a `400 bad recommendation_id`).
 
 **Parameters:**
 
@@ -466,7 +470,7 @@ beside them.
 | `400` | `filter[term]=bogus` | `{"status":"error","message":"invalid filter[term] value: \"bogus\" (valid: short_term, medium_term, long_term)"}` — the shared term message every surface returns |
 | `400` | `filter[engine]=invalid` | `{"status":"error","message":"invalid engine; must be 'cost' or 'performance'"}` |
 | `401` | Missing or unparseable `x-rh-identity` | `{"message":"Unable to unmarshal X-Rh-Identity into struct"}` |
-| `400` | `ROS_VISUAL_INSIGHTS_ENABLED=false` (route not registered — falls through to the detail catch-all) | Recorded live: `{"status":"error","message":"bad recommendation_id"}` |
+| `404` | `ROS_VISUAL_INSIGHTS_ENABLED=false` (route not registered; the config gate answers, ahead of the detail catch-all) | Pinned by `TestConfigGatedRoutesAnswerDocumented404`: `{"status":"not_found","message":"feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true"}` |
 | `503` | DB pool unavailable or heatmap query fails (`unable to fetch fleet heatmap data`, incl. heavy-statement timeout) | From handler code paths; not triggered against the healthy local DB |
 
 Results are capped at `ROS_FLEET_HEATMAP_MAX_NODES` (default **1000**);

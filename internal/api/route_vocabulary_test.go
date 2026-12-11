@@ -22,12 +22,22 @@ import (
 // app-level probes and the pre-auth v1 routes).
 func routeCensus(t *testing.T) *echo.Echo {
 	t.Helper()
+	return routeCensusWith(t, nil)
+}
+
+// routeCensusWith is routeCensus with environment overrides, so a caller can
+// census the route set a config switch produces (#1194).
+func routeCensusWith(t *testing.T, overrides map[string]string) *echo.Echo {
+	t.Helper()
 	t.Setenv("ROS_ENABLED_PLUGINS", "")
 	t.Setenv("ROS_DISABLED_PLUGINS", "")
 	t.Setenv("ROS_BUSINESS_HOURS_ENABLED", "true")
 	// Visual-insights routes are kill-switched; pin the switch so a developer's
 	// shell environment cannot shrink the census and turn rows stale.
 	t.Setenv("ROS_VISUAL_INSIGHTS_ENABLED", "true")
+	for name, value := range overrides {
+		t.Setenv(name, value)
+	}
 	config.ResetForTest()
 	_ = config.GetConfig()
 	engine.InitThresholdDefaults(config.GetConfig())

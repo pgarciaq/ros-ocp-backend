@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "ROS OCP Backend API",
-    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /openapi.json` omits it, so a generated client never calls a dead plugin path. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker and this copy still lists them. Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.\n\n**Query parameters.** Filters are taught by their bracket spelling only (`filter[cluster]`, `filter[term]`); the flat aliases the API still answers (`cluster`, `cluster_uuid`, `namespace`, `term`) are compatibility forms and are not listed. Parameters a route reads as a top-level value rather than a filter — pagination, ordering, units, `format`, and the object coordinate a detail route requires — stay flat.",
+    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /openapi.json` omits it, so a generated client never calls a dead plugin path. A switch can also remove a path while its plugin stays enabled: `ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`. Those paths carry `x-requires-config: [<switch>, ...]` naming every switch they need; the served copy omits the path when one is off, and a request still reaching it answers the same `not_found` body with the switch named in `message`. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker; a config switch can still withhold them from this copy (see the paragraph above). Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.\n\n**Query parameters.** Filters are taught by their bracket spelling only (`filter[cluster]`, `filter[term]`); the flat aliases the API still answers (`cluster`, `cluster_uuid`, `namespace`, `term`) are compatibility forms and are not listed. Parameters a route reads as a top-level value rather than a filter — pagination, ordering, units, `format`, and the object coordinate a detail route requires — stay flat.",
     "version": "v1",
     "license": {
       "name": "GPLv3",
@@ -3791,6 +3791,10 @@
         "description": "Returns per-hour CPU/memory/IO aggregates for a specific VM over a date range, used to render hour-of-day \u00d7 day-of-week activity heatmaps. Requires `ROS_VISUAL_INSIGHTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`.",
         "operationId": "getVMHourlyActivity",
         "x-plugin-required": "vm",
+        "x-requires-config": [
+          "visual-insights",
+          "hourly-vm-digests"
+        ],
         "parameters": [
           {
             "name": "cluster_uuid",
@@ -3946,7 +3950,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "404": {
-            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS",
+            "description": "Plugin disabled, or a switch the path needs is off — enable the `vm` plugin via `ROS_ENABLED_PLUGINS`, and turn on `ROS_VISUAL_INSIGHTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4454,6 +4458,9 @@
           "Fleet Heatmap"
         ],
         "summary": "Get node fleet utilization heatmap data",
+        "x-requires-config": [
+          "visual-insights"
+        ],
         "description": "Returns per-node utilization data for the authenticated organization, designed for rendering a fleet-wide heatmap visualization. Each node includes a server-computed utilization band (idle/low/moderate/healthy/hot) based on the selected metric's p95 value and idle state. Nodes are returned ungrouped; the client groups by `machineset_name`. Requires the `visual-insights` feature to be enabled.",
         "operationId": "getFleetHeatmap",
         "parameters": [
@@ -4538,7 +4545,7 @@
             "$ref": "#/components/responses/ForbiddenEntitlement"
           },
           "404": {
-            "description": "Visual insights feature is not enabled",
+            "description": "Visual insights is off — turn on `ROS_VISUAL_INSIGHTS_ENABLED`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6779,6 +6786,9 @@
           "Recommendations"
         ],
         "summary": "Get container OOM timeline",
+        "x-requires-config": [
+          "visual-insights"
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -6811,7 +6821,7 @@
             }
           },
           "404": {
-            "description": "Container not found, or the caller's cluster scope excludes it",
+            "description": "Container not found, the caller's cluster scope excludes it, or visual insights is off — turn on `ROS_VISUAL_INSIGHTS_ENABLED`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7109,6 +7119,10 @@
         ],
         "summary": "Get node hourly utilization",
         "x-plugin-required": "node",
+        "x-requires-config": [
+          "visual-insights",
+          "hourly-node-digests"
+        ],
         "parameters": [
           {
             "name": "node-id",
@@ -7173,7 +7187,7 @@
             }
           },
           "404": {
-            "description": "Plugin disabled — enable the `node` plugin via ROS_ENABLED_PLUGINS",
+            "description": "Plugin disabled, or a switch the path needs is off — enable the `node` plugin via `ROS_ENABLED_PLUGINS`, and turn on `ROS_VISUAL_INSIGHTS_ENABLED` and `ROS_HOURLY_NODE_DIGESTS_ENABLED`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7381,6 +7395,9 @@
         ],
         "summary": "Get quota trend data",
         "x-plugin-required": "quota",
+        "x-requires-config": [
+          "visual-insights"
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -7393,7 +7410,7 @@
             }
           },
           "404": {
-            "description": "Plugin disabled — enable the `quota` plugin via ROS_ENABLED_PLUGINS",
+            "description": "Plugin disabled, or visual insights is off — enable the `quota` plugin via `ROS_ENABLED_PLUGINS` and turn on `ROS_VISUAL_INSIGHTS_ENABLED`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7881,6 +7898,9 @@
         ],
         "summary": "Get snapshot age distribution",
         "x-plugin-required": "snapshot",
+        "x-requires-config": [
+          "visual-insights"
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -7893,7 +7913,7 @@
             }
           },
           "404": {
-            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "description": "Plugin disabled, or visual insights is off — enable the `snapshot` plugin via `ROS_ENABLED_PLUGINS`, and turn on `ROS_VISUAL_INSIGHTS_ENABLED`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7912,6 +7932,9 @@
         ],
         "summary": "Get snapshot cost by type",
         "x-plugin-required": "snapshot",
+        "x-requires-config": [
+          "visual-insights"
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -7924,7 +7947,7 @@
             }
           },
           "404": {
-            "description": "Plugin disabled — enable the `snapshot` plugin via ROS_ENABLED_PLUGINS",
+            "description": "Plugin disabled, or visual insights is off — enable the `snapshot` plugin via `ROS_ENABLED_PLUGINS`, and turn on `ROS_VISUAL_INSIGHTS_ENABLED`.",
             "content": {
               "application/json": {
                 "schema": {

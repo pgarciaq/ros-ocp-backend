@@ -60,7 +60,7 @@ The authoritative API contract is [`openapi.json`](../openapi.md) at the reposit
 - Error response shapes
 - Server base URL (`/api/cost-management/v1`)
 
-The spec is maintained manually and updated whenever endpoints change. The `x-plugin-required` annotation on paths allows dynamic filtering when plugins are disabled.
+The spec is maintained manually and updated whenever endpoints change. Two extensions drive the served copy: `x-plugin-required` filters a path whose plugin is disabled, and `x-requires-config` filters one whose config switch (`ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED`, `ROS_HOURLY_VM_DIGESTS_ENABLED`) is off. A path in the served document is one the process can answer; a request that still reaches a switched-off path answers the documented `404` with the environment variable named in `message`. A guard test keeps the registrations, the marker and the server's route table in agreement.
 
 ## Consumer Guidance
 

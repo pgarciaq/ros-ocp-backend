@@ -1,6 +1,6 @@
 # node
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-11
 
 Package: [`internal/plugins/node`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/node)
 
@@ -77,7 +77,7 @@ When both `ROS_VISUAL_INSIGHTS_ENABLED` and `ROS_HOURLY_NODE_DIGESTS_ENABLED` ar
 GET /api/cost-management/v1/recommendations/openshift/node/:id/hourly-utilization
 ```
 
-Returns hourly CPU/memory utilization data for a specific node, used by visual-insights dashboards. Not registered when either feature flag is disabled.
+Returns hourly CPU/memory utilization data for a specific node, used by visual-insights dashboards. Not registered when either feature flag is disabled: `GET /openapi.json` omits the path (`x-requires-config`), and a request that still arrives answers `404` `not_found` with `feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true and ROS_HOURLY_NODE_DIGESTS_ENABLED=true` (pinned by `TestConfigGatedRoutesAnswerDocumented404`).
 
 | Parameter | Where | Meaning |
 |-----------|-------|---------|
