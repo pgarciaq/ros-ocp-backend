@@ -4867,7 +4867,11 @@
                             "$ref": "#/components/schemas/MoneyAmount"
                           },
                           "notifications": {
-                            "type": "object"
+                            "type": "object",
+                            "description": "Notifications for this snapshot, keyed by notification code.",
+                            "additionalProperties": {
+                              "$ref": "#/components/schemas/NotificationEntry"
+                            }
                           }
                         }
                       }
@@ -4925,50 +4929,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "orphan_age_days": {
-                      "type": "integer",
-                      "description": "Minimum age (days) before a snapshot with deleted source PVC is orphaned"
-                    },
-                    "never_restored_days": {
-                      "type": "integer",
-                      "description": "Minimum age (days) for 'never restored' classification"
-                    },
-                    "stale_days": {
-                      "type": "integer",
-                      "description": "Age threshold (days) for staleness"
-                    },
-                    "redundant_threshold": {
-                      "type": "integer",
-                      "description": "Max snapshots to keep per PVC before flagging redundant"
-                    },
-                    "cost_per_gib_month_usd": {
-                      "type": "number",
-                      "nullable": true,
-                      "description": "Tenant or environment cost rate per GiB per month. Null when neither is set: snapshot savings are then priced from each cluster's own cost-model storage rate, which this org-level endpoint cannot report."
-                    },
-                    "cost_per_gib_month_usd_source": {
-                      "type": "string",
-                      "enum": [
-                        "tenant",
-                        "env",
-                        "unset"
-                      ],
-                      "description": "Where the rate comes from: `tenant` (stored via PUT), `env` (`ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock), or `unset` (no override; priced per cluster at recommendation time, value is null)."
-                    },
-                    "locked_fields": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Fields locked by environment variables (read-only via API)"
-                    },
-                    "inventory_fresh_hours": {
-                      "type": "integer",
-                      "description": "Maximum age (hours) of the cluster inventory snapshot before the snapshot surface treats it as stale."
-                    }
-                  }
+                  "$ref": "#/components/schemas/SnapshotSettings"
                 }
               }
             }
@@ -5048,40 +5009,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "orphan_age_days": {
-                      "type": "integer"
-                    },
-                    "never_restored_days": {
-                      "type": "integer"
-                    },
-                    "stale_days": {
-                      "type": "integer"
-                    },
-                    "redundant_threshold": {
-                      "type": "integer"
-                    },
-                    "cost_per_gib_month_usd": {
-                      "type": "number",
-                      "nullable": true,
-                      "description": "Tenant or environment cost rate per GiB per month; null when neither is set."
-                    },
-                    "cost_per_gib_month_usd_source": {
-                      "type": "string",
-                      "enum": [
-                        "tenant",
-                        "env",
-                        "unset"
-                      ]
-                    },
-                    "locked_fields": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/SnapshotSettings"
                 }
               }
             }
@@ -5722,7 +5650,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/ThresholdSettings"
                 }
               }
             }
@@ -5789,7 +5717,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/HCPCorrelationSettings"
                 }
               }
             }
@@ -5886,7 +5814,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/GPUThresholdSettings"
                 }
               }
             }
@@ -5920,23 +5848,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "idle_detection": {
-                      "$ref": "#/components/schemas/IdleDetectionSettings"
-                    },
-                    "locked_fields": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Fields locked by environment variables"
-                    },
-                    "settings_locked": {
-                      "type": "boolean",
-                      "description": "Whether all settings are locked by platform configuration"
-                    }
-                  }
+                  "$ref": "#/components/schemas/IdleDetectionSettingsResponse"
                 }
               }
             }
@@ -5977,7 +5889,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/IdleDetectionSettingsResponse"
                 }
               }
             }
@@ -6052,7 +5964,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/ThresholdSettings"
                 }
               }
             }
@@ -6127,7 +6039,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/NodeThresholdSettings"
                 }
               }
             }
@@ -6202,7 +6114,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/PVCThresholdSettings"
                 }
               }
             }
@@ -6237,32 +6149,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "headroom_percent": {
-                      "type": "integer",
-                      "description": "Headroom percentage above current usage for quota recommendations"
-                    },
-                    "high_risk_threshold_percent": {
-                      "type": "integer",
-                      "description": "Usage percentage above which a namespace is high risk"
-                    },
-                    "medium_risk_threshold_percent": {
-                      "type": "integer",
-                      "description": "Usage percentage above which a namespace is medium risk"
-                    },
-                    "locked_fields": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Fields locked by environment variables"
-                    },
-                    "settings_locked": {
-                      "type": "boolean",
-                      "description": "Whether all settings are locked by platform configuration"
-                    }
-                  }
+                  "$ref": "#/components/schemas/QuotaSettings"
                 }
               }
             }
@@ -6294,7 +6181,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/QuotaSettings"
                 }
               }
             }
@@ -6350,32 +6237,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "headroom_percent": {
-                      "type": "integer",
-                      "description": "Headroom percentage above current usage for cluster quota recommendations"
-                    },
-                    "high_risk_threshold_percent": {
-                      "type": "integer",
-                      "description": "Usage percentage above which a cluster quota is high risk"
-                    },
-                    "medium_risk_threshold_percent": {
-                      "type": "integer",
-                      "description": "Usage percentage above which a cluster quota is medium risk"
-                    },
-                    "locked_fields": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Fields locked by environment variables"
-                    },
-                    "settings_locked": {
-                      "type": "boolean",
-                      "description": "Whether all settings are locked by platform configuration"
-                    }
-                  }
+                  "$ref": "#/components/schemas/QuotaSettings"
                 }
               }
             }
@@ -6407,7 +6269,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/QuotaSettings"
                 }
               }
             }
@@ -6482,6 +6344,7 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "description": "The body is the settings object for the `recommendation_type` this request named: `ThresholdSettings` for `container` and `namespace`, `NodeThresholdSettings` for `node`, `GPUThresholdSettings` for `gpu`, `PVCThresholdSettings` for `pvc`.",
                   "oneOf": [
                     {
                       "$ref": "#/components/schemas/ThresholdSettings"
@@ -6566,7 +6429,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "description": "The body is the settings object for the `recommendation_type` this request named: `ThresholdSettings` for `container` and `namespace`, `NodeThresholdSettings` for `node`, `GPUThresholdSettings` for `gpu`, `PVCThresholdSettings` for `pvc`.",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ThresholdSettings"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NodeThresholdSettings"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GPUThresholdSettings"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PVCThresholdSettings"
+                    }
+                  ]
                 }
               }
             }
@@ -6621,63 +6498,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "cpu_adaptive_margin_enabled": {
-                      "type": "boolean"
-                    },
-                    "history_retention_days": {
-                      "type": "integer"
-                    },
-                    "thresholds": {
-                      "$ref": "#/components/schemas/VMThresholdSettings"
-                    },
-                    "memory_floors": {
-                      "$ref": "#/components/schemas/VMMemoryFloorsSettings"
-                    },
-                    "stability": {
-                      "type": "object"
-                    },
-                    "disk": {
-                      "type": "object"
-                    },
-                    "io": {
-                      "type": "object"
-                    },
-                    "network": {
-                      "type": "object"
-                    },
-                    "gpu": {
-                      "type": "object"
-                    },
-                    "placement": {
-                      "type": "object"
-                    },
-                    "power_schedule": {
-                      "type": "object"
-                    },
-                    "network_qos": {
-                      "type": "object"
-                    },
-                    "storage_tiering": {
-                      "type": "object"
-                    },
-                    "instance_type_matching": {
-                      "type": "boolean"
-                    },
-                    "locked_fields": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "settings_locked": {
-                      "type": "boolean"
-                    }
-                  }
+                  "$ref": "#/components/schemas/VMSettings"
                 }
               }
             }
@@ -6709,7 +6530,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/VMSettings"
                 }
               }
             }
@@ -6798,7 +6619,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/VMTermSettings"
                 }
               }
             }
@@ -7984,7 +7805,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SavingsSummary"
+                  "description": "Three bodies are reachable and `group_by` selects which one: the fleet rollup (`SavingsSummary`) for an ungrouped request, `FleetSavingsByIdleStateResponse` for `group_by[idle_state]`, and `FleetSavingsByTagResponse` for `group_by[tag:<key>]`. They share no required fields, which is why this is a `oneOf` rather than one object with optional halves.",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SavingsSummary"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FleetSavingsByIdleStateResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FleetSavingsByTagResponse"
+                    }
+                  ]
                 }
               }
             }
@@ -9739,6 +9571,432 @@
       }
     },
     "schemas": {
+    "FleetSavingsByIdleStateResponse": {
+      "type": "object",
+      "description": "Response when `group_by[idle_state]` is requested: one row per idle state, with no per-cluster or per-plugin rollup. `group_by` selects the shape, so this body and `SavingsSummary` are alternatives, not one object with optional halves.",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "idle_state": {
+                "type": "string",
+                "description": "Idle classification the counted containers fall into."
+              },
+              "estimated_monthly_waste": {
+                "$ref": "#/components/schemas/MoneyAmount"
+              },
+              "container_count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "idle_state",
+              "estimated_monthly_waste",
+              "container_count"
+            ]
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count"
+          ]
+        }
+      },
+      "required": [
+        "data",
+        "meta"
+      ]
+    },
+    "FleetSavingsByTagResponse": {
+      "type": "object",
+      "description": "Response when `group_by[tag:<key>]` is requested: one row per value of that tag. `tag_value` is null for resources that carry no value for the key. Like the idle-state shape, `group_by` selects this body instead of `SavingsSummary`.",
+      "properties": {
+        "meta": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "count"
+          ]
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tag_value": {
+                "type": "string",
+                "nullable": true,
+                "description": "Value of the requested tag key; null when the resources in the row carry no value."
+              },
+              "estimated_monthly_savings": {
+                "$ref": "#/components/schemas/MoneyAmount"
+              }
+            },
+            "required": [
+              "estimated_monthly_savings"
+            ]
+          }
+        }
+      },
+      "required": [
+        "meta",
+        "data"
+      ]
+    },
+    "VMNetworkSettings": {
+      "type": "object",
+      "description": "Network-series classification thresholds for VM recommendations.",
+      "properties": {
+        "throughput_threshold_bps": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "pps_threshold": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "drop_ratio_bp": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "sustained_days": {
+          "type": "integer"
+        },
+        "enable_network_series": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "throughput_threshold_bps",
+        "pps_threshold",
+        "drop_ratio_bp",
+        "sustained_days",
+        "enable_network_series"
+      ]
+    },
+    "VMPlacementSettings": {
+      "type": "object",
+      "description": "Cluster placement, correlated-workload and NUMA checks for VM recommendations.",
+      "properties": {
+        "enable_placement_checks": {
+          "type": "boolean"
+        },
+        "placement_skew_ratio": {
+          "type": "integer"
+        },
+        "enable_shared_pvc_correlation": {
+          "type": "boolean"
+        },
+        "numa_node_memory_gib": {
+          "type": "number"
+        },
+        "numa_assumed_sockets": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enable_placement_checks",
+        "placement_skew_ratio",
+        "enable_shared_pvc_correlation",
+        "numa_node_memory_gib",
+        "numa_assumed_sockets"
+      ]
+    },
+    "VMPowerScheduleSettings": {
+      "type": "object",
+      "description": "Power-schedule hints for VM recommendations.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "min_idle_days": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "idle_ratio_threshold": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "enabled",
+        "min_idle_days",
+        "idle_ratio_threshold"
+      ]
+    },
+    "VMNetworkQoSSettings": {
+      "type": "object",
+      "description": "Network QoS hint thresholds for VM recommendations.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "sriov_drop_threshold": {
+          "type": "number"
+        },
+        "sriov_throughput_bps": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "dpdk_pps_threshold": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "enabled",
+        "sriov_drop_threshold",
+        "sriov_throughput_bps",
+        "dpdk_pps_threshold"
+      ]
+    },
+    "VMStorageTieringSettings": {
+      "type": "object",
+      "description": "Storage-tiering hint thresholds for VM recommendations.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "min_days": {
+          "type": "integer"
+        },
+        "cold_min_days": {
+          "type": "integer"
+        },
+        "iops_min_days": {
+          "type": "integer"
+        },
+        "throughput_min_days": {
+          "type": "integer"
+        },
+        "high_iops_threshold": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "high_throughput_bps": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "enabled",
+        "min_days",
+        "cold_min_days",
+        "iops_min_days",
+        "throughput_min_days",
+        "high_iops_threshold",
+        "high_throughput_bps"
+      ]
+    },
+    "VMSettings": {
+      "type": "object",
+      "description": "Effective VM settings for the org, as returned by both `GET` and the read-back of `PUT /settings/vm`.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "cpu_adaptive_margin_enabled": {
+          "type": "boolean"
+        },
+        "history_retention_days": {
+          "type": "integer"
+        },
+        "thresholds": {
+          "$ref": "#/components/schemas/VMThresholdSettings"
+        },
+        "memory_floors": {
+          "$ref": "#/components/schemas/VMMemoryFloorsSettings"
+        },
+        "stability": {
+          "$ref": "#/components/schemas/VMStabilitySettings"
+        },
+        "disk": {
+          "$ref": "#/components/schemas/VMDiskSettings"
+        },
+        "io": {
+          "$ref": "#/components/schemas/VMIOSettings"
+        },
+        "network": {
+          "$ref": "#/components/schemas/VMNetworkSettings"
+        },
+        "gpu": {
+          "$ref": "#/components/schemas/VMGPUSettings"
+        },
+        "placement": {
+          "$ref": "#/components/schemas/VMPlacementSettings"
+        },
+        "power_schedule": {
+          "$ref": "#/components/schemas/VMPowerScheduleSettings"
+        },
+        "network_qos": {
+          "$ref": "#/components/schemas/VMNetworkQoSSettings"
+        },
+        "storage_tiering": {
+          "$ref": "#/components/schemas/VMStorageTieringSettings"
+        },
+        "instance_type_matching": {
+          "type": "boolean"
+        },
+        "locked_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "settings_locked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled",
+        "cpu_adaptive_margin_enabled",
+        "history_retention_days",
+        "thresholds",
+        "memory_floors",
+        "stability",
+        "disk",
+        "io",
+        "network",
+        "gpu",
+        "placement",
+        "power_schedule",
+        "network_qos",
+        "storage_tiering",
+        "instance_type_matching"
+      ]
+    },
+    "QuotaSettings": {
+      "type": "object",
+      "description": "ResourceQuota risk thresholds for quota and cluster-quota recommendations. Both paths serve and read back the same shape.",
+      "properties": {
+        "headroom_percent": {
+          "type": "integer",
+          "description": "Headroom percentage above current usage for quota recommendations"
+        },
+        "high_risk_threshold_percent": {
+          "type": "integer",
+          "description": "Usage percentage above which a namespace is high risk"
+        },
+        "medium_risk_threshold_percent": {
+          "type": "integer",
+          "description": "Usage percentage above which a namespace is medium risk"
+        },
+        "locked_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fields locked by environment variables"
+        },
+        "settings_locked": {
+          "type": "boolean",
+          "description": "Whether all settings are locked by platform configuration"
+        }
+      }
+    },
+    "IdleDetectionSettingsResponse": {
+      "type": "object",
+      "description": "Idle-detection settings with the lock metadata every settings response carries.",
+      "properties": {
+        "idle_detection": {
+          "$ref": "#/components/schemas/IdleDetectionSettings"
+        },
+        "locked_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fields locked by environment variables"
+        },
+        "settings_locked": {
+          "type": "boolean",
+          "description": "Whether all settings are locked by platform configuration"
+        }
+      }
+    },
+    "SnapshotSettings": {
+      "type": "object",
+      "description": "Effective snapshot settings for the org. `GET` serves it and `PUT` reads the same shape back, so both verbs share this schema.",
+      "properties": {
+        "orphan_age_days": {
+          "type": "integer",
+          "description": "Minimum age (days) before a snapshot with deleted source PVC is orphaned"
+        },
+        "never_restored_days": {
+          "type": "integer",
+          "description": "Minimum age (days) for 'never restored' classification"
+        },
+        "stale_days": {
+          "type": "integer",
+          "description": "Age threshold (days) for staleness"
+        },
+        "redundant_threshold": {
+          "type": "integer",
+          "description": "Max snapshots to keep per PVC before flagging redundant"
+        },
+        "cost_per_gib_month_usd": {
+          "type": "number",
+          "nullable": true,
+          "description": "Tenant or environment cost rate per GiB per month. Null when neither is set: snapshot savings are then priced from each cluster's own cost-model storage rate, which this org-level endpoint cannot report."
+        },
+        "cost_per_gib_month_usd_source": {
+          "type": "string",
+          "enum": [
+            "tenant",
+            "env",
+            "unset"
+          ],
+          "description": "Where the rate comes from: `tenant` (stored via PUT), `env` (`ROS_SNAPSHOT_COST_PER_GIB_MONTH` lock), or `unset` (no override; priced per cluster at recommendation time, value is null)."
+        },
+        "locked_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fields locked by environment variables (read-only via API)"
+        },
+        "inventory_fresh_hours": {
+          "type": "integer",
+          "description": "Maximum age (hours) of the cluster inventory snapshot before the snapshot surface treats it as stale."
+        }
+      }
+    },
+    "NotificationEntry": {
+      "type": "object",
+      "description": "One notification attached to a row, keyed by notification code in the row's `notifications` map.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Severity class of the notification (for example `info` or `warning`)."
+        },
+        "message": {
+          "type": "string"
+        },
+        "code": {
+          "type": "integer",
+          "format": "int16"
+        },
+        "suggested_direction": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "message",
+        "code"
+      ]
+    },
       "SettingsWriteForbidden": {
         "oneOf": [
           {

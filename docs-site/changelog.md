@@ -177,6 +177,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Every success schema now describes the body its handler sends
+  ([#1190](https://github.com/pgarciaq/ros-ocp-backend/issues/1190)):** twelve
+  `PUT`s under `/settings/*` documented their `200` as `{"type": "object"}`, so
+  a generated client decoded a successful settings write as an empty type and a
+  validator could not reject anything — while each of those handlers answers
+  the object its `GET` beside it serves, because it reads the settings back
+  after writing them. `savings-summary` typed its `200` as `SavingsSummary`
+  alone, but `group_by[idle_state]` answers `FleetSavingsByIdleStateResponse`
+  and `group_by[tag:<key>]` answers `FleetSavingsByTagResponse`, neither
+  carrying the five required fields; the three bodies are now a `oneOf` with
+  `group_by` named as the selector. Two shapes were bare below the top level,
+  where the GET-only floor could not see them: the nine VM settings subsections
+  (five new schemas, four reused) and the snapshot row's code-keyed
+  `notifications` map (`NotificationEntry`). Snapshot settings had also
+  drifted — the `PUT` schema omitted `inventory_fresh_hours` and every field
+  description — so both verbs share `SnapshotSettings`. Two guards pin it: no
+  2xx JSON schema may be a bare object on any verb, and a `PUT` answering `200`
+  must describe the same body as its `GET`. Cost: document only; the served
+  `openapi.json` grows 585,625 B → 592,378 B.
+
 - **The node card-inventory read costs one index probe per node, not the
   cluster's whole window
   ([#1189](https://github.com/pgarciaq/ros-ocp-backend/issues/1189)):** #1163
