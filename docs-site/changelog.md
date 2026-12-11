@@ -191,8 +191,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   where the GET-only floor could not see them: the nine VM settings subsections
   (five new schemas, four reused) and the snapshot row's code-keyed
   `notifications` map (`NotificationEntry`). Snapshot settings had also
-  drifted — the `PUT` schema omitted `inventory_fresh_hours` and every field
-  description — so both verbs share `SnapshotSettings`. Two guards pin it: no
+  drifted — the `PUT` schema omitted `inventory_fresh_hours` and carried a
+  description on only one of its seven fields — so both verbs share
+  `SnapshotSettings`. Two guards pin it: no
   2xx JSON schema may be a bare object on any verb, and a `PUT` answering `200`
   must describe the same body as its `GET`. Cost: document only; the served
   `openapi.json` grows 585,625 B → 592,378 B.
