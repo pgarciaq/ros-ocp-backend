@@ -363,7 +363,7 @@ else `hot`).
 (`internal/api/router.go`: `if nativeRecommendationRoutes &&
 config.VisualInsightsEnabled()`). Default is **on** here
 (`ROS_VISUAL_INSIGHTS_ENABLED` defaults to `true`). When the toggle is off the
-route is not registered: `GET /openapi.json` omits the path
+route is not registered: the served document (`GET /api/cost-management/v1/recommendations/openshift/openapi.json`) omits the path
 (`x-requires-config: ["visual-insights"]`), and a request that still arrives
 answers **404** `not_found` with
 `feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true`

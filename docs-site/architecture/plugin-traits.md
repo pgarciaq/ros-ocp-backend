@@ -75,7 +75,7 @@ Hooks are non-fatal by default (errors increment Prometheus counters). See [Plug
 
 Registers routes on the authenticated Echo group via `RegisterRoutes`.
 
-New recommendation domains almost always need list/detail (and often settings) under `/recommendations/openshift/...`. Document paths in `openapi.json` with `x-plugin-required` so disabled plugins disappear from `/openapi.json`.
+New recommendation domains almost always need list/detail (and often settings) under `/recommendations/openshift/...`. Document paths in `openapi.json` with `x-plugin-required` so disabled plugins disappear from the served copy.
 
 **Exceptions today:** `container` routes still live in core `server.go`; `kruize` is a registry marker without `APIProvider`.
 

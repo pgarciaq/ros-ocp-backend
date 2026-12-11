@@ -9,7 +9,8 @@ how much capacity remains before the namespace hits its quota ceiling.
 ---
 
 **Gating:** the route needs both the `quota` plugin and `ROS_VISUAL_INSIGHTS_ENABLED`.
-With the switch off, `GET /openapi.json` omits the path and the route answers `404`
+With the switch off, the served document (`GET /api/cost-management/v1/recommendations/openshift/openapi.json`) omits the path and the route
+answers `404`
 `not_found` with `feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true`
 — distinct from the handler 404 below.
 

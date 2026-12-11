@@ -60,7 +60,8 @@ The authoritative API contract is [`openapi.json`](../openapi.md) at the reposit
 - Error response shapes
 - Server base URL (`/api/cost-management/v1`)
 
-The spec is maintained manually and updated whenever endpoints change. Two extensions drive the served copy: `x-plugin-required` filters a path whose plugin is disabled, and `x-requires-config` filters one whose config switch (`ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED`, `ROS_HOURLY_VM_DIGESTS_ENABLED`) is off. A path in the served document is one the process can answer; a request that still reaches a switched-off path answers the documented `404` with the environment variable named in `message`. A guard test keeps the registrations, the marker and the server's route table in agreement.
+The repository file is served, filtered for the running configuration, at
+`GET /api/cost-management/v1/recommendations/openshift/openapi.json` (pre-auth, so a client can fetch it before it has an identity). The spec is maintained manually and updated whenever endpoints change. Two extensions drive the served copy: `x-plugin-required` filters a path whose plugin is disabled, and `x-requires-config` filters one whose config switch (`ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED`, `ROS_HOURLY_VM_DIGESTS_ENABLED`) is off. A path in the served document is one the process can answer; a request that still reaches a switched-off path answers the documented `404` with the environment variable named in `message`. A guard test keeps the registrations, the marker and the server's route table in agreement.
 
 ## Consumer Guidance
 

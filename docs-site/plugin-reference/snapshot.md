@@ -64,7 +64,7 @@ See [Recommendation History & Quality](../features/history-and-quality.md#qualit
 
 The age-distribution and cost-by-type aggregates are Visual Insights endpoints
 (gated by `ROS_VISUAL_INSIGHTS_ENABLED`, default `true`; with the gate off the
-routes are unregistered, `/openapi.json` omits them and a request answers
+routes are unregistered, the served document (`GET /api/cost-management/v1/recommendations/openshift/openapi.json`) omits them, and a request answers
 **404** `not_found` naming the switch — `configGate404` keeps a registered guard
 ahead of the detail catch-all, so this is no longer a `400 bad recommendation_id`;
 pinned by `TestConfigGatedRoutesAnswerDocumented404`). They are org-scoped aggregates over

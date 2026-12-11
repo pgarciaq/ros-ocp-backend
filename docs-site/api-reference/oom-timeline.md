@@ -10,7 +10,8 @@ Only days with at least one OOM event are included (sparse response).
 ---
 
 **Gating:** the route is registered only while `ROS_VISUAL_INSIGHTS_ENABLED` is on.
-With the switch off, `GET /openapi.json` omits the path and the route answers `404`
+With the switch off, the served document (`GET /api/cost-management/v1/recommendations/openshift/openapi.json`) omits the path and the route
+answers `404`
 `not_found` with `feature disabled: this path requires ROS_VISUAL_INSIGHTS_ENABLED=true`
 — distinct from the handler 404 below.
 

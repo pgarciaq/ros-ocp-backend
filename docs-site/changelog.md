@@ -183,7 +183,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ROS_VISUAL_INSIGHTS_ENABLED` (seven documented paths),
   `ROS_HOURLY_NODE_DIGESTS_ENABLED` (the node hourly-utilization path) and
   `ROS_HOURLY_VM_DIGESTS_ENABLED` (the VM hourly-activity path) — and
-  `/openapi.json` filters only on `x-plugin-required`, so a deployment with a
+  the served OpenAPI document filters only on `x-plugin-required`, so a deployment with a
   switch off advertised paths it did not register. The request reached Echo's
   default `404` page instead of the `not_found` error body the operation
   documents. Those seven operations now carry
@@ -197,8 +197,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `configGatedRoutes` table and the spec's `x-requires-config` disagree — so a
   new gated registration cannot ship undeclared. `info.description` documents
   the second marker beside `x-plugin-required`. Cost: document only; the served
-  `openapi.json` grows 592,378 B → 593,933 B, and the filter adds one map
-  lookup per operation per request to `/openapi.json`.
+  `openapi.json` grows 592,378 B → 593,982 B, and the filter adds one map
+  lookup per operation per request to the spec endpoint.
 
 - **Every success schema now describes the body its handler sends
   ([#1190](https://github.com/pgarciaq/ros-ocp-backend/issues/1190)):** twelve
