@@ -99,7 +99,7 @@ func GetNodeHourlyUtilization(c echo.Context) error {
 	series, queryErr := queryHourlyNodeDigests(ctx, pool, orgID, clusterID, nodeName, days)
 	if queryErr != nil {
 		hlog.Errorf("GetNodeHourlyUtilization: query: %v", queryErr)
-		return c.JSON(http.StatusInternalServerError, echo.Map{"status": "error", "message": "unable to fetch records from database"})
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to fetch records from database"})
 	}
 
 	data := series.Rows

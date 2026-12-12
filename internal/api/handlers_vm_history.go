@@ -117,7 +117,7 @@ func GetVMRecommendationHistory(c echo.Context) error {
 	)
 	if listErr != nil {
 		hlog.Errorf("GetVMRecommendationHistory: query: %v", listErr)
-		return c.JSON(http.StatusInternalServerError, echo.Map{"status": "error", "message": "unable to fetch records from database"})
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to fetch records from database"})
 	}
 
 	setRecommendationNoStore(c)

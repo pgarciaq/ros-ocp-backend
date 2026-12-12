@@ -113,7 +113,7 @@ func GetVMHourlyActivity(c echo.Context) error {
 	series, queryErr := queryHourlyVMDigests(ctx, pool, orgID, clusterID, namespace, vmName, days)
 	if queryErr != nil {
 		hlog.Errorf("GetVMHourlyActivity: query: %v", queryErr)
-		return c.JSON(http.StatusInternalServerError, echo.Map{"status": "error", "message": "unable to fetch records from database"})
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to fetch records from database"})
 	}
 
 	data := series.Rows

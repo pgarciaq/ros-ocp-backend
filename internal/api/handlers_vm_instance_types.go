@@ -120,7 +120,7 @@ func GetClusterInstanceTypes(c echo.Context) error {
 
 	rows, collectedAt, err := vm.ListClusterInstanceTypes(c.Request().Context(), db.GetPool(), orgID, clusterUUID)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, echo.Map{
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
 			"error":   "internal_error",
 			"message": err.Error(),
 		})
@@ -139,7 +139,7 @@ func GetClusterInstanceTypes(c echo.Context) error {
 
 	prefSummary, err := vm.QueryClusterVMPreferencesSummary(c.Request().Context(), db.GetPool(), orgID, clusterUUID)
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, echo.Map{
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
 			"error":   "internal_error",
 			"message": err.Error(),
 		})

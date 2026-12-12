@@ -199,6 +199,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   runtime change. `openapi.json` changes one entry (`settings/terms` DELETE
   `200` → `204`).
 
+- **Every operation documents a status code its handler can answer
+  ([#1192](https://github.com/pgarciaq/ros-ocp-backend/issues/1192)):** a body
+  that validates against `ErrorResponse` made any `5xx` look reviewed, so the
+  documented codes and the returned ones had never been compared. Compared now:
+  111 operations, 73 corrected. The `400`/`401`/`403` halves were missing
+  almost everywhere — the identity middleware answers `401` on every operation
+  and no handler mentions it, the query gate answers `400` before any handler
+  runs, so 39 operations gained `400` and 59 gained `401`. Three smaller truths
+  surfaced with them: the namespace list has no CSV rendering, so its three
+  aliases answer `406`; `PUT /settings/terms` and `PUT /settings/vm/terms`
+  answer `422` when a term is locked by an environment variable, and only the
+  latter documented it; and six operations lost a `500` no code path produces —
+  five whose handler had always answered `503` (`fleet-summary`, `pvcs`,
+  `snapshots`, `settings/snapshot` on both verbs), and
+  `vms/{vm_name}/history`, whose `500` died in the change below.
+
+  The other direction was the substantive one. Nine handler sites across eight
+  operations answered a bare `500` for a failed read — seven of them with the
+  family's own message, `unable to fetch records from database`, which fifteen
+  sites elsewhere already paired with `503` — and IQE's `test_apispec.py`
+  already treated `503` as the acceptable code for a failed read. A read that
+  failed because its store is unreachable is a dependency failure, not a handler
+  defect — Koku says the same in its own codes (`424 Failed Dependency` from
+  middleware when the connection drops, `503` when a settings read fails). Those
+  nine sites now answer `503`; `500` survives on exactly two operations where a
+  handler really produces it (`/vm` when the pagination cursor cannot be built,
+  `/instance-types` when a resolved cluster id is not a UUID). Net: 170 response
+  entries added and 6 removed across 73 operations, so each operation's set now
+  matches the code.
+
+  Guards, both derived from source so a new route is covered without editing
+  them: a census joins the route table to each handler's reachable status
+  literals (`file:line` evidence) to `openapi.json` and fails in both directions
+  — a code the handler can answer and the document omits, and a code the
+  document lists with no handler path and no middleware producing it — and an
+  invariant test refuses `500` beside `unable to fetch records from database`
+  anywhere under `internal/`. Both were mutation-checked, from both sides:
+  reverting one handler fails each for its own reason, naming
+  `handlers_namespace_history.go:52` and the operation, and the document was
+  also tampered with directly — a deleted `503` entry and an added dead `500`
+  each fail the census. Four internal service-account routes keep their `500` on
+  purpose and are tracked separately
+  ([#1197](https://github.com/pgarciaq/ros-ocp-backend/issues/1197)): their
+  error is not a classified read failure, so the answer needs a dependency-error
+  check rather than a constant swap. Cost: document only at runtime, no
+  per-request work; `openapi.json` grows 596,991 B → 633,574 B (+170 response
+  entries, −6, +36.6 KB), and the nine flipped sites answer the same body on the
+  same branch one constant later.
+
 - **One term vocabulary on every operation, and a settings enum that matches
   the enabled plugins
   ([#1191](https://github.com/pgarciaq/ros-ocp-backend/issues/1191)):** the

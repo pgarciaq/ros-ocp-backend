@@ -319,7 +319,7 @@ func GetHCPCapacityLatest(c echo.Context) error {
 	snapshots, err := model.ListLatestHCPCapacity(ctx, pool, orgID, clusters)
 	if err != nil {
 		hlog.Errorf("GetHCPCapacityLatest: list query: %v", err)
-		return hcpCapacityErr(c, http.StatusInternalServerError, "unable to fetch records from database")
+		return hcpCapacityErr(c, http.StatusServiceUnavailable, "unable to fetch records from database")
 	}
 
 	now := time.Now().UTC()
@@ -381,7 +381,7 @@ func GetHCPCapacityHistory(c echo.Context) error {
 	snapshots, total, err := model.GetHCPCapacityHistory(ctx, pool, orgID, detailScope.Clusters[0], limit, offset)
 	if err != nil {
 		hlog.Errorf("GetHCPCapacityHistory: query: %v", err)
-		return hcpCapacityErr(c, http.StatusInternalServerError, "unable to fetch records from database")
+		return hcpCapacityErr(c, http.StatusServiceUnavailable, "unable to fetch records from database")
 	}
 
 	now := time.Now().UTC()

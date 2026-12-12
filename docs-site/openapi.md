@@ -1,6 +1,6 @@
 # API Specification
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-12
 
 The ROS-OCP Backend API is documented using the OpenAPI 3.0 specification.
 
@@ -13,6 +13,31 @@ You can view it interactively using:
 - **Swagger UI**: Paste the raw URL into [editor.swagger.io](https://editor.swagger.io)
 - **Redoc**: Use [redocly.github.io/redoc](https://redocly.github.io/redoc/?url=https://raw.githubusercontent.com/pgarciaq/ros-ocp-backend/{{ git_branch }}/openapi.json)
 - **Local**: `npx @redocly/cli preview-docs openapi.json`
+
+## Status codes
+
+Each operation's documented codes are the ones its handler can actually return,
+and the code names the layer that refused:
+
+| Code | Layer | Meaning |
+|------|-------|---------|
+| `400` | query gate / handler | Invalid or ambiguous filter value, unknown bracket key, malformed body |
+| `401` | identity middleware | `x-rh-identity` missing or undecodable |
+| `403` | entitlement / RBAC | Unentitled identity, or no grant covering the resource |
+| `404` | handler | Unknown or invisible row, or a feature-switched / plugin-disabled path |
+| `406` | handler | The namespace list has no CSV rendering |
+| `422` | handler | A settings term named in the body is locked by an environment variable |
+| `429` | rate limiter | Too many requests |
+| `500` | handler | A defect or internal invariant — not a dependency |
+| `503` | handler | The database behind the read is unavailable; retryable |
+
+A failed read answers `503`, never a bare `500`: an unreachable store is a
+dependency failure, and Cost Management upstream names it the same way (`424`
+from middleware when the connection drops, `503` for a failed settings read).
+Two guards in `internal/api/openapi_status_codes_test.go` hold the document to
+that: a census joining each handler's reachable status literals to the
+documented set (bidirectional, so a stored code no path produces fails too), and
+an invariant refusing `500` beside `unable to fetch records from database`.
 
 ## Key Endpoints
 

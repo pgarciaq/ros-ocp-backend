@@ -49,7 +49,7 @@ func respondNamespaceRecommendationHistory(
 	if listErr != nil {
 		hlog := requestLogger(c, orgID)
 		hlog.Errorf("respondNamespaceRecommendationHistory: query: %v", listErr)
-		return c.JSON(http.StatusInternalServerError, echo.Map{"status": "error", "message": "unable to fetch records from database"})
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to fetch records from database"})
 	}
 
 	displayCurrency := resolveListCurrencyFromRequest(c, orgID)
