@@ -73,9 +73,10 @@ when the platform lock is on).
 side effects per route (see [async behavior](#async-behavior-after-put) below).
 
 **DELETE** removes tier-2 overrides; effective values revert to compiled defaults unless
-env-locked. Returns `204` on some routes and `200` with the reset body on others — see
-the reference doc. `/settings/snapshot/cost-rate` is the one narrow delete: it removes
-only the org cost rate and leaves the snapshot age thresholds in place.
+env-locked, and the route answers `204 No Content` — the same answer koku gives every
+DELETE. A client that needs the restored values follows with **GET**; the reset body is
+not part of the contract. `/settings/snapshot/cost-rate` is the one narrow delete: it
+removes only the org cost rate and leaves the snapshot age thresholds in place.
 
 When `ROS_SETTINGS_LOCKED=true` (or a per-plugin `ROS_SETTINGS_LOCKED_<TYPE>` opt-out
 is inverted), PUT/DELETE return `403` with `settings are locked by platform administrator`.

@@ -138,12 +138,6 @@ func DeleteHCPCorrelationSettings(c echo.Context) error {
 		})
 	}
 
-	resp, err := engine.GetHCPCorrelationSettingsForAPI(c.Request().Context(), pool, orgID)
-	if err != nil {
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "settings deleted but unable to read back",
-		})
-	}
-	return c.JSON(http.StatusOK, resp)
+	// 204: every settings DELETE answers No Content; GET serves the reset values (#1192).
+	return c.NoContent(http.StatusNoContent)
 }

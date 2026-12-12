@@ -253,7 +253,8 @@ func DeleteVMTermSettings(c echo.Context) error {
 			"message": "unable to delete VM term settings",
 		})
 	}
-	return GetVMTermSettings(c)
+	// 204: every settings DELETE answers No Content; GET serves the reset values (#1192).
+	return c.NoContent(http.StatusNoContent)
 }
 
 // PutVMTermSettings handles PUT /recommendations/openshift/settings/vm/terms.

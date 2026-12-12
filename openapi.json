@@ -811,15 +811,8 @@
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
           },
-          "200": {
-            "description": "Default term settings (after reset)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TermSettingsResponse"
-                }
-              }
-            }
+          "204": {
+            "description": "No Content"
           },
           "400": {
             "description": "Missing or invalid recommendation_type",

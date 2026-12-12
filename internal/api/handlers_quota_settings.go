@@ -141,12 +141,6 @@ func DeleteQuotaSettings(c echo.Context) error {
 	// so DELETE owes the same recalculation its PUT sibling fires (#1066).
 	engine.TriggerThresholdRecalculationAsync(pool, orgID, "quota")
 
-	resp, err := engine.GetQuotaSettingsForAPI(c.Request().Context(), pool, orgID)
-	if err != nil {
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{
-			"status":  "error",
-			"message": "settings deleted but unable to read back",
-		})
-	}
-	return c.JSON(http.StatusOK, resp)
+	// 204: every settings DELETE answers No Content; GET serves the reset values (#1192).
+	return c.NoContent(http.StatusNoContent)
 }

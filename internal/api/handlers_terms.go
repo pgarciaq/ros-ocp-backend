@@ -321,5 +321,6 @@ func DeleteTermSettings(c echo.Context) error {
 	}
 
 	engine.InvalidateTermCache(orgID, rt)
-	return GetTermSettings(c)
+	// 204: every settings DELETE answers No Content; GET serves the reset values (#1192).
+	return c.NoContent(http.StatusNoContent)
 }

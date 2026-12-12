@@ -182,10 +182,16 @@ func TestDeleteClusterQuotaSettings_RestoresDefaults(t *testing.T) {
 	delReq := httptest.NewRequest(http.MethodDelete, "/api/cost-management/v1/recommendations/openshift/settings/cluster-quota", nil)
 	delRec := httptest.NewRecorder()
 	e.ServeHTTP(delRec, delReq)
-	require.Equal(t, http.StatusOK, delRec.Code)
+	require.Equal(t, http.StatusNoContent, delRec.Code,
+		"a settings DELETE answers 204, matching every other settings route and koku (#1192)")
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/settings/cluster-quota", nil)
+	getRec := httptest.NewRecorder()
+	e.ServeHTTP(getRec, getReq)
+	require.Equal(t, http.StatusOK, getRec.Code)
 
 	var resp map[string]interface{}
-	require.NoError(t, json.Unmarshal(delRec.Body.Bytes(), &resp))
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &resp))
 	assert.Equal(t, float64(10), resp["headroom_percent"])
 	assert.Equal(t, float64(90), resp["high_risk_threshold_percent"])
 	assert.Equal(t, float64(70), resp["medium_risk_threshold_percent"])

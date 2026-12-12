@@ -332,10 +332,20 @@ func TestDeleteTermSettings_RestoresDefaults(t *testing.T) {
 	req2.Header.Set("X-Rh-Identity", identity)
 	rec2 := httptest.NewRecorder()
 	app.ServeHTTP(rec2, req2)
-	require.Equal(t, http.StatusOK, rec2.Code)
+	require.Equal(t, http.StatusNoContent, rec2.Code,
+		"a settings DELETE answers 204, matching every other settings route and koku (#1192)")
+
+	// The reset is observable on the next GET, which is where the effective
+	// values have always been documented.
+	getReq := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/settings/terms?recommendation_type=container", nil)
+	getReq.Header.Set("X-Rh-Identity", identity)
+	getRec := httptest.NewRecorder()
+	app.ServeHTTP(getRec, getReq)
+	require.Equal(t, http.StatusOK, getRec.Code)
 
 	var resp termsResponse
-	require.NoError(t, json.Unmarshal(rec2.Body.Bytes(), &resp))
+	require.NoError(t, json.Unmarshal(getRec.Body.Bytes(), &resp))
 	require.Len(t, resp.Terms, 3)
 	assert.Equal(t, 1, resp.Terms[0].WindowDays)
 	assert.True(t, resp.Terms[0].IsDefault)

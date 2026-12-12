@@ -177,6 +177,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Every settings DELETE answers `204 No Content`
+  ([#1192](https://github.com/pgarciaq/ros-ocp-backend/issues/1192)):** the
+  settings family split on the delete answer by history rather than by rule.
+  `quota`, `cluster-quota`, `idle-detection`, `hcp-correlation`, the generic
+  `settings/terms` and `settings/vm/terms` removed the org overrides and then
+  read them back, answering `200` with the reset configuration, while
+  `snapshot`, `vm`, the threshold routes and business hours answered `204`. The
+  public contract already said `204` (the configuration page lists
+  `/settings/vm/terms` and `/settings/terms` in its reset table), five of the six
+  spec entries said `204`, and koku answers `204` on every DELETE, so the six
+  handlers were the deviation, not the document. All six now answer `204` with no
+  body; the restored values are read from `GET`, where they were always
+  documented. The read-back also disappears from the delete path, so a failed
+  response read can no longer answer `503` for a delete that already committed —
+  the recalculation each route owes its PUT sibling still fires first. Guards:
+  each domain's test asserts `204` and then asserts the reset through `GET`, and
+  the settings write-ordering test drops its delete read-back case. Cost: one
+  fewer database round trip per settings reset (`2 → 1` queries on the five
+  read-back routes) and one settings payload of response bytes fewer; no other
+  runtime change. `openapi.json` changes one entry (`settings/terms` DELETE
+  `200` → `204`).
+
 - **One term vocabulary on every operation, and a settings enum that matches
   the enabled plugins
   ([#1191](https://github.com/pgarciaq/ros-ocp-backend/issues/1191)):** the

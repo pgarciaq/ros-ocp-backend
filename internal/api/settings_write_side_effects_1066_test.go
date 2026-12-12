@@ -98,7 +98,7 @@ func TestSettingsDelete_TriggersRecalculation(t *testing.T) {
 			req := httptest.NewRequest(http.MethodDelete, tc.path, nil)
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
-			require.True(t, rec.Code == http.StatusOK || rec.Code == http.StatusNoContent,
+			require.Equal(t, http.StatusNoContent, rec.Code,
 				"DELETE %s: %s", tc.path, rec.Body.String())
 
 			assert.Contains(t, triggers(), tc.wantType,
@@ -125,7 +125,7 @@ func TestSettingsDelete_DeprecatedThresholdAlias_TriggersRecalculation(t *testin
 		settingsBasePath+"/thresholds?recommendation_type=container", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
-	require.True(t, rec.Code == http.StatusOK || rec.Code == http.StatusNoContent,
+	require.Equal(t, http.StatusNoContent, rec.Code,
 		"DELETE %s: %s", settingsBasePath+"/thresholds", rec.Body.String())
 
 	assert.Contains(t, triggers(), "container",
@@ -134,9 +134,11 @@ func TestSettingsDelete_DeprecatedThresholdAlias_TriggersRecalculation(t *testin
 
 // TestSettingsIdle_TriggersBeforeReadBack covers the read-back leg on the idle
 // route: the trigger used to run after the read-back, so a failed read answered
-// 503 having changed the classification inputs and recomputed nothing. Both
-// verbs now trigger first; this asserts the PUT and DELETE each dispatch the
-// idle recalculation set synchronously, before any read can fail.
+// 503 having changed the classification inputs and recomputed nothing. The PUT
+// still reads back, so it now triggers first; this asserts the PUT and DELETE
+// each dispatch the idle recalculation set synchronously, before any read can
+// fail. DELETE no longer reads back at all (#1192), so its leg is now the
+// dispatch itself.
 func TestSettingsIdle_TriggersBeforeReadBack(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -165,7 +167,7 @@ func TestSettingsIdle_TriggersBeforeReadBack(t *testing.T) {
 	delReq := httptest.NewRequest(http.MethodDelete, settingsBasePath+"/idle-detection", nil)
 	delRec := httptest.NewRecorder()
 	e.ServeHTTP(delRec, delReq)
-	require.Equal(t, http.StatusOK, delRec.Code, delRec.Body.String())
+	require.Equal(t, http.StatusNoContent, delRec.Code, delRec.Body.String())
 
 	assert.Greater(t, len(triggers()), len(afterPut),
 		"an idle DELETE must recalculate too, not just the PUT")
@@ -206,11 +208,6 @@ func TestSettingsWrites_TriggerBeforeReadBack(t *testing.T) {
 		},
 		{
 			file: "handlers_idle_detection_settings.go", funcName: "func PutIdleDetectionSettings(",
-			trigger:  "engine.TriggerIdleRecalculationAsync(pool, orgID)",
-			readBack: "engine.GetIdleDetectionSettingsForAPI(",
-		},
-		{
-			file: "handlers_idle_detection_settings.go", funcName: "func DeleteIdleDetectionSettings(",
 			trigger:  "engine.TriggerIdleRecalculationAsync(pool, orgID)",
 			readBack: "engine.GetIdleDetectionSettingsForAPI(",
 		},

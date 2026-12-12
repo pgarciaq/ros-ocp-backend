@@ -127,6 +127,12 @@ func TestDeleteHCPCorrelationSettings_RestoresDefaults(t *testing.T) {
 	req = httptest.NewRequest(http.MethodDelete, "/api/cost-management/v1/recommendations/openshift/settings/hcp-correlation", nil)
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNoContent, rec.Code,
+		"a settings DELETE answers 204, matching every other settings route and koku (#1192)")
+
+	req = httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/settings/hcp-correlation", nil)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	var resp map[string]interface{}
