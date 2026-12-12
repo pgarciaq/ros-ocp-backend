@@ -34,10 +34,13 @@ and the code names the layer that refused:
 A failed read answers `503`, never a bare `500`: an unreachable store is a
 dependency failure, and Cost Management upstream names it the same way (`424`
 from middleware when the connection drops, `503` for a failed settings read).
-Two guards in `internal/api/openapi_status_codes_test.go` hold the document to
+Three guards in `internal/api/openapi_status_codes_test.go` hold the document to
 that: a census joining each handler's reachable status literals to the
-documented set (bidirectional, so a stored code no path produces fails too), and
-an invariant refusing `500` beside `unable to fetch records from database`.
+documented set (bidirectional, so a stored code no path produces fails too), an
+invariant refusing `500` beside `unable to fetch records from database`, and a
+body check — every documented `4xx`/`5xx` must resolve to an `application/json`
+schema, because an error entry that exists but carries no shape reads as
+reviewed while leaving a generated client nothing to decode.
 
 ## Key Endpoints
 

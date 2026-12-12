@@ -202,7 +202,7 @@ type handlerSource struct {
 	fileOf       map[string]*ast.File            // same key -> declaring file
 	dirOf        map[string]string               // same key -> module-relative dir
 	imports      map[*ast.File]map[string]string // file -> alias -> module-relative dir
-	routes       map[string]string               // "METHOD /full/v1/path" -> handler key
+	routes       map[string][]string             // "METHOD /full/v1/path" -> handler keys the sites name
 	prefixRoutes []registrationPrefixRoute       // loop-mounted routes, matched by prefix
 }
 
@@ -237,7 +237,7 @@ func loadHandlerSource(t *testing.T) *handlerSource {
 		fileOf:  map[string]*ast.File{},
 		dirOf:   map[string]string{},
 		imports: map[*ast.File]map[string]string{},
-		routes:  map[string]string{},
+		routes:  map[string][]string{},
 	}
 
 	internalRoot := filepath.Join(root, "internal")
@@ -321,7 +321,8 @@ func (s *handlerSource) indexRegistrations(dir string, file *ast.File) {
 			pathExpr := call.Args[0]
 			if lit, ok := pathExpr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 				if path, ok := v1Path(lit); ok {
-					s.routes[sel.Sel.Name+" "+path] = handler
+					key := sel.Sel.Name + " " + path
+					s.routes[key] = append(s.routes[key], handler)
 				}
 				return true
 			}
@@ -463,30 +464,44 @@ func handlerReceiverName(expr ast.Expr) string {
 	return "(?)"
 }
 
-// handle turns a censused route into the declaration to walk.
+// handle turns a censused route into the declaration to walk, and refuses to
+// guess when the two sources disagree.
 //
 // Echo's route name is the compiler's symbol for the handler
 // (runtime.FuncForPC), which is exact while the handler is a plain function and
-// version-dependent once a factory is inlined into the function that registers
-// it: under Go 1.26 all fifteen /settings/{type} routes are named after
-// RegisterThresholdSettingsRoutes, the host, while Go 1.27 keeps the factory.
-// Resolving the host would union three different handlers into one route — the
-// five settings routes would each be told the DELETE handler can answer 204.
+// toolchain-dependent once a factory is inlined into the function that
+// registers it. Measured on the two toolchains this repo uses, for the same
+// route:
 //
-// So the name stays primary (it is exact when it works, and it follows the
-// closure to the literal that answers), and the registration site answers only
-// when the name resolves to something that registers routes. Reading the
-// registration site is what `RenderThresholdSettingsRoutes`'s loop cannot hide:
-// the path is built from a literal prefix, which is enough to attribute it.
+//	go1.26.9 (go.mod's pin, what CI compiles with):
+//	  .../internal/api.RegisterThresholdSettingsRoutes.makePutThresholdSettings.func2
+//	go1.27.4 (local):
+//	  .../internal/api.makePutThresholdSettings.func1
+//
+// resolveHandler matches the name against declared function keys, so on 1.26 it
+// lands on the host RegisterThresholdSettingsRoutes: the factory is a
+// package-level function, not a method of the registrar, so it is not a longer
+// declared key. Walking the host unions all three verbs of all five paths into
+// every one of those routes -- the GET route is told it can answer the DELETE's
+// 204 -- and the census then fails on a document that is correct.
+//
+// So the name is primary and the registration site corroborates it. When the
+// name lands on a function that mounts routes, the registration site answers
+// instead. The corroboration runs on every route, which is what keeps the
+// fallback honest on a toolchain that never needs it: the branch only one
+// toolchain reaches is still exercised as an equality check.
 func (s *handlerSource) handle(method, path, echoName string) (string, string) {
 	key := s.resolveHandler(echoName)
 	if key != "" && !s.registersRoutes(key) {
 		return key, "runtime handler name"
 	}
-	if key, ok := s.registeredHandler(method, path); ok {
-		return key, "registration site"
+	switch sites := s.registeredHandlers(method, path); len(sites) {
+	case 1:
+		return sites[0], "registration site"
+	case 0:
+		return key, "runtime handler name"
 	}
-	return key, "runtime handler name"
+	return "", "registration site" // ambiguous; the caller reports the candidates
 }
 
 // registersRoutes reports whether key's body mounts routes, which means the
@@ -511,22 +526,57 @@ func (s *handlerSource) registersRoutes(key string) bool {
 	return found
 }
 
-// registeredHandler answers from the source that mounts the route: an exact
-// path literal, or the literal prefix a loop-built path starts with.
-func (s *handlerSource) registeredHandler(method, path string) (string, bool) {
-	if key, ok := s.routes[method+" "+path]; ok {
-		return key, true
+// registeredHandlers lists what the source mounts at path: the exact literals,
+// or -- when no literal mounts it -- the literal prefix a loop-built path starts
+// with.
+func (s *handlerSource) registeredHandlers(method, path string) []string {
+	if keys, ok := s.routes[method+" "+path]; ok {
+		return dedupe(keys)
 	}
-	best, bestLen := "", 0
+	return s.prefixHandlers(method, path)
+}
+
+// exactHandlers lists only the sites that mount this exact path literal.
+func (s *handlerSource) exactHandlers(method, path string) []string {
+	return dedupe(s.routes[method+" "+path])
+}
+
+// prefixHandlers lists the loop-built sites whose literal the path extends by
+// exactly one segment. A loop substitutes one path variable ("/settings/" +
+// recType), so a deeper path is a route of some other registrar that merely
+// shares the prefix -- /settings/business-hours/clusters/{id} must not be
+// answered by the threshold loop.
+func (s *handlerSource) prefixHandlers(method, path string) []string {
+	best, bestLen := []string{}, 0
 	for _, candidate := range s.prefixRoutes {
 		if candidate.method != method || !strings.HasPrefix(path, candidate.prefix) {
 			continue
 		}
-		if len(candidate.prefix) > bestLen {
-			best, bestLen = candidate.handler, len(candidate.prefix)
+		if strings.Contains(strings.TrimPrefix(path, candidate.prefix), "/") {
+			continue
+		}
+		switch {
+		case len(candidate.prefix) > bestLen:
+			best, bestLen = []string{candidate.handler}, len(candidate.prefix)
+		case len(candidate.prefix) == bestLen:
+			best = append(best, candidate.handler)
 		}
 	}
-	return best, best != ""
+	return dedupe(best)
+}
+
+func dedupe(values []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // resolveHandler turns an Echo route name (the fully qualified function Echo
@@ -663,12 +713,25 @@ func TestOpenAPIResponseCodesMatchHandlers(t *testing.T) {
 		require.NotNil(t, op, "%s %s is registered but the operation is not documented", route.Method, specPath)
 		visited[route.Method+" "+specPath] = true
 
-		handlerKey, attributedBy := src.handle(route.Method, routePath, route.Name)
+		nameKey := src.resolveHandler(route.Name)
+		sites := src.registeredHandlers(route.Method, route.Path)
+		handlerKey, attributedBy := src.handle(route.Method, route.Path, route.Name)
 		require.NotEmpty(t, handlerKey,
-			"%s %s: handler %q does not resolve to a declaration under internal/", route.Method, specPath, route.Name)
+			"%s %s: handler %q resolves to nothing under internal/ and %d registration site(s) claim the path, so the route cannot be attributed (attributed by %s). Teach indexRegistrations the shape this route is mounted with, or the census would union unrelated handlers (#1192)",
+			route.Method, specPath, route.Name, len(sites), attributedBy)
 		require.False(t, src.registersRoutes(handlerKey),
-			"%s %s: handler %q resolved to %s, a function that registers routes rather than answering them, and the registration site could not attribute the route either (attributed by %s). Teach indexRegistrations the shape this route is mounted with, or the census would union unrelated handlers (#1192)",
+			"%s %s: handler %q resolved to %s, a function that registers routes rather than answering them (attributed by %s) (#1192)",
 			route.Method, specPath, route.Name, handlerKey, attributedBy)
+		// Whichever source answered, the other must not contradict it. On a
+		// toolchain whose names are exact this is the only exercise the
+		// registration-site branch gets, so the fallback cannot rot here and
+		// then fail on the toolchain that needs it.
+		if exact := src.exactHandlers(route.Method, route.Path); nameKey != "" &&
+			!src.registersRoutes(nameKey) && len(exact) > 0 {
+			require.Contains(t, exact, nameKey,
+				"%s %s: the runtime handler name resolves to %s but the registration site names %v; one of them followed the wrong branch (#1192)",
+				route.Method, specPath, nameKey, exact)
+		}
 		handlerCodes, unknown := src.statuses(handlerKey)
 		require.Empty(t, unknown,
 			"%s %s: unclassified status constant(s) %v; add them to handlerStatusNames", route.Method, specPath, unknown)
@@ -732,18 +795,21 @@ func TestOpenAPIResponseCodesMatchHandlers(t *testing.T) {
 //
 // RegisterThresholdSettingsRoutes mounts fifteen routes from one loop, each
 // through a factory. Echo names the handler from the compiler's symbol, and that
-// symbol is toolchain-dependent: Go 1.26 (what go.mod pins) inlines each factory
-// into the registration function and names all fifteen
-// "...RegisterThresholdSettingsRoutes", while Go 1.27 keeps the factory. Resolved
-// by name alone, the three verbs of one path would each be handed the union of
-// all three handlers -- the GET route would be told it can answer the DELETE's
-// 204 -- and the census would fail on a document that is correct.
+// symbol moves with the toolchain: on go1.26.9 (go.mod's pin) a route here is
+// "...RegisterThresholdSettingsRoutes.makePutThresholdSettings.func2", on
+// go1.27.4 it is "...api.makePutThresholdSettings.func1". Resolved against
+// declared keys the 1.26 form lands on the registrar, which unions three
+// handlers into every route -- the GET route would be told it can answer the
+// DELETE handler's 204 -- and the census would fail on a correct document.
 //
-// The name below is the Go 1.26 form on purpose: this test fails if the
+// The name below is the 1.26 form on purpose: this test fails if the
 // registration-site fallback is ever removed, whatever toolchain runs it.
 func TestLoopMountedRoutesResolveFromTheirRegistrationSite(t *testing.T) {
 	src := loadHandlerSource(t)
 	const coarseName = "github.com/redhatinsights/ros-ocp-backend/internal/api.RegisterThresholdSettingsRoutes"
+	// The census mounts a route on the v1 group, so the path it hands over is
+	// the full one; a registration prefix is written relative to that group and
+	// only matches the full form.
 	base := statusCensusAPIPrefix + "/recommendations/openshift/settings/container"
 
 	for _, tc := range []struct{ method, want string }{
@@ -768,4 +834,122 @@ func TestLoopMountedRoutesResolveFromTheirRegistrationSite(t *testing.T) {
 	require.NotNil(t, deleteCodes[204])
 	assert.Nil(t, getCodes[204],
 		"the GET handler answers no 204, so a route resolved to it must not be credited with one")
+}
+
+// TestRegistrationPrefixIsOneSegment pins the two ways the registration-site
+// fallback could silently answer the wrong handler, both found by running it:
+// a loop substitutes one path variable, and a literal registration beats the
+// loop that happens to share its prefix.
+func TestRegistrationPrefixIsOneSegment(t *testing.T) {
+	src := loadHandlerSource(t)
+	const (
+		coarseName = "github.com/redhatinsights/ros-ocp-backend/internal/api.RegisterThresholdSettingsRoutes"
+		base       = statusCensusAPIPrefix + "/recommendations/openshift/settings"
+	)
+
+	// /settings/business-hours/clusters/{cluster_id} hangs off /settings/ but is
+	// registered by its own handler. Answered by prefix, it would be handed the
+	// threshold DELETE factory and told it can answer a 204 it does not write.
+	t.Run("deeper path is not swallowed", func(t *testing.T) {
+		path := base + "/business-hours/clusters/{cluster_id}"
+		assert.Empty(t, src.prefixHandlers("DELETE", path),
+			"the threshold loop substitutes exactly one segment, so it must not claim %s", path)
+	})
+
+	// /settings/thresholds is an exact literal registration in the same function
+	// as the loop and matches the loop's prefix. The literal is the real handler;
+	// the loop's factory serves the per-type aliases only.
+	t.Run("exact literal beats the shared prefix", func(t *testing.T) {
+		path := base + "/thresholds"
+		key, attributedBy := src.handle("GET", path, coarseName)
+		assert.Equal(t, "internal/api.GetThresholdSettings", key,
+			"GET %s is mounted by a literal, so the loop's factory must not answer for it (attributed by %s)",
+			path, attributedBy)
+	})
+}
+
+// TestEveryErrorResponseCarriesABody is #1192 acceptance case 3: a code that is
+// kept must say what arrives with it.
+//
+// The finding's root cause was not only a wrong number. The `500`s that six
+// operations documented carried `ErrorResponse` bodies, which made an already
+// wrong code look reviewed. Correcting the numbers without holding the bodies
+// would leave the same disguise available to the next drift: a documented error
+// with no schema reads as reviewed because the entry exists, and a
+// spec-generated client gets a typeless error to handle.
+//
+// A shared `#/components/responses` entry counts when it resolves, and the
+// schema may be the specific one rather than the generic ErrorResponse --
+// settings-write 403s carry SettingsWriteForbidden, which is strictly more
+// informative. What must not appear is an error code with no resolvable
+// application/json schema behind it.
+func TestEveryErrorResponseCarriesABody(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "openapi.json"))
+	require.NoError(t, err)
+	var doc struct {
+		Paths      map[string]statusPathItemDoc `json:"paths"`
+		Components struct {
+			Responses map[string]statusResponseDoc `json:"responses"`
+			Schemas   map[string]json.RawMessage   `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	require.NotEmpty(t, doc.Components.Responses, "the document must define shared responses")
+
+	checked := 0
+	for path, item := range doc.Paths {
+		for method, op := range map[string]*statusOperationDoc{
+			"GET": item.Get, "PUT": item.Put, "POST": item.Post, "DELETE": item.Delete,
+		} {
+			if op == nil {
+				continue
+			}
+			for code, rawResp := range op.Responses {
+				if !statusCodeIsError(code) {
+					continue
+				}
+				checked++
+				var resp statusResponseDoc
+				require.NoError(t, json.Unmarshal(rawResp, &resp),
+					"%s %s %s: unparseable response", method, path, code)
+				if resp.Ref != "" {
+					name := strings.TrimPrefix(resp.Ref, "#/components/responses/")
+					shared, ok := doc.Components.Responses[name]
+					require.True(t, ok, "%s %s %s: $ref %q does not resolve", method, path, code, resp.Ref)
+					resp = shared
+				}
+				schema := resp.Content["application/json"].Schema.Ref
+				require.NotEmpty(t, schema, "%s %s %s: documents an error with no application/json schema, so a spec-generated client has a typeless error and the entry reads as reviewed (#1192)",
+					method, path, code)
+				require.True(t, strings.HasPrefix(schema, "#/components/schemas/"),
+					"%s %s %s: schema %q is not a component reference", method, path, code, schema)
+				name := strings.TrimPrefix(schema, "#/components/schemas/")
+				require.Contains(t, doc.Components.Schemas, name,
+					"%s %s %s: schema %q is not defined", method, path, code, schema)
+			}
+		}
+	}
+	require.Positive(t, checked, "no error responses were checked, so this test proves nothing")
+}
+
+// statusResponseDoc is one response object, either inline or a shared $ref.
+type statusResponseDoc struct {
+	Ref     string `json:"$ref"`
+	Content map[string]struct {
+		Schema struct {
+			Ref string `json:"$ref"`
+		} `json:"schema"`
+	} `json:"content"`
+}
+
+func statusCodeIsError(code string) bool {
+	if code == "" || code[0] < '4' || code[0] > '5' {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

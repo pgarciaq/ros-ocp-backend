@@ -229,18 +229,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   entries added and 6 removed across 73 operations, so each operation's set now
   matches the code.
 
-  Guards, both derived from source so a new route is covered without editing
-  them: a census joins the route table to each handler's reachable status
-  literals (`file:line` evidence) to `openapi.json` and fails in both directions
-  — a code the handler can answer and the document omits, and a code the
-  document lists with no handler path and no middleware producing it — and an
+  Three guards, each derived from the document or the source so a new route is
+  covered without editing them: a census joins the route table to each handler's
+  reachable status literals (`file:line` evidence) to `openapi.json` and fails in
+  both directions — a code the handler can answer and the document omits, and a
+  code the document lists with no handler path and no middleware producing it; an
   invariant test refuses `500` beside `unable to fetch records from database`
-  anywhere under `internal/`. Both were mutation-checked, from both sides:
-  reverting one handler fails each for its own reason, naming
-  `handlers_namespace_history.go:52` and the operation, and the document was
-  also tampered with directly — a deleted `503` entry and an added dead `500`
-  each fail the census. Four internal service-account routes keep their `500` on
-  purpose and are tracked separately
+  anywhere under `internal/`; and a body check requires every documented
+  `4xx`/`5xx` to resolve to an `application/json` schema, since an error entry
+  that exists without a shape is the disguise this whole change removes. All three
+  were mutation-checked, from both sides: reverting one handler fails each for its
+  own reason, naming `handlers_namespace_history.go:52` and the operation, the
+  document was also tampered with directly — a deleted `503` entry and an added
+  dead `500` each fail the census — and stripping one `503` body fails the body
+  check naming that operation. The census attributes a route by its handler's
+  runtime name where that name is exact, and by the registration site where the
+  toolchain names an inlined factory after the function that mounted it (Go
+  1.26, the version `go.mod` pins, names all fifteen `/settings/{type}` routes
+  after `RegisterThresholdSettingsRoutes`; resolving that would union three
+  handlers into every route). Four internal service-account routes keep their
+  `500` on purpose and are tracked separately
   ([#1197](https://github.com/pgarciaq/ros-ocp-backend/issues/1197)): their
   error is not a classified read failure, so the answer needs a dependency-error
   check rather than a constant swap. Cost: document only at runtime, no
