@@ -136,6 +136,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The document lists both spellings, and three guards hold it to the code
+  ([#1193](https://github.com/pgarciaq/ros-ocp-backend/issues/1193)):**
+  [#1136](https://github.com/pgarciaq/ros-ocp-backend/issues/1136) taught one
+  spelling per filter and, on the same reading, deleted the 76 flat rows the
+  document used to carry. The reading was wrong in both directions: no flat
+  parameter had ever been removed from the *API* (a measurement of the route
+  vocabulary against the handler sources found 0 excess and 0 under-declared
+  keys across 112 of 112 resolved routes), and 133 bracket parameters across 41
+  operations (30 distinct keys) the gate accepts and the handlers read were
+  documented nowhere, so a client generated from the document could not
+  discover them. `openapi.json` now documents every accepted bracket filter and
+  lists each filter's flat spelling beside it (76 flat rows restored on 19
+  operations),
+  described as the compatibility form with the same effect — the form clients
+  written against the pre-bracket API already send. Where the legacy word
+  differs (`cluster_uuid` for `cluster`, `namespace` for `project`, `node_name`
+  for `node`), the bracket entry carries `x-flat-aliases` naming every spelling
+  `queryparams.FilterParamNames` binds, so the alias is learned from the entry
+  rather than from a second row nobody reads. Every documented term parameter
+  carries the same six spellings (`short`/`short_term`, …) on all 55 documented
+  occurrences, which is what `NormalizeRecommendationTermFilter` accepts
+  everywhere. Three guards now join the document to a second source instead of
+  to itself: the documented bracket set equals the route vocabulary's accepted
+  set; every documented filter is read by a handler that route registers (the
+  source census follows a function passed as an argument — 17 container filters
+  read as "none" until it did — and unions every registered handler rather than
+  the first); and each route's pinned term family is a family literal its
+  handler loads, with `"none"` reserved for the routes that document
+  `filter[term]` but narrow nothing by it and asserted to load no term family
+  ([#1198](https://github.com/pgarciaq/ros-ocp-backend/issues/1198),
+  [#1199](https://github.com/pgarciaq/ros-ocp-backend/issues/1199)). Both
+  spellings are proven equivalent end-to-end, not just documented as such: a
+  DB-backed test asserts identical `data` and `meta` for `container`, `project`,
+  `engine` and `gpu_model`, with each filter required to narrow the set (or,
+  for the engine pin, to change the served projection) so two ignored spellings
+  cannot agree. Cost: none at runtime for the guards (test-only); the served
+  document grows 633,574 → 715,026 bytes (+12.9%) from the 209 added parameters
+  (133 bracket, 76 flat) and the alias declarations, and the response byte count
+  is otherwise unchanged.
+
 - **An hourly heatmap follows the term's own evidence window, down to one week
   ([#1150](https://github.com/pgarciaq/ros-ocp-backend/issues/1150)):** #1147
   widened a series to the selected term's lookback but kept the endpoint's
@@ -173,9 +213,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   spelling change into a reviewed diff, and a detail-route consistency check.
   The flat compatibility forms stay documented for clients that already send
   them in
-  [costmgmt-api-cheatsheet](https://github.com/pgarciaq/costmgmt-api-cheatsheet).
+  [costmgmt-api-cheatsheet](https://github.com/pgarciaq/costmgmt-api-cheatsheet);
+  #1193 later restored them to `openapi.json` as well, beside each bracket
+  filter rather than in place of it.
 
 ### Fixed
+
+- **List `notification_codes` arrive in one order
+  ([#1193](https://github.com/pgarciaq/ros-ocp-backend/issues/1193)):** the
+  merged array on a container recommendation row was built by ranging the
+  terms map, so its order was Go's map-iteration order: two identical requests
+  for the same row answered `[1, 9, 77]` and `[77, 1, 9]`, and a client diffing
+  responses saw a change where nothing changed. The merge now sorts, which is
+  the whole contract the field has — the set is the answer, the order never
+  was. `notification_codes` is the same set as before; only the order is
+  pinned. Cost: one sort over at most a handful of `int16` per row, no change
+  to the response bytes.
 
 - **Every settings DELETE answers `204 No Content`
   ([#1192](https://github.com/pgarciaq/ros-ocp-backend/issues/1192)):** the

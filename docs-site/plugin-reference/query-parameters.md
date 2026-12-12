@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-12
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -13,6 +13,16 @@ Management ecosystem:
 Both are fully supported simultaneously for backward compatibility. Clients may use either
 or mix them in one request. For `order_by`, bracket syntax takes precedence when both forms
 are present.
+
+`openapi.json` lists both spellings on every operation that accepts a filter: the bracket
+parameter, and a flat row described as the *compatibility spelling of* it. Where the legacy
+word differs from the bracket field — `cluster_uuid` for `cluster`, `namespace` for
+`project`, `node_name` for `node` — the bracket entry also carries `x-flat-aliases`, the
+full set of spellings the server binds for that filter, so a reader of the bracket parameter
+alone learns them. The two spellings are the same request: the served `data` and `meta` match
+(it is the `links` that echo the query you sent), and a repository test
+(`internal/api/flat_alias_equivalence_test.go`) asserts that equivalence with each filter
+required to narrow the set.
 
 ## Include expansions (`?include=`)
 
@@ -70,7 +80,7 @@ GET /api/cost-management/v1/recommendations/openshift
 
 | Parameter | Flat (ROS) | Bracket (Koku) | Description |
 |-----------|------------|----------------|-------------|
-| Project | `project`, `namespace` | `filter[project]` | Namespace (comma-separated OR); undocumented alias `filter[namespace]` |
+| Project | `project`, `namespace` | `filter[project]` (alias `filter[namespace]`) | Namespace (comma-separated OR) |
 | Cluster | `cluster`, `cluster_uuid` | `filter[cluster]` | Cluster UUID (exact) or alias (case-insensitive substring; every matching cluster is returned — see [cluster filter](#cluster-filter)) |
 | Workload | `workload` | `filter[workload]` | Workload name |
 | Workload type | `workload_type` | `filter[workload_type]` | Kubernetes workload kind |
@@ -241,9 +251,10 @@ a `*` wildcard (the machineset aggregation list's `filter[machineset_name]` and
 the snapshot summary's `filter[project]`), `*` is the only wildcard: `%` and `_`
 in the value match themselves.
 
-**Backward compatibility:** `filter[namespace]` and flat `namespace` still work on every list
-endpoint that filters by OpenShift namespace. They are aliases for `filter[project]` and are
-omitted from OpenAPI; use `filter[project]` in new integrations.
+**Backward compatibility:** `filter[namespace]` and flat `namespace` still work on every
+endpoint that filters by OpenShift namespace. They are aliases for `filter[project]`: the
+operations that accept them list `filter[namespace]` as a parameter and name `namespace` in
+`filter[project]`'s `x-flat-aliases`. New integrations should use `filter[project]`.
 
 **Workload-type values:** `GET /api/cost-management/v1/recommendations/openshift/workload-types`
 returns the distinct `workload_type` values for the authenticated org (for
@@ -504,6 +515,13 @@ Three tests keep it from drifting:
   missing `has_gpu`, `guest_agent_detected` and `is_network_bound` when the gate was built.
 - A spec test fails if the OpenAPI document advertises a parameter the table refuses, or a
   client following the spec would be sent a request the server rejects.
+- The documented bracket set must equal each route's accepted set in both directions, so a
+  filter the gate accepts cannot stay undiscoverable and one it refuses cannot be advertised.
+- Every documented filter must be read by a handler the route registers (followed
+  transitively, including a function passed as a value), because a documented key the handler
+  ignores answers with an unfiltered page rather than an error.
+- Each route's term family is pinned to a family its handler loads, with "none" reserved for
+  routes that document `filter[term]` but narrow nothing by it.
 
 The gate fails open when a route has no row — an unlisted route keeps serving rather than
 rejecting its traffic. The census test is what stops that from becoming a hole.

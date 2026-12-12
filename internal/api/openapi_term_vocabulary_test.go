@@ -36,32 +36,70 @@ type termVocabRow struct {
 	param  string
 }
 
-// termVocabRows is the census: 21 operations document a term parameter today.
+// termVocabRows is the census: every documented term parameter, both spellings.
+// #1193 restored the flat `term` compatibility spelling next to the canonical
+// `filter[term]`, so most operations appear twice on purpose; dropping either
+// half is a document change that must also edit this list.
+//
 // A new route that reads a term without documenting it, or an operation that
 // stops documenting one it reads, fails TestOpenAPITermVocabularyCensus in both
 // directions. The list is the second source next to queryvocab's `term` rows.
 var termVocabRows = []termVocabRow{
+	{method: "GET", path: "/openshift/namespace/recommendations", param: "filter[term]"},
 	{method: "GET", path: "/recommendations/openshift", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/{recommendation-id}", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/history", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/vm", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/vms/{vm_name}/history", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/vm/hourly-activity", param: "term"},
-	{method: "GET", path: "/recommendations/openshift/nodes", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/nodes/utilization", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/fleet-heatmap", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/pvcs", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/namespaces", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing/history", param: "term"},
-	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing/{node}", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/node/{node-id}/hourly-utilization", param: "term"},
+	{method: "GET", path: "/recommendations/openshift", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/cluster-quota", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/cluster-quota/detail", param: "filter[term]"},
 	{method: "GET", path: "/recommendations/openshift/clusters", param: "filter[term]"},
 	{method: "GET", path: "/recommendations/openshift/clusters/{cluster}", param: "filter[term]"},
-	{method: "GET", path: "/recommendations/openshift/nodes/{node}", param: "filter[term]"},
 	{method: "GET", path: "/recommendations/openshift/container", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/container", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/fleet-heatmap", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/gpu/mig", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing/history", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing/history", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing/{node}", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/gpu/timeslicing/{node}", param: "term"},
 	{method: "GET", path: "/recommendations/openshift/hcp", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/hcp", param: "term"},
 	{method: "GET", path: "/recommendations/openshift/hcp/{recommendation-id}", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/history", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/history", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/machinesets", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/namespace", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/namespace/{recommendation-id}", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/namespaces", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/namespaces/{recommendation-id}", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/namespaces/{recommendation-id}/history", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/node/{node-id}/hourly-utilization", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/node/{node-id}/hourly-utilization", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/nodes", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/nodes", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/nodes/utilization", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/nodes/utilization", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/nodes/{node}", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/nodes/{node}", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/pvcs", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quality", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quality/containers", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quality/gpu", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quality/pvcs", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quality/snapshots", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quality/vms", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quota", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/quota/detail", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/savings-summary", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/snapshots", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/snapshots/summary", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/vm", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/vm/detail", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/vm/hourly-activity", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/vm/hourly-activity", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/vms/{vm_name}/history", param: "filter[term]"},
+	{method: "GET", path: "/recommendations/openshift/vms/{vm_name}/history", param: "term"},
+	{method: "GET", path: "/recommendations/openshift/{recommendation-id}", param: "filter[term]"},
 }
 
 // termVocabSpellings is what the shared normaliser accepts on every route above:
@@ -200,13 +238,12 @@ func TestOpenAPITermVocabularyCensus(t *testing.T) {
 
 		rule, ok := vocabRuleByShape(row.method, row.path)
 		require.True(t, ok, "%s has no queryvocab rule", label)
-		if row.param == "filter[term]" {
-			require.True(t, rule.AcceptsFilter("term"),
-				"%s documents filter[term] but its queryvocab rule does not accept the term filter", label)
-		} else {
-			require.True(t, rule.AcceptsParam("term"),
-				"%s documents term but its queryvocab rule does not accept it as a parameter", label)
-		}
+		// Both spellings are the same request: the filter resolvers read
+		// ?term= exactly like filter[term], and the vocabulary records the
+		// canonical bracket form (the flat one is its compatibility alias,
+		// #1193). A row that lists `term` in Params still passes.
+		require.True(t, rule.AcceptsFilter("term") || rule.AcceptsParam("term"),
+			"%s documents a term parameter but its queryvocab rule reads no term", label)
 	}
 }
 

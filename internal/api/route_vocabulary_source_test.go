@@ -20,10 +20,24 @@ type handlerReads struct {
 	needsOrder bool
 }
 
-// routeSource maps a registered route to its handler function, and every
-// function in the packages under audit to its body.
+// routeSource maps a registered route shape to every handler registered for it,
+// and every function in the packages under audit to its body.
+//
+// A shape may have more than one handler: a plugin registers a default-mode
+// branch and, behind a flag, a compatibility branch for the same path
+//
+//	native := !plugin.EnabledFor(plugin.KruizePluginName)
+//	if native { ...; return }
+//	g.GET("...", rosapi.GetNamespaceRecommendationSet) // Kruize mode
+//
+// Which branch serves depends on configuration, and the gate that rejects
+// unknown query keys applies to both, so a route's accepted keys are the union
+// of what any branch reads. Keeping only one registration (whichever direction
+// it resolved) made the accept-direction assertion vacuous on every such shape:
+// the Kruize detail handlers read no filters at all, so *every* key looked
+// accepted (#1193).
 type routeSource struct {
-	routes map[string]string
+	routes map[string][]string
 	funcs  map[string]*ast.FuncDecl
 }
 
@@ -46,6 +60,15 @@ var helperFilterReads = map[string][]string{
 	"ClassificationFilterValues":      {"classification"},
 	"CollectEngineFilterValues":       {"engine"},
 	"HasExplicitTermAndEngineFilters": {"term", "engine"},
+	// Tags are read as a family: model.ParseKokuTagFilterParams takes
+	// filter[tag:<key>] and model.ParseTagFilters takes the legacy tag=<key>:<v>.
+	"parseTagFiltersFromRequest": {"tag:*"},
+
+	// Deliberately absent: ParseOrderBy and ResolveVariationOrderByKey. They do
+	// read filter[term]/filter[engine], but only to resolve a variation order
+	// key (`..._short_cost`) — they do not filter the served set. Counting them
+	// as filter reads would green a route that documents "Filter by
+	// recommendation term" and narrows nothing (#1199).
 }
 
 var helperGroupByReads = map[string][]string{
@@ -87,7 +110,7 @@ func buildRouteSource(t *testing.T) *routeSource {
 		t.Fatalf("glob plugin sources: %v", err)
 	}
 
-	src := &routeSource{routes: map[string]string{}, funcs: map[string]*ast.FuncDecl{}}
+	src := &routeSource{routes: map[string][]string{}, funcs: map[string]*ast.FuncDecl{}}
 	for _, path := range append(paths, pluginPaths...) {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
@@ -139,7 +162,9 @@ func buildRouteSource(t *testing.T) *routeSource {
 			if handler == "" {
 				return true
 			}
-			src.routes[sel.Sel.Name+" "+path] = handler
+			// Every registration is kept: see routeSource.routes.
+			key := sel.Sel.Name + " " + path
+			src.routes[key] = append(src.routes[key], handler)
 			return true
 		})
 	}
@@ -149,9 +174,9 @@ func buildRouteSource(t *testing.T) *routeSource {
 	// reads no query parameters; the row says so and this test keeps it honest.
 	for _, rec := range []string{"container", "namespace", "node", "gpu", "pvc"} {
 		base := "/api/cost-management/v1/recommendations/openshift/settings/" + rec
-		src.routes["GET "+base] = "makeGetThresholdSettings"
-		src.routes["PUT "+base] = "makePutThresholdSettings"
-		src.routes["DELETE "+base] = "makeDeleteThresholdSettings"
+		src.routes["GET "+base] = []string{"makeGetThresholdSettings"}
+		src.routes["PUT "+base] = []string{"makePutThresholdSettings"}
+		src.routes["DELETE "+base] = []string{"makeDeleteThresholdSettings"}
 	}
 	return src
 }
@@ -170,13 +195,18 @@ func calleeName(expr ast.Expr) string {
 	return ""
 }
 
-// reads resolves a handler's request reads transitively over the functions the
-// audited packages define. Indirect reads (a helper taking the key as a
-// parameter, a reader wrapped in another function) are exactly what a table
-// generated from call-site literals misses, so the walk has to follow calls.
-func (s *routeSource) reads(handler string) handlerReads {
+// readsAll resolves every handler registered for one route shape, transitively
+// over the functions the audited packages define. Indirect reads (a helper
+// taking the key as a parameter, a reader wrapped in another function) are
+// exactly what a table generated from call-site literals misses, so the walk
+// has to follow calls. A key is read by the route if any branch reads it,
+// because whichever branch is active sees the same gate (#1193).
+func (s *routeSource) readsAll(handlers []string) handlerReads {
 	out := handlerReads{filters: map[string]bool{}, groupBy: map[string]bool{}}
-	s.collect(handler, out.filters, out.groupBy, &out.needsOrder, map[string]bool{})
+	seen := map[string]bool{}
+	for _, handler := range handlers {
+		s.collect(handler, out.filters, out.groupBy, &out.needsOrder, seen)
+	}
 	return out
 }
 
@@ -246,8 +276,36 @@ func (s *routeSource) collect(name string, filters, groupBy map[string]bool, nee
 		if _, defined := s.funcs[callee]; defined && callee != name {
 			s.collect(callee, filters, groupBy, needsOrder, seen)
 		}
+		// A function value passed as an argument is a call the walk cannot see
+		// through by callee name. `return getRecommendationSetList(c,
+		// MapQueryParameters)` reads its filters inside MapQueryParameters, and
+		// following only the callee left every container and namespace list and
+		// detail route with no reads at all — which made the accept-direction
+		// test vacuous for them (#1193).
+		for _, arg := range call.Args {
+			passed := funcValueName(arg)
+			if passed == "" || passed == name {
+				continue
+			}
+			if _, defined := s.funcs[passed]; defined {
+				s.collect(passed, filters, groupBy, needsOrder, seen)
+			}
+		}
 		return true
 	})
+}
+
+// funcValueName returns the function a bare expression names, for an argument
+// passed as a value: `MapQueryParameters` or `pkg.Mapper`. A call expression is
+// not one — its callee is already followed by the call path above.
+func funcValueName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.SelectorExpr:
+		return e.Sel.Name
+	}
+	return ""
 }
 
 func stringLit(expr ast.Expr) string {
@@ -281,17 +339,25 @@ func TestRouteVocabularyMatchesHandlerSources(t *testing.T) {
 			failures = append(failures, key+" is in the vocabulary but no source registers it as a route")
 			continue
 		}
-		reads := src.reads(handler)
+		reads := src.readsAll(handler)
 
 		var missingFilters []string
 		for filter := range reads.filters {
+			if filter == "tag:*" {
+				// rule.Tags is the vocabulary's tag-family declaration; tag keys
+				// are never validated against a registry (ADR-0227, #807).
+				if !rule.Tags {
+					missingFilters = append(missingFilters, filter)
+				}
+				continue
+			}
 			if !rule.AcceptsFilter(filter) {
 				missingFilters = append(missingFilters, filter)
 			}
 		}
 		sort.Strings(missingFilters)
 		if len(missingFilters) > 0 {
-			failures = append(failures, key+" (handler "+handler+") reads filters its row does not accept: "+
+			failures = append(failures, key+" (handlers "+strings.Join(handler, ", ")+") reads filters its row does not accept: "+
 				strings.Join(missingFilters, ", "))
 		}
 

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"sort"
 	"time"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
@@ -437,6 +438,12 @@ func aggregateNotificationCodes(terms map[string]TermRecommendation) []int16 {
 			}
 		}
 	}
+	// terms is a map, so the loop above visits terms in a different order on
+	// every call and the merged array used to change order between two
+	// identical requests ([1 9 77] today, [77 1 9] the next time). The set is
+	// the answer, the order is not, so sort it: a client diffing two responses
+	// should see no change.
+	sort.Slice(codes, func(i, j int) bool { return codes[i] < codes[j] })
 	return codes
 }
 

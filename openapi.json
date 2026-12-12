@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "ROS OCP Backend API",
-    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /api/cost-management/v1/recommendations/openshift/openapi.json` omits it, so a generated client never calls a dead plugin path. A switch can also remove a path while its plugin stays enabled: `ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`. Those paths carry `x-requires-config: [<switch>, ...]` naming every switch they need; the served copy omits the path when one is off, and a request still reaching it answers the same `not_found` body with the switch named in `message`. A parameter whose enum lists plugin names carries `x-plugin-enum: <trait>`: the authored document keeps the full set, and the served copy keeps only the enabled plugins that implement that trait — `/settings/terms`'s `recommendation_type` does this for `term-provider`, so a disabled plugin's name is absent from the served enum and a request for it answers `400`. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker; a config switch can still withhold them from this copy (see the paragraph above). Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. The bare spellings (`short`, `medium`, `long`) and the `_term` spellings (`short_term`, `medium_term`, `long_term`) name the same three windows; every term filter documents all six, and the shared validator accepts either spelling case-insensitively. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.\n\n**Query parameters.** Filters are taught by their bracket spelling only (`filter[cluster]`, `filter[term]`); the flat aliases the API still answers (`cluster`, `cluster_uuid`, `namespace`, `term`) are compatibility forms and are not listed. Parameters a route reads as a top-level value rather than a filter — pagination, ordering, units, `format`, and the object coordinate a detail route requires — stay flat.",
+    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /api/cost-management/v1/recommendations/openshift/openapi.json` omits it, so a generated client never calls a dead plugin path. A switch can also remove a path while its plugin stays enabled: `ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`. Those paths carry `x-requires-config: [<switch>, ...]` naming every switch they need; the served copy omits the path when one is off, and a request still reaching it answers the same `not_found` body with the switch named in `message`. A parameter whose enum lists plugin names carries `x-plugin-enum: <trait>`: the authored document keeps the full set, and the served copy keeps only the enabled plugins that implement that trait — `/settings/terms`'s `recommendation_type` does this for `term-provider`, so a disabled plugin's name is absent from the served enum and a request for it answers `400`. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker; a config switch can still withhold them from this copy (see the paragraph above). Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. The bare spellings (`short`, `medium`, `long`) and the `_term` spellings (`short_term`, `medium_term`, `long_term`) name the same three windows; every term filter documents all six, and the shared validator accepts either spelling case-insensitively. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.\n\n**Query parameters.** A filter is canonical in its bracket spelling (`filter[cluster]`, `filter[term]`, `exclude[cluster]`, `group_by[project]`). Every operation also lists the flat spelling of each filter it accepts (`cluster=`, `term=`), marked in its description as the compatibility form: the server answers both identically, the flat forms are kept for clients written against the pre-bracket API, and new client code should use the bracket spelling. Where a flat alias is a different word (`cluster_uuid` for `cluster`, `namespace` for `project`, `node_name` for `node`), the bracket entry names it in `x-flat-aliases`. Parameters a route reads as a top-level value rather than a filter — pagination, ordering, units, `format`, and the object coordinate a detail route requires — are listed flat only.",
     "version": "v1",
     "license": {
       "name": "GPLv3",
@@ -208,7 +208,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[namespace]",
@@ -226,7 +230,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[container]",
@@ -480,6 +488,141 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "name": "filter[gpu_idle_state]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Narrow to rows whose GPU idle state matches. Values: active, idle, zombie."
+          },
+          {
+            "name": "filter[idle_state]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Narrow to clusters whose rolled-up idle_state matches (active, idle, zombie)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "daemonset"
+            },
+            "description": "Compatibility spelling of `filter[workload_type]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[workload]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[container]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "has_gpu",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[has_gpu]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "gpu_model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[gpu_model]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "gpu_classification",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "idle",
+                "underutilized",
+                "compute_bound_underutil",
+                "memory_bound",
+                "well_utilized",
+                "no_profiling"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[gpu_classification]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -1628,7 +1771,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[project]",
@@ -1637,7 +1784,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[workload]",
@@ -1765,6 +1916,81 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "name": "filter[hosted_cluster_id]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact match on the frozen HostedCluster association ID."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[workload]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[container]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+                    {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -1854,7 +2080,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[project]",
@@ -1863,7 +2093,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[workload]",
@@ -1967,6 +2201,72 @@
               ],
               "default": "json"
             }
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[workload]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[container]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -2056,7 +2356,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[project]",
@@ -2065,7 +2369,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[workload]",
@@ -2169,6 +2477,72 @@
               ],
               "default": "json"
             }
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[workload]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[container]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -2254,7 +2628,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[project]",
@@ -2263,7 +2641,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[workload]",
@@ -2375,7 +2757,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[project]",
@@ -2384,7 +2770,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[pvc_name]",
@@ -2478,6 +2868,63 @@
               ],
               "default": "json"
             }
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "pvc_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[pvc_name]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -2563,7 +3010,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[project]",
@@ -2572,7 +3023,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[vm_name]",
@@ -2666,6 +3121,63 @@
               ],
               "default": "json"
             }
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "vm_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[vm_name]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -2751,7 +3263,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[project]",
@@ -2760,7 +3276,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[workload]",
@@ -2864,6 +3384,72 @@
               ],
               "default": "json"
             }
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[workload]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "container_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[container_name]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -2949,7 +3535,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[snapshot_name]",
@@ -3027,6 +3617,50 @@
               ],
               "default": "json"
             }
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "snapshot_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[snapshot_name]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -3144,7 +3778,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "node",
+               "node_name"
+             ]
           },
           {
             "name": "filter[gpu_model]",
@@ -3245,6 +3883,59 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "node_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[node]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "gpu_model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[gpu_model]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+                    {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -3381,6 +4072,90 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[gpu_idle_state]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Narrow to rows whose GPU idle state matches. Values: active, idle, zombie."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "filter[workload]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by workload name (exact match, repeatable)."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "group_by[namespace]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by namespace (the Koku `project` dimension)."
+          },
+          {
+            "name": "group_by[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by project (the OpenShift namespace)."
           }
         ],
         "responses": {
@@ -3600,7 +4375,11 @@
             "schema": {
               "type": "string"
             },
-            "description": "Namespace (project) the VM runs in."
+            "description": "Namespace (project) the VM runs in.",
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[vm_name]",
@@ -3618,7 +4397,11 @@
             "schema": {
               "type": "string"
             },
-            "description": "Node the VM currently runs on."
+            "description": "Node the VM currently runs on.",
+             "x-flat-aliases": [
+               "node",
+               "node_name"
+             ]
           },
           {
             "name": "filter[engine]",
@@ -3804,6 +4587,33 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "group_by[namespace]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by namespace (the Koku `project` dimension)."
+          },
+          {
+            "name": "group_by[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by project (the OpenShift namespace)."
           }
         ]
       }
@@ -3850,6 +4660,32 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ],
         "description": "Returns one persisted all-hours VM recommendation plus `daily_digests`. Optional sibling `daily_digests_business_hours` has the same row shape (omitted when empty; never merged into `daily_digests`). Nested `business_hours` is attached on this route only when a namespace schedule is enabled (`ProducesBusinessHoursDigests`). List, history, CSV, and group-by stay all-hours. The nested object is a **thin nest**: vCPU/GiB plus reason and notification **82** — not a copy of the full VM recommendation (no instance-type SKU, idle/abandoned/power-off, guest GPU, disk, I/O, network, parent notification array, or nested dollars). Nested `notifications` is the Kruize map (keyed by code string); parent VM `notifications` stay a JSON array.",
@@ -3976,6 +4812,45 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+                    {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "x-plugin-required": "vm",
@@ -4111,6 +4986,63 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[days]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Explicit window width in days: the series covers [today - days, today], capped at 90 by the hourly retention. Wins over `filter[term]`."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "filter[vm_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by VM name (exact match, repeatable)."
           }
         ],
         "responses": {
@@ -4252,6 +5184,15 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
           }
         ],
         "responses": {
@@ -4334,7 +5275,11 @@
             "in": "query",
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "node",
+               "node_name"
+             ]
           },
           {
             "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
@@ -4404,6 +5349,78 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[instance_type]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by machine instance type (exact match)."
+          },
+          {
+            "name": "filter[machineset_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by MachineSet name (exact match)."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[node]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+                    {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -4478,7 +5495,11 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "description": "Filter by node name (case-insensitive exact match)",
@@ -4486,7 +5507,11 @@
             "in": "query",
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "node",
+               "node_name"
+             ]
           },
           {
             "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
@@ -4538,6 +5563,87 @@
               "default": 0,
               "minimum": 0
             }
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[instance_type]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by machine instance type (exact match)."
+          },
+          {
+            "name": "filter[machineset_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by MachineSet name (exact match)."
+          },
+          {
+            "name": "filter[tag:environment]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[node]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+                    {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -4877,7 +5983,11 @@
             "description": "Filter by project (namespace) name",
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[recommendation_type]",
@@ -4984,6 +6094,94 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[classification]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by snapshot classification (exact match, repeatable). Values: orphaned, stale, never_restored, redundant, managed, active."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[pvc_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by PVC name (exact match, repeatable)."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "group_by[namespace]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by namespace (the Koku `project` dimension)."
+          },
+          {
+            "name": "group_by[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by project (the OpenShift namespace)."
+          },
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "namespace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "recommendation_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "oversized",
+                "near_full",
+                "orphaned",
+                "healthy"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[recommendation_type]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -5056,7 +6254,11 @@
             "description": "Filter by project (namespace) name",
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[recommendation_type]",
@@ -5103,6 +6305,113 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[classification]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by snapshot classification (exact match, repeatable). Values: orphaned, stale, never_restored, redundant, managed, active."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[pvc_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by PVC name (exact match, repeatable)."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "group_by[namespace]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by namespace (the Koku `project` dimension)."
+          },
+          {
+            "name": "group_by[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by project (the OpenShift namespace)."
+          },
+          {
+            "name": "cluster_uuid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "namespace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "recommendation_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "orphaned",
+                "never_restored",
+                "redundant",
+                "stale",
+                "managed",
+                "active"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[recommendation_type]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -5678,7 +6987,11 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter by project (namespace) name, partial match. filter[namespace] is an alias."
+            "description": "Filter by project (namespace) name, partial match. filter[namespace] is an alias.",
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[namespace]",
@@ -5696,7 +7009,11 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter by cluster UUID (exact) or alias (partial match)."
+            "description": "Filter by cluster UUID (exact) or alias (partial match).",
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[engine]",
@@ -5772,6 +7089,24 @@
               ]
             },
             "description": "Filter by namespace category (activity states zombie, idle; sizing classes undersized, oversized, optimized). Comma-separated for multiple values. Invalid values are rejected with 400."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -5895,6 +7230,32 @@
               ],
               "default": "cores"
             }
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ],
         "responses": {
@@ -7603,6 +8964,99 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_quota_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by ClusterResourceQuota name (exact match)."
+          },
+          {
+            "name": "filter[cluster_resource_quota]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ClusterResourceQuota name; alias for `filter[cluster_quota_name]`."
+          },
+          {
+            "name": "filter[crq]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ClusterResourceQuota name; alias for `filter[cluster_quota_name]`."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+          {
+            "name": "filter[recommendation_type]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by recommendation type (exact match)."
+          },
+          {
+            "name": "filter[risk_level]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by risk level (exact match)."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
           }
         ]
       }
@@ -7641,6 +9095,68 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_quota_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by ClusterResourceQuota name (exact match)."
+          },
+          {
+            "name": "filter[cluster_resource_quota]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ClusterResourceQuota name; alias for `filter[cluster_quota_name]`."
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[crq]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ClusterResourceQuota name; alias for `filter[cluster_quota_name]`."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ],
         "responses": {
@@ -7813,6 +9329,63 @@
                 "long_term"
               ]
             }
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[gpu_model]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by GPU model name (case-insensitive substring match)."
+          },
+          {
+            "name": "filter[node]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by node name (case-insensitive exact match).",
+            "x-flat-aliases": [
+              "node",
+              "node_name"
+            ]
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ],
         "responses": {
@@ -7932,6 +9505,50 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[tag:environment]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+                    {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "gpu_model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[gpu_model]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -8049,6 +9666,32 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[machineset_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by MachineSet name (exact match)."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ]
       }
@@ -8060,7 +9703,35 @@
         ],
         "summary": "Get namespace recommendation history",
         "x-plugin-required": "namespace",
-        "responses": {
+"parameters": [
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          }
+        ],
+                "responses": {
           "200": {
             "description": "OK",
             "content": {
@@ -8171,6 +9842,41 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[days]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Explicit window width in days: the series covers [today - days, today], capped at 90 by the hourly retention. Wins over `filter[term]`."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ],
         "responses": {
@@ -8263,6 +9969,28 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
           }
         ],
         "responses": {
@@ -8382,6 +10110,99 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+          {
+            "name": "filter[quota_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by ResourceQuota name (exact match)."
+          },
+          {
+            "name": "filter[recommendation_type]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by recommendation type (exact match)."
+          },
+          {
+            "name": "filter[resource_quota_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ResourceQuota name; alias for `filter[quota_name]`."
+          },
+          {
+            "name": "filter[risk_level]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by risk level (exact match)."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "group_by[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by project (the OpenShift namespace)."
           }
         ]
       }
@@ -8429,6 +10250,72 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+          {
+            "name": "filter[quota_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by ResourceQuota name (exact match)."
+          },
+          {
+            "name": "filter[resource_quota_name]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ResourceQuota name; alias for `filter[quota_name]`."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ],
         "responses": {
@@ -8636,7 +10523,11 @@
               "schema": {
                 "type": "string"
               },
-              "description": "Narrow to clusters by UUID (exact) or alias (partial)."
+              "description": "Narrow to clusters by UUID (exact) or alias (partial).",
+               "x-flat-aliases": [
+                 "cluster",
+                 "cluster_uuid"
+               ]
             },
             {
               "name": "filter[engine]",
@@ -8702,6 +10593,15 @@
                 "type": "string"
               },
               "description": "Filter by tag key:value (example: filter[tag:environment]=production)."
+            },
+            {
+              "name": "filter[cluster_uuid]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
             }
           ],
           "responses": {
@@ -8798,7 +10698,11 @@
               "schema": {
                 "type": "string"
               },
-              "description": "Narrow the namespaces[] slice by project name (partial match). filter[namespace] is an alias."
+              "description": "Narrow the namespaces[] slice by project name (partial match). filter[namespace] is an alias.",
+               "x-flat-aliases": [
+                 "project",
+                 "namespace"
+               ]
             },
             {
               "name": "filter[category]",
@@ -8873,6 +10777,18 @@
                 "type": "string"
               },
               "description": "Filter by tag key:value (example: filter[tag:environment]=production)."
+            },
+            {
+              "$ref": "#/components/parameters/filter[cluster]"
+            },
+            {
+              "name": "filter[cluster_uuid]",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string"
+              },
+              "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
             }
           ],
           "responses": {
@@ -9006,6 +10922,54 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "group_by[idle_state]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by rolled-up idle state."
           }
         ]
       }
@@ -9175,6 +11139,81 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+          {
+            "name": "filter[recommendation_type]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by recommendation type (exact match)."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          },
+          {
+            "name": "group_by[cluster]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by cluster."
+          },
+          {
+            "name": "group_by[namespace]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by namespace (the Koku `project` dimension)."
+          },
+          {
+            "name": "group_by[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by project (the OpenShift namespace)."
           }
         ]
       }
@@ -9265,6 +11304,66 @@
               "default": "false"
             },
             "description": "Filter by staleness state. Values: 'false' (default, exclude stale), 'only' (only stale), 'true' (no filter — returns both). A recommendation becomes stale when its cluster stops reporting (14 days by default, ROS_CLUSTER_LIVENESS_HOURS) or when its row stops being refreshed (ROS_STALENESS_THRESHOLD_HOURS, default 48 hours). The flat 'stale' alias is accepted."
+          },
+          {
+            "name": "filter[category]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by node category. Comma-separated for multiple values."
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[idle_state]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Narrow to clusters whose rolled-up idle_state matches (active, idle, zombie)."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ]
       }
@@ -9276,7 +11375,35 @@
         ],
         "summary": "Get namespace recommendation detail (deprecated, use /namespaces)",
         "x-plugin-required": "namespace",
-        "responses": {
+"parameters": [
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
+          }
+        ],
+                "responses": {
           "200": {
             "description": "OK",
             "content": {
@@ -9416,6 +11543,32 @@
               "type": "string"
             },
             "example": "YYYY-MM-DD"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -9617,7 +11770,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "project",
+               "namespace"
+             ]
           },
           {
             "name": "filter[namespace]",
@@ -9635,7 +11792,11 @@
             "required": false,
             "schema": {
               "type": "string"
-            }
+            },
+             "x-flat-aliases": [
+               "cluster",
+               "cluster_uuid"
+             ]
           },
           {
             "name": "filter[container]",
@@ -9814,6 +11975,82 @@
               ],
               "default": "false"
             }
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "daemonset"
+            },
+            "description": "Compatibility spelling of `filter[workload_type]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[workload]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[container]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
           }
         ],
         "responses": {
@@ -9994,6 +12231,15 @@
           },
           {
             "$ref": "#/components/parameters/exclude[cluster]"
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
           }
         ],
         "responses": {
@@ -10097,6 +12343,15 @@
               "minimum": 0
             },
             "required": false
+          },
+          {
+            "name": "filter[cluster_uuid]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Alias for `filter[cluster]`: a cluster UUID or alias, compared the same way."
           }
         ],
         "responses": {
@@ -10299,7 +12554,11 @@
                 "required": false,
                 "schema": {
                     "type": "string"
-                }
+                },
+                 "x-flat-aliases": [
+                   "project",
+                   "namespace"
+                 ]
             },
             {
                 "name": "filter[namespace]",
@@ -10317,7 +12576,11 @@
                 "required": false,
                 "schema": {
                     "type": "string"
-                }
+                },
+                 "x-flat-aliases": [
+                   "cluster",
+                   "cluster_uuid"
+                 ]
             },
             {
                 "name": "filter[container]",
@@ -10523,7 +12786,92 @@
                 "schema": {
                     "type": "string"
                 }
-            }
+            },
+          {
+            "name": "group_by[namespace]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Group results by namespace (the Koku `project` dimension)."
+          },
+          {
+            "name": "cluster",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[cluster]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "daemonset"
+            },
+            "description": "Compatibility spelling of `filter[workload_type]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "workload",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[workload]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "container",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[container]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Compatibility spelling of `filter[project]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "term",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[term]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cost",
+                "performance"
+              ]
+            },
+            "description": "Compatibility spelling of `filter[engine]` for clients written against the pre-bracket API; same effect as the bracket form, which is canonical."
+          }
         ],
         "responses": {
             "200": {
@@ -10811,6 +13159,75 @@
               "type": "string"
             },
             "description": "Filter by tag key:value (example: filter[tag:environment]=production)"
+          },
+          {
+            "name": "filter[category]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by node category. Comma-separated for multiple values."
+          },
+          {
+            "$ref": "#/components/parameters/filter[cluster]"
+          },
+          {
+            "name": "filter[engine]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Recommendation engine (`cost` or `performance`). Defaults to the engine the row was produced by when omitted."
+          },
+          {
+            "name": "filter[idle_state]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Narrow to clusters whose rolled-up idle_state matches (active, idle, zombie)."
+          },
+          {
+            "name": "filter[project]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by namespace (exact match, repeatable).",
+            "x-flat-aliases": [
+              "project",
+              "namespace"
+            ]
+          },
+          {
+            "name": "filter[stale]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Filter by staleness state. Values: `false` (default, exclude stale), `only` (only stale), `true` (no filter)."
+          },
+                    {
+            "name": "filter[term]",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
+            },
+            "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           }
         ],
         "deprecated": true,
@@ -10827,7 +13244,11 @@
         "required": false,
         "schema": {
           "type": "string"
-        }
+        },
+         "x-flat-aliases": [
+           "cluster",
+           "cluster_uuid"
+         ]
       },
       "filter[exact:cluster]": {
         "name": "filter[exact:cluster]",

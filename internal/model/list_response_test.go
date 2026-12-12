@@ -358,3 +358,58 @@ func TestStripNamespaceDetailBusinessHours_NilSafe(t *testing.T) {
 	StripNamespaceDetailBusinessHours(nil)
 	StripNamespaceDetailBusinessHours(&NamespaceDetailResponse{})
 }
+
+// TestAggregateNotificationCodesIsOrderStable pins the fix for an order leak:
+// terms is a map, so the merge used to emit [1 9 77] on one request and
+// [77 1 9] on the next identical one. A client that diffs responses, or a
+// contract test that compares bodies, sees a change where nothing changed.
+//
+// The assertion is repeated 200 times on purpose: the old code produced the
+// sorted order often enough that a single call would pass, and only repetition
+// turns a random leak into a failing test.
+//
+// Mutation: drop the sort — this fails within a few iterations.
+func TestAggregateNotificationCodesIsOrderStable(t *testing.T) {
+	terms := map[string]TermRecommendation{
+		"short_term": {
+			Cost:        &EngineRecommendation{NotificationCodes: []int16{77}},
+			Performance: &EngineRecommendation{NotificationCodes: []int16{77}},
+		},
+		"medium_term": {
+			Cost:        &EngineRecommendation{NotificationCodes: []int16{9}},
+			Performance: &EngineRecommendation{NotificationCodes: []int16{9}},
+		},
+		"long_term": {
+			Cost:        &EngineRecommendation{NotificationCodes: []int16{1, 9}},
+			Performance: &EngineRecommendation{NotificationCodes: []int16{1, 9}},
+		},
+	}
+
+	want := []int16{1, 9, 77}
+	for i := 0; i < 200; i++ {
+		got := aggregateNotificationCodes(terms)
+		require.Equal(t, want, got, "iteration %d merged the same codes in a different order", i)
+	}
+}
+
+// TestAggregateNotificationCodesDeduplicates keeps the set contract next to the
+// order contract: a code present under two terms or two engines appears once.
+func TestAggregateNotificationCodesDeduplicates(t *testing.T) {
+	terms := map[string]TermRecommendation{
+		"short_term": {
+			Cost:        &EngineRecommendation{NotificationCodes: []int16{1, 3}},
+			Performance: &EngineRecommendation{NotificationCodes: []int16{3}},
+		},
+		"long_term": {
+			Cost: &EngineRecommendation{NotificationCodes: []int16{1, 77}},
+		},
+	}
+	assert.Equal(t, []int16{1, 3, 77}, aggregateNotificationCodes(terms))
+}
+
+func TestAggregateNotificationCodesEmpty(t *testing.T) {
+	assert.Nil(t, aggregateNotificationCodes(nil))
+	assert.Nil(t, aggregateNotificationCodes(map[string]TermRecommendation{
+		"short_term": {},
+	}))
+}

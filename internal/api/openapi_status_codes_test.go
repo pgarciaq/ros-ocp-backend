@@ -605,6 +605,39 @@ func (s *handlerSource) resolveHandler(echoName string) string {
 func (s *handlerSource) statuses(key string) (map[int][]string, []string) {
 	out := map[int][]string{}
 	var unknown []string
+
+	// followFuncValues is off here on purpose: a handler passed as a value is
+	// not evidence of a status the route answers, and turning it on would
+	// change which codes the #1192 census sees.
+	s.walkCalls(key, false, func(dir string, file *ast.File, call *ast.CallExpr) {
+		ast.Inspect(call, func(node ast.Node) bool {
+			sel, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			base, ok := sel.X.(*ast.Ident)
+			if !ok || base.Name != "http" {
+				return true
+			}
+			pos := s.fset.Position(sel.Pos())
+			if code, ok := handlerStatusNames[sel.Sel.Name]; ok {
+				out[code] = append(out[code], fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line))
+			} else if strings.HasPrefix(sel.Sel.Name, "Status") && sel.Sel.Name != "StatusText" {
+				unknown = append(unknown, sel.Sel.Name)
+			}
+			return true
+		})
+	})
+	return out, unknown
+}
+
+// walkCalls visits every call reachable from key: same-package idents, calls
+// into other internal packages through the file's imports, and receiver methods
+// the package declares exactly one of. With followFuncValues, an argument that
+// names a declared function is walked too -- `getRecommendationSetList(c,
+// MapQueryParameters)` reads its query parameters inside the mapper, and a walk
+// that stops at the callee sees none of them (#1193).
+func (s *handlerSource) walkCalls(key string, followFuncValues bool, visit func(dir string, file *ast.File, call *ast.CallExpr)) {
 	seen := map[string]bool{}
 
 	var walk func(key string, depth int)
@@ -622,21 +655,12 @@ func (s *handlerSource) statuses(key string) (map[int][]string, []string) {
 		dir := s.dirOf[key]
 
 		ast.Inspect(fn.Body, func(node ast.Node) bool {
-			if sel, ok := node.(*ast.SelectorExpr); ok {
-				if base, ok := sel.X.(*ast.Ident); ok && base.Name == "http" {
-					if code, ok := handlerStatusNames[sel.Sel.Name]; ok {
-						pos := s.fset.Position(sel.Pos())
-						out[code] = append(out[code], fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line))
-					} else if strings.HasPrefix(sel.Sel.Name, "Status") && sel.Sel.Name != "StatusText" {
-						unknown = append(unknown, sel.Sel.Name)
-					}
-				}
-			}
-
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
+			visit(dir, file, call)
+
 			switch callee := call.Fun.(type) {
 			case *ast.Ident:
 				if next := dir + "." + callee.Name; s.funcs[next] != nil {
@@ -645,16 +669,16 @@ func (s *handlerSource) statuses(key string) (map[int][]string, []string) {
 			case *ast.SelectorExpr:
 				base, ok := callee.X.(*ast.Ident)
 				if !ok {
-					return true
+					break
 				}
 				if imported, ok := s.imports[file][base.Name]; ok {
 					if imported == "" || imported == "." {
-						return true
+						break
 					}
 					if next := imported + "." + callee.Sel.Name; s.funcs[next] != nil {
 						walk(next, depth+1)
 					}
-					return true
+					break
 				}
 				// Receiver value: follow the method when the package declares
 				// exactly one with that name and this directory.
@@ -671,12 +695,24 @@ func (s *handlerSource) statuses(key string) (map[int][]string, []string) {
 					walk(matches[0], depth+1)
 				}
 			}
+
+			if !followFuncValues {
+				return true
+			}
+			for _, arg := range call.Args {
+				passed := funcValueName(arg)
+				if passed == "" {
+					continue
+				}
+				if next := dir + "." + passed; s.funcs[next] != nil && next != key {
+					walk(next, depth+1)
+				}
+			}
 			return true
 		})
 	}
 
 	walk(key, 0)
-	return out, unknown
 }
 
 // TestOpenAPIResponseCodesMatchHandlers is the #1192 guard. See the file comment

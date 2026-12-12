@@ -130,7 +130,10 @@ Container and namespace **detail** responses and **list** responses (when busine
 Every `/recommendations/openshift/*` endpoint requires the `x-rh-identity` header (base64-encoded JSON identity), except the two pre-auth routes: the served spec and `notification-codes`. The probes (`/status`, `/healthz`, `/readyz`) answer without identity, and the `/internal/*` routes authenticate the calling service account with a TokenReview bearer token instead.
 See the [API Versioning](architecture/api-versioning.md) doc for compatibility policy.
 
-Query parameters use Koku bracket notation (`filter[project]`, `order_by[field]`); see
+Query parameters are canonical in Koku bracket notation (`filter[project]`,
+`order_by[field]`). Each filter's flat legacy spelling is documented beside it as the
+compatibility form, and an entry whose legacy word differs (`cluster_uuid`, `namespace`,
+`node_name`) carries `x-flat-aliases` naming every spelling the server binds; see
 [Query Parameters](plugin-reference/query-parameters.md). **mTLS** is the planned auth upgrade
 for on-prem service accounts; bracket syntax is unchanged.
 

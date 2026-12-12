@@ -99,6 +99,38 @@ type Rule struct {
 	// tag=key:value. Tag keys are never validated against a registry
 	// (ADR-0227, #807): an unmatched key is an empty result, not an error.
 	Tags bool
+	// TermFamily pins which settings family's term table the route resolves
+	// (#1154, #1193). Handlers name their family as a literal argument to
+	// engine.LoadTermConfigCached / DefaultTermsForPlugin,
+	// queryparams.TermStorageName or resolveHourlyDays, so the pin is checkable
+	// against the handler source rather than against a registry listing — a
+	// listing cannot tell a pin that is wrong from one that is merely unusual
+	// (#1193 found /namespaces pinned to the container family while its
+	// handler loads the namespace table, and the registry check passed).
+	//
+	// Empty means the route resolves no settings family. That is the honest
+	// value in two cases, and TermFamilySource tells them apart: the route
+	// documents no filter[term] at all (both fields empty), or it documents one
+	// the handler does not read (source "none", #1199).
+	TermFamily string
+	// TermFamilySource records how the pin above is provable, so a guard can
+	// fail loudly instead of passing on a route it cannot see into:
+	//
+	//	"handler"  — the handler loads the family's table; the literal must
+	//	             appear in the handler's reachable call graph
+	//	"response" — the route only selects a term key the stored response
+	//	             already carries and loads no table at all; the guard
+	//	             asserts that no family literal is reachable
+	//	"none"     — the route documents filter[term] and the gate accepts it,
+	//	             but no handler reads it to narrow or select rows, so no
+	//	             family describes it. This is a recorded inconsistency, not
+	//	             a design: #1199 decides whether the key goes or the handler
+	//	             starts honouring it. (The one other read, order_by's
+	//	             cpu_variation/memory_variation alias, expands to a column
+	//	             no route serves, so the request answers 400 instead.) The
+	//	             guard asserts TermFamily is empty and no family literal is
+	//	             reachable.
+	TermFamilySource string
 	// Note records why a route has no vocabulary, or a caveat the lists do not
 	// show.
 	Note string
@@ -136,76 +168,104 @@ func RouteKey(method, path string) string { return method + " " + path }
 // pattern (":recommendation-id"), not a request path.
 var Routes = map[string]Rule{
 	"GET /api/cost-management/v1/recommendations/openshift": {
-		Grain:   GrainNamespace,
-		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
-		Filters: []string{"category", "cluster", "container", "engine", "gpu_classification", "gpu_idle_state", "gpu_model", "has_gpu", "idle_state", "project", "stale", "term", "workload", "workload_type"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
+		Filters:          []string{"category", "cluster", "container", "engine", "gpu_classification", "gpu_idle_state", "gpu_model", "has_gpu", "idle_state", "project", "stale", "term", "workload", "workload_type"},
+		Tags:             true,
+		TermFamily:       "container",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/container": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
-		Filters: []string{"cluster", "container", "engine", "project", "stale", "term", "workload", "workload_type"},
+		Grain:            GrainNamespace,
+		Params:           []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
+		Filters:          []string{"cluster", "container", "engine", "project", "stale", "term", "workload", "workload_type"},
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/:recommendation-id": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
-		Filters: []string{"engine", "term"},
-		Note:    "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
+		Grain:            GrainNamespace,
+		Params:           []string{"cpu-unit", "include", "memory-unit", "true-units"},
+		Filters:          []string{"engine", "term"},
+		Note:             "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
+		TermFamily:       "container",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/container/:recommendation-id": {
 		Grain:  GrainNamespace,
 		Params: []string{"cpu-unit", "memory-unit", "true-units"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespaces": {
-		Grain:   GrainNamespace,
-		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
-		Filters: []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
+		Filters:          []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
+		Tags:             true,
+		TermFamily:       "namespace",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespace": {
-		Grain:   GrainNamespace,
-		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
-		Filters: []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
+		Filters:          []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
+		Tags:             true,
+		TermFamily:       "namespace",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/openshift/namespace/recommendations": {
-		Grain:   GrainNamespace,
-		Params:  []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
-		Filters: []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"after", "cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
+		Filters:          []string{"category", "cluster", "engine", "idle_state", "project", "stale", "term"},
+		Tags:             true,
+		TermFamily:       "namespace",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespaces/:recommendation-id": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
-		Filters: []string{"engine", "term"},
-		Note:    "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
+		Grain:            GrainNamespace,
+		Params:           []string{"cpu-unit", "include", "memory-unit", "true-units"},
+		Filters:          []string{"engine", "term"},
+		Note:             "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
+		TermFamily:       "namespace",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespace/:recommendation-id": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
-		Filters: []string{"engine", "term"},
-		Note:    "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
+		Grain:            GrainNamespace,
+		Params:           []string{"cpu-unit", "include", "memory-unit", "true-units"},
+		Filters:          []string{"engine", "term"},
+		Note:             "term selects which term's percentile bands the response carries and engine selects the engine; neither filters rows",
+		TermFamily:       "namespace",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/namespaces/:recommendation-id/history": {
-		Grain:   GrainNamespace,
-		Params:  []string{"limit"},
-		Filters: []string{"engine", "term"},
+		Grain:            GrainNamespace,
+		Params:           []string{"limit"},
+		Filters:          []string{"engine", "term"},
+		TermFamily:       "namespace",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/history": {
-		Grain:   GrainNamespace,
-		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
-		Filters: []string{"cluster", "container", "engine", "hosted_cluster_id", "project", "term", "workload"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
+		Filters:          []string{"cluster", "container", "engine", "hosted_cluster_id", "project", "term", "workload"},
+		Tags:             true,
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality": {
 		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container", "engine", "project", "term", "workload"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/containers": {
 		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container", "engine", "project", "term", "workload"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	// Fleet/period aggregate for the dashboard header (#1039). It reads the same
 	// filters as the containers list but no pagination, ordering or format.
@@ -218,21 +278,37 @@ var Routes = map[string]Rule{
 		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "engine", "project", "pvc_name", "term"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/vms": {
 		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "engine", "project", "term", "vm_name"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/gpu": {
 		Grain:   GrainNamespace,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "container_name", "engine", "project", "term", "workload"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quality/snapshots": {
 		Grain:   GrainCluster,
 		Params:  []string{"end_date", "format", "limit", "offset", "order_by", "order_how", "start_date"},
 		Filters: []string{"cluster", "engine", "snapshot_name", "term"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/workload-types": {
 		Grain: GrainNamespace,
@@ -252,31 +328,39 @@ var Routes = map[string]Rule{
 		Note:  "fleet aggregate, RBAC-scoped; no query parameters are read",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/savings-summary": {
-		Grain:   GrainNamespace,
-		Params:  []string{"format"},
-		Filters: []string{"cluster", "engine", "project", "term"},
-		GroupBy: []string{"idle_state", "tag:*"},
+		Grain:            GrainNamespace,
+		Params:           []string{"format"},
+		Filters:          []string{"cluster", "engine", "project", "term"},
+		GroupBy:          []string{"idle_state", "tag:*"},
+		TermFamily:       "vm",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/clusters": {
-		Grain:   GrainCluster,
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"category", "cluster", "cluster_uuid", "engine", "idle_state", "stale", "term"},
-		Tags:    true,
+		Grain:            GrainCluster,
+		Params:           []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters:          []string{"category", "cluster", "cluster_uuid", "engine", "idle_state", "stale", "term"},
+		Tags:             true,
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/clusters/:cluster": {
 		Grain: GrainCluster,
 		// No limit/offset/order_by: the row is one object and namespaces[] is a
 		// fixed savings-desc slice sized by namespaces_limit. Declaring paging
 		// keys here would accept them and ignore them.
-		Params:  []string{"end_date", "format", "namespaces_limit", "start_date"},
-		Filters: []string{"category", "cluster", "cluster_uuid", "engine", "idle_state", "project", "stale", "term"},
-		Tags:    true,
-		Note:    "filter[cluster] resolves the path identity (include), so a second, different cluster is an ambiguous request (400); the namespaces[] slice narrows by the same namespace filters as /namespaces",
+		Params:           []string{"end_date", "format", "namespaces_limit", "start_date"},
+		Filters:          []string{"category", "cluster", "cluster_uuid", "engine", "idle_state", "project", "stale", "term"},
+		Tags:             true,
+		Note:             "filter[cluster] resolves the path identity (include), so a second, different cluster is an ambiguous request (400); the namespaces[] slice narrows by the same namespace filters as /namespaces",
+		TermFamily:       "namespace",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/fleet-heatmap": {
-		Grain:   GrainCluster,
-		Params:  []string{"metric"},
-		Filters: []string{"cluster", "engine", "term"},
+		Grain:            GrainCluster,
+		Params:           []string{"metric"},
+		Filters:          []string{"cluster", "engine", "term"},
+		TermFamily:       "node",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/settings/capabilities": {
 		Grain: GrainOrg,
@@ -363,69 +447,89 @@ var Routes = map[string]Rule{
 		Note:  "settings reader: path parameters only, no query parameters",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/nodes": {
-		Grain:   GrainNode,
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"category", "cluster", "engine", "instance_type", "machineset_name", "node", "term"},
-		GroupBy: []string{"cluster"},
-		Tags:    true,
+		Grain:            GrainNode,
+		Params:           []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters:          []string{"category", "cluster", "engine", "instance_type", "machineset_name", "node", "term"},
+		GroupBy:          []string{"cluster"},
+		Tags:             true,
+		TermFamily:       "node",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/nodes/utilization": {
-		Grain:   GrainNode,
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"category", "cluster", "engine", "instance_type", "machineset_name", "node", "term"},
-		GroupBy: []string{"cluster"},
-		Tags:    true,
+		Grain:            GrainNode,
+		Params:           []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters:          []string{"category", "cluster", "engine", "instance_type", "machineset_name", "node", "term"},
+		GroupBy:          []string{"cluster"},
+		Tags:             true,
+		TermFamily:       "node",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/nodes/:node": {
-		Grain:   GrainNode,
-		Params:  []string{"cluster", "cluster_uuid", "end_date", "include", "start_date"},
-		Filters: []string{"cluster", "cluster_uuid", "engine", "term"},
+		Grain:            GrainNode,
+		Params:           []string{"cluster", "cluster_uuid", "end_date", "include", "start_date"},
+		Filters:          []string{"cluster", "cluster_uuid", "engine", "term"},
+		TermFamily:       "node",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/machinesets": {
-		Grain:   GrainCluster,
-		Params:  []string{"after", "cluster_uuid", "format", "limit", "machineset_name", "offset", "term"},
-		Filters: []string{"cluster", "machineset_name", "term"},
+		Grain:            GrainCluster,
+		Params:           []string{"after", "cluster_uuid", "format", "limit", "machineset_name", "offset", "term"},
+		Filters:          []string{"cluster", "machineset_name", "term"},
+		TermFamily:       "node",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/node/:id/hourly-utilization": {
-		Grain:   GrainNode,
-		Params:  []string{"cluster", "cluster_uuid", "days", "term"},
-		Filters: []string{"cluster", "cluster_uuid", "days", "term"},
+		Grain:            GrainNode,
+		Params:           []string{"cluster", "cluster_uuid", "days", "term"},
+		Filters:          []string{"cluster", "cluster_uuid", "days", "term"},
+		TermFamily:       "node",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu": {
 		Grain: GrainCluster,
 		Note:  "fleet-wide GPU summary; no query parameters are read",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing": {
-		Grain:   GrainNode,
-		Params:  []string{"after", "format", "include", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"cluster", "engine", "gpu_model", "node", "term"},
-		GroupBy: []string{"cluster"},
-		Tags:    true,
+		Grain:            GrainNode,
+		Params:           []string{"after", "format", "include", "limit", "offset", "order_by", "order_how"},
+		Filters:          []string{"cluster", "engine", "gpu_model", "node", "term"},
+		GroupBy:          []string{"cluster"},
+		Tags:             true,
+		TermFamily:       "gpu",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing/history": {
-		Grain:   GrainNode,
-		Params:  []string{"cluster", "cluster_id", "cluster_uuid", "gpu_model", "limit", "node_name", "offset", "order_by", "order_how", "term"},
-		Filters: []string{"cluster", "cluster_uuid", "engine", "gpu_model", "node", "term"},
+		Grain:            GrainNode,
+		Params:           []string{"cluster", "cluster_id", "cluster_uuid", "gpu_model", "limit", "node_name", "offset", "order_by", "order_how", "term"},
+		Filters:          []string{"cluster", "cluster_uuid", "engine", "gpu_model", "node", "term"},
+		TermFamily:       "gpu",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing/:node": {
-		Grain:   GrainNode,
-		Params:  []string{"cluster", "cluster_uuid", "include"},
-		Filters: []string{"cluster", "cluster_uuid", "gpu_model", "term"},
-		Tags:    true,
+		Grain:            GrainNode,
+		Params:           []string{"cluster", "cluster_uuid", "include"},
+		Filters:          []string{"cluster", "cluster_uuid", "gpu_model", "term"},
+		Tags:             true,
+		TermFamily:       "gpu",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/gpu/mig": {
-		Grain:   GrainNamespace,
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"cluster", "engine", "gpu_idle_state", "project", "term", "workload"},
-		GroupBy: []string{"cluster", "namespace", "project"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters:          []string{"cluster", "engine", "gpu_idle_state", "project", "term", "workload"},
+		GroupBy:          []string{"cluster", "namespace", "project"},
+		Tags:             true,
+		TermFamily:       "gpu",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/pvcs": {
-		Grain:   GrainNamespace,
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how", "persistentvolumeclaim"},
-		Filters: []string{"classification", "cluster", "engine", "project", "pvc_name", "recommendation_type", "storageclass", "term"},
-		GroupBy: []string{"cluster", "namespace", "project"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"after", "format", "limit", "offset", "order_by", "order_how", "persistentvolumeclaim"},
+		Filters:          []string{"classification", "cluster", "engine", "project", "pvc_name", "recommendation_type", "storageclass", "term"},
+		GroupBy:          []string{"cluster", "namespace", "project"},
+		Tags:             true,
+		TermFamily:       "pvc",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/pvcs/detail": {
 		Grain:   GrainNamespace,
@@ -433,40 +537,56 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "cluster_uuid", "project"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quota": {
-		Grain:   GrainNamespace,
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"cluster", "engine", "project", "quota_name", "recommendation_type", "resource_quota_name", "risk_level", "term"},
-		GroupBy: []string{"cluster", "project"},
-		Tags:    true,
+		Grain:            GrainNamespace,
+		Params:           []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters:          []string{"cluster", "engine", "project", "quota_name", "recommendation_type", "resource_quota_name", "risk_level", "term"},
+		GroupBy:          []string{"cluster", "project"},
+		Tags:             true,
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/quota/detail": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cluster", "cluster_uuid", "include", "namespace", "quota_name"},
-		Filters: []string{"cluster", "cluster_uuid", "engine", "project", "quota_name", "resource_quota_name", "term"},
+		Grain:            GrainNamespace,
+		Params:           []string{"cluster", "cluster_uuid", "include", "namespace", "quota_name"},
+		Filters:          []string{"cluster", "cluster_uuid", "engine", "project", "quota_name", "resource_quota_name", "term"},
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/cluster-quota": {
-		Grain:   GrainCluster,
-		Params:  []string{"after", "format", "limit", "offset", "order_by", "order_how"},
-		Filters: []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "crq", "engine", "project", "recommendation_type", "risk_level", "term"},
-		GroupBy: []string{"cluster"},
-		Tags:    true,
+		Grain:            GrainCluster,
+		Params:           []string{"after", "format", "limit", "offset", "order_by", "order_how"},
+		Filters:          []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "crq", "engine", "project", "recommendation_type", "risk_level", "term"},
+		GroupBy:          []string{"cluster"},
+		Tags:             true,
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/cluster-quota/detail": {
-		Grain:   GrainCluster,
-		Params:  []string{"cluster", "cluster_quota_name", "cluster_uuid", "include"},
-		Filters: []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "cluster_uuid", "crq", "engine", "term"},
+		Grain:            GrainCluster,
+		Params:           []string{"cluster", "cluster_quota_name", "cluster_uuid", "include"},
+		Filters:          []string{"cluster", "cluster_quota_name", "cluster_resource_quota", "cluster_uuid", "crq", "engine", "term"},
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots": {
 		Grain:   GrainNamespace,
 		Params:  []string{"after", "format", "include", "limit", "offset", "order_by", "order_how", "source_pvc_name"},
 		Filters: []string{"classification", "cluster", "engine", "project", "pvc_name", "recommendation_type", "term"},
 		GroupBy: []string{"cluster", "namespace", "project"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots/summary": {
 		Grain:   GrainNamespace,
 		Params:  []string{"limit", "offset", "order_by", "order_how"},
 		Filters: []string{"cluster", "engine", "project", "recommendation_type", "term"},
 		GroupBy: []string{"cluster", "namespace", "project"},
+		// #1199: the document advertises filter[term] here and the gate
+		// accepts it, but no handler reads it to narrow or select rows, so no
+		// settings family describes it.
+		TermFamilySource: "none",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/snapshots/age-distribution": {
 		Grain:  GrainNamespace,
@@ -485,18 +605,24 @@ var Routes = map[string]Rule{
 			"is_network_bound", "is_oversized", "is_power_off_candidate", "node", "project",
 			"term", "vm_name",
 		},
-		GroupBy: []string{"cluster", "namespace", "project"},
-		Tags:    true,
+		GroupBy:          []string{"cluster", "namespace", "project"},
+		Tags:             true,
+		TermFamily:       "vm",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/detail": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cluster", "cluster_uuid", "engine", "include", "namespace", "vm_name"},
-		Filters: []string{"cluster", "cluster_uuid", "term"},
+		Grain:            GrainNamespace,
+		Params:           []string{"cluster", "cluster_uuid", "engine", "include", "namespace", "vm_name"},
+		Filters:          []string{"cluster", "cluster_uuid", "term"},
+		TermFamily:       "vm",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vms/:vm_name/history": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cluster", "cluster_id", "cluster_uuid", "engine", "format", "limit", "namespace", "offset", "vm_name"},
-		Filters: []string{"cluster", "cluster_uuid", "project", "term"},
+		Grain:            GrainNamespace,
+		Params:           []string{"cluster", "cluster_id", "cluster_uuid", "engine", "format", "limit", "namespace", "offset", "vm_name"},
+		Filters:          []string{"cluster", "cluster_uuid", "project", "term"},
+		TermFamily:       "vm",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/instance-types": {
 		Grain: GrainCluster,
@@ -507,15 +633,19 @@ var Routes = map[string]Rule{
 		Filters: []string{"cluster", "cluster_uuid"},
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/vm/hourly-activity": {
-		Grain:   GrainNamespace,
-		Params:  []string{"cluster", "cluster_uuid", "days", "namespace", "term", "vm_name"},
-		Filters: []string{"cluster", "cluster_uuid", "days", "project", "term", "vm_name"},
+		Grain:            GrainNamespace,
+		Params:           []string{"cluster", "cluster_uuid", "days", "namespace", "term", "vm_name"},
+		Filters:          []string{"cluster", "cluster_uuid", "days", "project", "term", "vm_name"},
+		TermFamily:       "vm",
+		TermFamilySource: "handler",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp": {
-		Grain:   GrainCluster,
-		Params:  []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
-		Filters: []string{"cluster", "container", "engine", "hosted_cluster_id", "project", "scope", "stale", "term", "workload", "workload_type"},
-		GroupBy: []string{"hosted_cluster_id", "namespace"},
+		Grain:            GrainCluster,
+		Params:           []string{"cpu-unit", "end_date", "format", "limit", "memory-unit", "offset", "order_by", "order_how", "start_date", "true-units"},
+		Filters:          []string{"cluster", "container", "engine", "hosted_cluster_id", "project", "scope", "stale", "term", "workload", "workload_type"},
+		GroupBy:          []string{"hosted_cluster_id", "namespace"},
+		TermFamily:       "container",
+		TermFamilySource: "response",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/fleet-capacity": {
 		Grain:   GrainCluster,
@@ -532,10 +662,12 @@ var Routes = map[string]Rule{
 		Note:  "advisory catalog; no query parameters are read",
 	},
 	"GET /api/cost-management/v1/recommendations/openshift/hcp/:recommendation-id": {
-		Grain:   GrainCluster,
-		Params:  []string{"cpu-unit", "include", "memory-unit", "true-units"},
-		Filters: []string{"engine", "scope", "term"},
-		Note:    "term and engine shape the response; scope selects the HCP scope of the lookup",
+		Grain:            GrainCluster,
+		Params:           []string{"cpu-unit", "include", "memory-unit", "true-units"},
+		Filters:          []string{"engine", "scope", "term"},
+		Note:             "term and engine shape the response; scope selects the HCP scope of the lookup",
+		TermFamily:       "container",
+		TermFamilySource: "handler",
 	},
 	"PUT /api/cost-management/v1/recommendations/openshift/settings/terms": {
 		Grain:  GrainOrg,
