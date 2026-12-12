@@ -177,6 +177,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **One term vocabulary on every operation, and a settings enum that matches
+  the enabled plugins
+  ([#1191](https://github.com/pgarciaq/ros-ocp-backend/issues/1191)):** the
+  shared normaliser accepts `short`, `medium`, `long` and the `_term` aliases on
+  every route that reads a term, but the document disagreed with itself — four
+  operations documented three bare values, two documented three `_term` values
+  and eight documented no enum at all — so a client generated from it rejected
+  values the server answers `200` for and had no vocabulary on the operations
+  the UI opens most. All 21 term parameters now document the same six values in
+  the same order, and the descriptions that named only the `_term` spelling name
+  both. Separately, `recommendation_type` on `GET`/`PUT`/`DELETE
+  /settings/terms` was authored as six plugin names while the handler validates
+  against the *enabled* `TermProvider` plugins, so a generated client offered
+  names that answer `400` once an operator disables a plugin. Those three
+  parameters now carry `x-plugin-enum: term-provider`, and the serve filter
+  narrows the served enum to the plugins enabled for that trait, in authored
+  order, leaving the cached authored document untouched (an unknown token or a
+  malformed enum is served as authored rather than guessed at). Guards: a census
+  over the spec and `queryvocab` fails in both directions on a term parameter
+  added or dropped, a pin keeps the authored enum equal to the registered
+  `TermProvider` names, and a serve-filter walk over each of the six plugin
+  states requires the served enum to be exactly the enabled set. Cost: document
+  only; `openapi.json` grows 593,982 B → 597,224 B (21 enum values plus two
+  prose paragraphs), the served copy is byte-for-byte the authored content when
+  every plugin is enabled, and the filter adds one pass over three parameters
+  per request with no copies in that state.
+
 - **A path in the served spec is a path the process can answer
   ([#1194](https://github.com/pgarciaq/ros-ocp-backend/issues/1194)):** three
   config switches remove routes while the owning plugin stays enabled —

@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "ROS OCP Backend API",
-    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /api/cost-management/v1/recommendations/openshift/openapi.json` omits it, so a generated client never calls a dead plugin path. A switch can also remove a path while its plugin stays enabled: `ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`. Those paths carry `x-requires-config: [<switch>, ...]` naming every switch they need; the served copy omits the path when one is off, and a request still reaching it answers the same `not_found` body with the switch named in `message`. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker; a config switch can still withhold them from this copy (see the paragraph above). Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.\n\n**Query parameters.** Filters are taught by their bracket spelling only (`filter[cluster]`, `filter[term]`); the flat aliases the API still answers (`cluster`, `cluster_uuid`, `namespace`, `term`) are compatibility forms and are not listed. Parameters a route reads as a top-level value rather than a filter — pagination, ordering, units, `format`, and the object coordinate a detail route requires — stay flat.",
+    "description": "GO Echo API for Resource Optimization OCP Backend Service.\n\n**Plugin system:** Endpoints are served by plugins that can be individually enabled or disabled via `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` environment variables. A path owned by a plugin carries `x-plugin-required: <plugin>`; when that plugin is disabled the route answers `404` with the `not_found` error body and the copy served at `GET /api/cost-management/v1/recommendations/openshift/openapi.json` omits it, so a generated client never calls a dead plugin path. A switch can also remove a path while its plugin stays enabled: `ROS_VISUAL_INSIGHTS_ENABLED`, `ROS_HOURLY_NODE_DIGESTS_ENABLED` and `ROS_HOURLY_VM_DIGESTS_ENABLED`. Those paths carry `x-requires-config: [<switch>, ...]` naming every switch they need; the served copy omits the path when one is off, and a request still reaching it answers the same `not_found` body with the switch named in `message`. A parameter whose enum lists plugin names carries `x-plugin-enum: <trait>`: the authored document keeps the full set, and the served copy keeps only the enabled plugins that implement that trait — `/settings/terms`'s `recommendation_type` does this for `term-provider`, so a disabled plugin's name is absent from the served enum and a request for it answers `400`. `GET /settings/capabilities` is the live, machine-readable set — one entry per plugin with `enabled` and `supports_terms`, plus `business_hours`. Not every registered plugin owns a URL prefix: `slo` runs only in the ingestion pipeline and serves no endpoints, and `container`'s list/detail routes are core handlers that stay mounted, so they carry no marker and keep answering when the plugin is disabled. Business hours is a feature flag (`ROS_BUSINESS_HOURS_ENABLED`) rather than a plugin; its settings paths are marked `x-plugin-required: business-hours`. `kruize` is an alternative engine mode, not a surface: enabling it registers the legacy handlers instead of the native ones and withholds further native-engine paths (`/settings/*`, `/history`, `/quality*`, `/workload-types`, `/fleet-*`, the container OOM timeline). Those paths are native-engine-owned, not plugin-owned, so they carry no `x-plugin-required` marker; a config switch can still withhold them from this copy (see the paragraph above). Default: all native plugins enabled, kruize disabled. See docs-site/architecture/plugin-architecture.md for details.\n\n**Term configuration:** Recommendation terms (short/medium/long) control the lookback window for each plugin. The bare spellings (`short`, `medium`, `long`) and the `_term` spellings (`short_term`, `medium_term`, `long_term`) name the same three windows; every term filter documents all six, and the shared validator accepts either spelling case-insensitively. Terms can be customized per-tenant via PUT /settings/terms. Administrators can lock terms via environment variables (`ROS_TERMS_<PLUGIN>_<TERM>_WINDOW_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_MIN_DATA_DAYS`, `ROS_TERMS_<PLUGIN>_<TERM>_DECAY_HALFLIFE_HOURS`). Locked terms cannot be modified by tenants (PUT returns 422). Maximum window_days varies by plugin: 90 for container/namespace/node/gpu/vm, 365 for pvc.\n\n**Query parameters.** Filters are taught by their bracket spelling only (`filter[cluster]`, `filter[term]`); the flat aliases the API still answers (`cluster`, `cluster_uuid`, `namespace`, `term`) are compatibility forms and are not listed. Parameters a route reads as a top-level value rather than a filter — pagination, ordering, units, `format`, and the object coordinate a detail route requires — stay flat.",
     "version": "v1",
     "license": {
       "name": "GPLv3",
@@ -599,7 +599,15 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             },
             "description": "Folds the detail to the selected term's percentile bands (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`). An exclude form never selects a term."
           },
@@ -659,6 +667,7 @@
         "parameters": [
           {
             "name": "recommendation_type",
+            "x-plugin-enum": "term-provider",
             "in": "query",
             "required": true,
             "description": "The recommendation plugin to get terms for. Use GET /settings/capabilities to list valid values.",
@@ -708,6 +717,7 @@
         "parameters": [
           {
             "name": "recommendation_type",
+            "x-plugin-enum": "term-provider",
             "in": "query",
             "required": true,
             "description": "The recommendation plugin to update terms for.",
@@ -780,6 +790,7 @@
         "parameters": [
           {
             "name": "recommendation_type",
+            "x-plugin-enum": "term-provider",
             "in": "query",
             "required": true,
             "description": "The recommendation plugin to reset terms for.",
@@ -1434,7 +1445,10 @@
               "enum": [
                 "short",
                 "medium",
-                "long"
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
               ]
             }
           },
@@ -2922,10 +2936,18 @@
           {
             "name": "filter[term]",
             "in": "query",
-            "description": "Filter by recommendation term window (e.g., `short_term`, `medium_term`, `long_term`). When omitted, the handler may use an optimized query path.",
+            "description": "Filter by recommendation term window (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`). When omitted, the handler may use an optimized query path.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           },
           {
@@ -3701,9 +3723,17 @@
             "name": "filter[term]",
             "in": "query",
             "required": false,
-            "description": "Recommendation term; defaults to `short_term`.",
+            "description": "Recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`); defaults to `short_term`.",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           },
           {
@@ -3837,10 +3867,13 @@
           {
             "name": "term",
             "in": "query",
-            "description": "Widens the window to the term's lookback (short_term 7, medium_term 15, long_term 30 days), never below the 14-day heatmap default and never above 90. Ignored when days is sent. An unknown value is a 400.",
+            "description": "Widens the window to the term's lookback (`short`/`short_term` 7, `medium`/`medium_term` 15, `long`/`long_term` 30 days), never below the 14-day heatmap default and never above 90. Ignored when days is sent. An unknown value is a 400.",
             "schema": {
               "type": "string",
               "enum": [
+                "short",
+                "medium",
+                "long",
                 "short_term",
                 "medium_term",
                 "long_term"
@@ -4066,7 +4099,15 @@
             "name": "filter[term]",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           },
           {
@@ -4210,7 +4251,15 @@
             "name": "filter[term]",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           },
           {
@@ -4488,7 +4537,10 @@
               "enum": [
                 "short",
                 "medium",
-                "long"
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
               ],
               "default": "medium"
             }
@@ -6891,9 +6943,17 @@
             "name": "term",
             "in": "query",
             "required": false,
-            "description": "Recommendation term.",
+            "description": "Recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           }
         ],
@@ -6953,7 +7013,15 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "short",
+                "medium",
+                "long",
+                "short_term",
+                "medium_term",
+                "long_term"
+              ]
             }
           },
           {
@@ -7155,10 +7223,13 @@
           {
             "name": "term",
             "in": "query",
-            "description": "Widens the window to the term's lookback (short_term 1, medium_term 7, long_term 15 days for the container family), never below the 14-day heatmap default and never above 90. Ignored when days is sent. An unknown value is a 400.",
+            "description": "Widens the window to the term's lookback (`short`/`short_term` 1, `medium`/`medium_term` 7, `long`/`long_term` 15 days for the container family), never below the 14-day heatmap default and never above 90. Ignored when days is sent. An unknown value is a 400.",
             "schema": {
               "type": "string",
               "enum": [
+                "short",
+                "medium",
+                "long",
                 "short_term",
                 "medium_term",
                 "long_term"
@@ -7572,7 +7643,10 @@
                 "enum": [
                   "short",
                   "medium",
-                  "long"
+                  "long",
+                  "short_term",
+                  "medium_term",
+                  "long_term"
                 ],
                 "default": "medium"
               },
@@ -7740,7 +7814,10 @@
                 "enum": [
                   "short",
                   "medium",
-                  "long"
+                  "long",
+                  "short_term",
+                  "medium_term",
+                  "long_term"
                 ],
                 "default": "medium"
               },
@@ -9389,9 +9466,17 @@
                 "in": "query",
                 "required": false,
                 "schema": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                        "short",
+                        "medium",
+                        "long",
+                        "short_term",
+                        "medium_term",
+                        "long_term"
+                    ]
                 },
-                "description": "Folds the detail to the selected term (short_term|medium_term|long_term), as the container detail does."
+                "description": "Folds the detail to the selected term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`), as the container detail does."
             },
             {
                 "name": "filter[engine]",
