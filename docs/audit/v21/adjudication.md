@@ -1,6 +1,6 @@
 # V21 adjudication — did the severe claims survive a hostile read?
 
-**Last verified:** 2026-12-09. Campaign #1159. Plan
+**Last verified:** 2026-12-13. Campaign #1159. Plan
 `docs/plans/v21-phase17-polish-review.md`.
 
 A review that only counts its own findings measures its own confidence. This file
@@ -137,7 +137,32 @@ report's `refuted` total (3) and its numbers were regenerated after them. The
 lesson each carries is in the chain: read *the* producer path, and run the gate
 you claim is red.
 
-## 6. Reproduce
+## 6. Repairs that changed a finding
+
+The review is a snapshot; a repair recon reads the same lines again, at the
+implementation pin, with the issue's own acceptance in hand. Two of the 27
+`koku-ui` findings changed status there, and both are recorded because a fix
+that "closed" a finding it silently reshaped is not auditable either. Neither
+is a rejection of the reviewer: the mechanisms named are real code. What moved
+is reachability and shape.
+
+| Finding | Repair-time status | The line that decided it | Where the repair landed |
+|---|---|---|---|
+| `V21-LEG1-K4-01` (P2) | **refuted** — trigger unreachable (record: `V21-LEG7-K4-01`, supersedes it) | `setFilters` has exactly one caller — the toolbar's own handler, `qualityDashboard.tsx:223`. An entity switch renders the spinner branch at `qualityDashboard.tsx:398-405` *instead of* the toolbar, so it unmounts and its inputs re-seed from props on the next mount. The merged-search code (`qualityToolbar.tsx:39-52`) never runs against a stale `filters` prop | not repaired. The one-line prop-sync hardening was offered and **declined** by the owner (2026-12-13), because no behavioural case exists to test |
+| `V21-LEG1-K4-06` (P3) | **narrowed to latent** — mechanism real, no UI trigger | `snapshotSettings.tsx:286` renders `<Spinner>` *instead of* the form while a load is in flight, and Save/Reset — the only controls that start a load — live inside that form. Two loads cannot overlap through the rendered page; a StrictMode double-mount is the only overlapping path left | guard landed anyway as parity and defence in depth: `useLatestRequest` on `loadSettings`, `pgarciaq/koku-ui@417644ef5` (#1204). No red-first behavioural test is possible by construction, so a characterization test pins the serialization the guard assumes |
+
+The remaining 25 held: 12 P2 and 13 P3 confirmed as filed, with five mechanism
+or scope corrections carried in the issue bodies themselves (`K2-02`'s alias
+resolves to a substring *union*, not to empty results; `K2-03`'s affected
+family is VM/node/GPU, not PVC; `K4-04`'s banner is cleared by the reload, so
+the surviving symptom is a silent empty form; `K2-04` has six callers, not
+eight; `UI-A-02`'s grouped shape comes from the Group by control, not from the
+landing view). The slice's issues are #1201–#1213.
+
+This entry postdates the review report, so its `refuted` total (3) is a
+snapshot: with `V21-LEG7-K4-01` the campaign total is 4.
+
+## 7. Reproduce
 
 ```bash
 docs/audit/v21/slices/leg6/refute-security.md      # C1-C4, per claim
