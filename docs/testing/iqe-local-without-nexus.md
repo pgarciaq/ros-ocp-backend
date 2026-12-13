@@ -656,7 +656,31 @@ precomputed `*_variation_*` alias columns used for sorting).
   ```
 
 - The plugin file must be named **`cost_management.local.yaml`**
-  (literally `{plugin}.local.yaml`) — the loader ignores other names.
+  (literally `{plugin}.local.yaml`) — the loader ignores other names. The same
+  applies to the ROS plugin: a test that reads `application.ros_ocp.rest_api_address`
+  (the served-spec guards, `test_apispec.py`, the history tests) resolves it from
+  the **`ros_ocp_api`** REST client, whose `cost_onprem` default is
+  `hostname: "@jinja {{ main.get('ONPREM_KOKU_HOSTNAME') }}"` — also `none` when the
+  var is unset, even with `main.hostname` set. Without
+  `ros_ocp.local.yaml` those tests fail with
+  `HTTPSConnectionPool(host='none', port=443)`, which reads like a down target:
+
+  ```yaml
+  cost_onprem:
+    service_objects:
+      ros_ocp_api:
+        config:
+          hostname: "127.0.0.1:8000"
+          port: ""
+          scheme: http
+  ```
+
+  A `koku`-only config is enough for the tests that go through `call_api`; the
+  spec/history tests need this second override.
+- The config directory must be readable by the container's non-root user
+  (UID 1001 in the runner image). A bind mount owned by another UID fails at
+  collection with `PermissionError: … /iqe-local-config/settings.local.yaml`;
+  `podman cp` the two or three YAML files into the container instead.
 - The global `settings.local.yaml` keeps the identity (the same tenant
   as the seed).
 
