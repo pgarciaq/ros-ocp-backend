@@ -140,9 +140,9 @@ you claim is red.
 ## 6. Repairs that changed a finding
 
 The review is a snapshot; a repair recon reads the same lines again, at the
-implementation pin, with the issue's own acceptance in hand. Two of the 27
-`koku-ui` findings changed status there, and both are recorded because a fix
-that "closed" a finding it silently reshaped is not auditable either. Neither
+implementation pin, with the issue's own acceptance in hand. Three of the 27
+`koku-ui` findings changed status there, and each is recorded because a fix
+that "closed" a finding it silently reshaped is not auditable either. None
 is a rejection of the reviewer: the mechanisms named are real code. What moved
 is reachability and shape.
 
@@ -150,8 +150,9 @@ is reachability and shape.
 |---|---|---|---|
 | `V21-LEG1-K4-01` (P2) | **refuted** — trigger unreachable (record: `V21-LEG7-K4-01`, supersedes it) | `setFilters` has exactly one caller — the toolbar's own handler, `qualityDashboard.tsx:223`. An entity switch renders the spinner branch at `qualityDashboard.tsx:398-405` *instead of* the toolbar, so it unmounts and its inputs re-seed from props on the next mount. The merged-search code (`qualityToolbar.tsx:39-52`) never runs against a stale `filters` prop | not repaired. The one-line prop-sync hardening was offered and **declined** by the owner (2026-12-13), because no behavioural case exists to test |
 | `V21-LEG1-K4-06` (P3) | **narrowed to latent** — mechanism real, no UI trigger | `snapshotSettings.tsx:286` renders `<Spinner>` *instead of* the form while a load is in flight, and Save/Reset — the only controls that start a load — live inside that form. Two loads cannot overlap through the rendered page; a StrictMode double-mount is the only overlapping path left | guard landed anyway as parity and defence in depth: `useLatestRequest` on `loadSettings`, `pgarciaq/koku-ui@417644ef5` (#1204). No red-first behavioural test is possible by construction, so a characterization test pins the serialization the guard assumes |
+| `V21-LEG1-K3-02` (P2 → **re-graded P3**, #1209) | **narrowed to latent** — mechanism real, no user path to it | The inventory is rendered only while `report?.project` is truthy (`namespaceBreakdown.tsx:163`), and a term change refetches the detail report — so against an uncached term the inventory unmounts and remounts at page 1 by itself. The stale page survives only when the target term is already in the store. And nothing switches a term inside a breakdown: `optimizationsBreakdownToolbar.tsx` is a stub imported only by its own test | reset landed as a render-time guard on `namespace\|clusterUuid\|term\|engine`, `pgarciaq/koku-ui@017ed99bc`. Unlike `K4-06` a red-first test exists (the component held mounted with new props is exactly the cached-term path), and the live pair shows what it prevents: `21 - 4 of 4` with the "no optimizations" state before, `1 - 4 of 4` after |
 
-The remaining 25 held: 12 P2 and 13 P3 confirmed as filed, with five mechanism
+The remaining 24 held: 11 P2 and 13 P3 confirmed as filed, with five mechanism
 or scope corrections carried in the issue bodies themselves (`K2-02`'s alias
 resolves to a substring *union*, not to empty results; `K2-03`'s affected
 family is VM/node/GPU, not PVC; `K4-04`'s banner is cleared by the reload, so
