@@ -159,7 +159,16 @@ resolves to a substring *union*, not to empty results; `K2-03`'s affected
 family is VM/node/GPU, not PVC; `K4-04`'s banner is cleared by the reload, so
 the surviving symptom is a silent empty form; `K2-04` has six callers, not
 eight; `UI-A-02`'s grouped shape comes from the Group by control, not from the
-landing view). The slice's issues are #1201–#1213.
+landing view). The slice's issues are #1201–#1213. Four more were filed *by*
+these repairs rather than by the review, and a record ending at the original
+27 would lose them:
+
+| Filed | While repairing | What it is |
+|---|---|---|
+| #1215 (P2) | #1208 | `K2-02` was two tables wider than the repair: namespaces and HCP bound the alias too, so #1208 alone left the same over-match live. Closed at `c38d759f8`; the union harm was already pinned server-side (`TestResolveClusterFilterUUIDs`, `TestBuildSQLClauseWithFilterTypeMultipleParams`), so no lab mutation was manufactured for the proof |
+| #1216 (P2) | batch 3 | `snapshot_settings.cost_per_gib_month_usd` is the last money column in a binary float — the class `000074_savings_usd_to_cents` already ruled on, one column it did not reach |
+| #1217 (P3) | #1207 | the empty-rows branch returns above both signals, discarding a summary that loaded and silencing one that failed |
+| #1218 (P3) | #1215 | with the alias gone the fallback is visible: a row without a `cluster_uuid` sends `filter[cluster]=`, which the server drops, so the click widens to every cluster — latent, and koku's own empty-means-unrestricted semantics, so recorded rather than changed at one layer |
 
 This entry postdates the review report, so its `refuted` total (3) is a
 snapshot: with `V21-LEG7-K4-01` the campaign total is 4.
