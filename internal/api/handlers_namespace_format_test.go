@@ -22,11 +22,10 @@ import (
 )
 
 // The legacy handler has no CSV export (#536): requesting a CSV format must
-// fail closed with 406. This pins the legacy/Kruize route, which production
-// still serves directly when the Kruize flag is on
-// (plugins/namespace/plugin.go) — it says nothing about the default native
-// route, covered below. Empty tables still reach the format switch, so no
-// seeds are needed.
+// fail closed with 406. This pins that handler directly, because it is what
+// Kruize mode registers (plugins/namespace/plugin.go) — the default native
+// route never reaches it since #1169 retired the zero-row fallback. Empty
+// tables still reach the format switch, so no seeds are needed.
 func TestGetNamespaceRecommendationSetList_CSVFormat_Returns406(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	database.Pool = pool
@@ -35,7 +34,7 @@ func TestGetNamespaceRecommendationSetList_CSVFormat_Returns406(t *testing.T) {
 	app := echo.New()
 	v1 := app.Group("/api/cost-management/v1")
 	v1.Use(ros_middleware.Identity)
-	v1.GET("/recommendations/openshift/namespaces", api.GetNamespaceRecommendationSetListWithFallback)
+	v1.GET("/recommendations/openshift/namespaces", api.GetNamespaceRecommendationSetList)
 
 	for _, tc := range []struct {
 		name   string
@@ -89,9 +88,9 @@ func seedNativeNamespace(t *testing.T, ctx context.Context, pool *pgxpool.Pool) 
 	require.NoError(t, model.RefreshOrgNamespaceKeys(ctx, pool, testutil.TestOrgID))
 }
 
-// mountNamespaceFallback mounts the production default route: native first,
-// legacy fallback when native returns no rows.
-func mountNamespaceFallback() *echo.Echo {
+// mountNamespaceList mounts the production default route: the native list,
+// with no compatibility fallback behind it.
+func mountNamespaceList() *echo.Echo {
 	app := echo.New()
 	v1 := app.Group("/api/cost-management/v1")
 	v1.Use(ros_middleware.Identity)
@@ -99,13 +98,15 @@ func mountNamespaceFallback() *echo.Echo {
 	return app
 }
 
-// Empty native tables fall through to the legacy handler, so CSV still 406s
-// there — this pins the fallback leg's routing, not the format switch.
-func TestNamespaceFallback_EmptyDB_CSVFallsThroughTo406(t *testing.T) {
+// An empty page still answers the format the native route supports: 200 with
+// the header row. The list used to fall through to the legacy handler here,
+// which has no CSV branch, so the same request answered 406 while a populated
+// org got 200 — the export became unusable exactly when it was empty (#1169).
+func TestNamespaceList_EmptyDB_CSVServesHeader(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	database.Pool = pool
 	t.Cleanup(func() { database.Pool = nil })
-	app := mountNamespaceFallback()
+	app := mountNamespaceList()
 
 	for _, tc := range []struct {
 		name string
@@ -123,7 +124,12 @@ func TestNamespaceFallback_EmptyDB_CSVFallsThroughTo406(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			app.ServeHTTP(rec, req)
-			require.Equal(t, http.StatusNotAcceptable, rec.Code, rec.Body.String())
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+			lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+			require.Len(t, lines, 1, "an empty page writes exactly the header row")
+			assert.Equal(t, strings.Join(api.NativeNSCSVHeader, ","), lines[0])
 		})
 	}
 }
@@ -131,13 +137,13 @@ func TestNamespaceFallback_EmptyDB_CSVFallsThroughTo406(t *testing.T) {
 // Seeded native rows serve CSV 200 through the default route: routing the
 // same request to the legacy handler instead would 406, naming the routing
 // (not the format switch) on failure.
-func TestNamespaceFallback_Seeded_CSVServes200(t *testing.T) {
+func TestNamespaceList_Seeded_CSVServes200(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
 	database.Pool = pool
 	t.Cleanup(func() { database.Pool = nil })
 	seedNativeNamespace(t, ctx, pool)
-	app := mountNamespaceFallback()
+	app := mountNamespaceList()
 
 	// The seeded series ends yesterday, which the list's month-to-date default
 	// window excludes on the 1st of a month; pin the window so the assertion

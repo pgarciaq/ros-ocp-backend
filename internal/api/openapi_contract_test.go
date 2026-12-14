@@ -1622,6 +1622,12 @@ func seedOpenAPINamespaceRecommendation(t *testing.T, pool *pgxpool.Pool) (names
 	require.NotEmpty(t, results)
 	require.NoError(t, engine.WriteNamespaceRecommendations(ctx, pool, results))
 	require.NoError(t, engine.WriteNamespaceRecommendationHistory(ctx, pool, results))
+	// The ingest path refreshes the namespace key catalog after writing rows
+	// (services/report_processor.go), and the sweep re-derives it after pruning
+	// (engine/retention.go). Do the same here: since #1169 the list answers from
+	// the native query alone, so a fixture without catalog rows represents no
+	// reachable production state and would answer an empty page.
+	require.NoError(t, model.RefreshOrgNamespaceKeys(ctx, pool, orgID))
 
 	return model.NativeNamespaceID(testutil.TestClusterUUID, namespaceName)
 }
@@ -2931,8 +2937,6 @@ func TestOpenAPI_NamespaceAliasPaths_ResponseFields(t *testing.T) {
 			assert.Equal(t, float64(1), resp.Meta["count"])
 			assert.Equal(t, float64(1), resp.Meta["limit"])
 			assert.Equal(t, false, resp.Meta["has_next"])
-			// The Kruize fallback does not resolve a currency, so the field is
-			// present but empty there; presence, not a value, is the contract.
 			assert.Contains(t, resp.Meta, "currency")
 			assert.Contains(t, resp.Meta, "min_data_days", "the term data-window floor is served on every list page")
 
@@ -2951,8 +2955,9 @@ func TestOpenAPI_NamespaceAliasPaths_ResponseFields(t *testing.T) {
 	assertObjectHasSpecProperties(t, detail, rowSchema, "detail")
 	assert.Equal(t, namespaceID, detail["id"])
 
-	// The empty page takes the other branch (native miss, legacy fallback or an
-	// empty native page) and still serves the same envelope and meta shape.
+	// An org with no rows of its own still gets the same envelope and meta
+	// shape from the native empty page (#1169 retired the fallback that used to
+	// answer this org from a second dataset).
 	empty := setupContractTestEcho(t, pool, "org-openapi-ns-alias-empty")
 	emptyRec := makeContractRequest(t, empty, apiV1Prefix+"/recommendations/openshift/namespace?limit=1")
 	require.Equal(t, http.StatusOK, emptyRec.Code, "body: %s", emptyRec.Body.String())

@@ -748,10 +748,21 @@ func serveLegacyDetail(c echo.Context, orgID, idStr string, userPerms map[string
 	return c.JSON(http.StatusOK, recSet)
 }
 
-// GetNamespaceRecommendationSetListWithFallback tries the native namespace
-// engine first. A zero result falls back to the legacy Kruize JSONB path only
-// when that path can honour the request: a filter it cannot express keeps the
-// native (empty) answer (#1029).
+// GetNamespaceRecommendationSetListWithFallback serves the namespace list from
+// the native engine only. It does not fall back to the legacy Kruize JSONB path
+// at any point: an org with no native rows gets 200 and an empty page.
+//
+// The zero-row fallback is gone (#1169). Both readers read the same table, so
+// the fallback was a second projection of the same data with different
+// semantics, and it answered requests the native leg had just emptied with rows
+// it could not filter (it reads limit/offset, never `after`, and has no CSV
+// branch — an empty page 406'd where a populated one served 200; V21-LEG1-S07-01
+// and -02). Kruize mode registers GetNamespaceRecommendationSetList directly
+// (internal/plugins/namespace/plugin.go), so that handler is the legacy
+// primary, not a second leg of this one.
+//
+// The name is kept for the route wiring and its existing tests, matching the
+// container list (#1065); the list itself is the native engine's answer.
 func GetNamespaceRecommendationSetListWithFallback(c echo.Context) error {
 	xrhid, err := requireXRHID(c)
 	if err != nil {
@@ -789,23 +800,13 @@ func GetNamespaceRecommendationSetListWithFallback(c echo.Context) error {
 		})
 	}
 
-	if page.Count > 0 {
-		if !shouldSkipListEnrichment(apiListOptions) {
-			EnrichNativeNamespaceListResults(c.Request().Context(), OrgID, page.Results)
-		}
-		return serveNativeNamespaceList(c, page, apiListOptions, currency)
+	if !shouldSkipListEnrichment(apiListOptions) {
+		EnrichNativeNamespaceListResults(c.Request().Context(), OrgID, page.Results)
 	}
-
-	if !shouldFallbackToLegacyNamespace(c, page.Count, len(model.TagFiltersFromParams(queryParams)) > 0) {
-		// The native page is either non-empty or the request carries a filter
-		// the legacy mapper cannot honour — its honest answer is the native one
-		// (#1029). Tag filters have always pinned the native response: the
-		// legacy path cannot express them.
-		return serveNativeNamespaceList(c, page, apiListOptions, currency)
-	}
-
-	hlog.Info("native namespace engine returned 0 results, falling back to Kruize path")
-	return GetNamespaceRecommendationSetList(c)
+	// An empty page is the answer, not a signal to try another dataset: the
+	// legacy reader cannot honour `after`, the CSV format, or the filters the
+	// native mapper accepts (#1169).
+	return serveNativeNamespaceList(c, page, apiListOptions, currency)
 }
 
 func serveNativeNamespaceList(c echo.Context, page model.NativeNamespaceListPage, opts listoptions.ListOptions, currency string) error {

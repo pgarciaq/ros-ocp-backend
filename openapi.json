@@ -7140,16 +7140,6 @@
               }
             }
           },
-          "406": {
-            "description": "Requested response format is not supported. Note: CSV is supported via the 'format' query parameter or 'Accept: text/csv' header.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "503": {
             "description": "Service temporarily unavailable \u2014 database unreachable",
             "content": {
@@ -11259,16 +11249,6 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
-          "406": {
-            "description": "Requested response format is not supported. Note: CSV is supported via the 'format' query parameter or 'Accept: text/csv' header.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "503": {
             "description": "Service unavailable due to a database error",
             "content": {
@@ -13128,16 +13108,6 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
-          },
-          "406": {
-            "description": "Requested response format is not supported. Note: CSV is supported via the 'format' query parameter or 'Accept: text/csv' header.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           },
           "503": {
             "description": "Service unavailable due to a database error",

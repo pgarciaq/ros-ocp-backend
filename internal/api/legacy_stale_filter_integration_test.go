@@ -17,20 +17,23 @@ import (
 
 // #874 follow-up: the native lists apply filter[stale], but the legacy query
 // layer behind them builds its WHERE map in utils.go without a stale
-// predicate. Four list surfaces reach that layer:
+// predicate. Three list surfaces still reach that layer:
 //
-//   - the namespace list's Kruize fallback (GetNamespaceRecommendationSetList,
-//     taken when the native leg returns nothing),
 //   - the Kruize-mode container list (GetRecommendationSetList),
 //   - the deprecated /container compatibility list, and
 //   - the HCP list (flat and grouped, both through MapHCPQueryParameters).
 //
-// Their shared mappers are MapNamespaceQueryParameters and
-// mapContainerQueryParameters. Without the predicate an org whose rows are all
-// stale — the state right after the sweep marks an abandoned cluster and
-// prunes its catalog entries — gets them back from the fallback: the default
-// list served a dead cluster while filter[stale]=only returned the same rows,
-// so the two views were indistinguishable and the escape hatch proved nothing.
+// Their shared mapper is mapContainerQueryParameters. Without the predicate an
+// org whose rows are all stale — the state right after the sweep marks an
+// abandoned cluster and prunes its catalog entries — gets them back from the
+// legacy reader, so the default list and filter[stale]=only become
+// indistinguishable and the escape hatch proves nothing.
+//
+// The namespace list used to be a fourth surface here (its zero-row Kruize
+// fallback). #1169 retired that fallback, so the namespace entry in the fixture
+// below now proves the native answer: stale rows stay hidden by default and
+// appear only when asked for. It is kept because the default must not regress if
+// a reader is ever routed past the native path again.
 //
 // The fixture is a stale row on a cluster that stopped reporting 40 days ago,
 // with no catalog rows built (the sweep pruned them). The row is stale and the
@@ -124,7 +127,7 @@ func TestStaleFilter_HidesRowsThroughEveryLegacyList(t *testing.T) {
 	seedLegacyStaleFilterFixture(t, ctx)
 
 	surfaces := []struct{ name, path string }{
-		{"namespace fallback", "/api/cost-management/v1/recommendations/openshift/namespace"},
+		{"namespace list", "/api/cost-management/v1/recommendations/openshift/namespace"},
 		{"kruize container list", "/api/cost-management/v1/kruize/recommendations/openshift"},
 		{"compat container list", "/api/cost-management/v1/recommendations/openshift/container"},
 		{"hcp list", "/api/cost-management/v1/recommendations/openshift/hcp"},

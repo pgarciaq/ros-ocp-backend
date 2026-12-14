@@ -1,6 +1,6 @@
 # Namespace Recommendations
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-14
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/namespaces` (list),
@@ -83,7 +83,7 @@ See [Dual engine (cost vs performance)](dual-engine.md).
 | List filters | `filter[cluster]`, `filter[project]` (alias `filter[namespace]`), `filter[idle_state]`, `filter[stale]`, `filter[engine]`, `filter[category]`, `filter[tag:*]` |
 | List sorting | `order_by`: `cluster`, `project`, `last_reported`, and 12 `*_variation_*` columns |
 | History only | `filter[term]` (`short_term` / `medium_term` / `long_term`), `filter[engine]` |
-| CSV | Not supported on the namespace list endpoint (`?format=csv` returns **406** — use JSON list or container-list CSV with `filter[project]`) |
+| CSV | Supported (`?format=csv` or `Accept: text/csv`) — the header row is served even for an empty page |
 | Terms | `GET/PUT/DELETE .../settings/terms?recommendation_type=namespace` |
 | Business hours | Dual `all_hours` / `business_hours` sizing on detail when enabled — [Business hours](business-hours.md) |
 

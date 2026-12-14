@@ -23,6 +23,14 @@ import (
 
 func insertNativeNamespaceRec(t *testing.T, orgID, namespace string, stale bool) {
 	t.Helper()
+	insertNamespaceRecTerm(t, orgID, namespace, "medium", "cost", stale)
+}
+
+// insertNamespaceRecTerm inserts one native namespace row with an explicit
+// (term, engine) projection, so a fixture can match the pair a compatibility
+// reader pins (short/cost) without depending on the default.
+func insertNamespaceRecTerm(t *testing.T, orgID, namespace, term, engine string, stale bool) {
+	t.Helper()
 	ctx := context.Background()
 	pool := database.GetPool()
 	monEnd := time.Now().UTC()
@@ -30,8 +38,8 @@ func insertNativeNamespaceRec(t *testing.T, orgID, namespace string, stale bool)
 	_, err := pool.Exec(ctx, `
 		DELETE FROM namespace_recommendation_sets
 		WHERE org_id = $1 AND cluster_uuid = $2 AND namespace_name = $3
-		  AND term = 'medium' AND engine = 'cost'`,
-		orgID, testutil.TestClusterUUID, namespace,
+		  AND term = $4 AND engine = $5`,
+		orgID, testutil.TestClusterUUID, namespace, term, engine,
 	)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `
@@ -45,13 +53,13 @@ func insertNativeNamespaceRec(t *testing.T, orgID, namespace string, stale bool)
 			variation_memory_request_pct, variation_memory_limit_pct,
 			confidence_level, notification_codes, monitoring_start_time, monitoring_end_time, updated_at
 		) VALUES (
-			$1, $2, $3, 'medium', 'cost', $4,
+			$1, $2, $3, $4, $5, $6,
 			4000, 8000, 8388608, 16777216,
 			5000, 10000, 10485760, 20971520,
 			-10, -10, -10, -10,
-			0.9, '{}', $6, $5, NOW()
+			0.9, '{}', $8, $7, NOW()
 		)`,
-		orgID, testutil.TestClusterUUID, namespace, stale, monEnd, monStart,
+		orgID, testutil.TestClusterUUID, namespace, term, engine, stale, monEnd, monStart,
 	)
 	require.NoError(t, err)
 }

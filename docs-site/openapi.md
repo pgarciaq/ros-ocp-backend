@@ -1,6 +1,6 @@
 # API Specification
 
-> **Last verified:** 2026-12-12
+> **Last verified:** 2026-12-14
 
 The ROS-OCP Backend API is documented using the OpenAPI 3.0 specification.
 
@@ -25,7 +25,6 @@ and the code names the layer that refused:
 | `401` | identity middleware | `x-rh-identity` missing or undecodable |
 | `403` | entitlement / RBAC | Unentitled identity, or no grant covering the resource |
 | `404` | handler | Unknown or invisible row, or a feature-switched / plugin-disabled path |
-| `406` | handler | The namespace list has no CSV rendering |
 | `422` | handler | A settings term named in the body is locked by an environment variable |
 | `429` | rate limiter | Too many requests |
 | `500` | handler | A defect or internal invariant — not a dependency |
