@@ -1,10 +1,11 @@
 # #1172 — the served list contract: A, B (CSV window, filter drops) and C, D, F
 
-Status: A/B shipped (`3547323d`); C/D/F implemented, awaiting owner review
+Status: shipped — A/B `3547323d`, C/D/F `31c28b8d`; #1172 closed
 Issue: #1172
 Slice: A (CSV export window), B (the filter drops this slice owns), C (cursor
 sort values), D (compute-at-read model reschedule), F (guard vs registration).
-E (response-shape call on `cpu_cores_freed`) is a separate issue.
+E split by owner decision: #1224 (`cpu_cores_freed` truncation), #1225
+(cluster detail answers 503 for a user filter error).
 Related: #1028 (the original six-site census), #1065 (`filter[stale]` validation),
 #997 (term include/exclude split), #970 (cluster three-mode contract), #1169
 (retired the native zero-row fallback), #1219/#1220/#1221 (P3s from the #1169 slice).
