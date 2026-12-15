@@ -275,7 +275,7 @@ in risk classification only; no tighten/raise path for object counts).
 
 | Resource | Monthly savings | Capacity freed |
 |----------|-----------------|----------------|
-| CPU / memory request | Yes (hourly rates × 730 h/month) | `cpu_cores_freed`, `memory_bytes` |
+| CPU / memory request | Yes (hourly rates × 730 h/month) | `cpu_millicores`, `memory_bytes` |
 | Storage request | Yes when `storage_gb_request_per_month` (or usage fallback) is in effective rates | `storage_request_bytes` |
 | Pods | No monetary estimate | `pods_freed` on tighten only |
 

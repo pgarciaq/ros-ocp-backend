@@ -1,6 +1,6 @@
 # ClusterResourceQuota Recommendations
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-15
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/cluster-quota/`  
@@ -282,7 +282,7 @@ per resource (CPU request, memory request, storage request, pods, etc.).
         "pods_percent": 24
       },
       "capacity_freed": {
-        "cpu_cores_freed": 104,
+        "cpu_millicores": 104000,
         "memory_bytes": 603387187152,
         "storage_request_bytes": 21474836480,
         "pods_freed": 100
@@ -313,7 +313,7 @@ per resource (CPU request, memory request, storage request, pods, etc.).
       "cluster_uuid": "550e8400-e29b-41d4-a716-446655440001",
       "count": 3,
       "capacity_freed": {
-        "cpu_cores_freed": 12,
+        "cpu_millicores": 12000,
         "memory_bytes": 85899345920,
         "storage_request_bytes": 10737418240,
         "pods_freed": 5
@@ -330,7 +330,7 @@ On **tighten** rows (and summed in `group_by[cluster]`), `capacity_freed` includ
 
 | Key | Description |
 |-----|-------------|
-| `cpu_cores_freed` | CPU request cores that could be reclaimed |
+| `cpu_millicores` | CPU request millicores that could be reclaimed — the stored unit; divide by 1000 for cores |
 | `memory_bytes` | Memory request bytes that could be reclaimed |
 | `storage_request_bytes` | Storage request bytes that could be reclaimed |
 | `pods_freed` | Pod slots that could be reclaimed (count only — no dollar estimate) |

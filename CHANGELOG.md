@@ -136,6 +136,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`cluster-quota` serves `capacity_freed.cpu_millicores`, not a truncated
+  `cpu_cores_freed` ([#1224](https://github.com/pgarciaq/ros-ocp-backend/issues/1224)):**
+  breaking. Every cluster-quota surface (list, `group_by[cluster]`, detail, and
+  the engine-recomputed projection) divided the stored millicore count by 1000
+  into an integer core count, so a 1,201 mC saving was served as 1 core and a
+  999 mC saving as 0 — while the container-quota surface in the same package
+  already served `cpu_millicores` and the shipped `koku-ui-ros` type for the
+  cluster response is `QuotaCapacityFreed`, whose only CPU key is
+  `cpu_millicores`. The cluster response now uses that same type and serves the
+  stored unit; consumers divide by 1000 for cores. The CSV column
+  `capacity_freed_cpu_cores` becomes `capacity_freed_cpu_millicores`, matching
+  the container export. Presence is now one rule for both quota families: a row
+  whose freed capacity is all zero omits `capacity_freed` instead of serving an
+  object of zeros. No migration and no engine change — `#1164` had already made
+  the stored column millicores.
+
 - **The document lists both spellings, and three guards hold it to the code
   ([#1193](https://github.com/pgarciaq/ros-ocp-backend/issues/1193)):**
   [#1136](https://github.com/pgarciaq/ros-ocp-backend/issues/1136) taught one

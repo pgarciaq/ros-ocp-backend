@@ -21141,28 +21141,6 @@
           }
         }
       },
-      "ClusterQuotaCapacityFreed": {
-        "type": "object",
-        "description": "Capacity the recommended cluster quota would release.",
-        "properties": {
-          "cpu_cores_freed": {
-            "type": "integer"
-          },
-          "memory_bytes": {
-            "type": "integer"
-          },
-          "storage_request_bytes": {
-            "type": "integer"
-          },
-          "pods_freed": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "cpu_cores_freed",
-          "memory_bytes"
-        ]
-      },
       "ClusterQuotaListMeta": {
         "type": "object",
         "properties": {
@@ -21224,7 +21202,7 @@
             "$ref": "#/components/schemas/ClusterQuotaUtilizationPercents"
           },
           "capacity_freed": {
-            "$ref": "#/components/schemas/ClusterQuotaCapacityFreed"
+            "$ref": "#/components/schemas/QuotaCapacityFreed"
           },
           "estimated_savings": {
             "nullable": true,
@@ -21308,7 +21286,7 @@
             "$ref": "#/components/schemas/ClusterQuotaUtilizationPercents"
           },
           "capacity_freed": {
-            "$ref": "#/components/schemas/ClusterQuotaCapacityFreed"
+            "$ref": "#/components/schemas/QuotaCapacityFreed"
           },
           "estimated_savings": {
             "nullable": true,

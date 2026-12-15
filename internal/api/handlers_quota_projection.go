@@ -238,7 +238,7 @@ func clusterQuotaListItemFromRec(base ClusterQuotaRecommendationListItem, rec en
 	item.RiskLevel = rec.RiskLevel
 	item.QuotaRecommended = clusterQuotaResourceValuesFromBundle(rec.Recommended, rec.StorageRecommendedBytes, rec.PodsRecommended)
 	item.Utilization = clusterQuotaUtilFromEngine(rec)
-	item.CapacityFreed = clusterQuotaCapacityFreedFromEngine(rec.CapacityFreed)
+	item.CapacityFreed = quotaCapacityFreedFromEngine(rec.CapacityFreed)
 	if rec.EstimatedSavingsCents > 0 {
 		item.EstimatedSavings = money.FormatCentsToAmountPtr(&rec.EstimatedSavingsCents, currency)
 	} else {
@@ -320,18 +320,6 @@ func clusterQuotaUtilFromEngine(rec engine.ClusterQuotaRec) *ClusterQuotaUtiliza
 
 func quotaCapacityFreedFromEngine(freed engine.QuotaCapacityFreed) *QuotaCapacityFreedResponse {
 	return quotaCapacityFreedFromTotals(freed.CPUMillicores, freed.MemoryBytes, freed.StorageBytes, freed.PodsFreed)
-}
-
-func clusterQuotaCapacityFreedFromEngine(freed engine.QuotaCapacityFreed) *ClusterQuotaCapacityFreedResponse {
-	if freed.CPUMillicores == 0 && freed.MemoryBytes == 0 && freed.StorageBytes == 0 && freed.PodsFreed == 0 {
-		return nil
-	}
-	return &ClusterQuotaCapacityFreedResponse{
-		CPUCoresFreed:       freed.CPUMillicores / 1000,
-		MemoryBytes:         freed.MemoryBytes,
-		StorageRequestBytes: freed.StorageBytes,
-		PodsFreed:           freed.PodsFreed,
-	}
 }
 
 func int64Val(v *int64) int64 {

@@ -246,7 +246,7 @@ var clusterQuotaRecCSVHeader = []string{
 	"quota_recommended_storage_request_bytes", "quota_recommended_pods",
 	"utilization_cpu_request_percent", "utilization_memory_request_percent",
 	"utilization_storage_request_percent", "utilization_pods_percent",
-	"capacity_freed_cpu_cores", "capacity_freed_memory_bytes",
+	"capacity_freed_cpu_millicores", "capacity_freed_memory_bytes",
 	"capacity_freed_storage_request_bytes", "capacity_freed_pods",
 	"estimated_savings_value", "estimated_savings_units", "namespaces",
 	"notification_codes", "count",
@@ -359,13 +359,13 @@ const (
 	clusterQuotaFreedPods
 )
 
-func clusterQuotaCapacityFreedCSV(v *ClusterQuotaCapacityFreedResponse, field clusterQuotaFreedField) string {
+func clusterQuotaCapacityFreedCSV(v *QuotaCapacityFreedResponse, field clusterQuotaFreedField) string {
 	if v == nil {
 		return ""
 	}
 	switch field {
 	case clusterQuotaFreedCPU:
-		return strconv.FormatInt(v.CPUCoresFreed, 10)
+		return strconv.FormatInt(v.CPUMillicores, 10)
 	case clusterQuotaFreedMem:
 		return strconv.FormatInt(v.MemoryBytes, 10)
 	case clusterQuotaFreedStorage:

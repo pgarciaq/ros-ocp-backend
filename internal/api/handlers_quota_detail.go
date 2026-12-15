@@ -50,7 +50,7 @@ type ClusterQuotaRecommendationDetailResponse struct {
 	QuotaUsed          *ClusterQuotaResourceValues                   `json:"quota_used,omitempty"`
 	QuotaRecommended   *ClusterQuotaResourceValues                   `json:"quota_recommended,omitempty"`
 	Utilization        *ClusterQuotaUtilizationPercents              `json:"utilization,omitempty"`
-	CapacityFreed      *ClusterQuotaCapacityFreedResponse            `json:"capacity_freed,omitempty"`
+	CapacityFreed      *QuotaCapacityFreedResponse                   `json:"capacity_freed,omitempty"`
 	EstimatedSavings   *money.MoneyAmount                            `json:"estimated_savings,omitempty"`
 	Notifications      map[string]notifications.NotificationEntry    `json:"notifications,omitempty"`
 	Namespaces         []string                                      `json:"namespaces,omitempty"`
@@ -559,14 +559,8 @@ func scanClusterQuotaDetailRow(rows clusterQuotaRowScanner, currency string) (Cl
 	item.QuotaUsed = clusterQuotaValuesFromNull(cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed)
 	item.QuotaRecommended = clusterQuotaValuesFromNull(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)
 	item.Utilization = clusterQuotaUtilFromNull(cpuReqUtil, memReqUtil, storageUtil, podsUtil)
-	if cpuMillicoresFreed.Valid || memFreed.Valid || storageFreed.Valid || podsFreed.Valid {
-		item.CapacityFreed = &ClusterQuotaCapacityFreedResponse{
-			CPUCoresFreed:       nullInt64Val(cpuMillicoresFreed) / 1000,
-			MemoryBytes:         nullInt64Val(memFreed),
-			StorageRequestBytes: nullInt64Val(storageFreed),
-			PodsFreed:           nullInt64Val(podsFreed),
-		}
-	}
+	// #1224: serve the stored unit (millicores); conversion is the consumer's.
+	item.CapacityFreed = quotaCapacityFreedFromNull(cpuMillicoresFreed, memFreed, storageFreed, podsFreed)
 	if savings.Valid && savings.Int64 > 0 {
 		item.EstimatedSavings = money.FormatCentsToAmountPtr(&savings.Int64, currency)
 	}

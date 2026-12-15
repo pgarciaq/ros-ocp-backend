@@ -40,14 +40,6 @@ type ClusterQuotaUtilizationPercents struct {
 	PodsPercent           *float64 `json:"pods_percent,omitempty"`
 }
 
-// ClusterQuotaCapacityFreedResponse is capacity that could be reclaimed by tightening CRQ.
-type ClusterQuotaCapacityFreedResponse struct {
-	CPUCoresFreed       int64 `json:"cpu_cores_freed"`
-	MemoryBytes         int64 `json:"memory_bytes"`
-	StorageRequestBytes int64 `json:"storage_request_bytes,omitempty"`
-	PodsFreed           int64 `json:"pods_freed,omitempty"`
-}
-
 // ClusterQuotaRecommendationListResponse wraps cluster-quota list output.
 type ClusterQuotaRecommendationListResponse struct {
 	Meta struct {
@@ -73,7 +65,7 @@ type ClusterQuotaRecommendationListItem struct {
 	QuotaUsed          *ClusterQuotaResourceValues                `json:"quota_used,omitempty"`
 	QuotaRecommended   *ClusterQuotaResourceValues                `json:"quota_recommended,omitempty"`
 	Utilization        *ClusterQuotaUtilizationPercents           `json:"utilization,omitempty"`
-	CapacityFreed      *ClusterQuotaCapacityFreedResponse         `json:"capacity_freed,omitempty"`
+	CapacityFreed      *QuotaCapacityFreedResponse                `json:"capacity_freed,omitempty"`
 	EstimatedSavings   *money.MoneyAmount                         `json:"estimated_savings,omitempty"`
 	Notifications      map[string]notifications.NotificationEntry `json:"notifications,omitempty"`
 	Namespaces         []string                                   `json:"namespaces,omitempty"`
@@ -449,14 +441,8 @@ func getClusterQuotaRecommendationsGrouped(
 			ClusterUUID: groupKey,
 			Count:       count,
 		}
-		if cpuMillicoresFreed > 0 || memFreed > 0 || storageFreed > 0 || podsFreed > 0 {
-			item.CapacityFreed = &ClusterQuotaCapacityFreedResponse{
-				CPUCoresFreed:       cpuMillicoresFreed / 1000,
-				MemoryBytes:         memFreed,
-				StorageRequestBytes: storageFreed,
-				PodsFreed:           podsFreed,
-			}
-		}
+		// #1224: serve the stored unit — millicores — and let the consumer divide.
+		item.CapacityFreed = quotaCapacityFreedFromTotals(cpuMillicoresFreed, memFreed, storageFreed, podsFreed)
 		if savingsCents > 0 {
 			rowStoredCurrency := fetchClusterCurrency(ctx, orgID, groupKey)
 			rowRate := fetchExchangeRate(ctx, orgID, rowStoredCurrency, userCurrency)
@@ -538,14 +524,9 @@ func scanClusterQuotaListItem(rows clusterQuotaRowScanner, currency string) (Clu
 	item.QuotaRecommended = clusterQuotaValuesFromNull(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)
 	item.Utilization = clusterQuotaUtilFromNull(cpuReqUtil, memReqUtil, storageUtil, podsUtil)
 	item.rawMaxUtilPercent = maxNullInt64(cpuReqUtil, memReqUtil, storageUtil, podsUtil)
-	if cpuMillicoresFreed.Valid || memFreed.Valid || storageFreed.Valid || podsFreed.Valid {
-		item.CapacityFreed = &ClusterQuotaCapacityFreedResponse{
-			CPUCoresFreed:       nullInt64Val(cpuMillicoresFreed) / 1000,
-			MemoryBytes:         nullInt64Val(memFreed),
-			StorageRequestBytes: nullInt64Val(storageFreed),
-			PodsFreed:           nullInt64Val(podsFreed),
-		}
-	}
+	// #1224: one presence rule for both quota families — a valid zero is no
+	// capacity freed, not an object that claims a saving and denies it.
+	item.CapacityFreed = quotaCapacityFreedFromNull(cpuMillicoresFreed, memFreed, storageFreed, podsFreed)
 	if savings.Valid && savings.Int64 > 0 {
 		v := savings.Int64
 		item.rawSavingsCents = &v

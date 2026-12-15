@@ -251,7 +251,8 @@ func TestGetClusterQuotaRecommendations_GroupByCluster(t *testing.T) {
 	require.NotNil(t, byCluster[clusterA].EstimatedSavings)
 	assert.Equal(t, "30.00", byCluster[clusterA].EstimatedSavings.Value)
 	require.NotNil(t, byCluster[clusterA].CapacityFreed)
-	assert.Equal(t, int64(4), byCluster[clusterA].CapacityFreed.CPUCoresFreed)
+	// #1224: two rows of 2000 mC each, served as the stored unit.
+	assert.Equal(t, int64(4000), byCluster[clusterA].CapacityFreed.CPUMillicores)
 
 	require.Contains(t, byCluster, clusterB)
 	assert.Equal(t, 1, byCluster[clusterB].Count)
@@ -335,7 +336,7 @@ func TestGetClusterQuotaRecommendations_CapacityFreedAllKeys(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.Data, 1)
 	require.NotNil(t, resp.Data[0].CapacityFreed)
-	assert.Equal(t, int64(2), resp.Data[0].CapacityFreed.CPUCoresFreed)
+	assert.Equal(t, int64(2000), resp.Data[0].CapacityFreed.CPUMillicores)
 	assert.Equal(t, int64(1073741824), resp.Data[0].CapacityFreed.MemoryBytes)
 	assert.Equal(t, int64(5368709120), resp.Data[0].CapacityFreed.StorageRequestBytes)
 	assert.Equal(t, int64(5), resp.Data[0].CapacityFreed.PodsFreed)
@@ -871,6 +872,6 @@ func TestGetClusterQuotaRecommendations_SubCoreFreedCPUReachesTheGroupSum(t *tes
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.Data, 1)
 	require.NotNil(t, resp.Data[0].CapacityFreed)
-	assert.Equal(t, int64(1), resp.Data[0].CapacityFreed.CPUCoresFreed,
-		"1200 mC must sum to one core, not disappear")
+	assert.Equal(t, int64(1200), resp.Data[0].CapacityFreed.CPUMillicores,
+		"1200 mC must survive as 1200 mC: 1.2 cores truncated to 1 loses a fifth of the saving")
 }

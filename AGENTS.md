@@ -56,6 +56,7 @@ there, do not invest further in the chart.
 
 **Approval gate.** Propose the diff or plan first and wait for review. Do not commit or push without explicit instruction for that change — approval of an approach ("OK", "looks good") is not approval to ship it. Skill-directed commits (e.g. properly-implement-feature step 3.5) also wait for a go-ahead.
 **Scope.** An instruction without a repo qualifier (`commit and push`) covers every repository holding your changes — confirm scope explicitly rather than assuming ros-ocp-backend-only.
+**Units in API responses.** Serve the stored integer unit — CPU in millicores, memory and storage in bytes, counts and durations in their stored integer — and let the consumer convert for display. A display-unit field (`*_cores`, `*_gib`) is allowed only *beside* the exact stored-unit field it derives from (`total_restore_size_bytes` + `total_restore_size_gib`), never instead of it. `internal/api/served_units_test.go` fails on a new `*_cores` field without an allowlist entry carrying its justification; #1224 is the case that produced the rule (a `millicores / 1000` served as `cpu_cores_freed` turned a 999 mC saving into zero).
 
 **Images.** Unique tags (`feature-$(date -u +%Y%m%d%H%M)`). `imagePullPolicy: IfNotPresent` will keep a stale image if you reuse a tag. Check build-host and node arch (`uname -m`, `oc get nodes … architecture`) before `--platform`. SNO does not imply aarch64.
 
