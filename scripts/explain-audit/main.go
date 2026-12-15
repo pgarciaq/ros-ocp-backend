@@ -234,6 +234,110 @@ func buildQueryCases(ctx context.Context, pool *pgxpool.Pool, db *gorm.DB) []que
 	cases = append(cases, queryCase{"pvc", "count_org", orgLarge, `
 		SELECT COUNT(*) FROM pvc_recommendation_sets WHERE org_id = $1 AND term = 'medium'`, []any{orgLarge}})
 
+	// --- VM recommendations and their readers (#1188 cost line) ---
+	// Measured before the fix so the identical statements can be re-run after it.
+	// The four list shapes are: the unqualified read, the cluster grant, a
+	// request's single-namespace filter, and the grant set the fix composes in.
+	vmClusters := clustersLarge
+	vmName := mustScalar(ctx, pool, `
+		SELECT vm_name FROM vm_recommendations
+		WHERE org_id = $1 AND cluster_uuid::text = $2 AND term = 'medium_term' AND engine = 'cost'
+		ORDER BY vm_name, namespace LIMIT 1`, orgLarge, largeCluster)
+	vmNS := mustScalar(ctx, pool, `
+		SELECT namespace FROM vm_recommendations
+		WHERE org_id = $1 AND cluster_uuid::text = $2 AND term = 'medium_term' AND engine = 'cost'
+		  AND vm_name = $3
+		ORDER BY namespace LIMIT 1`, orgLarge, largeCluster, vmName)
+	vmNamespaceSet := mustStringsFlat(ctx, pool, `
+		SELECT namespace FROM (
+			SELECT DISTINCT namespace FROM vm_recommendations
+			WHERE org_id = $1 AND cluster_uuid::text = $2
+		) ns ORDER BY namespace LIMIT 10`, orgLarge, largeCluster)
+
+	sql, args = vmListSQL(nil, "", nil)
+	cases = append(cases, queryCase{"vm_list", "unqualified_page_1", orgLarge, sql, args})
+	sql, args = vmListSQL(vmClusters, "", nil)
+	cases = append(cases, queryCase{"vm_list", "cluster_grant_page_1", orgLarge, sql, args})
+	sql, args = vmListSQL(vmClusters, vmNS, nil)
+	cases = append(cases, queryCase{"vm_list", "namespace_equality", orgLarge, sql, args})
+	sql, args = vmListSQL(vmClusters, "", vmNamespaceSet)
+	cases = append(cases, queryCase{"vm_list", "namespace_grant_set", orgLarge, sql, args})
+	cases = append(cases, queryCase{"vm_list", "count_org", orgLarge,
+		`SELECT COUNT(*) FROM vm_recommendations WHERE org_id = $1`, []any{orgLarge}})
+	cases = append(cases, queryCase{"vm_list", "count_namespace_grant_set", orgLarge,
+		`SELECT COUNT(*) FROM vm_recommendations WHERE org_id = $1 AND namespace = ANY($2)`,
+		[]any{orgLarge, vmNamespaceSet}})
+
+	// Grouped list (handlers_vm_recs_group.go): the count and one page per
+	// group column, both over the same cluster set.
+	for _, g := range []struct{ name, col string }{
+		{"cluster", "cluster_uuid"},
+		{"project", "namespace"},
+	} {
+		cases = append(cases, queryCase{"vm_grouped", "by_" + g.name + "_count", orgLarge,
+			`SELECT COUNT(DISTINCT ` + g.col + `) FROM vm_recommendations v
+			 WHERE v.org_id = $1 AND v.cluster_uuid::text = ANY($2)`,
+			[]any{orgLarge, vmClusters}})
+		cases = append(cases, queryCase{"vm_grouped", "by_" + g.name + "_page", orgLarge, `
+			SELECT g.group_key, g.row_count, g.savings_cents, ''::text AS cluster_alias
+			FROM (
+				SELECT ` + g.col + ` AS group_key, COUNT(*) AS row_count,
+					COALESCE(SUM(v.estimated_savings_cents), 0) AS savings_cents
+				FROM vm_recommendations v
+				WHERE v.org_id = $1 AND v.cluster_uuid::text = ANY($2)
+				GROUP BY ` + g.col + `
+			) g ORDER BY g.group_key ASC LIMIT 11 OFFSET 0`,
+			[]any{orgLarge, vmClusters}})
+	}
+
+	// Detail history (vm_rec_history.go): count then page, the two statements
+	// every history request runs.
+	{
+		histArgs := []any{orgLarge, vmClusters, vmName, vmNS, "medium_term", "cost"}
+		cases = append(cases, queryCase{"vm_history", "count", orgLarge, `
+			SELECT COUNT(*) FROM vm_recommendation_history
+			WHERE org_id = $1 AND cluster_id = ANY($2) AND vm_name = $3 AND namespace = $4
+			  AND term = $5 AND engine = $6`, histArgs})
+		cases = append(cases, queryCase{"vm_history", "page", orgLarge, `
+			SELECT id, org_id, cluster_id, vm_name, namespace, term, engine,
+				recommended_vcpu, recommended_memory_gib, recommended_instance_type,
+				gpu_classification, recommended_gpu_action, category, confidence, created_at
+			FROM vm_recommendation_history
+			WHERE org_id = $1 AND cluster_id = ANY($2) AND vm_name = $3 AND namespace = $4
+			  AND term = $5 AND engine = $6
+			ORDER BY created_at DESC LIMIT 21 OFFSET 0`, histArgs})
+
+		// Hourly activity (handlers_vm_hourly.go): the window read, then the
+		// re-anchor probe the route runs only when the window comes back empty.
+		cases = append(cases, queryCase{"vm_hourly", "window_7d", orgLarge, `
+			SELECT report_date, hour,
+				   cpu_usage_p95_mc, mem_usage_p95_kib, sample_count,
+				   disk_read_iops_p95, disk_write_iops_p95
+			FROM hourly_vm_digests
+			WHERE org_id = $1
+			  AND cluster_uuid = $2::uuid
+			  AND namespace = $3
+			  AND vm_name = $4
+			  AND report_date >= $5::date
+			ORDER BY report_date, hour`,
+			[]any{orgLarge, largeCluster, vmNS, vmName, "2026-05-18"}})
+		cases = append(cases, queryCase{"vm_hourly", "latest_report_date_probe", orgLarge, `
+			SELECT MAX(report_date) FROM hourly_vm_digests
+			WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = $3 AND vm_name = $4`,
+			[]any{orgLarge, largeCluster, vmNS, vmName}})
+	}
+
+	// Instance-type catalog and its preference summary: the two reads the #1188
+	// deny skips for a cluster-grain-denied caller.
+	cases = append(cases, queryCase{"vm_instance_types", "catalog", orgLarge, `
+		SELECT name, series, vcpu, memory_gib, gpus, collected_at
+		FROM cluster_instance_types
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid
+		ORDER BY name`, []any{orgLarge, largeCluster}})
+	cases = append(cases, queryCase{"vm_instance_types", "preferences", orgLarge, `
+		SELECT preferences, vm_preferences FROM cluster_vm_preferences_meta
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid`, []any{orgLarge, largeCluster}})
+
 	// --- Savings summary ---
 	cases = append(cases, queryCase{"savings", "by_plugin", orgLarge, `
 		SELECT
@@ -482,6 +586,53 @@ func namespaceListSQL(lim, offset int, keyset bool, clusterFilter string) string
 			OFFSET %d LIMIT %d
 		) page ON page.cluster_uuid = ns.cluster_uuid AND page.namespace_name = ns.namespace_name
 		WHERE ns.stale = false ORDER BY ns.updated_at DESC, ns.term`, filter, offset, lim+1)
+}
+
+// vmAliasJoinSQL mirrors model.ClusterAliasJoin for vm_recommendations (#1090).
+// It is part of the VM list statement's cost: one LATERAL probe per candidate
+// row, so an audit that dropped it would measure a query nobody runs.
+const vmAliasJoinSQL = `
+		LEFT JOIN LATERAL (
+			SELECT c.cluster_alias FROM clusters c
+			WHERE c.org_id = vm_recommendations.org_id
+			  AND c.cluster_uuid = vm_recommendations.cluster_uuid
+			ORDER BY c.last_reported_at DESC NULLS LAST
+			LIMIT 1
+		) ca ON true`
+
+// vmListSQL reproduces ListVMRecommendations' statement for the #1188 cost line.
+// clusterUUIDs nil plus an empty namespace reproduces the unqualified read a
+// wildcard caller makes; the equality reproduces a request's filter[project];
+// namespaceSet reproduces the grant predicate the fix composes in.
+//
+// The projection is narrowed to the keyset index's columns plus id, category and
+// estimated_savings_cents: wide enough that no index covers it — so the plan
+// keeps the heap access the real 57-column statement has — and short enough to
+// read. The ORDER BY and the LATERAL alias join are the handler's, verbatim.
+func vmListSQL(clusterUUIDs []string, namespace string, namespaceSet []string) (string, []any) {
+	where := "\n\t\tWHERE org_id = $1"
+	args := []any{orgLarge}
+	idx := 2
+	if len(clusterUUIDs) > 0 {
+		where += fmt.Sprintf(" AND cluster_uuid::text = ANY($%d)", idx)
+		args = append(args, clusterUUIDs)
+		idx++
+	}
+	if namespace != "" {
+		where += fmt.Sprintf(" AND namespace = $%d", idx)
+		args = append(args, namespace)
+		idx++
+	}
+	if len(namespaceSet) > 0 {
+		where += fmt.Sprintf(" AND namespace = ANY($%d)", idx)
+		args = append(args, namespaceSet)
+	}
+	return `
+		SELECT id, cluster_uuid, vm_name, namespace, term, engine, category, estimated_savings_cents,
+			COALESCE(ca.cluster_alias, vm_recommendations.cluster_uuid::text)
+		FROM vm_recommendations` + vmAliasJoinSQL + where + `
+		ORDER BY vm_name ASC NULLS LAST, cluster_uuid ASC, vm_name ASC, namespace ASC, term ASC, engine ASC
+		LIMIT ` + fmt.Sprint(limit+1) + ` OFFSET 0`, args
 }
 
 func fleetByClusterSQL() string {

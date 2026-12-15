@@ -42,6 +42,11 @@ TRUNCATE TABLE
     recommendation_quality,
     org_recommendation_stats,
     recommendation_thresholds,
+    vm_recommendations,
+    vm_recommendation_history,
+    hourly_vm_digests,
+    cluster_instance_types,
+    cluster_vm_preferences_meta,
     clusters,
     rh_accounts
 RESTART IDENTITY CASCADE;
@@ -511,6 +516,173 @@ SELECT
 FROM cluster_map cm
 WHERE cm.org_id = 'org-large';
 
+-- ---------------------------------------------------------------------------
+-- VM recommendations (#1188 cost line)
+--
+-- The VM plugin's readers — flat list, grouped list, detail, history, hourly
+-- activity and the instance-type catalog — had no fixtures here, so the
+-- namespace-scope cost line had nothing to measure against. Volumes follow the
+-- container ratios: a VM population of ~10% of the container count, with the 6
+-- rows per VM (3 terms x 2 engines) the recommender persists.
+--
+-- Namespaces reuse the `ns-%04d` grid seeded above, and each namespace stays on
+-- the single cluster that grid assigned it, so a project-scoped reader has a
+-- realistic set to narrow to and a cluster grant has a set to widen to.
+-- ---------------------------------------------------------------------------
+CREATE TEMP TABLE vm_scale (org_id text PRIMARY KEY, vms int) ON COMMIT DROP;
+INSERT INTO vm_scale VALUES
+    ('org-small',    200),
+    ('org-medium',  5000),
+    ('org-large',  20000);
+
+INSERT INTO vm_recommendations (
+    org_id, cluster_uuid, vm_name, namespace, node_name, guest_os,
+    current_vcpu, current_memory_gib, current_disk_gib, current_instance_type,
+    recommended_vcpu, recommended_memory_gib, recommended_instance_type, recommended_series,
+    guest_agent_detected, confidence, term, engine,
+    category, is_network_bound, io_read_iops_p95, io_write_iops_p95,
+    io_read_bps_p95, io_write_bps_p95, io_hint,
+    estimated_savings_cents, savings_currency,
+    last_recommended_at, created_at, updated_at
+)
+SELECT
+    os.org_id,
+    cm.cluster_uuid,
+    'vm-' || lpad(v.n::text, 5, '0'),
+    'ns-' || lpad(ns_idx.i::text, 4, '0'),
+    'node-' || lpad((((v.n - 1) % 100) + 1)::text, 3, '0'),
+    CASE v.n % 3 WHEN 0 THEN 'rhel9' WHEN 1 THEN 'rhel8' ELSE 'windows2022' END,
+    2 + (v.n % 16),
+    8 + (v.n % 8) * 8,
+    100 + (v.n % 10) * 50,
+    'm5.' || (1 + (v.n % 8))::text || 'xlarge',
+    GREATEST(1, (2 + (v.n % 16)) / 2),
+    GREATEST(4, (8 + (v.n % 8) * 8) / 2),
+    'm5.' || (1 + (v.n % 4))::text || 'xlarge',
+    'm',
+    (v.n % 4) <> 0,
+    CASE v.n % 3 WHEN 0 THEN 'high' WHEN 1 THEN 'moderate' ELSE 'low' END,
+    te.term,
+    en.engine,
+    CASE WHEN v.n % 11 = 0 THEN 'idle'
+         WHEN v.n % 7 = 0  THEN 'oversized'
+         WHEN v.n % 13 = 0 THEN 'abandoned'
+         ELSE 'optimized' END,
+    (v.n % 17) = 0,
+    1000 + (v.n % 500),
+    500 + (v.n % 300),
+    104857600 + (v.n % 500) * 1048576,
+    52428800 + (v.n % 300) * 1048576,
+    CASE WHEN (v.n % 17) = 0 THEN 'network_bound' ELSE NULL END,
+    100 + (v.n * 37) % 5000,
+    'USD',
+    TIMESTAMPTZ '2026-05-24 12:00:00+00',
+    TIMESTAMPTZ '2026-05-01 00:00:00+00',
+    TIMESTAMPTZ '2026-05-24 12:00:00+00'
+FROM vm_scale vs
+JOIN org_scale os ON os.org_id = vs.org_id
+CROSS JOIN LATERAL generate_series(1, vs.vms) AS v(n)
+CROSS JOIN LATERAL (SELECT ((v.n - 1) % os.namespaces) + 1 AS i) AS ns_idx
+JOIN cluster_map cm
+    ON cm.org_id = os.org_id
+   AND cm.cluster_idx = ((ns_idx.i - 1) % cm.cluster_count)
+CROSS JOIN (VALUES ('short_term'), ('medium_term'), ('long_term')) AS te(term)
+CROSS JOIN (VALUES ('cost'), ('performance')) AS en(engine);
+
+-- vm_recommendation_history: 5% of the org-large VM population, one snapshot a
+-- day for 30 days (the retention window the history route pages over).
+INSERT INTO vm_recommendation_history (
+    org_id, cluster_id, vm_name, namespace, term, engine,
+    recommended_vcpu, recommended_memory_gib, recommended_instance_type,
+    category, confidence, created_at
+)
+SELECT
+    vr.org_id,
+    vr.cluster_uuid::text,
+    vr.vm_name,
+    vr.namespace,
+    vr.term,
+    vr.engine,
+    vr.recommended_vcpu,
+    vr.recommended_memory_gib::double precision,
+    COALESCE(vr.recommended_instance_type, ''),
+    vr.category,
+    vr.confidence,
+    TIMESTAMPTZ '2026-05-24 12:00:00+00' - (d.n || ' days')::interval
+FROM vm_recommendations vr
+CROSS JOIN LATERAL generate_series(1, 30) AS d(n)
+WHERE vr.org_id = 'org-large'
+  AND vr.term = 'medium_term'
+  AND vr.engine = 'cost'
+  AND (substr(vr.vm_name, 4)::int % 20) = 0;
+
+-- hourly_vm_digests is partitioned monthly and the app creates its partitions at
+-- ingest time (EnsureHourlyVMDigestPartitions); the seed must create the one its
+-- fixture window lands in.
+CREATE TABLE IF NOT EXISTS hourly_vm_digests_202605
+    PARTITION OF hourly_vm_digests FOR VALUES FROM ('2026-05-01') TO ('2026-06-01');
+
+-- hourly_vm_digests: 7 days x 24 hours for the same 5% sample — the window the
+-- hourly-activity route reads before its stale re-anchor probe.
+INSERT INTO hourly_vm_digests (
+    org_id, cluster_uuid, namespace, vm_name, report_date, hour,
+    cpu_usage_p95_mc, mem_usage_p95_kib, sample_count,
+    disk_read_iops_p95, disk_write_iops_p95, updated_at
+)
+SELECT
+    vr.org_id,
+    vr.cluster_uuid,
+    vr.namespace,
+    vr.vm_name,
+    DATE '2026-05-24' - d.n,
+    h.h,
+    500 + (vr.id % 1500),
+    1048576 + (vr.id % 5000) * 1024,
+    60,
+    100 + (vr.id % 400),
+    80 + (vr.id % 350),
+    TIMESTAMPTZ '2026-05-24 12:00:00+00'
+FROM vm_recommendations vr
+CROSS JOIN LATERAL generate_series(1, 7) AS d(n)
+CROSS JOIN LATERAL generate_series(0, 23) AS h(h)
+WHERE vr.org_id = 'org-large'
+  AND vr.term = 'medium_term'
+  AND vr.engine = 'cost'
+  AND (substr(vr.vm_name, 4)::int % 20) = 0;
+
+-- cluster_instance_types + cluster_vm_preferences_meta: the two reads behind
+-- GET /instance-types, per cluster.
+INSERT INTO cluster_instance_types (
+    org_id, cluster_uuid, name, series, vcpu, memory_gib, gpus, collected_at
+)
+SELECT
+    cm.org_id, cm.cluster_uuid, t.name, t.series, t.vcpu, t.mem, t.gpus,
+    TIMESTAMPTZ '2026-05-24 12:00:00+00'
+FROM cluster_map cm
+CROSS JOIN (VALUES
+    ('m5.large',     'm',  2,   8, 0),
+    ('m5.xlarge',    'm',  4,  16, 0),
+    ('m5.2xlarge',   'm',  8,  32, 0),
+    ('m5.4xlarge',   'm', 16,  64, 0),
+    ('c5.xlarge',    'c',  4,   8, 0),
+    ('c5.2xlarge',   'c',  8,  16, 0),
+    ('r5.xlarge',    'r',  4,  32, 0),
+    ('r5.2xlarge',   'r',  8,  64, 0),
+    ('g4dn.xlarge',  'g',  4,  16, 1),
+    ('g4dn.2xlarge', 'g',  8,  32, 1)
+) AS t(name, series, vcpu, mem, gpus);
+
+INSERT INTO cluster_vm_preferences_meta (
+    org_id, cluster_uuid, preferences, vm_preferences, collected_at
+)
+SELECT
+    cm.org_id,
+    cm.cluster_uuid,
+    '[{"class":"general_purpose","weight":1}]'::jsonb,
+    jsonb_build_object('vm-' || lpad(((cm.cluster_idx * 3) + 1)::text, 5, '0'), 'general_purpose'),
+    TIMESTAMPTZ '2026-05-24 12:00:00+00'
+FROM cluster_map cm;
+
 ANALYZE recommendation_sets;
 ANALYZE namespace_recommendation_sets;
 ANALYZE node_recommendations;
@@ -522,3 +694,8 @@ ANALYZE snapshot_recommendation_sets;
 ANALYZE snapshot_inventory;
 ANALYZE recommendation_history;
 ANALYZE org_recommendation_stats;
+ANALYZE vm_recommendations;
+ANALYZE vm_recommendation_history;
+ANALYZE hourly_vm_digests;
+ANALYZE cluster_instance_types;
+ANALYZE cluster_vm_preferences_meta;

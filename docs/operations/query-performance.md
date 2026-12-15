@@ -589,6 +589,7 @@ The audit script covers:
 - Business hours digest enrichment (single- and multi-cluster)
 - Term/engine filter variants on container list
 - Node utilization list (distinct from node sizing recommendations)
+- VM list in its four scope shapes (unqualified, cluster grant, single-namespace filter, namespace grant set), VM grouped list, VM history, VM hourly activity, and the instance-type catalog reads (#1188)
 
 ### 3. Red flags
 
