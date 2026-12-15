@@ -144,7 +144,8 @@ func RegisterV1Routes(v1 *echo.Group, bhTrigger reship.Triggerer) {
 	}
 
 	// Plugin-provided routes ([plugin.APIProviders] returns individually enabled plugins,
-	// without Kruize mutual exclusivity, so namespace endpoints stay available in Kruize mode).
+	// without Kruize mutual exclusivity). The disabled-plugin guards below read the same
+	// registry, so a plugin never registers beside its own 404 (#1172).
 	for _, ap := range plugin.APIProviders() {
 		ap.RegisterRoutes(v1)
 	}

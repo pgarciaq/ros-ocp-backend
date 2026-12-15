@@ -41,6 +41,20 @@ Would disable GPU/VM API enrichers when Kruize runs — incorrect.
 - Operators may see native namespace data alongside Kruize container data — documented as transitional.
 - New plugins implementing `APIProvider` must not assume exclusivity gating.
 
+### Implementation note (December 2026)
+
+The second and first consequences above were only half true. `APIProviders()`
+asked each plugin's own `Enabled()`, as decided here, but the disabled-plugin
+guards (`internal/api/server.go`) and the served spec's `x-plugin-required`
+filter short-circuited on Kruize for *every* plugin. A `kruize`-only allowlist
+therefore answered 404 for the namespace list while the plugin's parameterized
+detail route won the match and answered — the same plugin both disabled and
+serving. Both readers now ask `plugin.Enabled()` too
+(`pluginRecommendationRoutesActive`), so the guard, the spec and registration
+agree by construction and namespace reads stay mounted beside Kruize. `kruize`
+together with a native plugin remains a fatal startup error, so a `kruize`-only
+allowlist is the only runnable Kruize configuration. (#1172)
+
 ## Related Decisions
 
 - [ADR-0104](0104-kruize-mutually-exclusive-native.md): Kruize mutually exclusive with native.

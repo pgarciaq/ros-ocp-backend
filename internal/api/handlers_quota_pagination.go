@@ -8,6 +8,17 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 )
 
+// persistedRiskLevel is the risk level the list's SQL ordered on. An item read
+// from the database carries it in rawRiskLevel, because a projection may have
+// rewritten RiskLevel since; an item built in memory has no persisted row, so
+// its RiskLevel is the value the ordering would have used.
+func (item QuotaRecommendationListItem) persistedRiskLevel() string {
+	if item.rawRiskLevel != "" {
+		return item.rawRiskLevel
+	}
+	return item.RiskLevel
+}
+
 func quotaSortValue(item QuotaRecommendationListItem, orderCol string) interface{} {
 	switch orderCol {
 	case "quota_name":
@@ -23,7 +34,13 @@ func quotaSortValue(item QuotaRecommendationListItem, orderCol string) interface
 		// an integer CASE expression, which pgx could not bind: following
 		// links.next answered 503 instead of serving page 2 (#1023). The
 		// response keeps the string; only the cursor changes.
-		return quotaRiskLevelRank(item.RiskLevel)
+		//
+		// #1172: the rank must come from the *persisted* level. A projection
+		// rewrites RiskLevel on the page, so reading it here bound a projected
+		// rank against a persisted ORDER BY — a boundary row lowered from high
+		// to low emitted rank 1, and the descending seek then skipped the
+		// persisted-medium row the client had not seen.
+		return quotaRiskLevelRank(item.persistedRiskLevel())
 	case `GREATEST(COALESCE(cpu_request_utilization_bp,0), COALESCE(cpu_limit_utilization_bp,0), COALESCE(memory_request_utilization_bp,0), COALESCE(memory_limit_utilization_bp,0), COALESCE(utilization_storage_request_bp,0), COALESCE(utilization_pods_bp,0))`:
 		return item.rawMaxUtilBP
 	default:

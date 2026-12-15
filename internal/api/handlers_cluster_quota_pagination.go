@@ -8,6 +8,15 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 )
 
+// persistedRiskLevel mirrors the /quota helper: the rank the cluster-quota SQL
+// ordered on, before any projection rewrote RiskLevel (#1172).
+func (item ClusterQuotaRecommendationListItem) persistedRiskLevel() string {
+	if item.rawRiskLevel != "" {
+		return item.rawRiskLevel
+	}
+	return item.RiskLevel
+}
+
 func clusterQuotaSortValue(item ClusterQuotaRecommendationListItem, orderCol string) interface{} {
 	switch orderCol {
 	case "estimated_savings_cents":
@@ -17,8 +26,9 @@ func clusterQuotaSortValue(item ClusterQuotaRecommendationListItem, orderCol str
 		return nil
 	case `CASE risk_level WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`:
 		// Same rank mapping as /quota: the cursor must round-trip the integer
-		// the seek SQL compares, not the risk_level label (#1023).
-		return quotaRiskLevelRank(item.RiskLevel)
+		// the seek SQL compares, not the risk_level label (#1023) — and, since
+		// #1172, not a projected label either.
+		return quotaRiskLevelRank(item.persistedRiskLevel())
 	case `GREATEST(COALESCE(utilization_cpu_request_percent,0), COALESCE(utilization_memory_request_percent,0), COALESCE(utilization_storage_request_percent,0), COALESCE(utilization_pods_percent,0))`:
 		return item.rawMaxUtilPercent
 	default:

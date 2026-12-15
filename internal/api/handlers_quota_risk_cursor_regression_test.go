@@ -91,3 +91,60 @@ func TestQuotaRiskLevelSeekBindsRankNotLabel(t *testing.T) {
 		})
 	}
 }
+
+// #1172 (V21-LEG5-API-A-04): a projection rewrites RiskLevel on the page after
+// the SQL already ordered it on the persisted rank. The cursor was encoded from
+// the projected label, so a boundary row persisted "medium" and projected down to
+// "low" carried rank 1 into a seek that orders on the persisted rank — the
+// following descending page then skipped the persisted-medium row sitting
+// between rank 3 and rank 1.
+func TestQuotaRiskLevelCursorEncodesPersistedRankAfterProjection(t *testing.T) {
+	t.Run("/quota", func(t *testing.T) {
+		item := QuotaRecommendationListItem{RiskLevel: "low"} // what the projection returned
+		item.rawRiskLevel = "medium"                          // what the SQL ordered on
+
+		got := quotaSortValue(item, quotaRiskOrderCol)
+		rank, ok := got.(int)
+		require.True(t, ok, "risk_level encodes the integer rank, not %T(%v)", got, got)
+		assert.Equal(t, 2, rank,
+			"the cursor must carry the persisted rank the ORDER BY/seek compares, not the projected one")
+
+		cursor := QuotaCursor{
+			ClusterUUID: "c1", Namespace: "ns-a", QuotaName: "quota-a",
+			SortValue: model.PaginationSortValueJSON(got),
+			OrderBy:   quotaRiskOrderCol,
+		}
+		_, args, _, err := quotaSeekSQL(quotaRiskOrderCol, "desc", cursor, true, 4)
+		require.NoError(t, err)
+		require.NotEmpty(t, args)
+		assert.EqualValues(t, 2, args[0], "the descending seek must bind the persisted rank; args: %v", args)
+	})
+
+	t.Run("/cluster-quota", func(t *testing.T) {
+		item := ClusterQuotaRecommendationListItem{RiskLevel: "low"}
+		item.rawRiskLevel = "medium"
+
+		got := clusterQuotaSortValue(item, quotaRiskOrderCol)
+		rank, ok := got.(int)
+		require.True(t, ok, "risk_level encodes the integer rank, not %T(%v)", got, got)
+		assert.Equal(t, 2, rank,
+			"the cursor must carry the persisted rank the ORDER BY/seek compares, not the projected one")
+
+		cursor := ClusterQuotaCursor{
+			ClusterUUID: "c1", ClusterQuotaName: "crq-a",
+			SortValue: model.PaginationSortValueJSON(got),
+			OrderBy:   quotaRiskOrderCol,
+		}
+		_, args, _, err := clusterQuotaSeekSQL(quotaRiskOrderCol, "desc", cursor, true, 4)
+		require.NoError(t, err)
+		require.NotEmpty(t, args)
+		assert.EqualValues(t, 2, args[0], "the descending seek must bind the persisted rank; args: %v", args)
+	})
+
+	// A row built in memory (the projection's own output, no persisted read)
+	// still encodes its own level: there is no persisted rank to prefer.
+	t.Run("in-memory rows fall back to their own level", func(t *testing.T) {
+		assert.Equal(t, 1, quotaSortValue(QuotaRecommendationListItem{RiskLevel: "low"}, quotaRiskOrderCol))
+		assert.Equal(t, 1, clusterQuotaSortValue(ClusterQuotaRecommendationListItem{RiskLevel: "low"}, quotaRiskOrderCol))
+	})
+}

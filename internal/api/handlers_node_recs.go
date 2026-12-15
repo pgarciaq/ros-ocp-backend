@@ -334,6 +334,13 @@ func nodeGPUCursorToTripleSeek(cursor NodeGPUCursor) *engine.NodeGPUTripleSeek {
 	return seek
 }
 
+// nodeTripleKey identifies the node a persisted (node, model) triple belongs to,
+// so one digest read per node can serve each of its models (#1172).
+type nodeTripleKey struct {
+	ClusterUUID string
+	NodeName    string
+}
+
 func expandNodeGPURecsFromTriples(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -382,8 +389,31 @@ func expandNodeGPURecsFromTriples(
 	}
 
 	var byCluster = make(map[string][]*engine.TimeslicingRec, len(clusterCards))
+	// #1172 (V21-LEG5-SVC-A-04-S01): the digest read is scoped to the node, not
+	// to the (node, model) triple. Applying the triple's model as a row filter
+	// read the window through the persisted identity, so a container that moved
+	// from V100 to H100 had its "latest digest" chosen among the V100 rows and
+	// kept answering a V100 group on a node that no longer runs one. Group from
+	// every model the node reported, then keep only the groups the triple scan
+	// asked for: a triple whose container has since changed model matches
+	// nothing and drops out instead of resurrecting the stale model.
+	wantedModels := make(map[nodeTripleKey]map[string]bool, len(triples))
+	for _, t := range triples {
+		key := nodeTripleKey{ClusterUUID: t.ClusterUUID, NodeName: t.NodeName}
+		if wantedModels[key] == nil {
+			wantedModels[key] = make(map[string]bool, 1)
+		}
+		wantedModels[key][t.GPUModel] = true
+	}
+	nodesRead := make(map[nodeTripleKey]bool, len(triples))
+
 	for _, tr := range triples {
-		f := &engine.GPUQueryFilters{NodeNameExact: tr.NodeName, GPUModelExact: tr.GPUModel}
+		key := nodeTripleKey{ClusterUUID: tr.ClusterUUID, NodeName: tr.NodeName}
+		if nodesRead[key] {
+			continue // one node read serves every model the triple scan asked of it
+		}
+		nodesRead[key] = true
+		f := &engine.GPUQueryFilters{NodeNameExact: tr.NodeName}
 		gpuRecs, nodeMap, nodeLastSeen, err := engine.QueryGPURecommendations(ctx, pool, orgIDStr, tr.ClusterUUID, start, now, terms, f)
 		if err != nil {
 			gpuClusterErrors = append(gpuClusterErrors, fmt.Errorf("cluster %s: %w", tr.ClusterUUID, err))
@@ -395,7 +425,7 @@ func expandNodeGPURecsFromTriples(
 		groups := engine.GroupGPURecsByNodeAndModel(gpuRecs, nodeMap, nodeLastSeen, clusterCards[tr.ClusterUUID], tr.ClusterUUID)
 		gpuRate := clusterRates[tr.ClusterUUID]
 		for _, group := range groups {
-			if group.NodeName != tr.NodeName || group.GPUModel != tr.GPUModel {
+			if group.NodeName != tr.NodeName || !wantedModels[key][group.GPUModel] {
 				continue
 			}
 			tsRec := engine.ComputeNodeTimeslicingRecForOrg(ctx, pool, orgIDStr, group, gpuRate, now)
@@ -491,9 +521,31 @@ func nodeGPUSortValue(r model.NodeGPURecommendation, orderBy string) interface{}
 	case "confidence":
 		return r.Confidence
 	case "total_node_savings", "total_node_savings_usd", "estimated_monthly_savings":
-		return savingsObjectUSDValue(r.EstimatedMonthlySavings)
+		// #1172 (V21-LEG1-S01-03): "no savings estimate" and "savings are
+		// exactly 0.00" are different sort positions — savingsObjectUSDValue
+		// collapsed both to 0, so a page boundary on a value-less row encoded a
+		// real zero and the resumed seek sat inside the valued rows instead of
+		// at the NULLS LAST block. Return nil for absence so the cursor omits
+		// the value and the seek falls back to the tie key, which is the block's
+		// own ordering.
+		if v, ok := nodeGPUComputedSortValue(r, orderBy); ok {
+			return v
+		}
+		return nil
 	default:
 		return r.NodeName
+	}
+}
+
+// nodeGPUKeyOrdersAbsenceLast reports whether orderBy names a key whose absence
+// is its own sort position. The persisted table orders it NULLS LAST and
+// sortNodeGPURecsByComputedKey places value-less rows last in both directions.
+func nodeGPUKeyOrdersAbsenceLast(orderBy string) bool {
+	switch orderBy {
+	case "total_node_savings", "total_node_savings_usd", "estimated_monthly_savings":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -962,6 +1014,27 @@ func paginateNodeGPURecs(recs []model.NodeGPURecommendation, opts listoptions.Li
 }
 
 func nodeGPURecAfterCursor(r model.NodeGPURecommendation, cursor NodeGPUCursor, orderBy, orderHow string) bool {
+	// #1172 (V21-LEG1-S01-03): for a key with a NULLS LAST block, presence is
+	// part of the order, and compareSortValues cannot express it (it maps
+	// absence to 0, the value of a real $0.00). A value-less row follows every
+	// valued row in both directions, and a valued row precedes the whole
+	// value-less block, so the boundary is decided here rather than by the
+	// numeric comparison.
+	if nodeGPUKeyOrdersAbsenceLast(orderBy) {
+		_, rowHasValue := nodeGPUComputedSortValue(r, orderBy)
+		if len(cursor.SortValue) == 0 {
+			// The cursor already sits in the value-less block (or at its edge).
+			// Every valued row precedes that block in both directions, so only
+			// rows without a value can follow it — and the tie key orders those.
+			if rowHasValue {
+				return false
+			}
+		} else if !rowHasValue {
+			// A value-less row follows every valued row, so it is past a cursor
+			// that carries a value in both directions.
+			return true
+		}
+	}
 	if len(cursor.SortValue) > 0 {
 		sortVal, err := decodeCursorSortValue(cursor.SortValue)
 		if err != nil {

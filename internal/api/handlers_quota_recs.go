@@ -86,6 +86,10 @@ type QuotaRecommendationListItem struct {
 
 	rawSavingsCents *int64 // raw DB value for cursor pagination; not serialized
 	rawMaxUtilBP    int64  // GREATEST of all _bp columns for cursor pagination; not serialized
+	// rawRiskLevel is the persisted risk_level, kept because a projection can
+	// lower RiskLevel below the value the SQL ordered on (#1172). The cursor
+	// seeks on the persisted rank, so it must be encoded from this field.
+	rawRiskLevel string
 }
 
 // GetQuotaRecommendations handles GET /recommendations/openshift/quota/.
@@ -554,6 +558,9 @@ func scanQuotaListItem(rows quotaRowScanner) (QuotaRecommendationListItem, error
 		return item, err
 	}
 
+	// #1172: the SQL ordered on the persisted risk_level, so the cursor must
+	// encode its rank even after a projection rewrites RiskLevel.
+	item.rawRiskLevel = item.RiskLevel
 	item.QuotaHard = quotaValuesFromNullExtended(cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard)
 	item.QuotaUsed = quotaValuesFromNullExtended(cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed)
 	item.QuotaRecommended = quotaValuesFromNullExtended(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)

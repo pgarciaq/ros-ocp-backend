@@ -43,18 +43,34 @@ func registerRecommendationRoutes(v1 *echo.Group) {
 
 const businessHoursPluginName = "business-hours"
 
-// pluginRecommendationRoutesActive reports whether gpu/node/pvc/snapshot/quota HTTP routes are registered:
-// those plugins omit routes entirely when Kruize owns recommendations or when the plugin is disabled.
-// The business-hours feature uses x-plugin-required "business-hours" and ROS_BUSINESS_HOURS_ENABLED.
+// pluginRecommendationRoutesActive reports whether a plugin's HTTP surface is
+// live, and therefore whether the disabled-plugin guards below answer instead and
+// whether the served spec may advertise its paths.
+//
+// It asks the plugin the same question route registration asks
+// ([plugin.APIProviders] keeps a plugin whose own Enabled is true), so a plugin
+// never registers beside its own 404 stub, and the served spec never advertises a
+// path this process 404s (#1172).
+//
+// It used to answer false for every plugin whenever Kruize was enabled, which is
+// not the same gate. The registry enables each plugin by its own Enabled(), and
+// namespace stays mounted beside Kruize for UI parity during migration
+// (ADR-0247), while this helper read "Kruize ⇒ false" for it. Echo matches a
+// parameter route before a guard's wildcard, so a Kruize-only allowlist — the
+// only runnable Kruize configuration, since kruize beside a native plugin is a
+// fatal startup error — answered 404 for the namespace list while the plugin's
+// own detail route answered: one plugin, both disabled and serving.
 func pluginRecommendationRoutesActive(pluginName string) bool {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return false
-	}
 	if pluginName == businessHoursPluginName {
 		return config.BusinessHoursFeatureEnabled()
 	}
-	if pluginName == "vm" {
-		return plugin.EnabledFor(pluginName)
+	// Ask the plugin object, not the raw allowlist: a plugin may stay live in
+	// Kruize mode (namespace, ADR-0247) and a core-handler plugin such as
+	// container has no APIProvider to consult.
+	for _, p := range plugin.All() {
+		if p.Name() == pluginName {
+			return p.Enabled()
+		}
 	}
 	return plugin.EnabledFor(pluginName)
 }
@@ -142,7 +158,10 @@ func registerDisabledPluginRouteGuards(v1 *echo.Group) {
 		// the plural alias, and the legacy path. Without these a request for the
 		// prefix falls through to the parameterized container detail route
 		// ("namespace" is not a UUID) and answers 400 rather than the plugin
-		// contract's 404.
+		// contract's 404. The wildcards cover detail as well, and they are the
+		// only detail registration: the plugin no longer registers beside its
+		// own 404 in Kruize mode, which is what let a "kruize"-only allowlist
+		// answer a legacy namespace detail while 404ing its list (#1172).
 		v1.GET("/recommendations/openshift/namespace", disabledPluginRoute404("namespace"))
 		v1.GET("/recommendations/openshift/namespace/*", disabledPluginRoute404("namespace"))
 		v1.GET("/recommendations/openshift/namespaces", disabledPluginRoute404("namespace"))

@@ -1,8 +1,10 @@
-# #1172 A/B — the served list contract: CSV window, and three filter drops
+# #1172 — the served list contract: A, B (CSV window, filter drops) and C, D, F
 
-Status: proposed (awaiting owner review)
+Status: A/B shipped (`3547323d`); C/D/F implemented, awaiting owner review
 Issue: #1172
-Slice: A (CSV export window) and B (the filter drops this slice owns)
+Slice: A (CSV export window), B (the filter drops this slice owns), C (cursor
+sort values), D (compute-at-read model reschedule), F (guard vs registration).
+E (response-shape call on `cpu_cores_freed`) is a separate issue.
 Related: #1028 (the original six-site census), #1065 (`filter[stale]` validation),
 #997 (term include/exclude split), #970 (cluster three-mode contract), #1169
 (retired the native zero-row fallback), #1219/#1220/#1221 (P3s from the #1169 slice).
@@ -241,6 +243,179 @@ with it.
 export; B1 restores a clause it had deleted; B2 keeps the same predicate count
 (`= $n` → `= ANY($n)`); B3 builds one string instead of reading one query value.
 The census and the filter matrices run in `go test`, not in a request.
+
+## C1 — a projection rewrote the risk level the cursor encodes
+
+**(verified: read `handlers_quota_recs.go:265–380`, `handlers_quota_pagination.go`,
+`engine.ReprojectQuotaRec`'s callers, and ran the new test against both trees.)**
+
+`quotaSortValue` / `clusterQuotaSortValue` encode the integer rank the seek SQL
+binds. The SQL orders on `CASE risk_level …` (persisted), but the cursor is built
+from `data[limit-1]` *after* `applyQuotaListReprojection` rewrote `RiskLevel` on
+the page (`handlers_quota_recs.go:361`). A boundary row persisted `high` and
+projected down to `low` therefore emitted rank 1 into an ORDER BY of rank 3: the
+descending next page resumed below rank 1 and skipped every persisted-`medium`
+row the client had not seen yet.
+
+Fix: `rawRiskLevel` is captured at scan time
+(`scanQuotaListItem` / `scanClusterQuotaListItem`) and read by
+`persistedRiskLevel()`. This is the existing pattern — `rawSavingsCents` and
+`rawMaxUtilBP` already exist for exactly this reason — and risk level was the
+only projection-touched sort key without a persisted mirror. A row built in
+memory (grouped readers, the projection's own output) has no persisted row, so
+`persistedRiskLevel()` falls back to its own `RiskLevel`.
+
+**Confirmation:** the projection copies the base item (`item := base`), so the
+raw field survives `quotaListItemFromRec`. All three projected sort keys now
+encode a persisted value.
+
+**Cost:** none at runtime — one string copy per scanned row, one field read per
+cursor encode.
+
+## C2 — "no savings estimate" is not "$0.00"
+
+**(verified: read the persisted order map and `nodeGPUTimeslicingSeekSQL`, and ran
+the walk test against both trees.)**
+
+Both node lists order the savings columns `… NULLS LAST`. `nodeGPUSortValue`
+returned `savingsObjectUSDValue(nil)` = `0`, the value of a real zero-saving row,
+so a page ending on a value-less row encoded `0`. The persisted seek clause for a
+non-NULL sort value contains `(col) IS NULL OR …` — rows in the NULLS LAST block
+follow — so the resumed page re-admitted the whole block: a walk over a block of
+value-less rows repeated the last row forever. The compute-at-read fallback had
+the mirror defect: `compareSortValues` cannot separate absence from `0`, so a
+value-less row sorted among the zero rows instead of after them.
+
+Fix: `nodeGPUSortValue` returns nil for absence, so the cursor omits the value and
+the seek falls back to the tie key — which is the block's own ordering — and
+`nodeGPURecAfterCursor` decides presence explicitly (`nodeGPUKeyOrdersAbsenceLast`):
+a value-less row follows every valued row in both directions, and no valued row
+follows a value-less boundary.
+
+**Correction (parked, not fixed):** `compareNodeRecs` has the same nil-vs-`0.00`
+conflation but is reachable only from `sortNodeRecs`, which no production path
+calls. Fixing it would be a drive-by change to dead code; it is recorded here so
+the next reader of that function knows.
+
+**Cost:** none at runtime — one nil check per encoded row and one presence test
+per compared row.
+
+## D — a rescheduled container answered the model it left
+
+**(verified: read `expandNodeGPURecsFromTriples`, `GPUQueryFilters`, and
+`GroupGPURecsByNodeAndModel`; the fixture reproduces the drop and the fix.)**
+
+The compute-at-read fallback expanded each persisted `(node, model)` triple by
+reading that node's digests **through the triple's model**
+(`GPUQueryFilters{NodeNameExact, GPUModelExact}`). `LatestGPUDigest` then picked
+the newest row *of the pre-reschedule model*, so a container that moved from a
+V100 to an L40S kept answering a V100 group beside the current one — hardware the
+node no longer runs, priced at the old card's rate.
+
+Fix: one digest read per node (`NodeNameExact` only, deduped by `nodeTripleKey`),
+grouped across every model the node reported, then filtered to the models the
+triple scan asked for. A triple whose container has since changed model matches
+no group and drops out instead of resurrecting the stale model.
+
+**Cost:** one node read instead of one per triple — strictly fewer queries, and
+fewer still on a node with several models; the extra models a node reports add
+rows only when the triple scan asked for them.
+
+## F — the guard and the registry must read one predicate
+
+**(verified: read `pluginRecommendationRoutesActive`, `registerDisabledPluginRouteGuards`,
+`APIProviders`, `NamespacePlugin.Enabled`; reproduced both failures by restoring
+the old code and serving the real v1 route table.)**
+
+The registry registers each plugin's routes from *that plugin's* `Enabled()`
+(`APIProviders`). The 404 guards and the served spec's `x-plugin-required` filter
+asked `pluginRecommendationRoutesActive`, which short-circuited to `false` for
+every plugin whenever Kruize was enabled. Namespace's `Enabled()` is true under
+Kruize on purpose (ADR-0247, UI parity during migration), so a `kruize`-only
+allowlist had the plugin register a parameterized detail route and the guard stub
+its list: `/namespaces` answered `404 plugin 'namespace' is not enabled` while
+`/namespaces/<uuid>` answered `401` (identity required) or `200` with one.
+
+The unresolved question in the finding was how far that reached. Measured: the
+second predicate is a duplicate for *every* plugin name, but it only produced a
+wrong answer for namespace, because a Kruize-only allowlist makes every other
+plugin's `Enabled()` false too — guard and registration then agree (both say no).
+`kruize` beside a native plugin, the configuration where they would disagree for
+the others, is a fatal startup error, so it cannot be reached. The defect is
+namespace-only in practice; the mechanism is not, and the fix removes the
+duplicate rather than special-casing namespace.
+
+Fix: `pluginRecommendationRoutesActive` asks the plugin object for the same
+verdict `APIProviders` uses (`p.Enabled()`), falling back to `EnabledFor` for a
+name with no registry entry. Guards, registration and the served spec now agree
+by construction — a plugin is served or stubbed, never both.
+
+**Correction to the audit's repair call.** The proposed fix was to drop
+namespace's Kruize branch so that the allowlist becomes the only gate. That
+reverses [ADR-0247](../../docs/adr/0247-apiproviders-bypass-kruize-exclusivity.md),
+and ADR-0247's rejected alternative is precisely "hide the native namespace API
+when Kruize is enabled — breaks UI features that depend on native namespace
+aggregates during migration". It is also unmitigable: `kruize` beside a native
+plugin is a **fatal startup error**
+(`validateKruizePluginExclusivity`), so `kruize,namespace` cannot be used to opt
+back in, and the allowlist-only gate would mean "no namespace reads at all in
+Kruize mode". The disagreement, not namespace's enablement, was the defect.
+
+**Cost:** none per request on the guard path (computed at registration). The
+served spec now walks the registry (~12 plugins, one name compare each per
+`x-plugin-required` operation) instead of one map lookup — no allocation change
+beyond `plugin.All()`'s existing slice copy.
+
+Tests: `TestPluginGuardsAgreeWithRegistration` compares the guard's answer with
+the registry for every guarded plugin name under a Kruize-only allowlist
+(stubbed ⇔ unregistered), and `TestNamespaceRoutes_GuardAgreesWithRegistration`
+walks all six namespace paths under a Kruize-only allowlist, a native allowlist,
+and a deny entry — replacing the earlier
+`TestAPIProviders_keepsNamespaceRoutesEligibleUnderKruizeAllowlist`, which pinned
+the defect by asserting only that the provider was registered.
+
+**This is a bridge, not the destination.** Bare `kruize` is the only runnable
+Kruize configuration (`kruize` beside a native plugin is fatal), and Kruize is
+being removed (#65) now that the V21 findings are worked off. Deleting
+`NamespacePlugin.Enabled`'s Kruize branch at that point leaves `EnabledFor` as
+the only predicate — which is exactly what the guard and the served spec now
+read, so no further change is needed in `internal/api` for that deletion. The
+alternative repair in the finding ("make the allowlist the only gate") would
+have needed an ADR supersession, a docs rewrite, and the loss of namespace reads
+in the one Kruize configuration that runs, to reach a state that #65 deletes.
+
+**Deny under a Kruize allowlist — documented, not fixed.**
+`ROS_ENABLED_PLUGINS=kruize ROS_DISABLED_PLUGINS=namespace` still serves
+namespace: `EnabledFor` returns `allow[name]` whenever the allowlist is
+non-empty (`registry.go:169`), and `NamespacePlugin.Enabled` returns true on
+Kruize before consulting its own name. That is the documented precedence —
+native-migration.md scopes `ROS_DISABLED_PLUGINS` to "disable individual
+domains **without an allowlist**" — so this slice records it rather than
+changing it: with an allowlist present, the allowlist governs, and the bypass
+disappears with the branch. Measured, not assumed: booted `rosocp start api`
+with both settings and served `/namespaces` (401 without identity, not the
+disabled-plugin 404).
+
+**Served-contract consequences:** none in any native configuration. Under a
+`kruize`-only allowlist the namespace list stops answering 404 and joins its
+detail (ADR-0247), and the served spec now includes the namespace paths —
+the consequence ADR-0247 recorded as outstanding. `openapi.json` markers are
+unchanged, so the served shape of every documented path is unchanged; the
+cheatsheet needs no edit.
+
+## Gates
+
+Run at this tree:
+
+- `make test-short` — pass.
+- `make lint` — 0 issues, both modules.
+- `go test ./internal/api/ -run 'TestGetNodeRecommendations_Rescheduled…|TestNodeGPUSavings…|TestQuotaRiskLevel' -count=1` — pass (D needs the shared test database).
+- Mutation checks: every new test was run against the pre-fix code and fails
+  naming its own mechanism — C1 "the cursor must carry the persisted rank",
+  C2 "absence must not travel as a numeric cursor value" plus the repeated-row
+  walk, D "a pre-reschedule model must not surface beside the current one", F
+  "the registry registered=true but the guard answered 404".
+- `make docs-lint docs-drift docs-check-generated` and `make docs-pdf-nav-check`.
 
 ## Out of scope
 

@@ -81,6 +81,10 @@ type ClusterQuotaRecommendationListItem struct {
 
 	rawSavingsCents   *int64 // raw DB value for cursor pagination; not serialized
 	rawMaxUtilPercent int64  // GREATEST of all utilization_*_percent columns; not serialized
+	// rawRiskLevel is the persisted risk_level: a projection can lower the
+	// displayed RiskLevel, and the cursor must still carry the rank the SQL
+	// ordered on (#1172).
+	rawRiskLevel string
 }
 
 // GetClusterQuotaRecommendations handles GET /recommendations/openshift/cluster-quota/.
@@ -527,6 +531,8 @@ func scanClusterQuotaListItem(rows clusterQuotaRowScanner, currency string) (Clu
 		return item, err
 	}
 
+	// #1172: same rule as /quota — the cursor encodes the persisted rank.
+	item.rawRiskLevel = item.RiskLevel
 	item.QuotaHard = clusterQuotaValuesFromNull(cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard)
 	item.QuotaUsed = clusterQuotaValuesFromNull(cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed)
 	item.QuotaRecommended = clusterQuotaValuesFromNull(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)

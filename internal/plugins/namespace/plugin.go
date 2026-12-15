@@ -77,6 +77,13 @@ func (p *NamespacePlugin) Name() string { return "namespace" }
 
 // Enabled controls registry visibility for this plugin. Namespace HTTP routes must stay available
 // in Kruize mode; native CSV ingestion still respects mutual exclusivity via [plugin.Enabled].
+//
+// This is the single gate for namespace routes: [plugin.APIProviders] registers
+// them from it, and the disabled-plugin guards in internal/api/server.go read the
+// registry rather than re-deriving the answer, so registration and the 404 stub
+// always agree (#1172). The guard used to short-circuit on Kruize, which left an
+// allowlist of "kruize" answering 404 for the list while this plugin's
+// parameterized detail route won the match.
 func (p *NamespacePlugin) Priority() int { return 90 }
 
 func (p *NamespacePlugin) Enabled() bool {
