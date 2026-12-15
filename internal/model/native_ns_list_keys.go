@@ -276,8 +276,12 @@ func getNativeNamespaceRecommendationsFromOrgKeys(
 	keysParams, detailParams := splitNativeNSListQueryParams(queryParams)
 
 	limit := opts.Limit
+	offset := opts.Offset
 	if opts.Format == "csv" {
 		limit = config.GetConfig().RecordLimitCSV
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it.
+		offset = 0
 	}
 	pageLimit := limit + 1
 
@@ -360,7 +364,7 @@ func getNativeNamespaceRecommendationsFromOrgKeys(
 		Order(nativeNSKeysSubqueryPageOrder(orderHow, numSort))
 	pageSubquery = applyNativeNSPageSeekOnPageKeys(pageSubquery, opts, orderHow, numSort)
 	if !opts.HasCursor {
-		pageSubquery = pageSubquery.Offset(opts.Offset)
+		pageSubquery = pageSubquery.Offset(offset)
 	}
 	pageSubquery = pageSubquery.Limit(pageLimit)
 

@@ -218,14 +218,18 @@ func GetHCPRecommendationSets(orgID, scope string, opts listoptions.ListOptions,
 		return out, 0, err
 	}
 	limit := opts.Limit
+	offset := opts.Offset
 	if opts.Format == "csv" {
 		limit = config.GetConfig().RecordLimitCSV
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it.
+		offset = 0
 	}
 	var keys []RecommendationSetResult
 	if err := pinned.Session(&gorm.Session{}).
 		Order(listoptions.SQLOrderByFragment(compatContainerOrderByColumn(opts.OrderBy), opts.OrderHow)).
 		Order("recommendation_sets.container_id ASC").
-		Offset(opts.Offset).
+		Offset(offset).
 		Limit(limit).
 		Scan(&keys).Error; err != nil {
 		return out, 0, err

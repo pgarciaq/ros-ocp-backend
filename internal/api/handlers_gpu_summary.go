@@ -70,7 +70,7 @@ func GetGPUSummary(c echo.Context) error {
 			})
 		}
 	} else {
-		tsCount, err = engine.CountNodeGPUTriples(ctx, pool, orgIDStr, clusterUUIDs, start, now, now, "", "")
+		tsCount, err = engine.CountNodeGPUTriples(ctx, pool, orgIDStr, clusterUUIDs, start, now, now, nil, nil, "")
 		if err != nil {
 			hlog.Errorf("GetGPUSummary: timeslicing triple count failed: %v", err)
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{

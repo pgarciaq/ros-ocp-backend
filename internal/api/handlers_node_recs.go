@@ -132,7 +132,7 @@ func GetNodeRecommendations(c echo.Context) error {
 		}
 	}
 
-	nodeNameFilter := queryparams.FirstFilter(c, "node")
+	nodeSel := resolveNodeSelection(c)
 	gpuModelFilter := queryparams.FirstFilter(c, "gpu_model")
 
 	if len(clusterUUIDs) == 0 {
@@ -153,7 +153,7 @@ func GetNodeRecommendations(c echo.Context) error {
 	if queryparams.GroupByField(c, "cluster") {
 		return getGPUTSRecsGrouped(
 			c, ctx, pool, hlog, orgIDStr, userPerms, opts,
-			clusterUUIDs, clusterFilter, nodeNameFilter, gpuModelFilter, termFilter,
+			clusterUUIDs, clusterFilter, nodeSel, gpuModelFilter, termFilter,
 		)
 	}
 
@@ -164,7 +164,7 @@ func GetNodeRecommendations(c echo.Context) error {
 	if hasPersisted {
 		return respondNodeGPURecommendationsFromTable(
 			c, ctx, pool, orgIDStr, userPerms, opts, clusterUUIDs,
-			clusterFilter, nodeNameFilter, gpuModelFilter, termFilter,
+			clusterFilter, nodeSel, gpuModelFilter, termFilter,
 			RequestIncludesExplanation(c.QueryParam("include")),
 		)
 	}
@@ -174,7 +174,7 @@ func GetNodeRecommendations(c echo.Context) error {
 	// are ordered in Go below — instead of rejecting a header the UI offers.
 	return respondNodeGPURecommendationsTripleSQL(
 		c, ctx, pool, orgIDStr, userPerms, opts, terms, clusterUUIDs, start, now,
-		clusterFilter, nodeNameFilter, gpuModelFilter, termFilter,
+		clusterFilter, nodeSel, gpuModelFilter, termFilter,
 	)
 }
 
@@ -188,7 +188,7 @@ func respondNodeGPURecommendationsTripleSQL(
 	terms []engine.TermConfig,
 	clusterUUIDs []string,
 	start, now time.Time,
-	clusterFilter, nodeNameFilter, gpuModelFilter, termFilter string,
+	clusterFilter string, nodeSel nodeSelection, gpuModelFilter, termFilter string,
 ) error {
 	hlog := requestLogger(c, orgIDStr)
 
@@ -206,6 +206,9 @@ func respondNodeGPURecommendationsTripleSQL(
 		if pageLimit <= 0 {
 			pageLimit = listoptions.MaxLimit
 		}
+		// #1172: the CSV export is the whole set, so the request offset must
+		// not slice it; paginateNodeGPURecs applies opts.Offset below.
+		opts.Offset = 0
 	}
 	if pageLimit <= 0 {
 		pageLimit = listoptions.DefaultLimit
@@ -226,7 +229,7 @@ func respondNodeGPURecommendationsTripleSQL(
 	for {
 		triples, err := engine.ListNodeGPUTriplesPage(
 			ctx, pool, orgIDStr, clusterUUIDs, start, now, now,
-			nodeNameFilter, gpuModelFilter, opts.OrderBy, opts.OrderHow == listoptions.OrderDesc,
+			nodeSel.Include, nodeSel.Exclude, gpuModelFilter, opts.OrderBy, opts.OrderHow == listoptions.OrderDesc,
 			tripleBatchSize, tripleOffset, seek,
 		)
 		if err != nil {

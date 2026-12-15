@@ -369,6 +369,11 @@ func parseClusterListOptions(c echo.Context) (listoptions.ListOptions, error) {
 // uses. It matches GetFleetSavingsSummary (#978 design): the cluster savings
 // number must equal the fleet rollup's by_cluster value for the same term, so
 // multi-term expansion does not apply.
+//
+// #1172: the projection is single-valued, and both spellings of the same
+// question answer it — filter[term] and filter[exact:term]. Before this the
+// exact spelling passed the query gate and was silently replaced by the
+// default, so a caller asking for `short` received `medium`'s numbers.
 func clusterEngineTerm(c echo.Context) (engineProfile, termProfile string, err error) {
 	engineProfile = queryparams.FirstFilter(c, "engine")
 	if engineProfile == "" {
@@ -377,15 +382,50 @@ func clusterEngineTerm(c echo.Context) (engineProfile, termProfile string, err e
 	if engineProfile != "cost" && engineProfile != "performance" {
 		return "", "", fmt.Errorf("invalid engine")
 	}
-	termRaw := queryparams.FirstFilter(c, "term")
-	if termRaw == "" {
-		termRaw = "medium"
+	termRaw, err := clusterProjectionTerm(c)
+	if err != nil {
+		return "", "", err
 	}
 	termProfile, err = queryparams.NormalizeRecommendationTermFilter(termRaw)
 	if err != nil {
 		return "", "", err
 	}
 	return engineProfile, termProfile, nil
+}
+
+// clusterProjectionTerm picks the one term the detail body projects. A term is
+// an identifier here, not a set: repeats and two disagreeing spellings are a
+// 400 naming the contract rather than a silent first-value answer.
+func clusterProjectionTerm(c echo.Context) (string, error) {
+	includes := queryparams.IncludeValues(c, "term")
+	exacts := queryparams.ExactValues(c, "term")
+	if len(includes) > 1 {
+		return "", fmt.Errorf("filter[term] takes one value on the cluster detail route, got %d", len(includes))
+	}
+	if len(exacts) > 1 {
+		return "", fmt.Errorf("filter[exact:term] takes one value on the cluster detail route, got %d", len(exacts))
+	}
+	if len(includes) == 1 && len(exacts) == 1 {
+		left, leftErr := queryparams.NormalizeRecommendationTermFilter(includes[0])
+		right, rightErr := queryparams.NormalizeRecommendationTermFilter(exacts[0])
+		if leftErr != nil {
+			return "", leftErr
+		}
+		if rightErr != nil {
+			return "", rightErr
+		}
+		if left != right {
+			return "", fmt.Errorf("conflicting term filters: filter[term]=%s and filter[exact:term]=%s name different projections", includes[0], exacts[0])
+		}
+		return includes[0], nil
+	}
+	if len(includes) == 1 {
+		return includes[0], nil
+	}
+	if len(exacts) == 1 {
+		return exacts[0], nil
+	}
+	return "medium", nil
 }
 
 // clusterStaleModeFromRequest parses filter[stale] with the shared vocabulary.
@@ -484,10 +524,7 @@ func clusterNamespaces(
 	// Pin the resolved cluster and the requested term/engine projection. The
 	// request's other namespace filters (project, idle_state, category, tags)
 	// narrow the rows the same way they narrow ~/namespaces.
-	pinNamespaceClusterFilter(queryParams, clusterUUID)
-	queryParams["ns.term IN ?"] = []string{termProfile}
-	delete(queryParams, "ns.term NOT IN ?")
-	queryParams["ns.engine IN ?"] = []string{engineProfile}
+	pinNamespaceProjection(queryParams, clusterUUID, engineProfile, termProfile)
 
 	opts := listoptions.ListOptions{
 		Limit:    limit,
@@ -531,6 +568,24 @@ func pinNamespaceClusterFilter(queryParams map[string]interface{}, clusterUUID s
 		}
 	}
 	queryParams["c.cluster_uuid = ?"] = clusterUUID
+}
+
+// pinNamespaceProjection fixes the term/engine projection of the cluster detail
+// body. The projection is one term and one engine, so their selecting keys are
+// overwritten rather than unioned with the caller's list.
+//
+// #1172: the caller's exclude[term] is subtractive and stays bound. It narrowed
+// nothing before — the handler deleted `ns.term NOT IN ?` — so
+// `exclude[term]=medium` on a detail request answered as if nothing had been
+// excluded. With the clause kept, excluding the projected term yields an empty
+// namespaces[] (the projection and the subtraction cannot both hold), which is
+// the honest answer; excluding any other term leaves the nest unchanged. The
+// cluster scalars stay the projection either way, the documented rule for
+// namespace-scoped filters.
+func pinNamespaceProjection(queryParams map[string]interface{}, clusterUUID, engineProfile, termProfile string) {
+	pinNamespaceClusterFilter(queryParams, clusterUUID)
+	queryParams["ns.term IN ?"] = []string{termProfile}
+	queryParams["ns.engine IN ?"] = []string{engineProfile}
 }
 
 // clusterRollupOrder is the tie priority of the cluster idle_state/category

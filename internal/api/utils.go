@@ -1018,29 +1018,136 @@ func MapNativeNamespaceQueryParameters(c echo.Context) (map[string]interface{}, 
 	return queryParams, nil
 }
 
-// applyRecommendationStaleFilter adds a stale column predicate from filter[stale].
-// columnPrefix is the SQL table alias (rs or ns).
+// applyRecommendationStaleFilter adds a stale column predicate from the
+// filter[stale] family. columnPrefix is the SQL table alias (rs or ns).
 //
 // The value set is validated (#1065): filter[stale] used to accept anything and
 // treat the unknown as "false", so a typo answered 200 with a silently
 // different question than the one asked. Its siblings (term, category, engine,
 // idle_state) have answered 400 naming the valid set since #841/#959.
+//
+// #1172: the family is read in all three modes. The query gate accepts
+// filter[exact:stale] and exclude[stale] because the vocabulary declares
+// `stale`, and the handler read FirstFilter — so `filter[exact:stale]=true`
+// answered as "stale excluded" and `exclude[stale]=false` answered as
+// "non-stale", each the opposite of the request. `filter[stale]=true,only`
+// answered 200 on the first value.
+//
+// stale is a boolean, so each mode maps onto "must be stale", "must not be
+// stale" or "no requirement":
+//
+//	form            false        true          only
+//	filter[stale]   not stale    no clause     stale
+//	filter[exact]   not stale    stale         400 (not a boolean)
+//	exclude[stale]  stale        not stale     not stale
+//
+// Two modes that disagree are a 400 naming both, matching the include/exclude
+// collision rule for the other parameters.
 func applyRecommendationStaleFilter(c echo.Context, queryParams map[string]interface{}, columnPrefix string) error {
-	staleKey := columnPrefix + ".stale = ?"
-	raw := queryparams.FirstFilter(c, "stale")
-	switch raw {
-	case "", "false":
-		// Unset or explicit "false": exclude stale (backward compatible).
-		queryParams[staleKey] = false
-	case "true":
-		// No filter — return both stale and non-stale.
-	case "only":
-		queryParams[staleKey] = true
-	default:
-		return namespaceAPIErrf(true, "invalid filter[stale] value: %q (valid: true, false, only)", raw)
+	requireStale, err := staleRequirement(c)
+	if err != nil {
+		return err
 	}
+	if requireStale == nil {
+		return nil
+	}
+	queryParams[columnPrefix+".stale = ?"] = *requireStale
 	return nil
 }
+
+// staleRequirement resolves the three stale spellings into one boolean
+// requirement, or nil when the request asks for both stale and non-stale rows.
+//
+// A mode that states no requirement (filter[stale]=true) contributes nothing
+// but still counts as specified, so it widens the answer instead of falling
+// back to the default. A nil return means "no clause".
+func staleRequirement(c echo.Context) (*bool, error) {
+	var requirements []*bool // nil entries are explicit "no requirement"
+	specified := false
+
+	includes := queryparams.IncludeValues(c, "stale")
+	if len(includes) > 1 {
+		return nil, namespaceAPIErrf(true, "filter[stale] takes one value, got %d", len(includes))
+	}
+	if len(includes) == 1 {
+		specified = true
+		switch includes[0] {
+		case "false":
+			requirements = append(requirements, boolPtr(false))
+		case "true":
+			requirements = append(requirements, nil)
+		case "only":
+			requirements = append(requirements, boolPtr(true))
+		default:
+			return nil, invalidStaleValue("filter[stale]", includes[0], "true, false, only")
+		}
+	}
+
+	exacts := queryparams.ExactValues(c, "stale")
+	if len(exacts) > 1 {
+		return nil, namespaceAPIErrf(true, "filter[exact:stale] takes one value, got %d", len(exacts))
+	}
+	if len(exacts) == 1 {
+		specified = true
+		switch exacts[0] {
+		case "true":
+			requirements = append(requirements, boolPtr(true))
+		case "false":
+			requirements = append(requirements, boolPtr(false))
+		default:
+			return nil, invalidStaleValue("filter[exact:stale]", exacts[0], "true, false")
+		}
+	}
+
+	excludes := queryparams.ExcludeValues(c, "stale")
+	if len(excludes) > 1 {
+		return nil, namespaceAPIErrf(true, "exclude[stale] takes one value, got %d", len(excludes))
+	}
+	if len(excludes) == 1 {
+		specified = true
+		switch excludes[0] {
+		case "true", "only":
+			// Excluding stale (or the stale-only set) leaves the fresh rows.
+			requirements = append(requirements, boolPtr(false))
+		case "false":
+			requirements = append(requirements, boolPtr(true))
+		default:
+			return nil, invalidStaleValue("exclude[stale]", excludes[0], "true, false")
+		}
+	}
+
+	// Backward-compatible default: an unset stale filter excludes stale rows.
+	if !specified {
+		return boolPtr(false), nil
+	}
+
+	var mustBeStale, mustBeFresh bool
+	seen := false
+	for _, req := range requirements {
+		if req == nil {
+			continue
+		}
+		if *req {
+			mustBeStale = true
+		} else {
+			mustBeFresh = true
+		}
+		seen = true
+	}
+	if mustBeStale && mustBeFresh {
+		return nil, namespaceAPIErrf(true, "conflicting stale filters: the request requires both stale and non-stale rows")
+	}
+	if !seen {
+		return nil, nil
+	}
+	return boolPtr(mustBeStale), nil
+}
+
+func invalidStaleValue(form, value, valid string) error {
+	return namespaceAPIErrf(true, "invalid %s value: %q (valid: %s)", form, value, valid)
+}
+
+func boolPtr(v bool) *bool { return &v }
 
 func get_user_permissions(c echo.Context) map[string][]string {
 	var user_permissions map[string][]string

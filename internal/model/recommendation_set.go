@@ -153,6 +153,7 @@ func (r *RecommendationSet) GetRecommendationSets(orgID string, opts listoptions
 
 	// OrderBy/OrderHow come from ListAPIOptions (allowlisted); secondary sort for stable ordering.
 	limit := opts.Limit
+	offset := opts.Offset
 	if opts.Format == "csv" {
 		/*
 		 each collapsed row carries all short, medium, long term recommendations
@@ -160,12 +161,15 @@ func (r *RecommendationSet) GetRecommendationSets(orgID string, opts listoptions
 		 total number of CSV rows would be RecordLimitCSV * 3 * 2
 		*/
 		limit = config.GetConfig().RecordLimitCSV
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it.
+		offset = 0
 	}
 	var keys []RecommendationSetResult
 	err := pinned.Session(&gorm.Session{}).
 		Order(listoptions.SQLOrderByFragment(compatContainerOrderByColumn(opts.OrderBy), opts.OrderHow)).
 		Order("recommendation_sets.container_id ASC").
-		Offset(opts.Offset).
+		Offset(offset).
 		Limit(limit).
 		Scan(&keys).Error
 	if err != nil {

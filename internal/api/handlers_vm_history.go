@@ -10,6 +10,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/vm"
 )
@@ -76,6 +77,13 @@ func GetVMRecommendationHistory(c echo.Context) error {
 	limit, offset, pageErr := listoptions.ParsePagination(c, 20)
 	if pageErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": pageErr.Error()})
+	}
+	// #1172: a CSV export streams the whole set up to RECORD_LIMIT_CSV and
+	// ignores the request offset. Before this the export was the JSON page it
+	// happened to slice (default 20 rows), starting at row offset+1.
+	if responseFormat == listoptions.ResponseFormatCSV {
+		limit = config.GetConfig().RecordLimitCSV
+		offset = 0
 	}
 
 	pool := db.GetPool()

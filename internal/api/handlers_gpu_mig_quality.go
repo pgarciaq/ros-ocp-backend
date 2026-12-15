@@ -89,6 +89,9 @@ func GetGPUMIGRecommendationQuality(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
 	}
 
+	// #1172: a CSV export streams the whole set up to RECORD_LIMIT_CSV.
+	applyCSVPageWindow(&opts)
+
 	qp, err := MapGPUMIGQualityQueryParameters(c)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})

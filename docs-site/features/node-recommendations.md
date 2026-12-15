@@ -290,7 +290,7 @@ without access to a cluster or node see an empty list rather than partial rows.
 | Parameter | Description |
 |-----------|-------------|
 | `filter[cluster]` | Cluster UUID (exact) or alias (partial, case-insensitive) |
-| `filter[node]` | Node name (exact) |
+| `filter[node]` | Node name (exact, case-sensitive). `filter[node_name]`, `filter[exact:node]` and `exclude[node]` are honoured too — a repeat unions, an exclusion subtracts |
 | `filter[term]` | `short`, `medium`, `long` (or `short_term` / `medium_term` / `long_term`); case-insensitive, unknown value is a `400` |
 | `filter[engine]` | `cost`, `performance` |
 | `filter[category]` | `idle`, `overcommitted`, `stranded_cpu`, `stranded_memory`, `underutilized`, `optimized` (comma-separated) |
@@ -298,7 +298,7 @@ without access to a cluster or node see an empty list rather than partial rows.
 | `filter[machineset_name]` | Exact MachineSet name |
 | `filter[tag:<key>]` | Tag value filter when `ROS_TAGS_ENABLED=true` (node must host workloads with matching namespace tags) |
 | `order_by` | `node` / `node_name`, `cluster_uuid`, `estimated_monthly_savings` (default, alias `estimated_monthly_savings_usd`), `cpu_util_p95`, `mem_util_p95`, `pod_count`, `fleet_reduction`, `category` |
-| `limit` / `offset` | Pagination |
+| `limit` / `offset` | Pagination. Ignored by `format=csv`, which streams the whole set up to `RECORD_LIMIT_CSV` (default 1000) |
 
 Every `order_by` key sorts on the value the response displays for that node, from
 the row that supplies its `classification`, `metrics`, and `pod_count`. When a

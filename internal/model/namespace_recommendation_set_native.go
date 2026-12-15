@@ -173,8 +173,12 @@ func getNativeNamespaceRecommendationsDistinct(db *gorm.DB, orgID string, opts l
 	}
 
 	limit := opts.Limit
+	offset := opts.Offset
 	if opts.Format == "csv" {
 		limit = config.GetConfig().RecordLimitCSV
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it.
+		offset = 0
 	}
 	pageLimit := limit + 1
 
@@ -223,7 +227,7 @@ func getNativeNamespaceRecommendationsDistinct(db *gorm.DB, orgID string, opts l
 		Order(nativeNSPageOrder("page", orderHow))
 	pageSubquery = applyNativeNSPageSeekOnPage(pageSubquery, opts)
 	if !opts.HasCursor {
-		pageSubquery = pageSubquery.Offset(opts.Offset)
+		pageSubquery = pageSubquery.Offset(offset)
 	}
 	pageSubquery = pageSubquery.Limit(pageLimit)
 

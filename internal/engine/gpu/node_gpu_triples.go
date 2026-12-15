@@ -37,7 +37,7 @@ func gpuTripleOrderExpr(orderByColumn string, desc bool) string {
 // CountNodeGPUTriples returns the number of distinct (cluster, node, gpu_model) groups visible to the org,
 // after excluding nodes whose latest digest row is older than the GPU freshness window (aligned with ComputeNodeTimeslicingRec).
 // clusterUUIDs must already be scoped to the org (from getClustersForOrg + RBAC).
-func CountNodeGPUTriples(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string, start, end, now time.Time, nodeContains, gpuContains string) (int, error) {
+func CountNodeGPUTriples(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string, start, end, now time.Time, nodeInclude, nodeExclude []string, gpuContains string) (int, error) {
 	if len(clusterUUIDs) == 0 {
 		return 0, nil
 	}
@@ -51,23 +51,24 @@ SELECT COUNT(*) FROM (
   INNER JOIN (
     SELECT g3.cluster_uuid, g3.node_name
     FROM gpu_container_digests g3
-    WHERE g3.org_id = $7
+    WHERE g3.org_id = $8
       AND g3.interval_start >= $1::date AND g3.interval_start <= $2::date
       AND g3.cluster_uuid::text = ANY($3::text[])
       AND g3.schedule_type = 'all_hours'
     GROUP BY g3.cluster_uuid, g3.node_name
-    HAVING MAX(g3.interval_start) >= $6::timestamptz
+    HAVING MAX(g3.interval_start) >= $7::timestamptz
   ) fresh ON fresh.cluster_uuid = g.cluster_uuid AND fresh.node_name = g.node_name
-  WHERE g.org_id = $7
+  WHERE g.org_id = $8
     AND g.interval_start >= $1::date AND g.interval_start <= $2::date
     AND g.cluster_uuid::text = ANY($3::text[])
     AND g.schedule_type = 'all_hours'
-    AND ($4::text = '' OR LOWER(TRIM(g.node_name)) = LOWER(TRIM($4)))
-    AND ($5::text = '' OR STRPOS(LOWER(g.gpu_model_name), LOWER($5)) > 0)
+    AND (COALESCE(cardinality($4::text[]), 0) = 0 OR g.node_name = ANY($4::text[]))
+    AND (COALESCE(cardinality($5::text[]), 0) = 0 OR NOT (g.node_name = ANY($5::text[])))
+    AND ($6::text = '' OR STRPOS(LOWER(g.gpu_model_name), LOWER($6)) > 0)
   GROUP BY g.cluster_uuid, g.node_name, g.gpu_model_name
 ) sub`
 	var n int
-	err := pool.QueryRow(ctx, q, startD, endD, clusterUUIDs, nodeContains, gpuContains, cutoff, orgID).Scan(&n)
+	err := pool.QueryRow(ctx, q, startD, endD, clusterUUIDs, nodeInclude, nodeExclude, gpuContains, cutoff, orgID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count node GPU triples: %w", err)
 	}
@@ -85,7 +86,7 @@ type NodeGPUTripleSeek struct {
 // ListNodeGPUTriplesPage returns one page of distinct (cluster, node, gpu_model) keys
 // after excluding nodes outside the GPU freshness window (see CountNodeGPUTriples).
 // When seek is non-nil, offset is ignored and a keyset seek is applied after seek.SortValue.
-func ListNodeGPUTriplesPage(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string, start, end, now time.Time, nodeContains, gpuContains string, orderByColumn string, orderDesc bool, limit, offset int, seek *NodeGPUTripleSeek) ([]NodeGPUTriple, error) {
+func ListNodeGPUTriplesPage(ctx context.Context, pool *pgxpool.Pool, orgID string, clusterUUIDs []string, start, end, now time.Time, nodeInclude, nodeExclude []string, gpuContains string, orderByColumn string, orderDesc bool, limit, offset int, seek *NodeGPUTripleSeek) ([]NodeGPUTriple, error) {
 	if len(clusterUUIDs) == 0 {
 		return nil, nil
 	}
@@ -108,24 +109,25 @@ FROM (
   INNER JOIN (
     SELECT g3.cluster_uuid, g3.node_name
     FROM gpu_container_digests g3
-    WHERE g3.org_id = $7
+    WHERE g3.org_id = $8
       AND g3.interval_start >= $1::date AND g3.interval_start <= $2::date
       AND g3.cluster_uuid::text = ANY($3::text[])
       AND g3.schedule_type = 'all_hours'
     GROUP BY g3.cluster_uuid, g3.node_name
-    HAVING MAX(g3.interval_start) >= $6::timestamptz
+    HAVING MAX(g3.interval_start) >= $7::timestamptz
   ) fresh ON fresh.cluster_uuid = g.cluster_uuid AND fresh.node_name = g.node_name
-  WHERE g.org_id = $7
+  WHERE g.org_id = $8
     AND g.interval_start >= $1::date AND g.interval_start <= $2::date
     AND g.cluster_uuid::text = ANY($3::text[])
     AND g.schedule_type = 'all_hours'
-    AND ($4::text = '' OR LOWER(TRIM(g.node_name)) = LOWER(TRIM($4)))
-    AND ($5::text = '' OR STRPOS(LOWER(g.gpu_model_name), LOWER($5)) > 0)
+    AND (COALESCE(cardinality($4::text[]), 0) = 0 OR g.node_name = ANY($4::text[]))
+    AND (COALESCE(cardinality($5::text[]), 0) = 0 OR NOT (g.node_name = ANY($5::text[])))
+    AND ($6::text = '' OR STRPOS(LOWER(g.gpu_model_name), LOWER($6)) > 0)
   GROUP BY g.cluster_uuid, g.node_name, g.gpu_model_name
 ) page_keys`
 
-	args := []any{startD, endD, clusterUUIDs, nodeContains, gpuContains, cutoff, orgID}
-	argIdx := 8
+	args := []any{startD, endD, clusterUUIDs, nodeInclude, nodeExclude, gpuContains, cutoff, orgID}
+	argIdx := 9
 	if seek != nil && seek.ClusterUUID != "" {
 		sortOp := ">"
 		if orderDesc {

@@ -134,8 +134,12 @@ func (r *NamespaceRecommendationSet) GetNamespaceRecommendationSets(orgID string
 
 	// OrderBy/OrderHow come from ListAPIOptions (allowlisted); secondary sort for stable ordering.
 	limit := opts.Limit
+	offset := opts.Offset
 	if opts.Format == "csv" {
 		limit = config.GetConfig().RecordLimitCSV
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it.
+		offset = 0
 	}
 	var keys []NamespaceRecommendationSetResult
 	err := pinned.Session(&gorm.Session{}).
@@ -146,7 +150,7 @@ func (r *NamespaceRecommendationSet) GetNamespaceRecommendationSets(orgID string
 		// cluster). id ASC is kept only as a final determinism tiebreak for
 		// the degenerate case of two pinned rows sharing a namespace pair.
 		Order("namespace_recommendation_sets.cluster_uuid ASC, namespace_recommendation_sets.namespace_name ASC, namespace_recommendation_sets.id ASC").
-		Offset(opts.Offset).
+		Offset(offset).
 		Limit(limit).
 		Scan(&keys).Error
 	if err != nil {

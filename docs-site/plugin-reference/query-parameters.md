@@ -86,13 +86,13 @@ GET /api/cost-management/v1/recommendations/openshift
 | Workload type | `workload_type` | `filter[workload_type]` | Kubernetes workload kind |
 | Container | `container` | `filter[container]` | Container name |
 | Hosted cluster | `hosted_cluster_id` | `filter[hosted_cluster_id]` | Associated hosted cluster (`/hcp` surface; unknown IDs return empty 200) |
-| Node | `node`, `node_name` | `filter[node]` | Node name — exact, case-sensitive (node/GPU endpoints) |
+| Node | `node`, `node_name` | `filter[node]` | Node name — exact, case-sensitive (node/GPU endpoints). `filter[exact:node]` selects the same set as `filter[node]`, a repeat unions, and `exclude[node]` subtracts; all three are honoured on both node lists (node utilization and GPU time-slicing) |
 | Term | `term` | `filter[term]` | Recommendation term — `short_term` / `medium_term` / `long_term` in any case; the bare `short` / `medium` / `long` spelling is accepted wherever `filter[term]` filters rows, and an unknown value is a `400` |
 | Engine | `engine` | `filter[engine]` | Recommendation engine (`cost`, `performance`) |
 | GPU presence | `has_gpu` | `filter[has_gpu]` | GPU presence (`true` / `false`) |
 | GPU model | `gpu_model` | `filter[gpu_model]` | GPU model substring match — literal (`%` and `_` are not wildcards), same rule on the summary, list, grouped, detail and history surfaces |
 | GPU classification | `gpu_classification` | `filter[gpu_classification]` | GPU classification exact match |
-| Staleness | `stale` | `filter[stale]` | Container and namespace lists: `false` (default) excludes stale rows, `only` returns only stale rows, `true` disables the filter. A row becomes stale when its cluster stops reporting (14 days by default, `ROS_CLUSTER_LIVENESS_HOURS`) or when a cycle stops refreshing it (`ROS_STALENESS_THRESHOLD_HOURS`, default 48h) |
+| Staleness | `stale` | `filter[stale]` | Container and namespace lists: `false` (default) excludes stale rows, `only` returns only stale rows, `true` disables the filter. All three modes are read: `filter[exact:stale]` takes `true`/`false` (not `only`), `exclude[stale]=true` is the same as `filter[stale]=false`, `exclude[stale]=false` is the same as `filter[stale]=only`, and a request that requires both stale and non-stale rows is a `400`. A row becomes stale when its cluster stops reporting (14 days by default, `ROS_CLUSTER_LIVENESS_HOURS`) or when a cycle stops refreshing it (`ROS_STALENESS_THRESHOLD_HOURS`, default 48h) |
 | Category | `category` | `filter[category]` | Unified node classification filter ([details](#node-utilization-filters)). Values: `idle`, `overcommitted`, `stranded_cpu`, `stranded_memory`, `underutilized`, `optimized` |
 | Recommendation type | `recommendation_type` | `filter[recommendation_type]` | Recommendation category (PVC/snapshot endpoints) |
 | Tag | `tag=key:value` (repeatable) | `filter[tag:<key>]` | Tag key filter (when tags feature enabled). The exclude spelling `exclude[tag:<key>]` subtracts matching rows and keeps rows without the key; `filter[exact:tag:<key>]` is the same match as `filter[tag:<key>]` (see [Tag filtering](../features/tag-filtering.md)) |
@@ -243,7 +243,9 @@ but non-canonical UUID (uppercase, braced, `urn:uuid:`) passed validation and
 then matched nothing.
 
 **Matching semantics.** `filter[node]` is an exact, case-sensitive identifier on
-every surface, list and detail alike. `filter[gpu_model]` is a literal,
+every surface, list and detail alike. On the two node lists the whole family is
+read — `filter[node]`, `filter[node_name]`, `filter[exact:node]` and
+`exclude[node]` — rather than only the first include value (#1172). `filter[gpu_model]` is a literal,
 case-insensitive substring match everywhere it is accepted — the GPU summary,
 the time-slicing list/grouped/detail surfaces and time-slicing history — and
 `filter[guest_os]` on `/vm` follows the same rule. On the parameters that accept
@@ -479,8 +481,12 @@ is flattened into columns. Savings use `*_value` and `*_units` column pairs. Lis
 | `GET .../recommendations/openshift/clusters/{cluster}` | `clusters-` | The single cluster's list row |
 
 CSV exports use `RecordLimitCSV` (see [Configuration](../configuration.md)) instead of the
-default JSON page size. Nested recommendation maps (all three terms) are expanded into
-separate rows rather than embedded JSON cells.
+default JSON page size, and a CSV export **ignores `offset`**: the export is the whole
+filtered set up to `RecordLimitCSV`, never the JSON page the caller happened to ask for.
+This holds on every exported list, including node utilization, VM history, the quality
+surfaces and the container/namespace/HCP readers that widen their own page (#1172).
+Nested recommendation maps (all three terms) are expanded into separate rows rather than
+embedded JSON cells.
 
 ## Unsupported keys
 

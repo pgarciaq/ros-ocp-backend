@@ -526,8 +526,12 @@ func getNativeRecommendationsFromOrgKeys(gdb *gorm.DB, orgID string, opts listop
 	keysParams, detailParams := splitNativeListQueryParams(queryParams)
 
 	limit := opts.Limit
+	offset := opts.Offset
 	if opts.Format == listoptions.ResponseFormatCSV {
 		limit = config.GetConfig().RecordLimitCSV
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it.
+		offset = 0
 	}
 	pageLimit := limit + 1
 
@@ -564,7 +568,7 @@ func getNativeRecommendationsFromOrgKeys(gdb *gorm.DB, orgID string, opts listop
 		pageSubquery = applyNativeContainerPageSeekOnPage(pageSubquery, opts, orderHow, numSort)
 	}
 	if !opts.HasCursor {
-		pageSubquery = pageSubquery.Offset(opts.Offset)
+		pageSubquery = pageSubquery.Offset(offset)
 	}
 	pageSubquery = pageSubquery.Limit(pageLimit)
 
@@ -630,8 +634,12 @@ func getNativeRecommendationsFromOrgKeys(gdb *gorm.DB, orgID string, opts listop
 func getNativeRecommendationsDistinct(gdb *gorm.DB, orgID string, opts listoptions.ListOptions, queryParams map[string]interface{}, userPerms map[string][]string, currency string) (NativeListPage, error) {
 	db := gdb
 	limit := opts.Limit
+	offset := opts.Offset
 	if opts.Format == listoptions.ResponseFormatCSV {
 		limit = config.GetConfig().RecordLimitCSV
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it.
+		offset = 0
 	}
 	pageLimit := limit + 1
 
@@ -666,7 +674,7 @@ func getNativeRecommendationsDistinct(gdb *gorm.DB, orgID string, opts listoptio
 		Order(nativeContainerPageOrder(orderHow, numSort))
 	pageSubquery = applyNativeContainerPageSeekOnPage(pageSubquery, opts, orderHow, numSort)
 	if !opts.HasCursor {
-		pageSubquery = pageSubquery.Offset(opts.Offset)
+		pageSubquery = pageSubquery.Offset(offset)
 	}
 	pageSubquery = pageSubquery.Limit(pageLimit)
 

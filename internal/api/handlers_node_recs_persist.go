@@ -126,7 +126,7 @@ func respondNodeGPURecommendationsFromTable(
 	userPerms map[string][]string,
 	opts listoptions.ListOptions,
 	clusterUUIDs []string,
-	clusterFilter, nodeNameFilter, gpuModelFilter, termFilter string,
+	clusterFilter string, nodeSel nodeSelection, gpuModelFilter, termFilter string,
 	includeExplanation bool,
 ) error {
 	hlog := requestLogger(c, orgIDStr)
@@ -151,6 +151,11 @@ func respondNodeGPURecommendationsFromTable(
 		if pageLimit <= 0 {
 			pageLimit = listoptions.MaxLimit
 		}
+		// #1172: the export is the whole set, so the request offset must not
+		// slice it. Both branches below read opts.Offset (the tag-filtered Go
+		// page and the SQL page), so zeroing it here covers both — before this
+		// ?format=csv&offset=2 exported from the third recommendation onward.
+		opts.Offset = 0
 	}
 	if pageLimit <= 0 {
 		pageLimit = listoptions.DefaultLimit
@@ -172,7 +177,7 @@ func respondNodeGPURecommendationsFromTable(
 
 	filterSQL, args, argIdx, tagFilterActive, tagFilterErr := buildNodeGPUTimeslicingFilterSQL(
 		c, orgIDStr, clusterUUIDs, userPerms,
-		nodeNameFilter, gpuModelFilter, termFilter,
+		nodeSel, gpuModelFilter, termFilter,
 	)
 	if tagFilterErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": tagFilterErr.Error()})
@@ -266,7 +271,7 @@ func buildNodeGPUTimeslicingFilterSQL(
 	orgID string,
 	clusterUUIDs []string,
 	userPerms map[string][]string,
-	nodeNameFilter, gpuModelFilter, termFilter string,
+	nodeSel nodeSelection, gpuModelFilter, termFilter string,
 ) (filterSQL string, args []interface{}, nextArgIdx int, tagFilterActive bool, err error) {
 	args = []interface{}{orgID}
 	argIdx := 2
@@ -281,16 +286,19 @@ func buildNodeGPUTimeslicingFilterSQL(
 	// all composed with RBAC), so this builder must not read the raw filter
 	// again: re-applying it narrowed the scope a second time and turned a
 	// repeated include back into its first value.
-	if nodeNameFilter != "" {
-		// #958: filter[node] is an exact, case-sensitive identifier on every
-		// surface (docs-site/features/node-recommendations.md). This builder
-		// was the only site comparing case-insensitively; a case variant
-		// must return the same empty/404 the /nodes router returns, not a
-		// match that teaches a rule the other seven sites do not implement.
-		filterSQL += " AND t.node_name = $" + strconv.Itoa(argIdx)
-		args = append(args, nodeNameFilter)
-		argIdx++
-	}
+	// #958: filter[node] is an exact, case-sensitive identifier on every
+	// surface (docs-site/features/node-recommendations.md). This builder was
+	// the only site comparing case-insensitively; a case variant must return
+	// the same empty/404 the /nodes router returns, not a match that teaches a
+	// rule the other seven sites do not implement.
+	//
+	// #1172: include and exact name the same set (a repeat unions), and
+	// exclude subtracts. Before this only the first include value reached the
+	// query, so filter[exact:node] and exclude[node] were dropped here too.
+	nodeSQL, nodeArgs, nextArg := nodePredicateSQL("t.node_name", nodeSel, argIdx)
+	filterSQL += nodeSQL
+	args = append(args, nodeArgs...)
+	argIdx = nextArg
 	if gpuModelFilter != "" {
 		// #957: the value is user input, so route it through the canonical
 		// contains-pattern constructor — otherwise % and _ act as wildcards

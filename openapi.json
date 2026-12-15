@@ -3774,7 +3774,7 @@
           {
             "name": "filter[node]",
             "in": "query",
-            "description": "Filter by node name (case-insensitive exact match)",
+            "description": "Node name — exact, case-sensitive (node/GPU endpoints)",
             "required": false,
             "schema": {
               "type": "string"
@@ -3783,6 +3783,24 @@
                "node",
                "node_name"
              ]
+          },
+          {
+            "name": "filter[exact:node]",
+            "in": "query",
+            "description": "The exact spelling of filter[node]: the same exact, case-sensitive node selection.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exclude[node]",
+            "in": "query",
+            "description": "Subtract the named node(s) from the list.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "name": "filter[gpu_model]",
@@ -5270,7 +5288,7 @@
         "x-plugin-required": "node",
         "parameters": [
           {
-            "description": "Filter by node name (case-insensitive exact match)",
+            "description": "Node name — exact, case-sensitive (node/GPU endpoints)",
             "name": "filter[node]",
             "in": "query",
             "schema": {
@@ -5280,6 +5298,24 @@
                "node",
                "node_name"
              ]
+          },
+          {
+            "name": "filter[exact:node]",
+            "in": "query",
+            "description": "The exact spelling of filter[node]: the same exact, case-sensitive node selection.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exclude[node]",
+            "in": "query",
+            "description": "Subtract the named node(s) from the list.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
@@ -5330,6 +5366,15 @@
               "type": "integer",
               "default": 0,
               "minimum": 0
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
             }
           },
           {
@@ -5502,7 +5547,7 @@
              ]
           },
           {
-            "description": "Filter by node name (case-insensitive exact match)",
+            "description": "Node name — exact, case-sensitive (node/GPU endpoints)",
             "name": "filter[node]",
             "in": "query",
             "schema": {
@@ -5512,6 +5557,24 @@
                "node",
                "node_name"
              ]
+          },
+          {
+            "name": "filter[exact:node]",
+            "in": "query",
+            "description": "The exact spelling of filter[node]: the same exact, case-sensitive node selection.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exclude[node]",
+            "in": "query",
+            "description": "Subtract the named node(s) from the list.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           },
           {
             "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`).",
@@ -5562,6 +5625,15 @@
               "type": "integer",
               "default": 0,
               "minimum": 0
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
             }
           },
           {

@@ -2431,3 +2431,143 @@ func TestNodeUtilization_DataDaysAvailable_CountsDistinctDays(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, 5, resp.Meta.DataDaysAvailable)
 }
+
+// TestGetNodeRecommendations_ExcludeNodeName is the #1172 served half of the
+// node filter on the GPU time-slicing list: exclude[node] is declared in the
+// vocabulary, so the gate accepts it, and the exporter must subtract it. Before
+// this the handler read the first include value only and the excluded node's
+// rows came back anyway.
+func TestGetNodeRecommendations_ExcludeNodeName(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, testutil.TestOrgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'exclude-cluster', 'src-1', now()) ON CONFLICT DO NOTHING`, testutil.TestClusterUUID)
+	require.NoError(t, err)
+
+	start := testutil.RecentStart()
+	seedGPUNodesForTimeslicing(t, pool, start, "keep-node")
+	for i := 0; i < 7; i++ {
+		for _, c := range []string{"ea", "eb", "ec"} {
+			testutil.SeedGPUDigest(t, pool, testutil.GPUDigestRow{
+				OrgID:         testutil.TestOrgID,
+				IntervalStart: start.AddDate(0, 0, i), ClusterUUID: testutil.TestClusterUUID,
+				Namespace: "drop-ns", Workload: "wl-" + c, WorkloadType: "deployment",
+				ContainerName: c, GPUModelName: "NVIDIA T4", NodeName: "drop-node",
+				SMActiveAvg: 0.10, DRAMActiveAvg: 0.05,
+				FBUsageMaxMiB: 2000, FBUsageAvgMiB: 1000,
+			})
+		}
+	}
+
+	app := setupNodeRecsEcho()
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/timeslicing?exclude%5Bnode%5D=drop-node", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var response model.NodeRecommendationListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	require.Greater(t, response.Meta.Count, 0, "the unexcluded node still has recommendations")
+	for _, r := range response.Data {
+		assert.NotEqual(t, "drop-node", r.NodeName, "exclude[node] must subtract the named node")
+	}
+}
+
+// TestGetNodeRecommendations_FilterByExactNodeName pins the other dropped
+// spelling: filter[exact:node] is the same exact selection as filter[node].
+func TestGetNodeRecommendations_FilterByExactNodeName(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, testutil.TestOrgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'exact-cluster', 'src-1', now()) ON CONFLICT DO NOTHING`, testutil.TestClusterUUID)
+	require.NoError(t, err)
+
+	start := testutil.RecentStart()
+	seedGPUNodesForTimeslicing(t, pool, start, "exact-node")
+	for i := 0; i < 7; i++ {
+		for _, c := range []string{"xa", "xb", "xc"} {
+			testutil.SeedGPUDigest(t, pool, testutil.GPUDigestRow{
+				OrgID:         testutil.TestOrgID,
+				IntervalStart: start.AddDate(0, 0, i), ClusterUUID: testutil.TestClusterUUID,
+				Namespace: "other-ns", Workload: "wl-" + c, WorkloadType: "deployment",
+				ContainerName: c, GPUModelName: "NVIDIA T4", NodeName: "noise-node",
+				SMActiveAvg: 0.10, DRAMActiveAvg: 0.05,
+				FBUsageMaxMiB: 2000, FBUsageAvgMiB: 1000,
+			})
+		}
+	}
+
+	app := setupNodeRecsEcho()
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/timeslicing?filter%5Bexact%3Anode%5D=exact-node", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var response model.NodeRecommendationListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	require.Greater(t, response.Meta.Count, 0)
+	for _, r := range response.Data {
+		assert.Equal(t, "exact-node", r.NodeName)
+	}
+}
+
+// TestGetNodeRecommendations_FormatCSV_PersistedIgnoresOffset is the persisted
+// half of #1172's CSV window. The GPU time-slicing list prefers the persisted
+// table when the org has rows, and its page read passed opts.Offset straight to
+// SQL — so an export with an offset started mid-list. A CSV export is the whole
+// set up to RECORD_LIMIT_CSV, whatever paging the caller also sent.
+func TestGetNodeRecommendations_FormatCSV_PersistedIgnoresOffset(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	orgID := "org-gpu-ts-csv-offset"
+	clusterUUID := testutil.TestClusterUUID
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (9402, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (9402, $1, 'csv-offset-cluster', 'src-off', now()) ON CONFLICT DO NOTHING`, clusterUUID)
+	require.NoError(t, err)
+
+	for i, node := range []string{"csv-node-a", "csv-node-b", "csv-node-c"} {
+		_, err = pool.Exec(ctx, `
+			INSERT INTO node_gpu_timeslicing_recommendations (
+				org_id, cluster_uuid, node_name, gpu_model, term,
+				recommended_replicas, confidence, confidence_level
+			) VALUES ($1, $2::uuid, $3, 'NVIDIA T4', 'medium', $4, 0.5, 0.5)`,
+			orgID, clusterUUID, node, i+1)
+		require.NoError(t, err)
+	}
+
+	app := setupNodeRecsEcho()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/timeslicing?format=csv&limit=1&offset=2", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, readErr := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, readErr)
+	require.Len(t, rows, 4, "header + three recommendations: the export is not the one-row page at offset 2")
+}

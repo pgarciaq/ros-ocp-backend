@@ -263,9 +263,13 @@ serves, ordered by estimated monthly savings, capped by `namespaces_limit`
 (default 10, bounded by the 1000 cap). `namespaces_total` is the cluster's
 whole filtered namespace count. Deep paging stays on the namespace list; the
 detail body has no second cursor. Namespace-scoped filters — `filter[project]`,
-`filter[idle_state]`, `filter[category]`, tag filters — narrow `namespaces[]`
-and `namespaces_total` only; the cluster scalars stay the projection under
-`engine`, `term` and `filter[stale]`. An unknown coordinate is `404`; an alias
+`filter[idle_state]`, `filter[category]`, `exclude[term]`, tag filters — narrow
+`namespaces[]` and `namespaces_total` only; the cluster scalars stay the
+projection under `engine`, `term` and `filter[stale]`. The projection term is
+single-valued and either spelling selects it: `filter[term]=short` and
+`filter[exact:term]=short` are the same request, while two disagreeing values
+(or a repeated `filter[term]`) answer `400`. Excluding the projected term leaves
+an empty `namespaces[]` — the projection and the subtraction cannot both hold. An unknown coordinate is `404`; an alias
 matching more than one cluster is a `400` naming the count.
 
 ## RBAC grain

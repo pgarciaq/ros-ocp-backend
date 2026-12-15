@@ -140,6 +140,11 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
 	}
 
+	responseFormat, formatErr := resolveNodeUtilResponseFormat(c)
+	if formatErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": formatErr.Error()})
+	}
+
 	limit := defaultNodeUtilLimit
 	if v := strings.TrimSpace(c.QueryParam("limit")); v != "" {
 		n, err := strconv.Atoi(v)
@@ -169,6 +174,14 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	}
 	if capErr := listoptions.ValidateMaxOffset(offset); capErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": capErr.Error()})
+	}
+	// #1172: a CSV export streams the whole set up to RECORD_LIMIT_CSV and
+	// ignores the request offset; before this the export was the JSON page the
+	// caller happened to ask for. The node cap still bounds the window, as it
+	// does on the GPU time-slicing persisted path.
+	if responseFormat == listoptions.ResponseFormatCSV {
+		limit = capNodeListLimit(config.GetConfig().RecordLimitCSV)
+		offset = 0
 	}
 
 	orderByKey, orderHow, err := queryparams.ParseOrderByAPIKey(c, nodeUtilAllowedOrderBy, nodeUtilDefaultOrderBy, nodeUtilDefaultOrderHow)
@@ -233,6 +246,12 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	dataDaysAvailable := countNodeDigestDays(c, orgID, allowedClusters)
 	if len(allowedClusters) == 0 {
 		setRecommendationNoStore(c)
+		// #1172: an empty scope is an empty answer, not a different content
+		// type. A CSV export of nothing is a header-only body, the same shape
+		// the RBAC-empty branch below returns.
+		if responseFormat == listoptions.ResponseFormatCSV {
+			return streamNodeUtilizationCSV(c, nil)
+		}
 		return c.JSON(http.StatusOK, model.NodeUtilizationListResponse{
 			Meta: model.NodeUtilizationMeta{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID), DataDaysAvailable: dataDaysAvailable, MinDataDays: minDataDays},
 			Data: []model.NodeUtilizationRec{},
@@ -240,7 +259,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	}
 
 	clusterFilter := clusterScope.Label()
-	nodeFilter := queryparams.FirstFilter(c, "node")
+	nodeSel := resolveNodeSelection(c)
 	engineFilter := queryparams.FirstFilter(c, "engine")
 	categoryVals := queryparams.IncludeValues(c, "category")
 	instanceTypeFilter := queryparams.FirstFilter(c, "instance_type")
@@ -248,11 +267,6 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 
 	if engineFilter != "" && engineFilter != "cost" && engineFilter != "performance" {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": "invalid engine"})
-	}
-
-	responseFormat, formatErr := resolveNodeUtilResponseFormat(c)
-	if formatErr != nil {
-		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": formatErr.Error()})
 	}
 
 	baseFrom := `
@@ -267,11 +281,13 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		args = append(args, predArgs...)
 		argIdx = next
 	}
-	if nodeFilter != "" {
-		baseFrom += " AND nr.node = $" + strconv.Itoa(argIdx)
-		args = append(args, nodeFilter)
-		argIdx++
-	}
+	// #1172: include/exact name the same set (a repeat unions), and exclude
+	// subtracts from it. Before this only the first include value was read, so
+	// filter[exact:node] and exclude[node] passed the gate and were dropped.
+	nodeSQL, nodeArgs, nextArg := nodePredicateSQL("nr.node", nodeSel, argIdx)
+	baseFrom += nodeSQL
+	args = append(args, nodeArgs...)
+	argIdx = nextArg
 	if termFilter != "" {
 		baseFrom += " AND nr.term = $" + strconv.Itoa(argIdx)
 		args = append(args, termFilter)

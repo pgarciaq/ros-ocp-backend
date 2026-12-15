@@ -34,6 +34,10 @@ func GetGPUMIGRecommendations(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
 	}
+	// #1172: a CSV export streams the whole set up to RECORD_LIMIT_CSV and
+	// ignores the request offset; before this the offset still reached the
+	// query, so format=csv&offset=N started at row N+1.
+	applyCSVPageWindow(&opts)
 	pool := database.GetPool()
 	if pool == nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -148,12 +152,6 @@ func GetGPUMIGRecommendations(c echo.Context) error {
 	}
 
 	pageLimit := opts.Limit
-	if opts.Format == listoptions.ResponseFormatCSV {
-		pageLimit = config.GetConfig().RecordLimitCSV
-		if pageLimit <= 0 {
-			pageLimit = listoptions.MaxLimit
-		}
-	}
 	if pageLimit <= 0 {
 		pageLimit = listoptions.DefaultLimit
 	}

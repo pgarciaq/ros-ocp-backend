@@ -109,7 +109,7 @@ func GetNodeGPUTimeslicingDetail(c echo.Context) error {
 
 	filterSQL, args, _, _, filterErr := buildNodeGPUTimeslicingFilterSQL(
 		c, orgID, allowedClusters, userPerms,
-		nodeName, gpuModelFilter, termFilter,
+		databaseNodeSelection(nodeName), gpuModelFilter, termFilter,
 	)
 	if filterErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": filterErr.Error()})
