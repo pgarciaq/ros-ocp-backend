@@ -476,7 +476,7 @@ CREATE TABLE snapshot_settings (
     never_restored_days     INT NOT NULL DEFAULT 30,
     stale_days              INT NOT NULL DEFAULT 90,
     redundant_threshold     INT NOT NULL DEFAULT 3,
-    cost_per_gib_month_usd  REAL NOT NULL DEFAULT 0.05,  -- -1 = tenant never set it
+    cost_per_gib_month_usd  NUMERIC(12,6) NOT NULL DEFAULT 0.05,  -- -1 = tenant never set it
     inventory_fresh_hours   INT NOT NULL DEFAULT 6,
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -485,6 +485,11 @@ CREATE TABLE snapshot_settings (
 `cost_per_gib_month_usd = -1` is the "unset" sentinel written by a partial PUT
 that did not name the rate (#1001); the API never accepts a negative rate. Any
 non-negative value is a rate the tenant chose.
+
+The column is money, so it is `NUMERIC(12,6)` and not `REAL` (000239, #1216).
+A `REAL` column stored `0.07` as the nearest float32 and the driver widened it
+to `0.07000000029802322` on the wire; the migration rounds every existing value
+back to six decimal places, which is the decimal the tenant typed.
 
 The settings API reads from this table, falling back to defaults when no row
 exists. Environment variables override any stored value and mark the field as

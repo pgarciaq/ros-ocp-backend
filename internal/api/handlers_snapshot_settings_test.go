@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -345,3 +347,66 @@ func TestDeleteSnapshotCostRate_EnvLockedFieldIsForbidden(t *testing.T) {
 	require.True(t, ok, "the 403 must name the locked fields: %s", delRec.Body.String())
 	assert.Contains(t, locked, "cost_per_gib_month_usd")
 }
+
+// TestSnapshotSettings_CostRateRoundTripsExactly is the wire contract for
+// #1216: a rate the tenant typed must come back as that decimal, not as the
+// float32 widening a REAL column produces (0.07 -> "0.07000000029802322").
+//
+// The assertion is on the response BYTES, not on a decoded float: an
+// approximate comparison is exactly the assertion that passed for years while
+// the artefact was on the wire.
+func TestSnapshotSettings_CostRateRoundTripsExactly(t *testing.T) {
+	unsetSnapshotCostEnvForAPITest(t)
+	orgID := "org-snapshot-settings-rate-exact-" + uuid.New().String()[:8]
+	e := setupSnapshotSettingsTestEcho(t, orgID)
+
+	engine.SetThresholdRecalcHookForTest(func(string, string) {})
+	defer engine.ClearThresholdRecalcHookForTest()
+
+	put := func(body string) (int, string) {
+		req := httptest.NewRequest(http.MethodPut,
+			"/api/cost-management/v1/recommendations/openshift/settings/snapshot", bytes.NewReader([]byte(body)))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	get := func() string {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+			"/api/cost-management/v1/recommendations/openshift/settings/snapshot", nil))
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		return rec.Body.String()
+	}
+	// servedRate reads the rate off the wire and refuses a value carrying more
+	// decimal places than the column can store — the artefact class itself, not
+	// one literal string that would go stale with a different rate.
+	servedRate := func(body string) string {
+		m := snapshotRateJSON.FindStringSubmatch(body)
+		require.NotNil(t, m, "the response must carry cost_per_gib_month_usd: %s", body)
+		if dot := strings.IndexByte(m[1], '.'); dot >= 0 {
+			require.LessOrEqual(t, len(m[1])-dot-1, 6,
+				"served rate %s carries more decimal places than numeric(12,6) can hold", m[1])
+		}
+		return m[1]
+	}
+
+	for _, rate := range []string{"0.07", "0.123456", "0.05"} {
+		code, body := put(`{"cost_per_gib_month_usd": ` + rate + `}`)
+		require.Equal(t, http.StatusOK, code, "PUT %s: %s", rate, body)
+		assert.Equal(t, rate, servedRate(body), "PUT must echo the decimal it stored")
+		assert.Equal(t, rate, servedRate(get()), "GET must serve the decimal the tenant typed")
+		assert.Contains(t, get(), `"cost_per_gib_month_usd_source":"tenant"`)
+	}
+
+	// A threshold-only PUT must not disturb the stored rate (#1093's contract,
+	// re-asserted on the wire after the column type change).
+	code, body := put(`{"stale_days": 45}`)
+	require.Equal(t, http.StatusOK, code, "threshold-only PUT: %s", body)
+	got := get()
+	assert.Equal(t, "0.05", servedRate(got), "a partial PUT must leave the stored rate untouched")
+	assert.Contains(t, got, `"stale_days":45`)
+}
+
+// snapshotRateJSON captures the served rate with its digits intact.
+var snapshotRateJSON = regexp.MustCompile(`"cost_per_gib_month_usd":(-?[0-9]+(?:\.[0-9]+)?)`)

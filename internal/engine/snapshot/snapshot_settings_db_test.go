@@ -166,3 +166,25 @@ func TestUpdateSnapshotSettings_PartialUpdateLeavesUnsentThresholdsUnset(t *test
 	assert.Nil(t, storedRedundantAfter,
 		"updating one field must not materialize the thresholds the tenant never sent")
 }
+
+// TestResolveSnapshotSettings_CostRateIsExact is the engine half of #1216: the
+// value the savings math consumes is the decimal the tenant stored, not a
+// float32 widening of it.
+func TestResolveSnapshotSettings_CostRateIsExact(t *testing.T) {
+	unsetSnapshotCostEnvForTest(t)
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-snapshot-cost-rate-exact-" + uuid.New().String()[:8]
+	config.ResetForTest()
+
+	for _, rate := range []float64{0.07, 0.123456, 0.05} {
+		r := rate
+		require.NoError(t, snapshot.UpdateSnapshotSettings(ctx, pool, orgID,
+			snapshot.SnapshotSettingsUpdate{CostPerGiBMonthUSD: &r}))
+
+		settings, err := snapshot.ResolveSnapshotSettings(ctx, pool, orgID, nil)
+		require.NoError(t, err)
+		assert.Equal(t, r, settings.CostPerGiBMonth,
+			"the resolved rate must be exactly what the tenant stored")
+	}
+}

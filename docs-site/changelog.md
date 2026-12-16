@@ -235,6 +235,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The snapshot cost rate is served as the decimal the tenant typed
+  ([#1216](https://github.com/pgarciaq/ros-ocp-backend/issues/1216)):**
+  `GET /recommendations/openshift/settings/snapshot` served
+  `cost_per_gib_month_usd: 0.07000000029802322` for a `$0.07`/GiB-month rate.
+  The column was the last money column stored in a binary float (`REAL`), and
+  the driver widened the float32 to float64 on scan. It is now
+  `numeric(12,6)` (migration `000239`, which rounds every stored rate back to
+  six decimal places), and the class is the one
+  `000074_savings_usd_to_cents` ruled on — a rate needs sub-cent granularity
+  that integer cents would lose, so the decimal type is the fix rather than
+  cents. The `-1` unset sentinel and a deliberately chosen `0.05` are
+  unchanged, and no Go code changed: `numeric` scans into the same `float64`
+  the engine already reads. Cost: none at runtime — the column appears in no
+  SQL arithmetic and the table holds one row per org.
+
 - **List `notification_codes` arrive in one order
   ([#1193](https://github.com/pgarciaq/ros-ocp-backend/issues/1193)):** the
   merged array on a container recommendation row was built by ranging the

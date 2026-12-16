@@ -1,0 +1,33 @@
+-- #1216: cost_per_gib_month_usd is money, and money does not live in a binary
+-- float. A REAL column stores 0.07 as the nearest float32, and the driver
+-- widens that to float64 on scan, so the settings API served
+-- 0.07000000029802322 for a rate the tenant typed as 0.07.
+--
+-- 000074_savings_usd_to_cents ruled on this class for savings amounts and moved
+-- them to integer cents. A rate needs sub-cent granularity (0.05, 0.007), so
+-- cents would lose it; numeric(12,6) keeps six decimal places over a range far
+-- beyond the accepted [0, 1000]
+-- (internal/engine/snapshot/snapshot_settings_validation.go) and still
+-- represents the -1 unset sentinel (#1001) exactly. It scans into the float64
+-- the engine already reads, so no code changes with it.
+--
+-- The USING round is deliberate and is the point of the migration: it turns
+-- each stored float32 artefact back into the decimal the tenant entered
+-- (0.07000000029802322 -> 0.070000). A deliberately chosen 0.05 and the -1
+-- sentinel are unchanged.
+--
+-- Blast radius: snapshot_settings holds one row per org that ever saved
+-- settings, so the ACCESS EXCLUSIVE lock the type change takes lasts the
+-- rewrite of a tiny table.
+--
+-- Rollout note: a column type change invalidates prepared statements. A
+-- connection that had already prepared the settings SELECT answers one
+-- `cached plan must not change result type` (SQLSTATE 0A000) on its next
+-- execution and succeeds on the retry (measured against PostgreSQL 16 with
+-- pgx v5), so a pod from the previous image can answer one 503 on
+-- GET /settings/snapshot per pooled connection until it is replaced. Ship this
+-- migration with the rollout that replaces those pods: apply it, then let the
+-- new API and processor images take over.
+ALTER TABLE snapshot_settings
+    ALTER COLUMN cost_per_gib_month_usd TYPE numeric(12,6)
+    USING ROUND(cost_per_gib_month_usd::numeric, 6);
