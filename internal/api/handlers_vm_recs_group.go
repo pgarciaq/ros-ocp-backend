@@ -59,6 +59,7 @@ func getVMRecsGrouped(
 	hlog *logrus.Entry,
 	orgID string,
 	allowedClusters []string,
+	projectScope []string,
 	limit, offset int,
 	groupByField string,
 ) error {
@@ -75,9 +76,18 @@ func getVMRecsGrouped(
 		})
 	}
 
-	baseWhere := " WHERE v.org_id = $1 AND v.cluster_uuid::text = ANY($2::text[])"
+	// #1188: the grouped read is the same rows as the flat list, so it inherits
+	// the same pair of predicates — the cluster set and, when the caller holds
+	// one, the namespace grant. cluster_uuid is uuid, so the cast-free form keeps
+	// the index available (see buildVMRecWhere for the measurement).
+	baseWhere := " WHERE v.org_id = $1 AND v.cluster_uuid = ANY($2::uuid[])"
 	baseArgs := []any{orgID, allowedClusters}
 	argIdx := 3
+	if len(projectScope) > 0 {
+		baseWhere += fmt.Sprintf(" AND v.namespace = ANY($%d)", argIdx)
+		baseArgs = append(baseArgs, projectScope)
+		argIdx++
+	}
 
 	countQuery := `SELECT COUNT(DISTINCT ` + groupCol + `) FROM vm_recommendations v` + baseWhere
 	var total int

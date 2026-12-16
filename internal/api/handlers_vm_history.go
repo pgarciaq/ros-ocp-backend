@@ -107,6 +107,13 @@ func GetVMRecommendationHistory(c echo.Context) error {
 		return respondClusterFilterScopeError(c, scopeErr, "unable to resolve clusters for organization")
 	}
 	scopedClusters := detailScope.Clusters
+	// #1188: history rows are namespace-grain, so an out-of-scope namespace reads
+	// the empty page — the #953 convention for a collection (never a 404 that
+	// would confirm the row exists). Setting the cluster set empty reuses the
+	// same branch the cluster-grain deny uses, so the two cannot drift.
+	if !readerProjectAllowed(c, namespace) {
+		scopedClusters = nil
+	}
 	if len(scopedClusters) == 0 {
 		setRecommendationNoStore(c)
 		if responseFormat == listoptions.ResponseFormatCSV {

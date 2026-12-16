@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-15
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -597,7 +597,8 @@ GET /api/cost-management/v1/recommendations/openshift/vms/{vm_name}/history
 **Required:** `cluster_uuid`, `vm_name`, `namespace` (or `filter[project]`)  
 **Optional:** `term`, `engine`, `limit`, `offset`, `format=csv`
 
-History results respect the same **cluster RBAC** filtering as the VM list.
+History results respect the same **cluster and project RBAC** filtering as the VM list: a
+namespace outside the caller's `openshift.project` grant returns an empty page, not a 404.
 
 ### Hourly activity
 
@@ -613,9 +614,19 @@ VM list supports `filter[tag:<key>]=value` when tags are enabled in Cost Managem
 
 ### Access control (RBAC)
 
-List, detail, and history filter clusters using `openshift.cluster` permissions (same as other ROS OpenShift endpoints). A dedicated `openshift.vm` permission is planned; tracked as **COST-7240**. Until then, cluster-scoped roles are sufficient for VM recommendations.
+Every VM recommendation row belongs to one namespace, so the VM readers filter by **both** dimensions: the cluster set from `openshift.cluster` and the namespace set from `openshift.project`. The two grants intersect — a project grant narrows the list and grouped views to its own namespaces, a cluster grant alone keeps the unqualified namespace dimension, and naming both reads only the namespaces inside the granted clusters.
 
-A node-only identity (`openshift.node` with no cluster or project grant) names no namespace and no cluster, so the VM list, grouped variants, instance-types catalog, detail and history paths answer their empty shape (`200` with `data: []`), never an unfiltered organization inventory (#1119).
+| Surface | Out-of-scope namespace |
+|---------|------------------------|
+| `GET .../vm` (list, grouped, CSV) | empty `data` and a scoped `meta.count` |
+| `GET .../vm/detail` | **404**, indistinguishable from an unknown VM |
+| `GET .../vms/{vm_name}/history` | empty page |
+| `GET .../vm/hourly-activity` | empty series |
+| `GET .../instance-types` | empty catalog (see below) |
+
+A dedicated `openshift.vm` permission is planned; tracked as **COST-7240**.
+
+A node-only identity (`openshift.node` with no cluster or project grant) holds no namespace or cluster grant, so the VM list, grouped variants, instance-types catalog, detail and history paths answer their empty shape (`200` with `data: []`), never an unfiltered organization inventory (#1119).
 
 ### Cost in Koku vs ROS savings
 
@@ -663,6 +674,10 @@ GET /api/cost-management/v1/recommendations/openshift/instance-types
 ```
 
 Reports discovered cluster instancetypes, preferences, and `preferences.configured` counts.
+
+The payload is one cluster's inventory and carries no namespace column, so it is **cluster-grain**:
+a caller holding only an `openshift.project` grant (project-only or project-wildcard) receives the
+empty catalog rather than another cluster's instance types. Cluster-scoped roles read it as before.
 
 Plugin source reference: [vm plugin](../plugin-reference/vm.md).
 

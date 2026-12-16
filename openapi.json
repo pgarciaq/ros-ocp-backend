@@ -4740,7 +4740,7 @@
             }
           },
           "404": {
-            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS — or the VM recommendation does not exist for the org.",
+            "description": "Plugin disabled — enable the `vm` plugin via ROS_ENABLED_PLUGINS — or the VM recommendation does not exist for the org, or its namespace is outside the caller's `openshift.project` scope (indistinguishable from an unknown VM).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5215,7 +5215,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Cluster instance types",
+            "description": "Cluster instance types. The catalog is one cluster's inventory with no namespace column, so an identity holding only `openshift.project` (project-only or project-wildcard) reads the empty shape — `instance_types: []` — like a node-only identity, never another cluster's instance types.",
             "content": {
               "application/json": {
                 "schema": {

@@ -18,8 +18,15 @@ import (
 
 // VMRecommendationFilters holds list query filters for VM recommendations.
 type VMRecommendationFilters struct {
-	ClusterUUIDs       []string
-	Namespace          string
+	ClusterUUIDs []string
+	Namespace    string
+	// NamespaceScope is the caller's server-owned project grant (#1188). It is
+	// a set because a grant is a set, and it composes with ClusterUUIDs rather
+	// than replacing a request's filter[project]: a VM row's grain is namespace,
+	// so both grants narrow. Empty means "unscoped" — the handler answers the
+	// empty response before querying when a project grant resolves to no
+	// namespace, so an empty slice can never arrive here meaning "deny".
+	NamespaceScope     []string
 	VMName             string
 	Node               string
 	Term               string
@@ -380,8 +387,19 @@ func buildVMRecWhere(orgID string, filters VMRecommendationFilters) (string, []a
 	argIdx := 2
 
 	if len(filters.ClusterUUIDs) > 0 {
-		clauses = append(clauses, "AND cluster_uuid::text = ANY($"+strconv.Itoa(argIdx)+")")
+		// #1188 cost line: cluster_uuid is uuid, so the ::text form this used was
+		// an expression no uuid index could serve, and with a namespace predicate
+		// beside it the planner abandoned the keyset index for a seq scan (16.4 ms
+		// at 120k rows). Cast-free it stays on the index at every grant width
+		// (0.23 ms) — measured in scripts/explain-audit. The list is DB-derived
+		// (getClustersForOrg / filterClustersByRBAC), so it cannot hold a non-UUID.
+		clauses = append(clauses, "AND cluster_uuid = ANY($"+strconv.Itoa(argIdx)+"::uuid[])")
 		args = append(args, filters.ClusterUUIDs)
+		argIdx++
+	}
+	if len(filters.NamespaceScope) > 0 {
+		clauses = append(clauses, "AND namespace = ANY($"+strconv.Itoa(argIdx)+")")
+		args = append(args, filters.NamespaceScope)
 		argIdx++
 	}
 	if filters.Namespace != "" {

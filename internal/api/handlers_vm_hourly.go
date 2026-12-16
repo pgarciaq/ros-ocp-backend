@@ -110,6 +110,17 @@ func GetVMHourlyActivity(c echo.Context) error {
 	}
 	clusterID = detailScope.Clusters[0]
 
+	// #1188: hourly rows are namespace-grain. An out-of-scope namespace answers
+	// the empty series (#953: a collection does not 404), before either read —
+	// the window query and the stale re-anchor probe behind it.
+	if !readerProjectAllowed(c, namespace) {
+		setRecommendationNoStore(c)
+		return c.JSON(http.StatusOK, VMHourlyActivityResponse{
+			Meta: VMHourlyActivityMeta{newHourlyWindowMeta(newHourlyWindow(days, time.Now()), "", 0)},
+			Data: []VMHourlyActivityRow{},
+		})
+	}
+
 	series, queryErr := queryHourlyVMDigests(ctx, pool, orgID, clusterID, namespace, vmName, days)
 	if queryErr != nil {
 		hlog.Errorf("GetVMHourlyActivity: query: %v", queryErr)

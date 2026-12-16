@@ -74,6 +74,21 @@ func GetClusterInstanceTypes(c echo.Context) error {
 		})
 	}
 
+	// #1188: deny, not narrow. The catalog is one cluster's inventory — the
+	// instance types present on it, when that was collected, and how many
+	// recommendation preferences it has configured. It carries no namespace
+	// column, so a project grant is not an ordering or narrowing dimension; the
+	// #1162 owner decision for cluster-grain rows is to deny, as HCP capacity and
+	// advisories do. Three supports agree: this route declares GrainCluster in
+	// queryvocab/vocab.go, and Koku's counterpart (resource-types/openshift-
+	// clusters) answers an empty list for the same identity class because its
+	// lattice never propagates a project grant up to a cluster grant. The answer
+	// is the body node-only identities already receive (#1119) — 200 and an empty
+	// shape, not a 403 and no new error contract.
+	if clusterGrainDenied(userPerms) {
+		return c.JSON(http.StatusOK, emptyClusterInstanceTypes(requestedClusterUUIDSQLForm(identity)))
+	}
+
 	pool := db.GetPool()
 	if pool == nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{

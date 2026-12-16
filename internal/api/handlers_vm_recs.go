@@ -23,6 +23,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/vm"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
+	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 )
 
 // VM sizing resource blocks for API responses.
@@ -189,6 +190,19 @@ func parseVMRecBoolFilter(c echo.Context, param string) (*bool, error) {
 	return &b, nil
 }
 
+// emptyVMRecommendationList is the VM list's empty shape. Three answering
+// paths reach it — no readable cluster, a project grant with no namespace, and
+// a request's filter[project] outside that grant — and they must be identical,
+// so they share one construction instead of three literals that can drift
+// (#1188).
+func emptyVMRecommendationList(c echo.Context, orgID string, limit, offset int) error {
+	setRecommendationNoStore(c)
+	return c.JSON(http.StatusOK, VMRecommendationListResponse{
+		Meta: Metadata{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID)},
+		Data: []VMRecommendationItem{},
+	})
+}
+
 // GetVMRecommendations handles GET /recommendations/openshift/vm.
 func GetVMRecommendations(c echo.Context) error {
 	xrhid, err := requireXRHID(c)
@@ -347,17 +361,28 @@ func GetVMRecommendations(c echo.Context) error {
 		})
 	}
 	allowedClusters := filterClustersByRBAC(allClusters, userPerms)
-	// #1119: node-only holds no namespace-grain grant — empty rather than the
-	// unfiltered org set filterClustersByRBAC returns for an absent cluster key.
-	if workloadGrainDenied(userPerms) {
-		allowedClusters = []string{}
+	// #1188: a VM row's grain is namespace, so the namespace grant composes with
+	// the cluster set — the pair TestSnapshotFamily_ClusterAndProjectCompose pins
+	// for the snapshot family ("the namespace narrows, the cluster must not widen
+	// it"). dataProjectScope answers ModeNone as an explicitly empty set, which is
+	// what deletes the #1119 boolean this block used to carry: a node-only or
+	// settings-only identity holds no namespace grain, so it denies through the
+	// same branch a project grant with no readable namespace does.
+	projectScope, projectScoped := dataProjectScope(userPerms)
+	if len(allowedClusters) == 0 || (projectScoped && len(projectScope) == 0) {
+		return emptyVMRecommendationList(c, orgID, limit, offset)
 	}
-	if len(allowedClusters) == 0 {
-		setRecommendationNoStore(c)
-		return c.JSON(http.StatusOK, VMRecommendationListResponse{
-			Meta: Metadata{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID)},
-			Data: []VMRecommendationItem{},
-		})
+	if projectScoped {
+		// A request's filter[project] intersects the grant rather than replacing
+		// it: naming a namespace outside the grant is the empty shape, never a
+		// 400 (#752/#953). Inside it, the intersection is the one namespace asked
+		// for, which is also the narrower of the two.
+		if requested := queryparams.FirstFilter(c, "project"); requested != "" {
+			if !utils.StringInSlice(requested, projectScope) {
+				return emptyVMRecommendationList(c, orgID, limit, offset)
+			}
+			projectScope = []string{requested}
+		}
 	}
 
 	// #970: filter[cluster], filter[exact:cluster] and exclude[cluster] narrow
@@ -371,11 +396,7 @@ func GetVMRecommendations(c echo.Context) error {
 	if clusterScope.Active() {
 		allowedClusters = applyClusterFilterScope(allowedClusters, clusterScope)
 		if len(allowedClusters) == 0 {
-			setRecommendationNoStore(c)
-			return c.JSON(http.StatusOK, VMRecommendationListResponse{
-				Meta: Metadata{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID)},
-				Data: []VMRecommendationItem{},
-			})
+			return emptyVMRecommendationList(c, orgID, limit, offset)
 		}
 	}
 
@@ -384,12 +405,20 @@ func GetVMRecommendations(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": vmGroupByErr.Error()})
 	}
 	if vmGroupByField != "" {
-		return getVMRecsGrouped(c, ctx, pool, hlog, orgID, allowedClusters, limit, offset, vmGroupByField)
+		return getVMRecsGrouped(c, ctx, pool, hlog, orgID, allowedClusters, projectScope, limit, offset, vmGroupByField)
 	}
 
+	// A scoped caller is already narrowed to the intersection above, so the
+	// request's namespace rides in NamespaceScope and the single-value filter is
+	// only what an unscoped caller asked for.
+	namespaceFilter := ""
+	if !projectScoped {
+		namespaceFilter = queryparams.FirstFilter(c, "project")
+	}
 	filters := vm.VMRecommendationFilters{
 		ClusterUUIDs:        allowedClusters,
-		Namespace:           queryparams.FirstFilter(c, "project"),
+		NamespaceScope:      projectScope,
+		Namespace:           namespaceFilter,
 		VMName:              queryparams.FirstFilter(c, "vm_name"),
 		Node:                queryparams.FirstFilter(c, "node"),
 		Term:                vmTerm,
@@ -570,6 +599,19 @@ func GetVMRecommendationDetail(c echo.Context) error {
 		})
 	}
 	clusterUUID = detailScope.Clusters[0]
+
+	// #1188: the row this route resolves is namespace-grain, so the requested
+	// namespace must be inside the caller's project scope. Out-of-scope answers
+	// the same 404 as an unknown (cluster, vm, namespace) triple — the #752
+	// non-disclosure convention — and the guard sits above both reads: the
+	// business-hours digests loaded at the end of this handler are the same
+	// row's data.
+	if !readerProjectAllowed(c, namespace) {
+		return c.JSON(http.StatusNotFound, echo.Map{
+			"status":  "not_found",
+			"message": "VM recommendation not found",
+		})
+	}
 
 	rec, digests, err := vm.GetVMRecommendationDetail(ctx, pool, orgID, clusterUUID, vmName, namespace, term, engineName)
 	if err != nil {

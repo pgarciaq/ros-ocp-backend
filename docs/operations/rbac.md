@@ -63,7 +63,7 @@ Each handler applies RBAC filtering via helper functions:
 - `dataClusterScope(ctx, orgID, permissions)` — the shared cluster scope for list/count/group/CSV readers
 - `dataProjectScope(permissions)` — the caller's allowed namespaces from `openshift.project`; applied to namespace-grain readers (containers, PVCs, quota) as SQL `WHERE namespace = ANY($N)`
 - `readerClusterAllowed` / `readerProjectAllowed` — the detail and trend gate: an out-of-scope resolve returns **404**, indistinguishable from an unknown ID
-- `clusterGrainDeniedForProjectOnly(permissions)` — a project-only identity holds no cluster grant, so cluster-grain readers (cluster-quota) return no rows
+- `clusterGrainDenied(permissions)` — a project-only identity holds no cluster grant, so cluster-grain readers (cluster-quota, HCP capacity and advisories, the instance-type catalog) return no rows
 
 ## Endpoints and Their RBAC Dimensions
 
@@ -88,14 +88,26 @@ Each handler applies RBAC filtering via helper functions:
 | `GET .../cluster-quota` | cluster (a project-only identity gets no rows) |
 | `GET .../cluster-quota/detail` | cluster (a project-only identity gets 404) |
 | `GET .../snapshots` | cluster |
-| `GET .../vm` | cluster |
-| `GET .../vm/detail` | cluster |
-| `GET .../vms/{vm_name}/history` | cluster |
+| `GET .../vm` | cluster, project (the two grants intersect) |
+| `GET .../vm/detail` | cluster, project (out-of-scope namespace is 404) |
+| `GET .../vms/{vm_name}/history` | cluster, project (out-of-scope namespace is an empty page) |
+| `GET .../vm/hourly-activity` | cluster, project (out-of-scope namespace is an empty series) |
+| `GET .../instance-types` | cluster (a project-only identity gets an empty catalog) |
 
 ### Virtual machines
 
-VM list, detail, and history use **`openshift.cluster`** for RBAC filtering (same as the
-cluster-quota endpoints). There is no `openshift.vm` resource type yet; dedicated VM scope is
+VM rows are namespace-grain, so the VM readers filter by **both** dimensions (#1188): the
+cluster set from `openshift.cluster`, and the namespace set from `openshift.project` as SQL
+`WHERE namespace = ANY($N)`. The two grant decisions intersect — a project grant narrows the
+list, a cluster grant alone keeps the unqualified namespace dimension, and a node-only identity
+reads no VM rows. Detail routes return **404** for a namespace outside the grant (indistinguishable
+from an unknown VM, the same convention as the container routes) and the history/hourly
+collections return an empty page.
+
+`GET .../instance-types` is the exception, because its payload is one cluster's inventory
+(instance types, collection time, configured preference counts) with no namespace column: a
+project-only identity is **denied** there and reads the empty catalog shape, the same answer
+node-only identities get. There is no `openshift.vm` resource type yet; dedicated VM scope is
 tracked in **COST-7240**.
 
 ## Configuration
