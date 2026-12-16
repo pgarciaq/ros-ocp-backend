@@ -600,6 +600,7 @@ The audit script covers:
 | `Nested Loop` through FK chain | Likely org scoping via `rh_accounts` |
 | `actual rows` >> `rows` (estimate) | Stale statistics — run `ANALYZE` |
 | `Heap Fetches` high on index scan | Need covering index with `INCLUDE` |
+| `col::text = ANY($n)` beside a typed column | A cast over a `uuid`/`timestamptz` column matches no index on it, so the planner falls back to a seq scan; bind the typed array (`= ANY($n::uuid[])`) instead. Measured on the VM list: 21–46 ms → 0.1–1.1 ms at a 10-namespace grant (#1188) |
 
 ### 4. Fix priority
 

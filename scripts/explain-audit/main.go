@@ -254,14 +254,16 @@ func buildQueryCases(ctx context.Context, pool *pgxpool.Pool, db *gorm.DB) []que
 			WHERE org_id = $1 AND cluster_uuid::text = $2
 		) ns ORDER BY namespace LIMIT 10`, orgLarge, largeCluster)
 
-	sql, args = vmListSQL(nil, "", nil)
+	sql, args = vmListSQL(false, nil, "", nil)
 	cases = append(cases, queryCase{"vm_list", "unqualified_page_1", orgLarge, sql, args})
-	sql, args = vmListSQL(vmClusters, "", nil)
+	sql, args = vmListSQL(false, vmClusters, "", nil)
 	cases = append(cases, queryCase{"vm_list", "cluster_grant_page_1", orgLarge, sql, args})
-	sql, args = vmListSQL(vmClusters, vmNS, nil)
+	sql, args = vmListSQL(false, vmClusters, vmNS, nil)
 	cases = append(cases, queryCase{"vm_list", "namespace_equality", orgLarge, sql, args})
-	sql, args = vmListSQL(vmClusters, "", vmNamespaceSet)
+	sql, args = vmListSQL(false, vmClusters, "", vmNamespaceSet)
 	cases = append(cases, queryCase{"vm_list", "namespace_grant_set", orgLarge, sql, args})
+	sql, args = vmListSQL(true, vmClusters, "", vmNamespaceSet)
+	cases = append(cases, queryCase{"vm_list", "namespace_grant_set_before_text_cast", orgLarge, sql, args})
 	cases = append(cases, queryCase{"vm_list", "count_org", orgLarge,
 		`SELECT COUNT(*) FROM vm_recommendations WHERE org_id = $1`, []any{orgLarge}})
 	cases = append(cases, queryCase{"vm_list", "count_namespace_grant_set", orgLarge,
@@ -276,7 +278,7 @@ func buildQueryCases(ctx context.Context, pool *pgxpool.Pool, db *gorm.DB) []que
 	} {
 		cases = append(cases, queryCase{"vm_grouped", "by_" + g.name + "_count", orgLarge,
 			`SELECT COUNT(DISTINCT ` + g.col + `) FROM vm_recommendations v
-			 WHERE v.org_id = $1 AND v.cluster_uuid::text = ANY($2)`,
+			 WHERE v.org_id = $1 AND v.cluster_uuid = ANY($2::uuid[])`,
 			[]any{orgLarge, vmClusters}})
 		cases = append(cases, queryCase{"vm_grouped", "by_" + g.name + "_page", orgLarge, `
 			SELECT g.group_key, g.row_count, g.savings_cents, ''::text AS cluster_alias
@@ -284,7 +286,7 @@ func buildQueryCases(ctx context.Context, pool *pgxpool.Pool, db *gorm.DB) []que
 				SELECT ` + g.col + ` AS group_key, COUNT(*) AS row_count,
 					COALESCE(SUM(v.estimated_savings_cents), 0) AS savings_cents
 				FROM vm_recommendations v
-				WHERE v.org_id = $1 AND v.cluster_uuid::text = ANY($2)
+				WHERE v.org_id = $1 AND v.cluster_uuid = ANY($2::uuid[])
 				GROUP BY ` + g.col + `
 			) g ORDER BY g.group_key ASC LIMIT 11 OFFSET 0`,
 			[]any{orgLarge, vmClusters}})
@@ -609,12 +611,18 @@ const vmAliasJoinSQL = `
 // estimated_savings_cents: wide enough that no index covers it — so the plan
 // keeps the heap access the real 57-column statement has — and short enough to
 // read. The ORDER BY and the LATERAL alias join are the handler's, verbatim.
-func vmListSQL(clusterUUIDs []string, namespace string, namespaceSet []string) (string, []any) {
+func vmListSQL(uuidCast bool, clusterUUIDs []string, namespace string, namespaceSet []string) (string, []any) {
 	where := "\n\t\tWHERE org_id = $1"
 	args := []any{orgLarge}
 	idx := 2
 	if len(clusterUUIDs) > 0 {
-		where += fmt.Sprintf(" AND cluster_uuid::text = ANY($%d)", idx)
+		// uuidCast reproduces the pre-fix `cluster_uuid::text = ANY($n)` form so
+		// the same case can be re-measured after the #1188 cast fix.
+		if uuidCast {
+			where += fmt.Sprintf(" AND cluster_uuid::text = ANY($%d)", idx)
+		} else {
+			where += fmt.Sprintf(" AND cluster_uuid = ANY($%d::uuid[])", idx)
+		}
 		args = append(args, clusterUUIDs)
 		idx++
 	}
