@@ -235,6 +235,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The pre-normalization script's batch is bounded by the batch size again
+  ([#1185](https://github.com/pgarciaq/ros-ocp-backend/issues/1185)):**
+  `scripts/pre-normalize-workload-type.sh` — the operator step `000152`'s own
+  warning names, and which `docs/operations/large-table-migrations.md`
+  describes as bounded — selected its batch by bare `ctid`. A tuple address is
+  local to its physical relation and repeats in every partition, so on the four
+  partitioned participants the `BATCH`-row select was joined by an `UPDATE` that
+  matched a row at that address in **every** partition: a `BATCH=1` step on a
+  two-partition table reported `UPDATE 2`, and the real bound was
+  `ROS_NORMALIZE_BATCH_SIZE × populated partitions` — 24× the advertised lock
+  footprint on a two-year install. The statement now selects and joins by
+  `(tableoid, ctid)` and re-applies `workload_type != lower(workload_type)` to
+  the update target, which also stops it rewriting already-normalised rows at a
+  colliding address and makes the reported count the rows that actually
+  changed. Cost: none at runtime — the script runs once per install, offline,
+  and the change trades fewer, wider statements for more, narrower ones
+  (measured on a three-partition fixture at `BATCH=1`: 3 batches before, 9
+  after; at the default 10000 both are one batch).
+
 - **The snapshot cost rate is served as the decimal the tenant typed
   ([#1216](https://github.com/pgarciaq/ros-ocp-backend/issues/1216)):**
   `GET /recommendations/openshift/settings/snapshot` served

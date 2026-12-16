@@ -57,18 +57,33 @@ for table in "${TABLES[@]}"; do
 
   table_total=0
   while :; do
-    # ctid targeting keeps each UPDATE bounded to one batch; the next iteration
-    # sees the already-normalized rows filtered out by the WHERE.
+    # Each UPDATE is bounded to one batch, and the next iteration sees the
+    # already-normalized rows filtered out by the WHERE. The batch is selected
+    # and joined by (tableoid, ctid) - the tuple's real identity. A bare ctid is
+    # local to its physical relation and repeats in every partition, so joining
+    # on ctid alone selected one batch but updated a row in every partition in
+    # it, and rewrote already-normalized rows at matching addresses (#1185).
+    # The target predicate is re-applied for the same reason: it keeps the
+    # reported count equal to the rows actually changed.
+    #
+    # The BATCH_SQL markers around the statement are read by
+    # internal/engine/pre_normalize_workload_type_test.go, which executes this
+    # exact text against a two-partition fixture. Keep them SQL comments.
     result="$("$PSQL" -X -A -t -v ON_ERROR_STOP=1 -c "
+      -- BATCH_SQL_BEGIN
       WITH batch AS (
-        SELECT ctid FROM ${table}
+        SELECT tableoid, ctid FROM ${table}
         WHERE workload_type != lower(workload_type)
         LIMIT ${BATCH}
       )
       UPDATE ${table} t
       SET workload_type = lower(t.workload_type)
       FROM batch
-      WHERE t.ctid = batch.ctid")"
+      WHERE t.tableoid = batch.tableoid
+        AND t.ctid = batch.ctid
+        AND t.workload_type != lower(t.workload_type)
+      -- BATCH_SQL_END
+    ")"
     updated="${result##* }"
     if ! [[ "$updated" =~ ^[0-9]+$ ]]; then
       echo "ERROR: ${table}: unexpected UPDATE result '$result'" >&2
