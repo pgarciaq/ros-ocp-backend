@@ -251,25 +251,28 @@ const upsertPVCDigestSQL = `
 			WHEN EXCLUDED.vm_name != '' THEN EXCLUDED.vm_name
 			ELSE daily_pvc_digests.vm_name
 		END,
-		capacity_bytes = GREATEST(daily_pvc_digests.capacity_bytes, EXCLUDED.capacity_bytes),
-		request_bytes = GREATEST(daily_pvc_digests.request_bytes, EXCLUDED.request_bytes),
-		usage_bytes_min = LEAST(daily_pvc_digests.usage_bytes_min, EXCLUDED.usage_bytes_min),
-		usage_bytes_max = GREATEST(daily_pvc_digests.usage_bytes_max, EXCLUDED.usage_bytes_max),
-		usage_bytes_avg = (daily_pvc_digests.usage_bytes_avg * daily_pvc_digests.sample_count + EXCLUDED.usage_bytes_avg * EXCLUDED.sample_count)
-			/ NULLIF(daily_pvc_digests.sample_count + EXCLUDED.sample_count, 0),
-		sample_count = daily_pvc_digests.sample_count + EXCLUDED.sample_count`
+		capacity_bytes = EXCLUDED.capacity_bytes,
+		request_bytes = EXCLUDED.request_bytes,
+		usage_bytes_min = EXCLUDED.usage_bytes_min,
+		usage_bytes_max = EXCLUDED.usage_bytes_max,
+		usage_bytes_avg = EXCLUDED.usage_bytes_avg,
+		sample_count = EXCLUDED.sample_count`
 
-// UpsertPVCDigests writes daily PVC digests to the database.
+// UpsertPVCDigests writes daily PVC digests to the database, REPLACING each
+// (cluster_uuid, namespace, persistentvolumeclaim, bucket_date) row.
 //
-// The whole file commits in ONE transaction (#1074). The accumulation column
-// (sample_count / usage_bytes_avg) is additive by design — the file's rows are
-// genuine observations — but a per-row commit meant a transient error part-way
-// through left earlier rows written, and the manifest retry ladder then applied
-// them a second time: a partial commit is indistinguishable from two real
-// observations. Atomicity removes that state entirely; a re-driven file either
-// never landed or landed completely. The remaining window (a full commit
-// followed by a crash before the file is marked done) is recorded on #1074 as a
-// per-file idempotency decision, not silently claimed fixed here.
+// The write is a replacement, not an accumulation (#1166). Cross-file merging
+// happens in PVCDigestBatch's accumulator before this statement runs, so the
+// stored row is always the complete contribution of the manifest being
+// digested — split parts of one day sum in memory, and a re-delivery of the
+// same file (or a re-upload under a new manifest) replaces instead of doubling
+// sample_count and re-weighting the mean. The additive clause this replaces
+// only existed because PVC was written one file at a time.
+//
+// The whole batch commits in ONE transaction (#1074): a per-row commit meant a
+// transient error part-way through left earlier rows written, and the manifest
+// retry ladder then applied them a second time. With replacement, a partial
+// write would additionally leave a day holding only part of its files.
 func UpsertPVCDigests(ctx context.Context, pool *pgxpool.Pool, digests []PVCDigestResult, orgID, clusterUUID string) error {
 	if len(digests) == 0 {
 		return nil
@@ -302,31 +305,89 @@ func UpsertPVCDigests(ctx context.Context, pool *pgxpool.Pool, digests []PVCDige
 	})
 }
 
-// ProcessStorageCSV is the top-level entry point for storage CSV ingestion.
-// It streams rows into digest accumulators and does not retain a []PVCRow of
-// every hourly line.
-func ProcessStorageCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) error {
-	groups := make(map[pvcDigestKey]*pvcDigestAcc)
-	n := 0
-	_, err := forEachPVCRow(ctx, r, func(row PVCRow) error {
-		addPVCRowToDigests(groups, row)
-		n++
+// PVCDigestBatch accumulates a manifest's storage CSVs into one per-key digest
+// map and writes them in a single replacement upsert (#1166).
+//
+// Storage CSVs of one manifest may carry disjoint portions of the same
+// (namespace, pvc, day) — a count-based producer split puts hour 0-11 in one
+// file and 12-23 in another, and a re-upload carries the same day again. The
+// batch merges every file into the same accumulator before the write, so
+// sample_count and usage_bytes_avg are the complete contribution even though
+// the stored row is replaced rather than accumulated.
+//
+// Memory is bounded by the digest keys, not the file count: a day's parts share
+// (namespace, pvc, day), so N files hold the union of keys, and one month of a
+// cluster's PVCs is the practical ceiling.
+type PVCDigestBatch struct {
+	pool        *pgxpool.Pool
+	orgID       string
+	clusterUUID string
+	manifestID  string
+	groups      map[pvcDigestKey]*pvcDigestAcc
+	files       int
+}
+
+// NewPVCDigestBatch returns an empty batch. manifestID is for logging only.
+func NewPVCDigestBatch(pool *pgxpool.Pool, orgID, clusterUUID, manifestID string) *PVCDigestBatch {
+	return &PVCDigestBatch{
+		pool:        pool,
+		orgID:       orgID,
+		clusterUUID: clusterUUID,
+		manifestID:  manifestID,
+		groups:      make(map[pvcDigestKey]*pvcDigestAcc),
+	}
+}
+
+// AddFile streams one storage CSV into the batch's accumulator and returns the
+// number of rows parsed. Nothing is written until Flush.
+func (b *PVCDigestBatch) AddFile(ctx context.Context, r io.Reader) (int, error) {
+	n, err := forEachPVCRow(ctx, r, func(row PVCRow) error {
+		addPVCRowToDigests(b.groups, row)
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("parsing storage CSV: %w", err)
+		return 0, fmt.Errorf("parsing storage CSV: %w", err)
+	}
+	b.files++
+	return n, nil
+}
+
+// Flush writes the accumulated digests in one transaction. An empty batch is a
+// no-op (a manifest may legitimately carry no storage rows).
+func (b *PVCDigestBatch) Flush(ctx context.Context) error {
+	if len(b.groups) == 0 {
+		logging.GetLogger().WithField("cluster_uuid", b.clusterUUID).
+			Infof("PVCDigestBatch: no PVC rows found (manifest %s, %d files)", b.manifestID, b.files)
+		return nil
+	}
+
+	digests := pvcDigestResults(b.groups)
+	EnsurePVCDigestPartitions(ctx, b.pool, digests)
+	if err := UpsertPVCDigests(ctx, b.pool, digests, b.orgID, b.clusterUUID); err != nil {
+		return fmt.Errorf("upserting PVC digests: %w", err)
+	}
+
+	logging.GetLogger().WithField("cluster_uuid", b.clusterUUID).
+		Infof("PVCDigestBatch: upserted %d PVC digests (manifest %s, %d files)", len(digests), b.manifestID, b.files)
+	return nil
+}
+
+// ProcessStorageCSV ingests a single storage CSV.
+//
+// It is a one-file batch, so its semantics match the manifest batch: a second
+// call for the same (namespace, pvc, day) REPLACES the stored row instead of
+// adding to it. No production caller splits one day across calls — the manifest
+// path batches its storage files (see processStorageFileBatch) — so this entry
+// point remains for the plugin contract and direct callers.
+func ProcessStorageCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) error {
+	batch := NewPVCDigestBatch(pool, orgID, clusterUUID, "")
+	n, err := batch.AddFile(ctx, r)
+	if err != nil {
+		return err
 	}
 	if n == 0 {
 		logging.GetLogger().WithField("cluster_uuid", clusterUUID).Info("ProcessStorageCSV: no PVC rows found")
 		return nil
 	}
-
-	digests := pvcDigestResults(groups)
-	EnsurePVCDigestPartitions(ctx, pool, digests)
-	if err := UpsertPVCDigests(ctx, pool, digests, orgID, clusterUUID); err != nil {
-		return fmt.Errorf("upserting PVC digests: %w", err)
-	}
-
-	logging.GetLogger().WithField("cluster_uuid", clusterUUID).Infof("ProcessStorageCSV: upserted %d PVC digests", len(digests))
-	return nil
+	return batch.Flush(ctx)
 }

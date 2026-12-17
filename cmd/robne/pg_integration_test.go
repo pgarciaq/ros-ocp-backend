@@ -887,9 +887,12 @@ func TestPersist_BusinessHoursPluginDigests(t *testing.T) {
 	assertCount(`SELECT COUNT(*) FROM node_recommendations WHERE org_id = $1 AND cluster_uuid = $2`, []any{orgID, cluster}, 0)
 }
 
-// Pins #505 GREATEST/LEAST plus #508: a second write with a different org_id
-// does not rewrite the existing tenant (unique key has no org_id).
-func TestPersist_PVCMergeKeepsMaxUsage(t *testing.T) {
+// Pins #1166 (V21-LEG5-DATA-05) on the CLI path: a second --output for the same
+// PVC day REPLACES it, matching ingest — sample_count, the mean and the extrema
+// are the later delivery's, not a merge of both writes. Also pins #508: a write
+// carrying a different org_id does not rewrite the existing tenant (the unique
+// key has no org_id), and an empty last_seen_pod keeps the stored one.
+func TestPersist_PVCWriteReplacesDay(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
 	orgID := "1234567"
@@ -911,8 +914,12 @@ func TestPersist_PVCMergeKeepsMaxUsage(t *testing.T) {
 			},
 		}))
 	}
-	write(orgID, "pod-a", 10, 50, 50, 2, 100)
-	write(orgID, "", 1, 10, 10, 2, 90)
+	write(orgID, "pod-a", 10, 50, 30, 2, 100)
+	// A second delivery of the same day, with different observations: a higher
+	// minimum and a lower maximum, so every extrema assertion distinguishes a
+	// replace from a LEAST/GREATEST merge (a fixture where both agree would pass
+	// under either rule).
+	write(orgID, "", 20, 30, 24, 2, 90)
 	var n int
 	var gotOrg, gotPod string
 	var gotMin, gotMax, gotCap, gotCount, gotAvg int64
@@ -925,19 +932,19 @@ func TestPersist_PVCMergeKeepsMaxUsage(t *testing.T) {
 		cluster, "production", "data-pvc").Scan(&n, &gotOrg, &gotPod, &gotMin, &gotMax, &gotCap, &gotCount, &gotAvg))
 	assert.Equal(t, 1, n)
 	assert.Equal(t, orgID, gotOrg)
-	assert.Equal(t, "pod-a", gotPod)
-	assert.Equal(t, int64(1), gotMin)
-	assert.Equal(t, int64(50), gotMax)
-	assert.Equal(t, int64(100), gotCap)
-	assert.Equal(t, int64(4), gotCount)
-	assert.Equal(t, int64(30), gotAvg)
+	assert.Equal(t, "pod-a", gotPod, "an empty last_seen_pod keeps the stored one")
+	assert.Equal(t, int64(20), gotMin, "the later delivery's minimum, not LEAST of both (10)")
+	assert.Equal(t, int64(30), gotMax, "the later delivery's maximum, not GREATEST of both (50)")
+	assert.Equal(t, int64(90), gotCap, "the later delivery's capacity, not GREATEST of both (100)")
+	assert.Equal(t, int64(2), gotCount, "replaced, not sample_count += (which doubled to 4)")
+	assert.Equal(t, int64(24), gotAvg, "the delivery's mean, not the weighted blend (which was 27)")
 
 	write("9999999", "pod-b", 1, 10, 10, 2, 90)
 	require.NoError(t, pool.QueryRow(ctx, `
 		SELECT org_id, last_seen_pod FROM daily_pvc_digests
 		WHERE cluster_uuid = $1 AND namespace = $2 AND persistentvolumeclaim = $3`,
 		cluster, "production", "data-pvc").Scan(&gotOrg, &gotPod))
-	assert.Equal(t, orgID, gotOrg)
+	assert.Equal(t, orgID, gotOrg, "the conflict must not rewrite the existing tenant (#508)")
 	assert.Equal(t, "pod-b", gotPod)
 }
 

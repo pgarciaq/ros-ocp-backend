@@ -132,6 +132,31 @@ func parallelIngestFiles(
 				}
 			}
 		}
+
+		// #1166 (V21-LEG5-DATA-05, V21-LEG1-S18-04): the manifest's storage
+		// CSVs digest in ONE batch, so the write can REPLACE a day instead of
+		// accumulating into it. Additive accumulation doubled sample_count on
+		// a re-driven file (crash before the done-mark) or a re-upload under a
+		// new manifest, re-weighting usage_bytes_avg and inflating the day.
+		if plugin.EnabledFor("pvc") {
+			storageFiles, otherFiles := partitionStorageFiles(remaining)
+			if len(storageFiles) > 0 {
+				tErr, pErr := processStorageFileBatch(ctx, pool, log, kafkaMsg, manifestID, storageFiles)
+				if pErr {
+					permanentFailed = true
+				}
+				remaining = otherFiles
+				if len(remaining) == 0 {
+					if groupTransient != nil {
+						return groupTransient, permanentFailed
+					}
+					return tErr, permanentFailed
+				}
+				if tErr != nil && groupTransient == nil {
+					groupTransient = tErr
+				}
+			}
+		}
 	}
 
 	appCfg := config.GetConfig()
@@ -499,6 +524,19 @@ func partitionNamespaceFiles(files []vmFamilyFile) (namespaceFiles, otherFiles [
 	return namespaceFiles, otherFiles
 }
 
+// partitionStorageFiles splits the manifest's storage CSVs out of its files for
+// the digest batch (#1166); everything else keeps the per-file path.
+func partitionStorageFiles(files []vmFamilyFile) (storageFiles, otherFiles []vmFamilyFile) {
+	for _, f := range files {
+		if utils.DetermineCSVType(f.file) == types.PayloadTypeStorage {
+			storageFiles = append(storageFiles, f)
+			continue
+		}
+		otherFiles = append(otherFiles, f)
+	}
+	return storageFiles, otherFiles
+}
+
 // processNamespaceFileBatch digests a manifest's namespace CSVs in ONE batch
 // (#1005, #758's namespace analog): per-file streams computed and replaced the
 // same namespace/day digest key, so count-based producer splits lost every
@@ -598,6 +636,95 @@ func processNamespaceFileBatch(
 			log.Warnf("unable to clear ingest_hooks_failed: %v", err)
 		}
 	}
+	return nil, permanentFailed
+}
+
+// processStorageFileBatch digests a manifest's storage CSVs in ONE batch
+// (#1166): the digest write REPLACES a (namespace, pvc, day) row instead of
+// accumulating into it, so a re-driven file or a re-upload must contribute its
+// files as a set. Per-file writes additively doubled sample_count and
+// re-weighted usage_bytes_avg.
+//
+// Files are marked done only after a successful Flush. The replay rule is the
+// container/namespace rule (#758/#1005 reviews): skip only when EVERY batch
+// file is done; any un-done file re-processes the whole set. Skipping done
+// files individually would replace a complete day with the un-done subset.
+func processStorageFileBatch(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	log *logrus.Entry,
+	kafkaMsg types.KafkaMsg,
+	manifestID string,
+	storageFiles []vmFamilyFile,
+) (transientErr error, permanentFailed bool) {
+	batch := ingestion.NewPVCDigestBatch(pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, manifestID)
+
+	allDone := true
+	for _, f := range storageFiles {
+		filename := filenameForFileIndex(kafkaMsg, f.file, f.idx)
+		if !shouldSkipProcessedFile(ctx, pool, manifestID, filename) {
+			allDone = false
+			break
+		}
+	}
+	if allDone {
+		log.Infof("skipping fully-processed storage batch for manifest %s (%d files)",
+			manifestID, len(storageFiles))
+		return nil, false
+	}
+
+	var succeeded []string
+	for _, f := range storageFiles {
+		if err := ctx.Err(); err != nil {
+			return err, false
+		}
+		filename := filenameForFileIndex(kafkaMsg, f.file, f.idx)
+		markFileProcessing(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeStorage))
+		err := func() error {
+			var body io.ReadCloser
+			if err := metrics.ObservePhase(metrics.PhaseDownload, func() error {
+				var err error
+				body, err = utils.ReadCSVBodyFromUrl(f.file)
+				return err
+			}); err != nil {
+				csvFetchError.Inc()
+				return fmt.Errorf("fetch storage CSV: %w", err)
+			}
+			defer func() { _ = body.Close() }()
+			return metrics.ObservePhase(metrics.PhaseParseDigest, func() error {
+				_, err := batch.AddFile(ctx, body)
+				return err
+			})
+		}()
+		if err != nil {
+			if isTransientKafkaProcessingError(err) {
+				return err, false
+			}
+			handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeStorage), err)
+			permanentFailed = true
+			continue
+		}
+		succeeded = append(succeeded, filename)
+	}
+
+	if err := batch.Flush(ctx); err != nil {
+		if isTransientKafkaProcessingError(err) {
+			return err, false
+		}
+		// Permanent flush failure fails the whole batch's succeeded files:
+		// none were marked done, and their data did not land.
+		for _, filename := range succeeded {
+			handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeStorage), err)
+		}
+		return nil, true
+	}
+	for _, filename := range succeeded {
+		markFileDone(ctx, pool, log, manifestID, filename)
+	}
+	// No ingest_hooks_failed clearing here: no IngestHook matches "storage"
+	// (GPU/node/HCP declare "container"), so a storage batch cannot have set
+	// the flag — and clearing it would mask a container-domain hook failure
+	// recorded for the same manifest.
 	return nil, permanentFailed
 }
 

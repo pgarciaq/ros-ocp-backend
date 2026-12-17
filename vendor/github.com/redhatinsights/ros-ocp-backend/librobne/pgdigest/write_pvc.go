@@ -17,11 +17,13 @@ type pvcWrite struct {
 	Row pvc.PVCDigestRow
 }
 
-// WritePVCDigests upserts already-computed PVC days with the same
-// GREATEST/LEAST / weighted-avg / sample_count+= merge as ingest
-// (internal/ingestion/pvc.go). Empty grouped is a no-op. Does not rewrite
-// org_id on conflict — YAML org_id must match existing PVC rows for that
-// cluster_uuid (#508). A second write of the same full day doubles sample_count.
+// WritePVCDigests upserts already-computed PVC days, REPLACING each
+// (cluster_uuid, namespace, persistentvolumeclaim, bucket_date) row the same way
+// ingest does (internal/ingestion/pvc.go, #1166). Empty grouped is a no-op. Does
+// not rewrite org_id on conflict — YAML org_id must match existing PVC rows for
+// that cluster_uuid (#508). A day's split parts are merged by the caller before
+// the write (grouped holds every row of the day), so a second write of the same
+// day replaces it instead of doubling sample_count.
 func WritePVCDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[pvc.PVCKey][]pvc.PVCDigestRow) error {
 	rows := flattenPVCWrites(grouped)
 	if len(rows) == 0 {
@@ -87,13 +89,12 @@ func queuePVCInsert(batch *pgx.Batch, orgID, clusterUUID string, d pvc.PVCDigest
 					WHEN EXCLUDED.vm_name != '' THEN EXCLUDED.vm_name
 					ELSE daily_pvc_digests.vm_name
 				END,
-				capacity_bytes = GREATEST(daily_pvc_digests.capacity_bytes, EXCLUDED.capacity_bytes),
-				request_bytes = GREATEST(daily_pvc_digests.request_bytes, EXCLUDED.request_bytes),
-				usage_bytes_min = LEAST(daily_pvc_digests.usage_bytes_min, EXCLUDED.usage_bytes_min),
-				usage_bytes_max = GREATEST(daily_pvc_digests.usage_bytes_max, EXCLUDED.usage_bytes_max),
-				usage_bytes_avg = (daily_pvc_digests.usage_bytes_avg * daily_pvc_digests.sample_count + EXCLUDED.usage_bytes_avg * EXCLUDED.sample_count)
-					/ NULLIF(daily_pvc_digests.sample_count + EXCLUDED.sample_count, 0),
-				sample_count = daily_pvc_digests.sample_count + EXCLUDED.sample_count`,
+				capacity_bytes = EXCLUDED.capacity_bytes,
+				request_bytes = EXCLUDED.request_bytes,
+				usage_bytes_min = EXCLUDED.usage_bytes_min,
+				usage_bytes_max = EXCLUDED.usage_bytes_max,
+				usage_bytes_avg = EXCLUDED.usage_bytes_avg,
+				sample_count = EXCLUDED.sample_count`,
 		d.BucketDate, orgID, clusterUUID, d.Namespace,
 		d.PVC, d.PV, d.StorageClass,
 		d.CapacityBytes, d.RequestBytes,

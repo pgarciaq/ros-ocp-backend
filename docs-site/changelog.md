@@ -235,6 +235,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Storage digests no longer double-count a re-delivered file
+  ([#1166](https://github.com/pgarciaq/ros-ocp-backend/issues/1166)):**
+  `daily_pvc_digests` was written one storage CSV at a time with an additive
+  `ON CONFLICT` clause (`sample_count + EXCLUDED.sample_count`, the mean
+  re-weighted from the stored row), so applying the same file twice doubled the
+  day: a file that committed and then died before its done-mark was re-driven as
+  two applications (`4 → 8` samples, measured), and a re-upload under a new
+  manifest — a KMO uninstall/reinstall delivers the same month again — did the
+  same while blending the means. A manifest's storage CSVs now digest in ONE
+  batch and the write REPLACES the
+  `(cluster_uuid, namespace, persistentvolumeclaim, bucket_date)` row. The
+  split-part sum happens in the accumulator before the write, so two files
+  carrying disjoint hours of one day still produce the complete day
+  (`5 + 7 → 12` samples, mean `1583`). A replay re-processes its files as a set —
+  the batch skips only when every file in it is done, because digesting the
+  un-done subset alone would replace a complete day with half of it. The robne
+  CLI's PVC writer (`librobne/pgdigest`, `--output`) carries the same replacement
+  clause, so a CLI re-run and server ingest agree on a day; the quota writers
+  keep their `GREATEST`/`LEAST` merge. No schema
+  change. Cost: none at runtime — the manifest path makes one digest transaction
+  where it previously made one per file, and peak ingest memory is the union of
+  `(namespace, pvc, day)` keys across the manifest's storage files, which is the
+  key set a split file already spans.
+
 - **The pre-normalization script's batch is bounded by the batch size again
   ([#1185](https://github.com/pgarciaq/ros-ocp-backend/issues/1185)):**
   `scripts/pre-normalize-workload-type.sh` — the operator step `000152`'s own
