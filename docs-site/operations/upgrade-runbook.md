@@ -1,6 +1,6 @@
 # Upgrade Runbook: Kruize-era → Native Engine
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-17
 
 This document describes how to safely upgrade a running ros-ocp-backend
 instance from a Kruize-era database schema to the native engine schema.
@@ -128,19 +128,28 @@ deploying — not a number written on this page, which goes stale every release.
 Derive it from the checkout or image you are upgrading to:
 
 ```bash
-# Highest migration id in this release (golang-migrate stores it without zeros,
-# so 000232 is version 232).
-HEAD=$(ls migrations/*.up.sql | sed -E 's#.*/([0-9]+)_.*#\1#' | sort -n | tail -1)
+# Highest migration id in this release (golang-migrate stores it without leading
+# zeros, so 000239 is version 239).
+HEAD=$(ls migrations/*.up.sql | sed -E 's#.*/([0-9]+)_.*#\1#' | sed -E 's#^0+##' | sort -n | tail -1)
 echo "expected schema version: $HEAD"
 
-# Compare with what the database reports (needs psql and DATABASE_URL):
-APPLIED=$(psql "$DATABASE_URL" -tAc "SELECT version FROM schema_migrations")
-if [ "$APPLIED" = "$HEAD" ]; then
+# Compare with what the database reports (needs psql and DATABASE_URL). The
+# three branches keep "not initialised" and "unreadable" from looking like a
+# version mismatch:
+if ! APPLIED=$(psql "$DATABASE_URL" -tAc "SELECT version FROM schema_migrations"); then
+  echo "cannot read schema_migrations — check DATABASE_URL and whether this database has been migrated"
+elif [ -z "$APPLIED" ]; then
+  echo "schema_migrations is empty — this database has not been migrated"
+elif [ "$APPLIED" = "$HEAD" ]; then
   echo "schema at head ($HEAD)"
 else
   echo "MISMATCH: database is at $APPLIED, this release's head is $HEAD"
 fi
 ```
+
+The check compares the version only: a database whose migration is recorded
+`dirty` still prints `schema at head`. The SQL below reads `dirty` too, and a
+dirty database is repaired before the upgrade continues.
 
 ```sql
 -- Check current schema version

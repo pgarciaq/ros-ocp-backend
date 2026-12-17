@@ -326,7 +326,7 @@ curation folded each into a surviving record, which names the former number
 | [0319](0319-postgresql-only-validated-100k.md) | PostgreSQL-only architecture validated at 100K containers | Deployment / Ops | 100K benchmark | Accepted |
 | [0320](0320-db-pool-arithmetic-primary-scaling-constraint.md) | DB connection pool arithmetic as primary scaling constraint | Deployment / Ops | 100K benchmark | Accepted |
 | [0321](0321-raise-default-dbmaxconns-5-to-10.md) | Raise default DBMaxConns from 5 to 10 | Deployment / Ops | 100K benchmark | Accepted |
-| [0322](0322-temporary-dual-write-kruize-robne-saas-migration.md) | Temporary dual-write for Kruize/robne SaaS migration | Engine / Deployment | — | Accepted |
+| [0322](0322-temporary-dual-write-kruize-robne-saas-migration.md) | Temporary dual-write for Kruize/robne SaaS migration | Engine / Deployment | — | Superseded by [dual-write plan](../plans/dual-write-plan.md) (2026-08-11) |
 | [0323](0323-unified-category-across-all-resource-types.md) | Unified category classification across all resource types | Data Model / API Design | — | Accepted |
 | [0324](0324-vm-pvc-companion-csv-for-shared-storage-detection.md) | VM PVC companion CSV for shared storage detection | Data Model / Ingestion | — | Accepted |
 | [0325](0325-stdlib-csv-streaming-over-dataframe-library.md) | Use stdlib encoding/csv streaming over DataFrame library (go-gota) | Ingestion | Foundational | Accepted |

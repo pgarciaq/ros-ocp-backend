@@ -2,10 +2,14 @@
 
 ## Status
 
-Accepted — supersedes [ADR-0104](0104-kruize-mutually-exclusive-native.md) and [ADR-0262](0262-shadow-mode-native-engine-explicitly-rejected.md) for the duration of the migration window.
+Superseded by the [dual-write plan](../plans/dual-write-plan.md) (2026-08-11) —
+the validation-first hard cutover replaced the dual-write window before it
+opened, so the temporary supersession of
+[ADR-0104](0104-kruize-mutually-exclusive-native.md) and
+[ADR-0262](0262-shadow-mode-native-engine-explicitly-rejected.md) never took
+effect; no successor ADR exists.
 
-**Superseded (2026-08-11) — validation-first hard cutover replaced the dual-write
-window.** The rollout direction changed in
+The rollout direction changed in
 [`docs/plans/dual-write-plan.md`](../plans/dual-write-plan.md) (see its status
 banner) and [`docs/plans/robne-upstreaming-plan.md`](../plans/robne-upstreaming-plan.md).
 No dual-write code shipped: at head there is no Go reference to
@@ -227,10 +231,10 @@ No clear UX for mixed results. Rejected in ADR-0262 and still not viable.
 ## Related Decisions
 
 - [ADR-0001](0001-native-engine-over-kruize.md): Native engine over Kruize (unchanged).
-- [ADR-0104](0104-kruize-mutually-exclusive-native.md): Mutual exclusivity (temporarily superseded by this ADR).
+- [ADR-0104](0104-kruize-mutually-exclusive-native.md): Mutual exclusivity (this ADR's temporary supersession never took effect — see Status).
 - [ADR-0140](0140-kruize-vs-native-comparison-tool.md): Offline comparison CLI (remains available as fallback).
 - [ADR-0259](0259-synchronous-ingest-time-engine-replaces-kruize-experiment-lifecycle.md): Synchronous ingest engine (unchanged).
-- [ADR-0262](0262-shadow-mode-native-engine-explicitly-rejected.md): Shadow mode rejection (temporarily superseded by this ADR).
+- [ADR-0262](0262-shadow-mode-native-engine-explicitly-rejected.md): Shadow mode rejection (this ADR's temporary supersession never took effect — see Status).
 
 ## References
 

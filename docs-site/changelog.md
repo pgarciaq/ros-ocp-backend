@@ -2295,6 +2295,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Documentation
 
+- **Two ADR records asserted contradictory statuses, and the upgrade runbook's
+  schema-version step could not report success
+  ([#1165](https://github.com/pgarciaq/ros-ocp-backend/issues/1165)):**
+  ADR-0322 opened with `Accepted — supersedes ADR-0104 and ADR-0262` above a
+  paragraph marking it superseded, and its row in `docs/adr/README.md` repeated
+  the stale status. It now names the record that replaces it — the
+  [`dual-write plan`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/plans/dual-write-plan.md) status banner of
+  2026-08-11 — and states that its temporary supersession of ADR-0104/0262
+  never took effect, instead of leaving the reader to reconcile two statuses.
+  Step 5 of the upgrade runbook derived the head from the zero-padded filename
+  (`000239`) and string-compared it with `schema_migrations.version` (`239`), so
+  a correctly migrated database always printed `MISMATCH`; the head is now
+  stripped of leading zeros, and an uninitialised or unreadable
+  `schema_migrations` is reported as itself rather than as a version mismatch.
+  The hand-maintained ADR table on the site was also missing five records:
+  0357–0359 had been appended after the page's closing paragraph, where MkDocs
+  published them as literal text rather than table rows, and 0360–0361 were
+  never added. All five are table rows now.
+
 - **The term-window tables are generated from `DefaultTerms()`, and every
   documented `filter[term]` route pins its settings family
   ([#1154](https://github.com/pgarciaq/ros-ocp-backend/issues/1154)):** each
