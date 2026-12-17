@@ -134,7 +134,7 @@ func GetGPUMIGRecommendations(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": groupByErr.Error()})
 	}
 	if groupByCluster || groupByProject {
-		return getGPUMIGRecsGroupedSQL(c, ctx, pool, hlog, orgIDStr, filters, groupByCluster, opts.Limit, opts.Offset)
+		return getGPUMIGRecsGroupedSQL(c, ctx, pool, hlog, orgIDStr, filters, groupByCluster, opts)
 	}
 
 	totalCount, countErr := engine.CountGPUMIGRecommendationSets(ctx, pool, orgIDStr, filters)
@@ -229,6 +229,13 @@ func emptyGPUMIGResponse(c echo.Context, orgID string, opts listoptions.ListOpti
 	attachTagWarningsToGPUMIG(&gpuResp, c, orgID, 0, requestTagWarningScope(c, orgID))
 	gpuResp.Warnings = gpuResp.Meta.Warnings
 	if opts.Format == listoptions.ResponseFormatCSV {
+		// #1222: an empty scope keeps the shape the request asked for. A valid
+		// grouped request gets the grouped header even with no rows; the flat
+		// writer would name 20 columns the caller never grouped by.
+		if groupByCluster, groupByProject, groupErr := parseGPUMIGListGroupBy(c); groupErr == nil &&
+			(groupByCluster || groupByProject) {
+			return streamGroupedCSV(c, "gpu-mig-groups", []gpuMIGGroupedRow{}, generateGPUMIGGroupedCSV)
+		}
 		return streamCSV(c, csvFilename("gpu-mig-recommendations"), func(ctx context.Context, w io.Writer) error {
 			return generateGPUMIGCSV(ctx, w, gpuResp.Data)
 		})

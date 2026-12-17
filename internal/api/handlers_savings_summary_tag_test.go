@@ -1,9 +1,11 @@
 package api_test
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -214,4 +216,39 @@ func TestFleetSavingsSummary_GroupByTag_MultiValueExplodesGroups(t *testing.T) {
 		"staging = scalar $200 + the multi-valued container's $50")
 	assert.Equal(t, "70.00", nullGroup,
 		"containers without the key keep their savings in the NULL group")
+}
+
+// TestFleetSavingsSummary_GroupByTag_CSV is the tag half of #1222: the grouped
+// tag shape answers a CSV body instead of refusing the pair.
+func TestFleetSavingsSummary_GroupByTag_CSV(t *testing.T) {
+	withTagsEnabled(t)
+
+	app, identity, _, cleanup := setupTagsIntegrationApp(t)
+	defer cleanup()
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/savings-summary?group_by%5Btag%3Aenvironment%5D=*&format=csv", nil)
+	req.Header.Set("X-Rh-Identity", identity)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(rows), 2, "header + at least one tag group")
+	assert.Equal(t, []string{
+		"tag_value", "estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0])
+
+	var prodFound bool
+	for _, row := range rows[1:] {
+		if row[0] == "production" {
+			prodFound = true
+			assert.Equal(t, "100.00", row[1])
+			assert.Equal(t, "USD", row[2])
+		}
+	}
+	assert.True(t, prodFound, "expected the production tag group")
 }

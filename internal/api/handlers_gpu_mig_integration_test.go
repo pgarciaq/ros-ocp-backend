@@ -931,3 +931,83 @@ func mapKeys(m map[string]json.RawMessage) []string {
 	}
 	return keys
 }
+
+// TestGetGPUMIGRecommendations_GroupedCSV is the gpu/mig half of #1222: one row
+// per group, with the two group columns carried side by side and the unfilled
+// one empty (the PVC/snapshot grouped-export convention).
+func TestGetGPUMIGRecommendations_GroupedCSV(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	seedMIGRecommendationWorkloads(t, pool, testutil.TestClusterUUID, []struct {
+		ns, wl, cn, node string
+	}{
+		{"mig-group-ns-a", "wl-a", "ctr-a", "gpu-node-a"},
+		{"mig-group-ns-b", "wl-b", "ctr-b", "gpu-node-b"},
+	})
+
+	app := setupGPUMIGEcho()
+
+	byCluster := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/mig?group_by[cluster]=*&format=csv", nil)
+	byCluster.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, byCluster)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "header + the single cluster")
+	assert.Equal(t, []string{"cluster_uuid", "namespace", "count"}, rows[0])
+	assert.Equal(t, testutil.TestClusterUUID, rows[1][0])
+	assert.Empty(t, rows[1][1], "a cluster-grouped row leaves the namespace column empty")
+
+	byNamespace := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/mig?group_by[namespace]=*&format=csv&limit=1", nil)
+	byNamespace.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	nsRec := httptest.NewRecorder()
+	app.ServeHTTP(nsRec, byNamespace)
+
+	require.Equal(t, http.StatusOK, nsRec.Code, nsRec.Body.String())
+	assert.Contains(t, nsRec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	nsRows, nsErr := csv.NewReader(strings.NewReader(nsRec.Body.String())).ReadAll()
+	require.NoError(t, nsErr)
+	require.Len(t, nsRows, 3, "header + two namespaces")
+	assert.Empty(t, nsRows[1][0], "a namespace-grouped row leaves the cluster column empty")
+	assert.NotEmpty(t, nsRows[1][1])
+}
+
+// TestGetGPUMIGRecommendations_GroupedCSVEmptyScope is the empty-scope half of
+// the /gpu/mig grouped export (#1222): a cluster filter that matches nothing
+// short-circuits before the grouped reader, and that branch must still answer
+// the grouped header. Before this it streamed the flat 20-column export under a
+// grouped request.
+func TestGetGPUMIGRecommendations_GroupedCSVEmptyScope(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	_, err := pool.Exec(context.Background(),
+		`INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, testutil.TestOrgID)
+	require.NoError(t, err)
+
+	app := setupGPUMIGEcho()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/mig?group_by[cluster]=*&format=csv&filter[cluster]=no-such-cluster", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	rows, readErr := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, readErr)
+	require.Len(t, rows, 1, "header only: the filter matches no cluster")
+	assert.Equal(t, []string{"cluster_uuid", "namespace", "count"}, rows[0],
+		"an empty grouped export keeps the grouped header")
+}

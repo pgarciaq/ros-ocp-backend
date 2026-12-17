@@ -1,6 +1,6 @@
 # Savings estimations
 
-> **Last verified:** 2026-12-10
+2026-12-17
 
 !!! info "Quick Facts"
     **Fleet savings API:** `GET /api/cost-management/v1/recommendations/openshift/savings-summary`  
@@ -232,6 +232,9 @@ GET /api/cost-management/v1/recommendations/openshift/clusters?order_by[estimate
   `last_reported`; ties break on `cluster_uuid` ascending.
 - **Paging:** `limit` (default 100, cap 1000), `offset`, or the opaque `after`
   cursor from `meta.next_cursor`; `format=csv` streams one row per cluster.
+- **Grouped export:** on `savings-summary`, `format=csv` answers the grouped shapes as
+  CSV (one row per idle state or per tag value) rather than refusing the pair — see
+  [Grouped exports](../plugin-reference/query-parameters.md#grouped-exports-group_by).
 
 `GET .../recommendations/openshift/clusters/{cluster}` takes a UUID or alias
 and returns the list row plus per-plugin savings and the cluster's namespaces:

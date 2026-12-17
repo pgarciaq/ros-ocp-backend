@@ -9,6 +9,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
@@ -46,8 +47,9 @@ func getGPUMIGRecsGroupedSQL(
 	orgID string,
 	filters engine.GPUMIGListFilters,
 	groupByCluster bool,
-	limit, offset int,
+	opts listoptions.ListOptions,
 ) error {
+	limit, offset := opts.Limit, opts.Offset
 	total, countErr := engine.CountGPUMIGGrouped(ctx, pool, orgID, filters, groupByCluster)
 	if countErr != nil {
 		hlog.Errorf("GPU MIG group count failed: %v", countErr)
@@ -84,6 +86,9 @@ func getGPUMIGRecsGroupedSQL(
 	}
 
 	setRecommendationNoStore(c)
+	if opts.Format == listoptions.ResponseFormatCSV {
+		return streamGroupedCSV(c, "gpu-mig-groups", data, generateGPUMIGGroupedCSV)
+	}
 	return c.JSON(http.StatusOK, gpuMIGGroupedResponse{
 		Meta: model.GPUMIGListMeta{
 			Count:    total,

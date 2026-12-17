@@ -145,6 +145,9 @@ func getGPUTSRecsGrouped(
 	}
 
 	setRecommendationNoStore(c)
+	if opts.Format == listoptions.ResponseFormatCSV {
+		return streamGroupedCSV(c, "gpu-timeslicing-groups", data, generateGPUTSGroupedCSV)
+	}
 	return c.JSON(http.StatusOK, gpuTSGroupedResponse{
 		Meta: model.NodeRecommendationMeta{
 			Count:       total,

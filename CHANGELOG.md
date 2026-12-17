@@ -235,6 +235,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Grouped lists answer CSV on every route
+  ([#1222](https://github.com/pgarciaq/ros-ocp-backend/issues/1222)):** a
+  request carrying both `group_by[...]` and `format=csv` reached the grouped
+  branch, which ignored the format and served the grouped JSON body with a
+  `200` — so a caller downloading a report received `application/json` from
+  `/nodes`, `/nodes/utilization`, `/gpu/timeslicing`, `/gpu/mig`, `/vm` and
+  `/hcp`, while `/savings-summary` refused the pair with its own `400`. All
+  eleven grouped surfaces now export `text/csv`, one row per group, with the
+  group keys as columns plus the group's `count` and its money `value`/`units`
+  pair (`/pvcs`, `/quota`, `/cluster-quota` and `/snapshots` keep their flat
+  columns because their group row *is* the flat row type). The two grouped
+  readers that never raised the export window (`gpu/timeslicing` and the two
+  HCP group readers) now widen to `RECORD_LIMIT_CSV` and drop `offset`, so the
+  file is the whole set rather than one JSON page, and every early empty
+  branch that answered JSON answers a header-only CSV with the grouped header.
+  `openapi.json` carries the `text/csv` 200 and the row shape, and the pin
+  table in the CSV census now requires each grouped route's disposition to name
+  a test that exercises it.
+
 - **Storage digests no longer double-count a re-delivered file
   ([#1166](https://github.com/pgarciaq/ros-ocp-backend/issues/1166)):**
   `daily_pvc_digests` was written one storage CSV at a time with an additive

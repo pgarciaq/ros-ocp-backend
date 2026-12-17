@@ -1,6 +1,6 @@
 # Hosted Control Plane Recommendations
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-17
 
 !!! success "Status: Shipped"
     Per-hosted-cluster rightsizing for OpenShift HyperShift control planes:
@@ -70,6 +70,7 @@ flowchart TD
 | `filter[scope]=management` | Selects the **management-overhead** scope instead: rows on `cluster_topology = 'management'` clusters whose namespace is not a hosted control plane (absent from `hcp_namespaces`; NULL reads as empty). Keyword-selectable — no other value is accepted (unknown values → 400). Without the param the served shape is unchanged |
 | `group_by[hosted_cluster_id]` | One row per hosted cluster: container count plus summed `estimated_savings` (`MoneyAmount` in display currency, `meta.currency` names it) |
 | `group_by[namespace]` | One row per namespace under the active scope: container count plus summed `estimated_savings`; combined with `filter[scope]=management` this serves the overhead sub-tab |
+| Grouped CSV | `group_by[hosted_cluster_id]` or `group_by[namespace]` with `format=csv` exports one row per group (`hosted_cluster_id` or `namespace`, `count`, `estimated_savings_value`, `estimated_savings_units`) instead of the grouped JSON body |
 | Term/engine projection | Rows carry all six variants; projection is display-side (same as the classic container list) |
 | Detail | `GET .../hcp/{id}` — same shape as container detail (native engine JSON: `include=explanation` opt-in, `filter[term]`/`filter[engine]` honored, plots percentile bands); rows the native engine has not written fall back to the synth shape; off-scope IDs 404 under the active scope (a management row 404s without the param and vice versa). Top-level `hosted_cluster_id`, `incomplete` and `management` carry the HCP facts where in scope |
 

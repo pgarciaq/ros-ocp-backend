@@ -23,8 +23,13 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
 
-func seedManyNodeRecommendations(t *testing.T, pool *pgxpool.Pool, orgID, clusterUUID string, count int) {
+// seedManyNodeRecommendations seeds node rows for one cluster under the shared
+// test tenant. The org is not a parameter: every caller seeds the same tenant,
+// and the fixtures that assert cross-tenant isolation go through their own
+// inserts.
+func seedManyNodeRecommendations(t *testing.T, pool *pgxpool.Pool, clusterUUID string, count int) {
 	t.Helper()
+	orgID := testutil.TestOrgID
 	ctx := context.Background()
 	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, orgID)
 	require.NoError(t, err)
@@ -62,7 +67,7 @@ func TestGetNodeUtilizationRecs_PaginationAtScale(t *testing.T) {
 
 	orgID := testutil.TestOrgID
 	clusterUUID := testutil.TestClusterUUID
-	seedManyNodeRecommendations(t, pool, orgID, clusterUUID, 55)
+	seedManyNodeRecommendations(t, pool, clusterUUID, 55)
 
 	app := setupNodeUtilEcho()
 
@@ -106,7 +111,7 @@ func TestGetNodeUtilizationRecs_ExcludeAndExactNode(t *testing.T) {
 
 	orgID := testutil.TestOrgID
 	clusterUUID := testutil.TestClusterUUID
-	seedManyNodeRecommendations(t, pool, orgID, clusterUUID, 3)
+	seedManyNodeRecommendations(t, pool, clusterUUID, 3)
 
 	app := setupNodeUtilEcho()
 
@@ -150,7 +155,7 @@ func TestGetNodeUtilizationRecs_FormatCSVIgnoresOffset(t *testing.T) {
 
 	orgID := testutil.TestOrgID
 	clusterUUID := testutil.TestClusterUUID
-	seedManyNodeRecommendations(t, pool, orgID, clusterUUID, 3)
+	seedManyNodeRecommendations(t, pool, clusterUUID, 3)
 
 	app := setupNodeUtilEcho()
 
@@ -200,4 +205,79 @@ func TestGetNodeUtilizationRecs_EmptyScopeCSVServesHeader(t *testing.T) {
 	require.NoError(t, readErr)
 	require.Len(t, rows, 1, "header only: no data rows when the scope is empty")
 	assert.NotEmpty(t, rows[0], "the header names the columns even with no rows")
+}
+
+// TestGetNodeUtilizationRecs_GroupedCSV is #1222: a grouped request that asks
+// for CSV answers one row per cluster in the group's own columns. Before this
+// the grouped branch ignored the format and served the JSON group shape with a
+// 200, so a caller downloading a report received application/json.
+func TestGetNodeUtilizationRecs_GroupedCSV(t *testing.T) {
+	config.ResetForTest()
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+
+	orgID := testutil.TestOrgID
+	seedManyNodeRecommendations(t, pool, testutil.TestClusterUUID, 2)
+	seedManyNodeRecommendations(t, pool, "44444444-4444-4444-4444-444444444444", 1)
+
+	app := setupNodeUtilEcho()
+	// limit=1 pins the other half of the contract: the export is the whole set,
+	// not the JSON page the caller happened to ask for.
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/nodes?group_by[cluster]=*&format=csv&limit=1", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv",
+		"a grouped export is a CSV, not the grouped JSON body")
+	assert.Contains(t, rec.Header().Get("Content-Disposition"), "node-utilization-groups")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "header + two clusters: the export ignores the JSON page limit")
+	assert.Equal(t, []string{
+		"cluster_uuid", "count",
+		"estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0])
+	byCluster := map[string]string{}
+	for _, row := range rows[1:] {
+		byCluster[row[0]] = row[1]
+	}
+	assert.Equal(t, "2", byCluster[testutil.TestClusterUUID])
+	assert.Equal(t, "1", byCluster["44444444-4444-4444-4444-444444444444"])
+}
+
+// TestGetNodeUtilizationRecs_EmptyScopeGroupedCSVServesGroupedHeader is the
+// grouped half of the empty-scope rule (#1222). A grouped export that finds no
+// cluster still answers the grouped header; falling back to the flat header
+// would hand the caller a file whose columns do not match the request.
+func TestGetNodeUtilizationRecs_EmptyScopeGroupedCSVServesGroupedHeader(t *testing.T) {
+	config.ResetForTest()
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+
+	// Org resolves, holds no cluster: the empty-scope branch.
+	_, err := pool.Exec(context.Background(),
+		`INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, testutil.TestOrgID)
+	require.NoError(t, err)
+
+	app := setupNodeUtilEcho()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/nodes?group_by[cluster]=*&format=csv", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, readErr := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, readErr)
+	require.Len(t, rows, 1, "header only: the scope holds nothing to group")
+	assert.Equal(t, []string{
+		"cluster_uuid", "count",
+		"estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0], "an empty grouped export keeps the grouped header")
 }

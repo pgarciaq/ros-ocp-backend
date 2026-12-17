@@ -470,6 +470,35 @@ func TestContractIdleDetection_SavingsSummaryGroupByIdleState(t *testing.T) {
 	assert.NotNil(t, meta["count"])
 }
 
+// TestContractIdleDetection_SavingsSummaryGroupedCSV is #1222: the grouped
+// savings shapes answer CSV instead of refusing the pair. Before this the route
+// answered 400 for format=csv + group_by — the only grouped surface that
+// refused, while its six neighbours silently served JSON.
+func TestContractIdleDetection_SavingsSummaryGroupedCSV(t *testing.T) {
+	app, identityHeader, ctx := setupContractTestApp(t)
+	seedContractIdleStates(t, ctx)
+
+	rec := contractGETRaw(t, app, identityHeader,
+		"/api/cost-management/v1/recommendations/openshift/savings-summary?group_by%5Bidle_state%5D=*&format=csv")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	records, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(records), 2, "header + at least one idle state")
+	assert.Equal(t, []string{
+		"idle_state", "estimated_monthly_waste_value", "estimated_monthly_waste_units",
+		"container_count",
+	}, records[0])
+
+	states := map[string]bool{}
+	for _, row := range records[1:] {
+		states[row[0]] = true
+	}
+	assert.Contains(t, states, "zombie")
+	assert.Contains(t, states, "idle")
+}
+
 func TestContractIdleDetection_CSVExportIdleColumns(t *testing.T) {
 	app, identityHeader, ctx := setupContractTestApp(t)
 	seedContractIdleStates(t, ctx)

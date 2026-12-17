@@ -1,6 +1,6 @@
 # Idle and zombie workload detection
 
-> **Last verified:** 2026-12-04
+2026-12-17
 
 !!! info "Quick Facts"
     **States:** `active`, `idle`, `zombie` on containers, GPUs, namespaces, and nodes  
@@ -61,6 +61,10 @@ curl -s -H "x-rh-identity: $IDENTITY" \
 ```
 
 CSV export (`?format=csv`) adds `idle_state`, `idle_since`, `idle_duration_days`, `estimated_monthly_waste`, and currency columns.
+
+On `savings-summary`, `format=csv` with `group_by[idle_state]=*` exports one row per
+idle state (`idle_state`, waste value/units, `container_count`) instead of the grouped
+JSON body — see [Grouped exports](../plugin-reference/query-parameters.md#grouped-exports-group_by).
 
 ## Configuring thresholds
 

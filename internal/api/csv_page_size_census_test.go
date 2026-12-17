@@ -448,44 +448,69 @@ func nodeMentions(n ast.Node, needle string) bool {
 // so a grouped branch could answer JSON to a CSV request (or start answering
 // CSV) with no test noticing.
 //
-// Every route declaring both keys must appear here with its disposition, so
-// changing one is a deliberate edit to this table rather than a silent
-// behaviour change. The five "#1222" rows are the ones that still answer JSON
-// for a CSV request; they are pinned as a known defect, and closing #1222 moves
-// them to "csv" or "400" here.
+// Every route declaring both keys must appear here with its disposition and the
+// test that proves it. #1222 closed the six rows that answered JSON and the one
+// that refused the pair; the table now pins all eleven as "csv", and each row
+// names a test this package must contain, that must name the route's path and
+// must assert a text/csv body. That is what makes a pin a contract rather than
+// an assertion about code nobody exercised — the #1222 recon found /pvcs,
+// /quota, /cluster-quota, /snapshots and /hcp already pinned "csv" with no
+// grouped-CSV test anywhere.
 func TestGroupedCSVDispositionsArePinned(t *testing.T) {
 	const api = "/api/cost-management/v1"
 
+	type pin struct {
+		disposition string
+		// tests are the test functions that prove this disposition. A test must
+		// mention the route path and "text/csv" in its own body.
+		tests []string
+	}
+
 	// disposition values:
-	//   "csv"  — the grouped branch serves a CSV body
-	//   "400"  — the pair is refused with a named error
-	//   "#N"   — accepted, silently answers JSON: a pinned defect, not a contract
-	pinned := map[string]string{
-		"GET " + api + "/recommendations/openshift/savings-summary":   "400",
-		"GET " + api + "/recommendations/openshift/nodes":             "#1222",
-		"GET " + api + "/recommendations/openshift/nodes/utilization": "#1222",
-		"GET " + api + "/recommendations/openshift/gpu/timeslicing":   "#1222",
-		"GET " + api + "/recommendations/openshift/gpu/mig":           "#1222",
-		"GET " + api + "/recommendations/openshift/vm":                "#1222",
-		"GET " + api + "/recommendations/openshift/pvcs":              "csv",
-		"GET " + api + "/recommendations/openshift/quota":             "csv",
-		"GET " + api + "/recommendations/openshift/cluster-quota":     "csv",
-		"GET " + api + "/recommendations/openshift/snapshots":         "csv",
-		"GET " + api + "/recommendations/openshift/hcp":               "csv",
+	//   "csv" — the grouped branch serves a CSV body
+	//   "400" — the pair is refused with a named error
+	//   "#N"  — accepted, silently answers JSON: a pinned defect, not a contract
+	pinned := map[string]pin{
+		"GET " + api + "/recommendations/openshift/savings-summary": {"csv", []string{
+			"TestContractIdleDetection_SavingsSummaryGroupedCSV",
+			"TestFleetSavingsSummary_GroupByTag_CSV",
+		}},
+		"GET " + api + "/recommendations/openshift/nodes": {"csv", []string{
+			"TestGetNodeUtilizationRecs_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/nodes/utilization": {"csv", []string{
+			"TestGetNodeUtilizationRecsLegacyPath_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/gpu/timeslicing": {"csv", []string{
+			"TestGetNodeRecommendations_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/gpu/mig": {"csv", []string{
+			"TestGetGPUMIGRecommendations_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/vm": {"csv", []string{
+			"TestVMRecommendations_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/pvcs": {"csv", []string{
+			"TestGetPVCRecommendations_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/quota": {"csv", []string{
+			"TestGetQuotaRecommendations_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/cluster-quota": {"csv", []string{
+			"TestGetClusterQuotaRecommendations_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/snapshots": {"csv", []string{
+			"TestGetSnapshotRecommendations_GroupedCSV",
+		}},
+		"GET " + api + "/recommendations/openshift/hcp": {"csv", []string{
+			"TestHCPList_GroupedCSVHosted",
+			"TestHCPList_GroupedCSVNamespace",
+		}},
 	}
 
 	declared := map[string]bool{}
 	for key, rule := range queryvocab.Routes {
-		hasFormat, hasGroupBy := false, false
-		for _, p := range rule.Params {
-			if p == "format" {
-				hasFormat = true
-			}
-		}
-		if len(rule.GroupBy) > 0 {
-			hasGroupBy = true
-		}
-		if !hasFormat || !hasGroupBy {
+		if !containsParam(rule.Params, "format") || len(rule.GroupBy) == 0 {
 			continue
 		}
 		declared[key] = true
@@ -494,9 +519,13 @@ func TestGroupedCSVDispositionsArePinned(t *testing.T) {
 		}
 	}
 
-	for key := range pinned {
+	for key, entry := range pinned {
 		if !declared[key] {
 			t.Errorf("pinned route %q no longer declares both format and group_by; drop the row or fix the vocabulary", key)
+			continue
+		}
+		if entry.disposition == "csv" && len(entry.tests) == 0 {
+			t.Errorf("pinned route %q is marked csv with no test; a disposition nobody exercises is the defect #1222 fixed, so name the test that proves it", key)
 		}
 	}
 
@@ -504,4 +533,88 @@ func TestGroupedCSVDispositionsArePinned(t *testing.T) {
 	if len(declared) < 10 {
 		t.Fatalf("only %d routes declare format and group_by; the pin would guard almost nothing", len(declared))
 	}
+
+	tests := parseTestFuncs(t)
+	for key, entry := range pinned {
+		if entry.disposition != "csv" {
+			// A refusal or a known defect is proven by the handler returning it,
+			// not by a body assertion; the pin only records the decision.
+			continue
+		}
+		path := strings.TrimPrefix(key, "GET ")
+		for _, name := range entry.tests {
+			fn, ok := tests[name]
+			if !ok {
+				t.Errorf("pinned route %q names test %s, which does not exist in this package", key, name)
+				continue
+			}
+			if !mentionsRoutePath(fn, path) {
+				t.Errorf("pinned test %s does not mention route %q; it cannot be the test that proves the grouped CSV disposition", name, path)
+			}
+			if !nodeMentions(fn, "text/csv") {
+				t.Errorf("pinned test %s never asserts a text/csv body; the disposition is about the response content type", name)
+			}
+		}
+	}
+}
+
+// mentionsRoutePath reports whether fn's source mentions path as a whole path —
+// `.../nodes` must not be satisfied by `.../nodes/utilization`.
+func mentionsRoutePath(fn *ast.FuncDecl, path string) bool {
+	var buf bytes.Buffer
+	if err := printer.Fprint(&buf, token.NewFileSet(), fn); err != nil {
+		return false
+	}
+	src := buf.String()
+	for from := 0; from < len(src); {
+		idx := strings.Index(src[from:], path)
+		if idx < 0 {
+			return false
+		}
+		end := from + idx + len(path)
+		if end >= len(src) || !isPathByte(src[end]) {
+			return true
+		}
+		from = end
+	}
+	return false
+}
+
+func isPathByte(b byte) bool {
+	switch {
+	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
+		return true
+	case b == '/' || b == '_' || b == '-' || b == '.':
+		return true
+	}
+	return false
+}
+
+// parseTestFuncs parses the package's test files, so the pin table can require
+// that the test it names exists and actually exercises the route.
+func parseTestFuncs(t *testing.T) map[string]*ast.FuncDecl {
+	t.Helper()
+	paths, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatalf("glob test files: %v", err)
+	}
+	if len(paths) == 0 {
+		t.Fatalf("no test sources in the api package")
+	}
+	fset := token.NewFileSet()
+	funcs := map[string]*ast.FuncDecl{}
+	for _, path := range paths {
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			t.Fatalf("parse %s: %v", path, parseErr)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || fn.Recv != nil {
+				continue
+			}
+			funcs[fn.Name.Name] = fn
+		}
+	}
+	return funcs
 }

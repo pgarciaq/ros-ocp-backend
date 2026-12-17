@@ -1,6 +1,6 @@
 # Node Consolidation & Right-Sizing
 
-> **Last verified:** 2026-12-10
+2026-12-17
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/nodes`  
@@ -281,7 +281,11 @@ No delivery timeline — tracked in [MachineSet recommendations](../planned-feat
 ```http
 GET /api/cost-management/v1/recommendations/openshift/nodes
 GET /api/cost-management/v1/recommendations/openshift/nodes?format=csv
+GET /api/cost-management/v1/recommendations/openshift/nodes?group_by[cluster]=*&format=csv
 ```
+
+A grouped request with `format=csv` exports one row per cluster
+(`cluster_uuid`, `count`, savings value/units) instead of the grouped JSON body.
 
 When `RBAC_ENABLE=true`, the list is scoped by Insights permissions on
 `openshift.cluster` and `openshift.node` (same as detail and CSV export). Users

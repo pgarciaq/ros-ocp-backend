@@ -60,6 +60,9 @@ func GetNodeRecommendations(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": err.Error()})
 	}
+	// #1222: the CSV window has to be raised before the grouped dispatch below,
+	// which reads opts.Limit — after it, a grouped export would be one JSON page.
+	applyCSVPageWindow(&opts)
 	opts.Limit = capNodeListLimit(opts.Limit)
 
 	pool := database.GetPool()
@@ -92,6 +95,32 @@ func GetNodeRecommendations(c echo.Context) error {
 	}
 	gpuMinDataDays := engine.MinDataDaysForTerm(terms, termFilter)
 
+	// #1222: an empty result answers the shape the request asked for — a
+	// header-only CSV for a CSV export (grouped or flat), never a JSON body with
+	// the wrong content type.
+	emptyNodeGPUAnswer := func() error {
+		setRecommendationNoStore(c)
+		if opts.Format == listoptions.ResponseFormatCSV {
+			if queryparams.GroupByField(c, "cluster") {
+				return streamGroupedCSV(c, "gpu-timeslicing-groups", []gpuTSGroupedRow{}, generateGPUTSGroupedCSV)
+			}
+			return streamCSV(c, csvFilename("gpu-timeslicing"), func(ctx context.Context, w io.Writer) error {
+				return generateNodeGPURecCSV(ctx, w, nil)
+			})
+		}
+		return c.JSON(http.StatusOK, model.NodeRecommendationListResponse{
+			Meta: model.NodeRecommendationMeta{
+				Count:       0,
+				Limit:       opts.Limit,
+				Offset:      opts.Offset,
+				Currency:    resolveListCurrencyFromRequest(c, orgIDStr),
+				MinDataDays: gpuMinDataDays,
+			},
+			Data:  []model.NodeGPURecommendation{},
+			Links: buildNodeLinks(c.Request(), 0, opts.Limit, opts.Offset),
+		})
+	}
+
 	clusterUUIDs, err := getClustersForOrg(ctx, orgIDStr)
 	if err != nil {
 		hlog.Errorf("GetNodeRecommendations: failed to get clusters: %v", err)
@@ -117,18 +146,7 @@ func GetNodeRecommendations(c echo.Context) error {
 	if clusterScope.Active() {
 		clusterUUIDs = applyClusterFilterScope(clusterUUIDs, clusterScope)
 		if len(clusterUUIDs) == 0 {
-			setRecommendationNoStore(c)
-			return c.JSON(http.StatusOK, model.NodeRecommendationListResponse{
-				Meta: model.NodeRecommendationMeta{
-					Count:       0,
-					Limit:       opts.Limit,
-					Offset:      opts.Offset,
-					Currency:    resolveListCurrencyFromRequest(c, orgIDStr),
-					MinDataDays: gpuMinDataDays,
-				},
-				Data:  []model.NodeGPURecommendation{},
-				Links: buildNodeLinks(c.Request(), 0, opts.Limit, opts.Offset),
-			})
+			return emptyNodeGPUAnswer()
 		}
 	}
 
@@ -136,18 +154,7 @@ func GetNodeRecommendations(c echo.Context) error {
 	gpuModelFilter := queryparams.FirstFilter(c, "gpu_model")
 
 	if len(clusterUUIDs) == 0 {
-		setRecommendationNoStore(c)
-		return c.JSON(http.StatusOK, model.NodeRecommendationListResponse{
-			Meta: model.NodeRecommendationMeta{
-				Count:       0,
-				Limit:       opts.Limit,
-				Offset:      opts.Offset,
-				Currency:    resolveListCurrencyFromRequest(c, orgIDStr),
-				MinDataDays: gpuMinDataDays,
-			},
-			Data:  []model.NodeGPURecommendation{},
-			Links: buildNodeLinks(c.Request(), 0, opts.Limit, opts.Offset),
-		})
+		return emptyNodeGPUAnswer()
 	}
 
 	if queryparams.GroupByField(c, "cluster") {

@@ -195,8 +195,22 @@ func parseVMRecBoolFilter(c echo.Context, param string) (*bool, error) {
 // a request's filter[project] outside that grant — and they must be identical,
 // so they share one construction instead of three literals that can drift
 // (#1188).
-func emptyVMRecommendationList(c echo.Context, orgID string, limit, offset int) error {
+func emptyVMRecommendationList(c echo.Context, orgID string, limit, offset int, format string) error {
 	setRecommendationNoStore(c)
+	// #1222: an empty result answers the shape the request asked for. A grouped
+	// export gets the group header, a flat export gets the list header, and
+	// neither is a JSON body under a text/csv request.
+	if format == listoptions.ResponseFormatCSV {
+		if field, groupErr := parseVMListGroupBy(c); groupErr == nil {
+			switch field {
+			case "cluster", "namespace":
+				return streamGroupedCSV(c, "vm-groups", []vmGroupedRow{}, generateVMGroupedCSV)
+			}
+		}
+		return streamCSV(c, csvFilename("vm-recommendations"), func(_ context.Context, w io.Writer) error {
+			return generateVMRecCSV(w, nil)
+		})
+	}
 	return c.JSON(http.StatusOK, VMRecommendationListResponse{
 		Meta: Metadata{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID)},
 		Data: []VMRecommendationItem{},
@@ -370,7 +384,7 @@ func GetVMRecommendations(c echo.Context) error {
 	// same branch a project grant with no readable namespace does.
 	projectScope, projectScoped := dataProjectScope(userPerms)
 	if len(allowedClusters) == 0 || (projectScoped && len(projectScope) == 0) {
-		return emptyVMRecommendationList(c, orgID, limit, offset)
+		return emptyVMRecommendationList(c, orgID, limit, offset, responseFormat)
 	}
 	if projectScoped {
 		// A request's filter[project] intersects the grant rather than replacing
@@ -379,7 +393,7 @@ func GetVMRecommendations(c echo.Context) error {
 		// for, which is also the narrower of the two.
 		if requested := queryparams.FirstFilter(c, "project"); requested != "" {
 			if !utils.StringInSlice(requested, projectScope) {
-				return emptyVMRecommendationList(c, orgID, limit, offset)
+				return emptyVMRecommendationList(c, orgID, limit, offset, responseFormat)
 			}
 			projectScope = []string{requested}
 		}
@@ -396,7 +410,7 @@ func GetVMRecommendations(c echo.Context) error {
 	if clusterScope.Active() {
 		allowedClusters = applyClusterFilterScope(allowedClusters, clusterScope)
 		if len(allowedClusters) == 0 {
-			return emptyVMRecommendationList(c, orgID, limit, offset)
+			return emptyVMRecommendationList(c, orgID, limit, offset, responseFormat)
 		}
 	}
 
@@ -405,7 +419,7 @@ func GetVMRecommendations(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": vmGroupByErr.Error()})
 	}
 	if vmGroupByField != "" {
-		return getVMRecsGrouped(c, ctx, pool, hlog, orgID, allowedClusters, projectScope, limit, offset, vmGroupByField)
+		return getVMRecsGrouped(c, ctx, pool, hlog, orgID, allowedClusters, projectScope, limit, offset, vmGroupByField, responseFormat)
 	}
 
 	// A scoped caller is already narrowed to the intersection above, so the

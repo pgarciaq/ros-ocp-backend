@@ -291,6 +291,21 @@ func GetHCPRecommendationSets(orgID, scope string, opts listoptions.ListOptions,
 	return keys, int(pinnedCount), nil
 }
 
+// groupedHCPWindow applies the CSV export window (#1172, #1222) to a grouped
+// HCP read: an export is the whole set up to RECORD_LIMIT_CSV and ignores the
+// request offset. The list reader does the same inline; the two grouped readers
+// share it so a new one cannot inherit the JSON page window.
+func groupedHCPWindow(opts listoptions.ListOptions) (limit, offset int) {
+	if opts.Format != listoptions.ResponseFormatCSV {
+		return opts.Limit, opts.Offset
+	}
+	limit = config.GetConfig().RecordLimitCSV
+	if limit <= 0 {
+		limit = listoptions.MaxLimit
+	}
+	return limit, 0
+}
+
 // GetHCPGroupedRecommendations aggregates associated hosted clusters:
 // per-HC container counts plus summed savings cents over pinned rows.
 // Unassociated rows never appear here.
@@ -302,6 +317,7 @@ func GetHCPGroupedRecommendations(orgID, scope string, opts listoptions.ListOpti
 	}
 	pinned := hcpPinned(query.Session(&gorm.Session{})).
 		Where("recommendation_sets.hosted_cluster_id IS NOT NULL AND recommendation_sets.hosted_cluster_id != ''")
+	limit, offset := groupedHCPWindow(opts)
 	var count int64
 	if err := pinned.Session(&gorm.Session{}).Distinct("recommendation_sets.hosted_cluster_id").Count(&count).Error; err != nil {
 		return out, 0, err
@@ -310,8 +326,8 @@ func GetHCPGroupedRecommendations(orgID, scope string, opts listoptions.ListOpti
 		Select("recommendation_sets.hosted_cluster_id, COUNT(DISTINCT recommendation_sets.container_id) AS count, COALESCE(SUM(recommendation_sets.estimated_savings_cents), 0) AS savings_cents").
 		Group("recommendation_sets.hosted_cluster_id").
 		Order("recommendation_sets.hosted_cluster_id ASC").
-		Offset(opts.Offset).
-		Limit(opts.Limit).
+		Offset(offset).
+		Limit(limit).
 		Scan(&out).Error; err != nil {
 		return out, 0, err
 	}
@@ -328,6 +344,7 @@ func GetHCPNamespaceGroupedRecommendations(orgID, scope string, opts listoptions
 		return out, 0, err
 	}
 	pinned := hcpPinned(query.Session(&gorm.Session{}))
+	limit, offset := groupedHCPWindow(opts)
 	var count int64
 	if err := pinned.Session(&gorm.Session{}).Distinct("recommendation_sets.namespace").Count(&count).Error; err != nil {
 		return out, 0, err
@@ -336,8 +353,8 @@ func GetHCPNamespaceGroupedRecommendations(orgID, scope string, opts listoptions
 		Select("recommendation_sets.namespace, COUNT(DISTINCT recommendation_sets.container_id) AS count, COALESCE(SUM(recommendation_sets.estimated_savings_cents), 0) AS savings_cents").
 		Group("recommendation_sets.namespace").
 		Order("recommendation_sets.namespace ASC").
-		Offset(opts.Offset).
-		Limit(opts.Limit).
+		Offset(offset).
+		Limit(limit).
 		Scan(&out).Error; err != nil {
 		return out, 0, err
 	}

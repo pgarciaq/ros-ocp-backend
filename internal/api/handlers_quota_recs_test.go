@@ -457,3 +457,41 @@ func TestQuotaUtilFromNullBP(t *testing.T) {
 	require.NotNil(t, util.CPURequestPercent)
 	assert.InDelta(t, 50.0, *util.CPURequestPercent, 0.001)
 }
+
+// TestGetQuotaRecommendations_GroupedCSV pins the /quota disposition (#1222)
+// with a test rather than a table entry.
+func TestGetQuotaRecommendations_GroupedCSV(t *testing.T) {
+	orgID := "org-quota-group-csv-" + uuid.New().String()[:8]
+	clusterA := "550e8400-e29b-41d4-a716-446655440070"
+	clusterB := "550e8400-e29b-41d4-a716-446655440071"
+	e := setupQuotaRecommendationsHandler(t, orgID)
+	insertQuotaRecommendation(t, orgID, clusterA, "ns-a1")
+	insertQuotaRecommendation(t, orgID, clusterA, "ns-a2")
+	insertQuotaRecommendation(t, orgID, clusterB, "ns-b1")
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/quota?group_by[cluster]=*&format=csv&limit=1", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "header + two clusters")
+	assert.Equal(t, "cluster_uuid", rows[0][0])
+	countIdx := -1
+	for i, col := range rows[0] {
+		if col == "count" {
+			countIdx = i
+		}
+	}
+	require.GreaterOrEqual(t, countIdx, 0)
+	counts := map[string]string{}
+	for _, row := range rows[1:] {
+		counts[row[0]] = row[countIdx]
+	}
+	assert.Equal(t, "2", counts[clusterA])
+	assert.Equal(t, "1", counts[clusterB])
+}

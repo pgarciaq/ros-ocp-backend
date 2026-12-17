@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-> **Last verified:** 2026-12-15
+2026-12-17
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -516,7 +516,7 @@ GET /api/cost-management/v1/recommendations/openshift/vm
 | `filter[cluster]` | Cluster UUID (RBAC-scoped) |
 | `filter[namespace]` / `filter[project]` | Namespace (project is a Koku-aligned alias) |
 | `filter[vm_name]` | VM name |
-| `format` | `csv` or `Accept: text/csv` for bulk export |
+| `format` | `csv` or `Accept: text/csv` for bulk export. With `group_by[cluster]` or `group_by[namespace]` the export is one row per group (`cluster_uuid`, `cluster_alias`, `namespace`, `count`, savings value/units) |
 | `filter[term]` | `short_term`, `medium_term`, `long_term` (or `short` / `medium` / `long`); case-insensitive, unknown value is a `400` |
 | `filter[engine]` | `cost` or `performance` |
 | `filter[confidence]` | `high`, `moderate`, `low` |

@@ -189,15 +189,6 @@ func GetFleetSavingsSummary(c echo.Context) error {
 	if formatErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": formatErr.Error()})
 	}
-	if responseFormat == listoptions.ResponseFormatCSV {
-		if queryparams.GroupByIdleState(c) || queryparams.GroupByTagKey(c) != "" {
-			return c.JSON(http.StatusBadRequest, echo.Map{
-				"status":  "error",
-				"message": "CSV export is not supported with group_by on savings-summary",
-			})
-		}
-	}
-
 	pool := db.GetPool()
 	if pool == nil {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -219,12 +210,20 @@ func GetFleetSavingsSummary(c echo.Context) error {
 		zero := money.FormatCentsToAmount(0, emptyCurrency)
 		setRecommendationNoStore(c)
 		if queryparams.GroupByIdleState(c) {
+			// #1222: an empty grouped result is a header-only CSV, not JSON.
+			if responseFormat == listoptions.ResponseFormatCSV {
+				return streamGroupedCSV(c, "savings-summary-groups", []FleetIdleStateSavingsRow{}, generateFleetIdleStateCSV)
+			}
 			return c.JSON(http.StatusOK, FleetSavingsByIdleStateResponse{
 				Data: []FleetIdleStateSavingsRow{},
 				Meta: FleetSavingsByIdleMeta{Count: 0},
 			})
 		}
 		if queryparams.GroupByTagKey(c) != "" && config.TagsFeatureEnabled() {
+			// #1222: an empty grouped result is a header-only CSV, not JSON.
+			if responseFormat == listoptions.ResponseFormatCSV {
+				return streamGroupedCSV(c, "savings-summary-groups", []FleetTagSavingsRow{}, generateFleetTagCSV)
+			}
 			return c.JSON(http.StatusOK, FleetSavingsByTagResponse{
 				Data: []FleetTagSavingsRow{},
 				Meta: FleetSavingsByTagMeta{Count: 0},
@@ -343,6 +342,9 @@ func GetFleetSavingsSummary(c echo.Context) error {
 			})
 		}
 		setRecommendationNoStore(c)
+		if responseFormat == listoptions.ResponseFormatCSV {
+			return streamGroupedCSV(c, "savings-summary-groups", byIdle.Data, generateFleetIdleStateCSV)
+		}
 		return c.JSON(http.StatusOK, byIdle)
 	}
 
@@ -395,6 +397,9 @@ func GetFleetSavingsSummary(c echo.Context) error {
 			})
 		}
 		setRecommendationNoStore(c)
+		if responseFormat == listoptions.ResponseFormatCSV {
+			return streamGroupedCSV(c, "savings-summary-groups", byTag.Data, generateFleetTagCSV)
+		}
 		return c.JSON(http.StatusOK, byTag)
 	}
 

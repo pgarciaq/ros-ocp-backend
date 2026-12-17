@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -1246,4 +1247,75 @@ func TestHCPDetail_KeepsEngineNotifications(t *testing.T) {
 		_, has := notifs[seeded]
 		assert.True(t, has, "seeded code %s renders its map entry: %v", seeded, notifs)
 	}
+}
+
+// TestHCPList_GroupedCSVNamespace is the namespace half of #1222. The pin table
+// in csv_page_size_census_test.go listed /hcp as already serving CSV while both
+// grouped branches returned JSON — this test is what makes the pin true.
+func TestHCPList_GroupedCSVNamespace(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	orgID := testutil.TestOrgID + "-hcp-group-csv-ns"
+	database.DB = testutil.OpenTestGORM(pool)
+	database.Pool = pool
+	t.Cleanup(func() { database.DB = nil; database.Pool = nil })
+	seedHCPServerFixtures(t, pool, orgID)
+
+	e := hcpTestEcho(nil)
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/hcp?group_by[namespace]=*&format=csv&limit=1", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "header + the two HCP namespaces")
+	assert.Equal(t, []string{"namespace", "count", "estimated_savings_value", "estimated_savings_units"}, rows[0])
+
+	counts := map[string]string{}
+	for _, row := range rows[1:] {
+		counts[row[0]] = row[1]
+	}
+	assert.Equal(t, "2", counts[hcpTestNS1], "assoc + unassoc rows, matching the JSON rollup")
+	assert.Equal(t, "1", counts[hcpTestNS2])
+}
+
+// TestHCPList_GroupedCSVHosted is the hosted_cluster_id half of #1222.
+func TestHCPList_GroupedCSVHosted(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	orgID := testutil.TestOrgID + "-hcp-group-csv-hc"
+	database.DB = testutil.OpenTestGORM(pool)
+	database.Pool = pool
+	t.Cleanup(func() { database.DB = nil; database.Pool = nil })
+	seedHCPServerFixtures(t, pool, orgID)
+
+	e := hcpTestEcho(nil)
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/hcp?group_by[hosted_cluster_id]=*&format=csv&limit=1", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "header + the two associated hosted clusters")
+	assert.Equal(t, []string{
+		"hosted_cluster_id", "count", "estimated_savings_value", "estimated_savings_units",
+	}, rows[0])
+
+	byHC := map[string][]string{}
+	for _, row := range rows[1:] {
+		byHC[row[0]] = row
+	}
+	require.Contains(t, byHC, hcpTestHC1)
+	require.Contains(t, byHC, hcpTestHC2)
+	assert.Equal(t, "1", byHC[hcpTestHC1][1])
+	assert.Equal(t, "3000.00", byHC[hcpTestHC1][2], "pinned cents converted once, as the JSON rollup serves them")
+	assert.Equal(t, "1500.00", byHC[hcpTestHC2][2])
 }

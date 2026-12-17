@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -586,4 +587,79 @@ func TestVMRecommendations_ListOrderByClusterAlias(t *testing.T) {
 	assert.Equal(t, "alpha-farm", groupedResp.Data[0].ClusterAlias)
 	assert.Equal(t, 2, groupedResp.Data[0].Count)
 	assert.Equal(t, "zeta-farm", groupedResp.Data[1].ClusterAlias)
+}
+
+// TestVMRecommendations_GroupedCSV is the VM half of #1222: one row per
+// namespace, with the group's count and savings in group-named columns.
+func TestVMRecommendations_GroupedCSV(t *testing.T) {
+	orgID := "org-vm-grouped-csv-" + uuid.New().String()[:8]
+	clusterUUID := testutil.TestClusterUUID
+	e := setupVMRecommendationsHandler(t, orgID)
+
+	ctx := context.Background()
+	_, err := database.Pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+	_, err = database.Pool.Exec(ctx, `
+		INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1::uuid, 'vm-group-csv', 1, NOW()) ON CONFLICT DO NOTHING`, clusterUUID)
+	require.NoError(t, err)
+	_, err = database.Pool.Exec(ctx, `
+		INSERT INTO vm_recommendations (
+			org_id, cluster_uuid, vm_name, namespace, guest_os,
+			current_vcpu, current_memory_gib, recommended_vcpu, recommended_memory_gib,
+			guest_agent_detected, confidence, term, engine,
+			category, estimated_savings_cents, savings_currency, last_recommended_at
+		) VALUES
+			($1, $2, 'vm-a', 'ns-one', 'linux', 4, 16, 2, 8, true, 'high', 'medium_term', 'cost', 'optimized', 1000, 'USD', now()),
+			($1, $2, 'vm-b', 'ns-one', 'linux', 4, 16, 2, 8, true, 'high', 'medium_term', 'cost', 'optimized', 2000, 'USD', now()),
+			($1, $2, 'vm-c', 'ns-two', 'linux', 4, 16, 2, 8, true, 'high', 'medium_term', 'cost', 'optimized', 3000, 'USD', now())`,
+		orgID, clusterUUID)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/vm?group_by[namespace]=*&format=csv&limit=1", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, readErr := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, readErr)
+	require.Len(t, rows, 3, "header + two namespaces")
+	assert.Equal(t, []string{
+		"cluster_uuid", "cluster_alias", "namespace", "count",
+		"estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0])
+
+	counts := map[string]string{}
+	for _, row := range rows[1:] {
+		counts[row[2]] = row[3]
+	}
+	assert.Equal(t, "2", counts["ns-one"])
+	assert.Equal(t, "1", counts["ns-two"])
+}
+
+// TestVMRecommendations_GroupedCSVEmptyScope is the empty-scope half of the VM
+// grouped export (#1222). The flat VM CSV header and the grouped one differ, so
+// the asserted header proves which branch answered.
+func TestVMRecommendations_GroupedCSVEmptyScope(t *testing.T) {
+	orgID := "org-vm-empty-group-csv-" + uuid.New().String()[:8]
+	e := setupVMRecommendationsHandler(t, orgID)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/vm?group_by[namespace]=*&format=csv&filter[cluster]=no-such-cluster", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "header only: the filtered scope matches nothing")
+	assert.Equal(t, []string{
+		"cluster_uuid", "cluster_alias", "namespace", "count",
+		"estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0], "an empty grouped export keeps the grouped header")
 }

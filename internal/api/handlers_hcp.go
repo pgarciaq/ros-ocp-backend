@@ -182,6 +182,10 @@ func getHCPGroupedRecommendations(c echo.Context, orgID, scope string, userPermi
 	results := CollectionResponse(groups, c.Request(), count, apiListOptions.Limit, apiListOptions.Offset)
 	results.Meta.Currency = displayCurrency
 	setRecommendationNoStore(c)
+	// #1222: the grouped branch answers the export the request asked for.
+	if apiListOptions.Format == listoptions.ResponseFormatCSV {
+		return streamGroupedCSV(c, "hcp-groups", groups, generateHCPGroupedCSV)
+	}
 	return c.JSON(http.StatusOK, results)
 }
 
@@ -206,6 +210,10 @@ func getHCPNamespaceGroupedRecommendations(c echo.Context, orgID, scope string, 
 	results := CollectionResponse(groups, c.Request(), count, apiListOptions.Limit, apiListOptions.Offset)
 	results.Meta.Currency = displayCurrency
 	setRecommendationNoStore(c)
+	// #1222: the grouped branch answers the export the request asked for.
+	if apiListOptions.Format == listoptions.ResponseFormatCSV {
+		return streamGroupedCSV(c, "hcp-namespace-groups", groups, generateHCPNamespaceGroupedCSV)
+	}
 	return c.JSON(http.StatusOK, results)
 }
 

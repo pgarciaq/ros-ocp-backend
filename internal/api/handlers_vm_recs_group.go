@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
@@ -61,7 +62,7 @@ func getVMRecsGrouped(
 	allowedClusters []string,
 	projectScope []string,
 	limit, offset int,
-	groupByField string,
+	groupByField, format string,
 ) error {
 	var groupCol string
 	switch groupByField {
@@ -190,6 +191,9 @@ func getVMRecsGrouped(
 	}
 
 	setRecommendationNoStore(c)
+	if format == listoptions.ResponseFormatCSV {
+		return streamGroupedCSV(c, "vm-groups", data, generateVMGroupedCSV)
+	}
 	return c.JSON(http.StatusOK, vmGroupedResponse{
 		Meta: Metadata{
 			Count:    total,

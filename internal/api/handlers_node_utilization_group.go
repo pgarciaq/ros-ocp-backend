@@ -9,6 +9,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 )
 
@@ -45,7 +46,7 @@ func getNodeUtilizationRecsGrouped(
 	clusterFilter string,
 	dataDaysAvailable int,
 	minDataDays int,
-	termFilter, engineFilter string,
+	termFilter, engineFilter, format string,
 ) error {
 	groupCol := "nr.cluster_uuid::text"
 
@@ -137,6 +138,9 @@ func getNodeUtilizationRecsGrouped(
 	}
 
 	setRecommendationNoStore(c)
+	if format == listoptions.ResponseFormatCSV {
+		return streamGroupedCSV(c, "node-utilization-groups", data, generateNodeUtilGroupedCSV)
+	}
 	return c.JSON(http.StatusOK, nodeUtilGroupedResponse{
 		Meta: nodeUtilGroupedMeta{
 			Count:             total,

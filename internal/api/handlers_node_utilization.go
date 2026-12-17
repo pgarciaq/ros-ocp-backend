@@ -244,18 +244,24 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 	}
 	allowedClusters := filterClustersByRBAC(allClusters, userPerms)
 	dataDaysAvailable := countNodeDigestDays(c, orgID, allowedClusters)
-	if len(allowedClusters) == 0 {
+	// #1172 / #1222: an empty scope is an empty answer, not a different content
+	// type, and a grouped request keeps its grouped header. Both empty branches
+	// share this so the two cannot drift.
+	emptyNodeUtilizationAnswer := func() error {
 		setRecommendationNoStore(c)
-		// #1172: an empty scope is an empty answer, not a different content
-		// type. A CSV export of nothing is a header-only body, the same shape
-		// the RBAC-empty branch below returns.
 		if responseFormat == listoptions.ResponseFormatCSV {
+			if queryparams.GroupByField(c, "cluster") {
+				return streamGroupedCSV(c, "node-utilization-groups", []nodeUtilGroupedRow{}, generateNodeUtilGroupedCSV)
+			}
 			return streamNodeUtilizationCSV(c, nil)
 		}
 		return c.JSON(http.StatusOK, model.NodeUtilizationListResponse{
 			Meta: model.NodeUtilizationMeta{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID), DataDaysAvailable: dataDaysAvailable, MinDataDays: minDataDays},
 			Data: []model.NodeUtilizationRec{},
 		})
+	}
+	if len(allowedClusters) == 0 {
+		return emptyNodeUtilizationAnswer()
 	}
 
 	clusterFilter := clusterScope.Label()
@@ -322,14 +328,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 
 	if restrictNodes, allowedNodes := openshiftNodeRBACScope(userPerms); restrictNodes {
 		if len(allowedNodes) == 0 {
-			setRecommendationNoStore(c)
-			if responseFormat == listoptions.ResponseFormatCSV {
-				return streamNodeUtilizationCSV(c, nil)
-			}
-			return c.JSON(http.StatusOK, model.NodeUtilizationListResponse{
-				Meta: model.NodeUtilizationMeta{Count: 0, Limit: limit, Offset: offset, Currency: resolveListCurrencyFromRequest(c, orgID), DataDaysAvailable: dataDaysAvailable, MinDataDays: minDataDays},
-				Data: []model.NodeUtilizationRec{},
-			})
+			return emptyNodeUtilizationAnswer()
 		}
 		baseFrom += " AND nr.node = ANY($" + strconv.Itoa(argIdx) + ")"
 		args = append(args, allowedNodes)
@@ -356,6 +355,7 @@ func respondNodeUtilizationRecs(c echo.Context, deprecated bool) error {
 		return getNodeUtilizationRecsGrouped(
 			c, ctx, pool, hlog, orgID, baseFrom, args, argIdx, limit, offset,
 			clusterFilter, dataDaysAvailable, minDataDays, termFilter, engineFilter,
+			responseFormat,
 		)
 	}
 

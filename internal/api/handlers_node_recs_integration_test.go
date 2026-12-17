@@ -2571,3 +2571,135 @@ func TestGetNodeRecommendations_FormatCSV_PersistedIgnoresOffset(t *testing.T) {
 	require.NoError(t, readErr)
 	require.Len(t, rows, 4, "header + three recommendations: the export is not the one-row page at offset 2")
 }
+
+// TestGetNodeRecommendations_GroupedCSV is the gpu/timeslicing half of #1222.
+// The grouped branch reads the persisted table (not the digest fallback), so the
+// fixture seeds persisted rows in two clusters and the export must carry both:
+// one row per group, in group columns.
+func TestGetNodeRecommendations_GroupedCSV(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	const (
+		orgID  = "org-gpu-ts-group-csv"
+		second = "33333333-3333-3333-3333-333333333333"
+	)
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (9311, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+	for _, cluster := range []string{testutil.TestClusterUUID, second} {
+		_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+			VALUES (9311, $1, 'gpu-group-csv', 'src-1', now()) ON CONFLICT DO NOTHING`, cluster)
+		require.NoError(t, err)
+	}
+
+	persisted := `[{"namespace":"ml-team","workload":"training-a","container":"gpu-worker","sm_active_avg":0.12,"classification":"underutilized"}]`
+	seed := func(cluster, node string, savings *int64) {
+		_, insertErr := pool.Exec(ctx, `
+			INSERT INTO node_gpu_timeslicing_recommendations (
+				org_id, cluster_uuid, node_name, gpu_model, term,
+				recommended_replicas, confidence, confidence_level,
+				candidate_count, impacted_count,
+				candidate_containers, impacted_containers,
+				notification_codes, estimated_savings_cents
+			) VALUES ($1, $2, $3, 'NVIDIA T4', 'short_term',
+				4, 0.75, 0.75, 1, 0,
+				$4::jsonb, '[]'::jsonb, '{}', $5)
+			ON CONFLICT (org_id, cluster_uuid, node_name, gpu_model, term) DO NOTHING`,
+			orgID, cluster, node, persisted, savings)
+		require.NoError(t, insertErr)
+	}
+	centsA, centsB := int64(150000), int64(250000)
+	seed(testutil.TestClusterUUID, "gpu-group-node-a", &centsA)
+	seed(second, "gpu-group-node-b", &centsB)
+
+	app := setupNodeRecsEcho()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/timeslicing?group_by[cluster]=*&format=csv&limit=1", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	rows, readErr := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, readErr)
+	require.Len(t, rows, 3, "header + both clusters: the export ignores the JSON page limit")
+	assert.Equal(t, []string{
+		"cluster_uuid", "count",
+		"estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0])
+	savings := map[string]string{}
+	for _, row := range rows[1:] {
+		savings[row[0]] = row[2]
+	}
+	assert.Equal(t, "1500.00", savings[testutil.TestClusterUUID])
+	assert.Equal(t, "2500.00", savings[second])
+}
+
+// TestGetNodeUtilizationRecsLegacyPath_GroupedCSV is the deprecated-alias half
+// of the /nodes grouped export (#1222). The alias reaches the same responder,
+// but the pin table names routes, so the alias needs its own proof.
+func TestGetNodeUtilizationRecsLegacyPath_GroupedCSV(t *testing.T) {
+	config.ResetForTest()
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	seedManyNodeRecommendations(t, pool, testutil.TestClusterUUID, 2)
+	seedManyNodeRecommendations(t, pool, "22222222-2222-2222-2222-222222222222", 1)
+
+	app := setupNativeRecommendationRoutesEcho()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/nodes/utilization?group_by[cluster]=*&format=csv", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "header + two clusters")
+	assert.Equal(t, []string{
+		"cluster_uuid", "count",
+		"estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0])
+}
+
+// TestGetNodeRecommendations_GroupedCSVEmptyScope pins the empty-scope half of
+// #1222: a grouped export that matches no cluster is still a CSV with the
+// grouped header, not a JSON list and not the flat export's header. The two
+// headers differ, so this asserts the branch the empty answer took.
+func TestGetNodeRecommendations_GroupedCSVEmptyScope(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	orgID := "org-gpu-ts-empty-group-csv"
+	_, err := pool.Exec(context.Background(),
+		`INSERT INTO rh_accounts (id, org_id) VALUES (9312, $1) ON CONFLICT DO NOTHING`, orgID)
+	require.NoError(t, err)
+
+	app := setupNodeRecsEcho()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/gpu/timeslicing?group_by[cluster]=*&format=csv&filter[cluster]=no-such-cluster", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get(echo.HeaderContentType), "text/csv")
+
+	rows, readErr := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, readErr)
+	require.Len(t, rows, 1, "header only: the filtered scope matches nothing")
+	assert.Equal(t, []string{
+		"cluster_uuid", "count",
+		"estimated_monthly_savings_value", "estimated_monthly_savings_units",
+	}, rows[0], "an empty grouped export keeps the grouped header")
+}

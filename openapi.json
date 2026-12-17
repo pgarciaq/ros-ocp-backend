@@ -3767,7 +3767,7 @@
           "GPU Recommendations"
         ],
         "summary": "Get GPU time-slicing recommendations (node level)",
-        "description": "Returns GPU time-slicing recommendations aggregated at the node level. Each recommendation suggests a `nvidia.com/gpu.replicas` value that would allow multiple underutilized workloads to share the same physical GPU via NVIDIA time-slicing. This list stays all-hours; nested `business_hours` is only on GET .../gpu/timeslicing/{node}. History and GPU summary `timeslicing.count` also stay all-hours.",
+        "description": "Returns GPU time-slicing recommendations aggregated at the node level. Each recommendation suggests a `nvidia.com/gpu.replicas` value that would allow multiple underutilized workloads to share the same physical GPU via NVIDIA time-slicing. This list stays all-hours; nested `business_hours` is only on GET .../gpu/timeslicing/{node}. History and GPU summary `timeslicing.count` also stay all-hours. CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "operationId": "getGpuTimeslicingRecommendations",
         "x-plugin-required": "gpu",
         "parameters": [
@@ -3964,6 +3964,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/NodeRecommendationListResponse"
                 }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -4016,7 +4021,7 @@
           "GPU Recommendations"
         ],
         "summary": "List MIG GPU profile recommendations",
-        "description": "Returns container-level rows where the recommended GPU profile is a MIG slice (not `full_gpu`). Each row includes `id` (the container recommendation id for `GET .../recommendations/openshift/{id}`) and `workload_type`. Duplicate `id` values across term (and GPU-model) rows for the same container are expected. Group-by responses omit `id`. Useful for focusing on MIG right-sizing without filtering the full container recommendation list.",
+        "description": "Returns container-level rows where the recommended GPU profile is a MIG slice (not `full_gpu`). Each row includes `id` (the container recommendation id for `GET .../recommendations/openshift/{id}`) and `workload_type`. Duplicate `id` values across term (and GPU-model) rows for the same container are expected. Group-by responses omit `id`. Useful for focusing on MIG right-sizing without filtering the full container recommendation list. CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "operationId": "getGpuMigRecommendations",
         "x-plugin-required": "gpu",
         "parameters": [
@@ -4184,6 +4189,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/GPUMIGListResponse"
                 }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -4236,6 +4246,7 @@
           "VM Recommendations"
         ],
         "summary": "List OpenShift Virtualization VM sizing recommendations",
+"description": "CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "x-plugin-required": "vm",
         "responses": {
           "200": {
@@ -4244,6 +4255,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VMRecommendationList"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -5283,7 +5299,7 @@
           "Node Recommendations"
         ],
         "summary": "Get node CPU and memory utilization recommendations",
-        "description": "Returns Tier-1 node utilization recommendations: CPU/memory p50/p95, overcommit ratio, underutilized / overcommitted flags, stranded-resource hints, and trend slope.",
+        "description": "Returns Tier-1 node utilization recommendations: CPU/memory p50/p95, overcommit ratio, underutilized / overcommitted flags, stranded-resource hints, and trend slope. CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "operationId": "getNodeUtilizationRecommendations",
         "x-plugin-required": "node",
         "parameters": [
@@ -5476,6 +5492,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/NodeUtilizationListResponse"
                 }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -5530,7 +5551,7 @@
         "summary": "Get node utilization recommendations (deprecated)",
         "deprecated": true,
         "x-plugin-required": "node",
-        "description": "Deprecated alias for `GET /recommendations/openshift/nodes`. Use the canonical `/nodes` path. Responses may include `Deprecation: true` and a warning in the JSON body.",
+        "description": "Deprecated alias for `GET /recommendations/openshift/nodes`. Use the canonical `/nodes` path. Responses may include `Deprecation: true` and a warning in the JSON body. CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "operationId": "getNodeUtilizationRecommendationsDeprecated",
         "parameters": [
           {
@@ -5725,6 +5746,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NodeUtilizationListResponse"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -6046,7 +6072,7 @@
         ],
         "summary": "List PVC right-sizing recommendations",
         "x-plugin-required": "pvc",
-        "description": "Returns PVC (PersistentVolumeClaim) right-sizing recommendations for the authenticated organization. Identifies oversized PVCs (usage < 20% capacity), near-full PVCs (usage > 85% capacity), orphaned PVCs (zero usage), and projects growth trends with days-to-full estimates.",
+        "description": "Returns PVC (PersistentVolumeClaim) right-sizing recommendations for the authenticated organization. Identifies oversized PVCs (usage < 20% capacity), near-full PVCs (usage > 85% capacity), orphaned PVCs (zero usage), and projects growth trends with days-to-full estimates. CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "operationId": "getPVCRecommendations",
         "parameters": [
           {
@@ -6264,6 +6290,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/PVCRecommendationListResponse"
                 }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -6317,7 +6348,7 @@
         ],
         "summary": "List snapshot staleness recommendations",
         "x-plugin-required": "snapshot",
-        "description": "Returns VolumeSnapshot recommendations for the authenticated organization. Identifies orphaned snapshots (source PVC deleted), stale snapshots (age exceeds threshold), never-restored snapshots, redundant snapshots (newer exists for same PVC), and managed snapshots (backup tool detected).",
+        "description": "Returns VolumeSnapshot recommendations for the authenticated organization. Identifies orphaned snapshots (source PVC deleted), stale snapshots (age exceeds threshold), never-restored snapshots, redundant snapshots (newer exists for same PVC), and managed snapshots (backup tool detected). CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "operationId": "getSnapshotRecommendations",
         "parameters": [
           {
@@ -6569,6 +6600,11 @@
                       }
                     }
                   }
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -8962,6 +8998,7 @@
           "Recommendations"
         ],
         "summary": "List cluster-quota recommendations",
+"description": "CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "x-plugin-required": "cluster-quota",
         "responses": {
           "200": {
@@ -8970,6 +9007,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ClusterQuotaRecommendationList"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -10108,6 +10150,7 @@
           "Recommendations"
         ],
         "summary": "List quota recommendations",
+"description": "CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "x-plugin-required": "quota",
         "responses": {
           "200": {
@@ -10116,6 +10159,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/QuotaRecommendationList"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -10913,6 +10961,7 @@
           "Recommendations"
         ],
         "summary": "Get fleet savings summary",
+"description": "CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "responses": {
           "200": {
             "description": "OK",
@@ -10931,6 +10980,11 @@
                       "$ref": "#/components/schemas/FleetSavingsByTagResponse"
                     }
                   ]
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -12467,7 +12521,7 @@
         ],
         "summary": "Get hosted control-plane recommendations",
         "x-plugin-required": "hcp",
-        "description": "HCP-namespaced container recommendations (associated + incomplete:true unassociated). Requires the hcp plugin. filter[hosted_cluster_id] narrows to one hosted cluster; group_by[hosted_cluster_id] aggregates per-hosted counts plus summed savings. filter[scope]=management selects management-overhead rows instead (see ADR-0343). List rows carry all term/engine variants (filter[term]/filter[engine] select display-side); grouped rollups stay pinned to short/cost. Two independent row facts serve on every row: management (cluster_topology = 'management' on the clusters row) and incomplete (HCP-evidenced namespace with empty hosted_cluster_id; never fired under management scope).",
+        "description": "HCP-namespaced container recommendations (associated + incomplete:true unassociated). Requires the hcp plugin. filter[hosted_cluster_id] narrows to one hosted cluster; group_by[hosted_cluster_id] aggregates per-hosted counts plus summed savings. filter[scope]=management selects management-overhead rows instead (see ADR-0343). List rows carry all term/engine variants (filter[term]/filter[engine] select display-side); grouped rollups stay pinned to short/cost. Two independent row facts serve on every row: management (cluster_topology = 'management' on the clusters row) and incomplete (HCP-evidenced namespace with empty hosted_cluster_id; never fired under management scope). CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "externalDocs": {
             "description": "Please refer to this blog post if you want to be included in the preview",
             "url": "https://www.redhat.com/en/blog/red-hat-insights-brings-resource-optimization-red-hat-openshift"
@@ -12933,7 +12987,12 @@
                         "schema": {
                             "$ref": "#/components/schemas/RecommendationList"
                         }
-                    }
+                    },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
                 }
             },
             "400": {

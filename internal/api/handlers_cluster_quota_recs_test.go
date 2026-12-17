@@ -875,3 +875,41 @@ func TestGetClusterQuotaRecommendations_SubCoreFreedCPUReachesTheGroupSum(t *tes
 	assert.Equal(t, int64(1200), resp.Data[0].CapacityFreed.CPUMillicores,
 		"1200 mC must survive as 1200 mC: 1.2 cores truncated to 1 loses a fifth of the saving")
 }
+
+// TestGetClusterQuotaRecommendations_GroupedCSV pins the /cluster-quota
+// disposition (#1222) with a test rather than a table entry.
+func TestGetClusterQuotaRecommendations_GroupedCSV(t *testing.T) {
+	orgID := "org-crq-group-csv-" + uuid.New().String()[:8]
+	clusterA := "550e8400-e29b-41d4-a716-446655440020"
+	clusterB := "550e8400-e29b-41d4-a716-446655440021"
+	e := setupClusterQuotaRecommendationsHandler(t, orgID)
+	insertClusterQuotaRecommendation(t, orgID, clusterA, "crq-a1", 1000)
+	insertClusterQuotaRecommendation(t, orgID, clusterA, "crq-a2", 2000)
+	insertClusterQuotaRecommendation(t, orgID, clusterB, "crq-b1", 500)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/cluster-quota?group_by[cluster]=true&format=csv&limit=1", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "header + two clusters")
+	assert.Equal(t, "cluster_uuid", rows[0][0])
+	countIdx := -1
+	for i, col := range rows[0] {
+		if col == "count" {
+			countIdx = i
+		}
+	}
+	require.GreaterOrEqual(t, countIdx, 0)
+	counts := map[string]string{}
+	for _, row := range rows[1:] {
+		counts[row[0]] = row[countIdx]
+	}
+	assert.Equal(t, "2", counts[clusterA])
+	assert.Equal(t, "1", counts[clusterB])
+}

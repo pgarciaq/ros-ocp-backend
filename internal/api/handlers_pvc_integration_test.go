@@ -859,3 +859,56 @@ func TestGetPVCRecommendations_GroupByMutuallyExclusive(t *testing.T) {
 	app.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+// TestGetPVCRecommendations_GroupedCSV pins the disposition the census table
+// claims for /pvcs (#1222): the grouped branch streams the flat export's header
+// over the group rows. The table said "csv" with no test behind it; this is the
+// test.
+func TestGetPVCRecommendations_GroupedCSV(t *testing.T) {
+	orgID := "org-pvc-group-csv-" + uuid.New().String()[:8]
+	clusterA := "550e8400-e29b-41d4-a716-446655440091"
+	clusterB := "550e8400-e29b-41d4-a716-446655440092"
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	seedPVCRecCluster(t, orgID)
+	insertPVCRecommendationWithSavings(t, orgID, clusterA, "ns-a1", "pvc-1", 100)
+	insertPVCRecommendationWithSavings(t, orgID, clusterA, "ns-a2", "pvc-2", 200)
+	insertPVCRecommendationWithSavings(t, orgID, clusterB, "ns-b1", "pvc-3", 300)
+
+	app := echo.New()
+	v1 := app.Group("/api/cost-management/v1")
+	v1.Use(ros_middleware.Identity)
+	v1.GET("/recommendations/openshift/pvcs", api.GetPVCRecommendations)
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/pvcs?group_by[cluster]=*&format=csv&limit=1",
+		nil,
+	)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/csv")
+
+	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "header + two clusters, one row per group")
+	assert.Equal(t, "cluster_uuid", rows[0][0])
+	countIdx := -1
+	for i, col := range rows[0] {
+		if col == "count" {
+			countIdx = i
+		}
+	}
+	require.GreaterOrEqual(t, countIdx, 0, "the grouped row carries its count")
+	counts := map[string]string{}
+	for _, row := range rows[1:] {
+		counts[row[0]] = row[countIdx]
+	}
+	assert.Equal(t, "2", counts[clusterA])
+	assert.Equal(t, "1", counts[clusterB])
+}

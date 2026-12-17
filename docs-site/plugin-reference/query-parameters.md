@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-12-12
+> **Last verified:** 2026-12-17
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -479,6 +479,9 @@ is flattened into columns. Savings use `*_value` and `*_units` column pairs. Lis
 | `GET .../recommendations/openshift/machinesets` | `machineset-recommendations-` | Aggregated MachineSet rows for the active `term` filter |
 | `GET .../recommendations/openshift/clusters` | `clusters-` | One row per cluster: counts, rolled-up idle state/category, last report, savings |
 | `GET .../recommendations/openshift/clusters/{cluster}` | `clusters-` | The single cluster's list row |
+| `GET .../recommendations/openshift/snapshots` | `snapshot-recommendations-` | One row per VolumeSnapshot recommendation |
+| `GET .../recommendations/openshift/savings-summary` | `savings-summary-` | The fleet summary as columns (no `group_by`) |
+| `GET .../recommendations/openshift/hcp` | `hcp-recommendations-` | One row per container × term × variant |
 
 CSV exports use `RecordLimitCSV` (see [Configuration](../configuration.md)) instead of the
 default JSON page size, and a CSV export **ignores `offset`**: the export is the whole
@@ -487,6 +490,27 @@ This holds on every exported list, including node utilization, VM history, the q
 surfaces and the container/namespace/HCP readers that widen their own page (#1172).
 Nested recommendation maps (all three terms) are expanded into separate rows rather than
 embedded JSON cells.
+
+### Grouped exports (`group_by`)
+
+A grouped list answers CSV too — `format=csv` with `group_by[...]` is never answered with
+the grouped JSON body and is never refused. The row shape follows the group, not the flat
+list: the columns are the group keys plus the group's `count` and its money
+`*_value` / `*_units` pair. One grouped request produces one row per group.
+
+| Endpoint | Grouped CSV filename prefix | Columns |
+|----------|------------------------------|---------|
+| `GET .../recommendations/openshift/nodes` (and `/nodes/utilization`) | `node-utilization-groups-` | `cluster_uuid`, `count`, `estimated_monthly_savings_value`, `estimated_monthly_savings_units` |
+| `GET .../recommendations/openshift/gpu/timeslicing` | `gpu-timeslicing-groups-` | same as above |
+| `GET .../recommendations/openshift/gpu/mig` | `gpu-mig-groups-` | `cluster_uuid`, `namespace`, `count` (the requested group key is filled, the other is empty) |
+| `GET .../recommendations/openshift/vm` | `vm-groups-` | `cluster_uuid`, `cluster_alias`, `namespace`, `count`, `estimated_monthly_savings_value`, `estimated_monthly_savings_units` |
+| `GET .../recommendations/openshift/hcp` | `hcp-groups-`, `hcp-namespace-groups-` | `hosted_cluster_id` or `namespace`, `count`, `estimated_savings_value`, `estimated_savings_units` |
+| `GET .../recommendations/openshift/savings-summary` | `savings-summary-groups-` | `idle_state` groups: `idle_state`, `estimated_monthly_waste_value`, `estimated_monthly_waste_units`, `container_count`; `group_by[tag:…]` groups: `tag_value`, `estimated_monthly_savings_value`, `estimated_monthly_savings_units` |
+| `GET .../recommendations/openshift/pvcs`, `/quota`, `/cluster-quota`, `/snapshots` | same prefix as the flat export | The group row *is* the flat row type, so the flat writer and columns apply; `count` is carried alongside |
+
+An empty grouped result is a header-only CSV with the grouped header, not a JSON body under
+a `text/csv` request. The grouped export uses the same `RecordLimitCSV` window and ignores
+`offset` as the flat export.
 
 ## Unsupported keys
 

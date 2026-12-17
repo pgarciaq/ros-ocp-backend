@@ -1,6 +1,6 @@
 # GPU MIG Recommendations
 
-> **Last verified:** 2026-12-10
+2026-12-17
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/gpu/mig`  
@@ -173,7 +173,7 @@ Applied in SQL with keyset pagination. Allowed `order_by` values:
 | Parameter | Description |
 |-----------|-------------|
 | `limit` / `offset` | Offset pagination (default limit 100, max 1000) |
-| `format=csv` | CSV export; same columns as JSON plus trailing `id` and `workload_type` (see OpenAPI). `Accept: text/csv` also works |
+| `format=csv` | CSV export; same columns as JSON plus trailing `id` and `workload_type` (see OpenAPI). `Accept: text/csv` also works. With `group_by[cluster]` or `group_by[namespace]` the export is one row per group (`cluster_uuid`, `namespace`, `count`) |
 
 Implementation reads persisted `gpu_mig_recommendation_sets` rows with SQL-backed
 filtering, sorting, and pagination (keyset `after` + `offset` fallback). See [Known limitations](#known-limitations).
