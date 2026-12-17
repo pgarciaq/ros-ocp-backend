@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -181,6 +182,49 @@ func TestPVCDigestBatch_SplitPartsSumBeforeWrite(t *testing.T) {
 	assert.Equal(t, int64((5*1000+7*2000)/12), row.avg, "the mean must cover both parts")
 	assert.Equal(t, int64(2000), row.max)
 	assert.Equal(t, int64(1000), row.min)
+}
+
+// TestProcessStorageCSV_ConcurrentDuplicateLandsOnce is the "two handlers past
+// the Done check" window: the same file applied by two goroutines at once. The
+// invariant is structural — the DO UPDATE SET list references only EXCLUDED for
+// every measurement column, never daily_pvc_digests — so no interleaving can
+// accumulate. Under the additive clause the second writer read the first's
+// committed row and produced 8 samples.
+func TestProcessStorageCSV_ConcurrentDuplicateLandsOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-pvc-1166-concurrent"
+	cluster := testutil.TestClusterUUID
+	testutil.EnsureMonthlyPartition(t, pool, "daily_pvc_digests", mustDay(t))
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM daily_pvc_digests WHERE org_id = $1`, orgID)
+	})
+
+	csv := pvcFixtureCSV(0, 4, pvcFlat(1000))
+	const deliveries = 4
+	errs := make([]error, deliveries)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range deliveries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = ProcessStorageCSV(ctx, pool, strings.NewReader(csv), orgID, cluster)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		require.NoError(t, err, "delivery %d", i)
+	}
+
+	row := mustReadPVCDigest(t, ctx, pool, orgID)
+	assert.Equal(t, 4, row.sampleCount, "concurrent duplicate deliveries must land one application (#1166)")
+	assert.Equal(t, int64(1000), row.avg)
 }
 
 // TestPVCDigestBatch_NewManifestReplacesDay is the KMO uninstall/reinstall case:
