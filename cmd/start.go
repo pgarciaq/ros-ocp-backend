@@ -182,8 +182,6 @@ var houseKeeperCmd = &cobra.Command{
 	},
 }
 
-var sources, partitions, correlate bool
-
 func init() {
 	rootCmd.AddCommand(startCmd)
 	startCmd.AddCommand(processorCmd)
@@ -191,9 +189,13 @@ func init() {
 	startCmd.AddCommand(apiCmd)
 	startCmd.AddCommand(houseKeeperCmd)
 
-	houseKeeperCmd.Flags().BoolVar(&sources, "sources", false, "starts sources listener service")
-	houseKeeperCmd.Flags().BoolVar(&partitions, "partitions", false, "deletes older partitions")
-	houseKeeperCmd.Flags().BoolVar(&correlate, "correlate", false, "runs one thin-correlator cycle (#646)")
+	// Bool, not BoolVar: the Run above reads the flags through GetBool, so
+	// package-level variables would be written by parsing and never read —
+	// dead state that can silently diverge from the flag it mirrors
+	// (#1173, V21-LEG4-S38-01).
+	houseKeeperCmd.Flags().Bool("sources", false, "starts sources listener service")
+	houseKeeperCmd.Flags().Bool("partitions", false, "deletes older partitions")
+	houseKeeperCmd.Flags().Bool("correlate", false, "runs one thin-correlator cycle (#646)")
 	houseKeeperCmd.MarkFlagsOneRequired("sources", "partitions", "correlate")
 	houseKeeperCmd.MarkFlagsMutuallyExclusive("sources", "partitions", "correlate")
 }
