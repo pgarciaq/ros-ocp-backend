@@ -888,7 +888,7 @@
           "Settings"
         ],
         "summary": "Update recommendation term settings",
-        "description": "Create or update the named recommendation terms for the caller's org and recommendation type. Terms omitted from the body keep their stored values; DELETE /settings/terms resets all terms for the type to plugin defaults. Maximum window_days varies by plugin (90 for container/namespace/node/gpu, 365 for pvc). If min_data_days is omitted, it is auto-computed as half of window_days. A payload that names a term locked by administrator environment variables is rejected (returns 422); omitting the locked term preserves its stored row.",
+        "description": "Create or update the named recommendation terms for the caller's org and recommendation type. Terms omitted from the body keep their stored values; DELETE /settings/terms resets all terms for the type to plugin defaults. Maximum window_days varies by plugin (90 for container/namespace/node/gpu, 365 for pvc). If min_data_days is omitted, it is auto-computed as half of window_days. A payload that names a term locked by administrator environment variables is rejected (returns 422); omitting the locked term preserves its stored row. Each term may be named once per request: a body carrying both spellings of one term (`short` and `short_term`) is a 400 naming both.",
         "operationId": "putTermSettings",
         "parameters": [
           {
@@ -1080,7 +1080,7 @@
         ],
         "summary": "Update org-default business hours schedule",
         "operationId": "putBusinessHoursOrgDefault",
-        "description": "Persists the org-default schedule. Overnight windows (end_time before start_time) are allowed; equal start and end times return 400. Classification uses InBusinessHours (half-open [start, end) in the IANA timezone).",
+        "description": "Persists the org-default schedule. Overnight windows (end_time before start_time) are allowed; equal start and end times return 400. Classification uses InBusinessHours (half-open [start, end) in the IANA timezone). Omitting `enabled` keeps the stored value (a scope with no stored row starts enabled); an explicit null for `enabled` is a 400, because a null names no state. The omitted-field write is a conditional upsert, so it cannot overwrite a concurrently changed flag.",
         "x-plugin-required": "business-hours",
         "requestBody": {
           "required": true,
@@ -6659,7 +6659,7 @@
         ],
         "summary": "Get snapshot settings",
         "x-plugin-required": "snapshot",
-        "description": "Returns the current snapshot classification thresholds and cost rate for the authenticated organization. Fields locked by environment variables are listed in `locked_fields`. `cost_per_gib_month_usd` is null when neither the tenant nor the environment set a rate, and `cost_per_gib_month_usd_source` says which value is in force; snapshot savings are then priced per cluster from that cluster's cost-model storage rate.",
+        "description": "Returns the current snapshot classification thresholds and cost rate for the authenticated organization. Fields locked by environment variables are listed in `locked_fields`. `cost_per_gib_month_usd` is null when neither the tenant nor the environment set a rate, and `cost_per_gib_month_usd_source` says which value is in force; snapshot savings are then priced per cluster from that cluster's cost-model storage rate. A stored tenant rate is source `tenant` even when the env is set: the env value is only in force while the org holds no rate of its own.",
         "operationId": "getSnapshotSettings",
         "responses": {
           "200": {
@@ -6710,7 +6710,7 @@
         ],
         "summary": "Update snapshot settings",
         "x-plugin-required": "snapshot",
-        "description": "Updates snapshot classification thresholds and cost rate. Partial updates supported. Returns 403 if any requested field is locked by an environment variable.",
+        "description": "Updates snapshot classification thresholds and cost rate. Partial updates supported. Returns 403 if any requested field is locked by an environment variable. The cost-rate lock follows the value in force: while the org has no stored rate, an env value is source `env`, appears in `locked_fields`, and a PUT naming the field is a 403; once a rate is stored the tenant value wins, the field leaves `locked_fields`, and `DELETE /settings/snapshot/cost-rate` releases the org onto the administrator's value.",
         "operationId": "putSnapshotSettings",
         "requestBody": {
           "required": true,
@@ -7814,6 +7814,7 @@
           "Settings"
         ],
         "summary": "Update idle detection settings",
+        "description": "Replaces the org's idle-detection overrides. `thresholds` accepts only the eight threshold keys and `exclusions` only `namespaces` and `workload_types`; a top-level setting placed inside a nested object (for example `thresholds.enabled`) is a 400 naming the key instead of being dropped.",
         "responses": {
           "403": {
             "$ref": "#/components/responses/SettingsWriteForbidden"
