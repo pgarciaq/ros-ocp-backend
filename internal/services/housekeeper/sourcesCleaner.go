@@ -116,16 +116,41 @@ type clusterAnalyticsCleanup func(db *gorm.DB, orgID, clusterUUID string) error
 // and the analytics cleanup's last step deletes exactly those rows, so the names
 // are resolved first (#1008): reading them after the cleanup returns nothing and
 // the destroyed source's experiments accumulate in Kruize forever.
+//
+// Resolving first only covers the attempt that resolved them, and each cleanup
+// batch commits on its own. A failure partway through the batched deletes, or a
+// process death after the cleanup and before the delete loop, used to take the
+// names with it — and the replayed destroy event could not resolve them again,
+// because the workloads rows were already gone. The names are therefore staged
+// durably before the cleanup and read back after it (#1183): the staged rows, not
+// the input slice, are what the delete loop consumes.
 func cleanupDestroyedCluster(db *gorm.DB, orgID, clusterUUID string, clusterID uint, cleanup clusterAnalyticsCleanup, deleteExperiment func(string)) error {
 	workloads, err := model.GetWorkloadsByClusterID(clusterID)
 	if err != nil {
 		return fmt.Errorf("unable to get workloads for cluster: %w", err)
 	}
+	names := make([]string, 0, len(workloads))
+	for _, workload := range workloads {
+		names = append(names, workload.ExperimentName)
+	}
+	if err := model.StageKruizeExperimentDeletions(db, orgID, clusterUUID, names); err != nil {
+		return fmt.Errorf("unable to stage Kruize experiment deletions: %w", err)
+	}
 	if err := cleanup(db, orgID, clusterUUID); err != nil {
 		return fmt.Errorf("analytics cleanup failed: %w", err)
 	}
-	for _, workload := range workloads {
-		deleteExperiment(workload.ExperimentName)
+	// Read back rather than reuse `names`: on a replay after a partial attempt
+	// the workloads rows are gone, so this is the only place the experiments
+	// still owed a delete are named.
+	staged, err := model.ListKruizeExperimentDeletions(db, orgID, clusterUUID)
+	if err != nil {
+		return fmt.Errorf("unable to list staged Kruize experiment deletions: %w", err)
+	}
+	for _, name := range staged {
+		deleteExperiment(name)
+	}
+	if err := model.ClearKruizeExperimentDeletions(db, orgID, clusterUUID); err != nil {
+		return fmt.Errorf("unable to clear staged Kruize experiment deletions: %w", err)
 	}
 	return nil
 }

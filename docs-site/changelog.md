@@ -235,6 +235,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A deferred recommendation run now survives a restart, and a destroyed
+  cluster's Kruize experiments are no longer orphaned
+  ([#1183](https://github.com/pgarciaq/ros-ocp-backend/issues/1183)):** three
+  V21 audit findings, each fixed at its mechanism:
+  - The container digest fallback (`processContainerDigestFallback`) discarded
+    the coverage `ParseAndDigestCSV` returns and never dispatched the container
+    `IngestHook`s, so the HCP pin-miss tripwire read zero for a whole ingest
+    path. It now dispatches the same hook set with the per-file coverage, and
+    `production_requires_test.go` pins `hcp` requires-container (the omission
+    that made the unsupported `hcp`-without-`container` combination look
+    supported). Note: that combination cannot boot — `validatePluginDAG` fatals
+    — so this is an invariant repair, not a reachable-defect repair.
+  - A synthesized manifest's deferred run was owed by an in-memory timer alone.
+    ADR-0165 commits the Kafka offset at the pipeline tail, so a restart between
+    a failed attempt and its retry lost the cycle until an unrelated upload.
+    The obligation is now a `pending_manifest_recommendations` row written when
+    the run is deferred and rehydrated at startup; it also covers the case that
+    armed no retry at all — a manifest still incomplete when the quiet period
+    expired — which used to look like success. Rows clear on success and are
+    abandoned after an hour without renewal.
+  - `cleanupClusterAnalytics` deletes in independently-committed batches and the
+    experiment names come from the `workloads` rows it deletes last. Names were
+    resolved before the cleanup (#1008) but only into memory, so a failure
+    inside the `workloads` step, or process death before the delete loop, left
+    the experiments in Kruize forever: the replayed destroy event could not
+    resolve names whose rows were already gone. Resolved names are now staged in
+    `kruize_experiment_deletions` before the cleanup, read back after it, and
+    cleared once the deletes have run. Staging failure fails the attempt (the
+    destroy is replayed) rather than running a cleanup whose names are
+    unrecoverable.
+
 - **Batch ingest no longer loses a file's data to auxiliary work, a disabled
   domain, or a re-drive
   ([#1171](https://github.com/pgarciaq/ros-ocp-backend/issues/1171)):** twelve

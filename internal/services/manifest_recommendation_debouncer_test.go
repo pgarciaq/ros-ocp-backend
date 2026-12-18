@@ -48,7 +48,7 @@ func TestInitSynthManifestDebouncer_StaleShutdownGoroutineIgnored(t *testing.T) 
 	cancel1()
 	time.Sleep(150 * time.Millisecond)
 
-	deferSynthManifestRecommendations(pool, msg, synthesizeManifestID(msg))
+	deferSynthManifestRecommendations(context.Background(), pool, msg, synthesizeManifestID(msg))
 
 	require.Eventually(t, func() bool {
 		return runCount.Load() == 1
@@ -122,7 +122,7 @@ func TestNotifySynthManifestFileActivity_ResetsQuietPeriod(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
-	deferSynthManifestRecommendations(pool, msg, manifestID)
+	deferSynthManifestRecommendations(context.Background(), pool, msg, manifestID)
 	time.Sleep(700 * time.Millisecond)
 	notifySynthManifestFileActivity(manifestID)
 	time.Sleep(700 * time.Millisecond)
@@ -166,7 +166,7 @@ func TestShutdownSynthManifestDebouncers_SkipsPendingTimers(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
-	deferSynthManifestRecommendations(pool, msg, manifestID)
+	deferSynthManifestRecommendations(context.Background(), pool, msg, manifestID)
 	ShutdownSynthManifestDebouncers()
 
 	time.Sleep(2500 * time.Millisecond)
@@ -194,7 +194,7 @@ func TestNotifySynthManifestFileActivity_NoDoubleFireUnderBurstyResets(t *testin
 	})
 	t.Cleanup(restore)
 
-	deferSynthManifestRecommendations(pool, msg, manifestID)
+	deferSynthManifestRecommendations(context.Background(), pool, msg, manifestID)
 	for i := 0; i < 240; i++ {
 		notifySynthManifestFileActivity(manifestID)
 	}
@@ -238,7 +238,7 @@ func TestDeferredManifestRecommendations_RetriesUntilSuccess(t *testing.T) {
 	t.Cleanup(restore)
 
 	before := promtest.ToFloat64(manifestRecommendationRetriesTotal)
-	deferSynthManifestRecommendations(pool, msg, manifestID)
+	deferSynthManifestRecommendations(context.Background(), pool, msg, manifestID)
 
 	require.Eventually(t, func() bool {
 		return runCount.Load() >= 2
@@ -278,7 +278,7 @@ func TestDeferredManifestRecommendations_KeepsEntryWhileFailing(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
-	deferSynthManifestRecommendations(pool, msg, manifestID)
+	deferSynthManifestRecommendations(context.Background(), pool, msg, manifestID)
 
 	require.Eventually(t, func() bool {
 		return runCount.Load() >= 2

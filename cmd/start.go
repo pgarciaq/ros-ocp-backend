@@ -109,6 +109,12 @@ var processorCmd = &cobra.Command{
 			utils.SetupKruizePerformanceProfile()
 		}
 		services.InitSynthManifestDebouncer(ctx)
+		// #1183: deferred recommendation runs outlive the process that owed
+		// them. Their obligations are rows written before the Kafka ack, so the
+		// consumer must pick them back up before it starts taking new work.
+		if pool := db.GetPool(); pool != nil {
+			services.RehydrateSynthManifestRecommendations(ctx, pool)
+		}
 		kafka.StartConsumer(ctx, cfg.UploadTopic, services.ProcessReport)
 	},
 }

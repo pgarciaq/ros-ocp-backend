@@ -140,11 +140,19 @@ func applyIngestHookFailures(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 // Auxiliary failures after the container digests commit follow the same
 // non-fatal path as the plugin dispatch (#1009).
 func processContainerDigestFallback(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) error {
-	_, err := ingestion.ParseAndDigestCSV(ctx, pool, r, orgID, clusterUUID, ingestion.ParseDigestOptions{
+	coverage, err := ingestion.ParseAndDigestCSV(ctx, pool, r, orgID, clusterUUID, ingestion.ParseDigestOptions{
 		EnableGPU:  plugin.EnabledFor("gpu"),
 		EnableNode: plugin.EnabledFor("node"),
 	})
 	if err == nil {
+		// #1183 (DATA-06): this fallback is the second way a container CSV
+		// lands, and skipping the dispatch left every coverage observer blind
+		// on it — the HCP pin-miss tripwire read zero for exactly the ingest
+		// it exists to watch. Same dispatch as the batch path (#1083), with
+		// the real per-file coverage; hook failures stay non-fatal (ADR-0102).
+		hookErrs := plugin.RunIngestHooks(ctx, pool, string(types.PayloadTypeContainer),
+			plugin.IngestResult{Coverage: coverage}, orgID, clusterUUID)
+		applyIngestHookFailures(ctx, pool, orgID, clusterUUID, "IngestHook", hookErrs, true)
 		return nil
 	}
 	auxErrs, ok := auxiliaryIngestHookErrors(err)

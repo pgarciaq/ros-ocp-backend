@@ -22,24 +22,29 @@ var (
 
 // runManifestRecommendations executes recommendation engines after all expected
 // manifest files have been ingested successfully (ADR-0166).
-func runManifestRecommendations(ctx context.Context, pool *pgxpool.Pool, kafkaMsg types.KafkaMsg) error {
+//
+// The first result reports whether a run actually happened. "No run, no error"
+// is a real outcome: a manifest whose files are not all done yet. Callers that
+// hold a deferred obligation must keep it in that case (#1183) — treating it as
+// success is how a manifest completing after its quiet period lost its run.
+func runManifestRecommendations(ctx context.Context, pool *pgxpool.Pool, kafkaMsg types.KafkaMsg) (bool, error) {
 	if runManifestRecommendationsHook != nil {
-		return runManifestRecommendationsHook(ctx, pool, kafkaMsg)
+		return true, runManifestRecommendationsHook(ctx, pool, kafkaMsg)
 	}
 	manifestID := manifestIDFromMsg(kafkaMsg)
 	complete, err := model.IsManifestIngestionComplete(ctx, pool, manifestID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !complete {
 		log := logging.ForOrg(kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid)
 		log.Infof("manifest %s incomplete — deferring recommendation engine", manifestID)
-		return nil
+		return false, nil
 	}
 
 	reportTypes, err := model.CompletedReportTypes(ctx, pool, manifestID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	typeSet := make(map[string]struct{}, len(reportTypes))
 	for _, rt := range reportTypes {
@@ -55,33 +60,33 @@ func runManifestRecommendations(ctx context.Context, pool *pgxpool.Pool, kafkaMs
 		switch types.PayloadType(rt) {
 		case types.PayloadTypeContainer:
 			if err := runContainerRecommendations(ctx, kafkaMsg); err != nil {
-				return err
+				return false, err
 			}
 		case types.PayloadTypeNamespace:
 			if err := runNamespaceRecommendations(ctx, kafkaMsg); err != nil {
-				return err
+				return false, err
 			}
 		case types.PayloadTypeStorage:
 			if err := runStorageRecommendations(ctx, kafkaMsg); err != nil {
-				return err
+				return false, err
 			}
 		case types.PayloadTypeSnapshot:
 			if err := runSnapshotRecommendations(ctx, kafkaMsg); err != nil {
-				return err
+				return false, err
 			}
 		case types.PayloadTypeClusterQuota:
 			if err := runClusterQuotaRecommendations(ctx, kafkaMsg); err != nil {
-				return err
+				return false, err
 			}
 		case types.PayloadTypeVM, types.PayloadTypeVMGPU:
 			if plugin.EnabledFor("vm") {
 				if err := runVMRecommendations(ctx, kafkaMsg); err != nil {
-					return err
+					return false, err
 				}
 			}
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func runClusterQuotaRecommendations(ctx context.Context, kafkaMsg types.KafkaMsg) error {

@@ -27,6 +27,8 @@ func TestCleanupDestroyedCluster_ReadsExperimentNamesBeforeCleanupDeletesWorkloa
 	database.DB = db
 	defer func() { database.DB = origDB }()
 
+	createKruizeDeletionStagingTable(t, db)
+
 	require.NoError(t, db.Exec(`CREATE TABLE workloads (
 		id INTEGER PRIMARY KEY,
 		org_id TEXT,
@@ -81,6 +83,8 @@ func TestCleanupDestroyedCluster_CleanupFailureKeepsExperiments(t *testing.T) {
 	require.NoError(t, err)
 	database.DB = db
 	defer func() { database.DB = origDB }()
+
+	createKruizeDeletionStagingTable(t, db)
 
 	require.NoError(t, db.Exec(`CREATE TABLE workloads (id INTEGER PRIMARY KEY, cluster_id INTEGER, experiment_name TEXT)`).Error)
 	require.NoError(t, db.Exec(`INSERT INTO workloads (id, cluster_id, experiment_name) VALUES (11, 3, 'exp-ns-a')`).Error)

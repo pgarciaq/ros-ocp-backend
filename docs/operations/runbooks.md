@@ -269,6 +269,21 @@ All metrics use the `rosocp_` prefix.
    increase(rosocp_ingest_manifest_id_synthesized_total[1h])
    ```
 
+5. Deferred recommendation runs still owed:
+   ```sql
+   -- #1183: a row here is a run the ack already covered. Startup replays them,
+   -- so a row that outlives a restart means the manifest is still incomplete.
+   SELECT manifest_id, org_id, cluster_uuid, attempts, first_deferred_at, next_attempt_at
+   FROM pending_manifest_recommendations
+   ORDER BY next_attempt_at;
+   ```
+   A `synth-*` id here with an old `first_deferred_at` (older than an hour) is
+   abandoned on the next attempts and removed; the cluster's recommendations
+   resume when a re-upload for the same date produces the same synthesized id.
+   `increase(rosocp_manifest_recommendation_abandoned_total[1h]) > 0` reports the
+   same event, and `rosocp_manifest_recommendation_marker_errors_total` above
+   zero means a pending retry survives only in memory.
+
 ### Resolution
 
 1. **Investigate failed files** — check `error_message` in `report_file_status` (S3 403/404, corrupt CSV, parse errors) and the `error_class` label on `ros_ingestion_file_failures_total` (fetch, parse, ingest, transient, dlq, other).

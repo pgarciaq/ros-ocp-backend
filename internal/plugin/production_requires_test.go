@@ -5,6 +5,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugins/gpu"
+	"github.com/redhatinsights/ros-ocp-backend/internal/plugins/hcp"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugins/node"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugins/quota"
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,11 @@ func TestProductionPluginRequires(t *testing.T) {
 		{"gpu requires container", &gpu.GPUPlugin{}, []string{"container"}},
 		{"node requires container", &node.NodePlugin{}, []string{"container"}},
 		{"quota requires container", &quota.QuotaPlugin{}, []string{"container"}},
+		// #1183: hcp's AfterIngest reads the container coverage, so its
+		// dependency is what forbids the unsupported hcp-without-container
+		// combination. Without this pin, deleting the declaration would keep
+		// every suite green while a deployment lost the startup guard.
+		{"hcp requires container", &hcp.HCPPlugin{}, []string{"container"}},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, tc.p.Requires(), tc.name)

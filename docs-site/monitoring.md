@@ -146,6 +146,9 @@ GORM and direct pgxpool access share one pool per process. Metrics reflect `pool
 | `rosocp_ingest_flush_duration_seconds` | Histogram | — | Time spent in each incremental flush |
 | `rosocp_ingest_manifest_id_synthesized_total` | Counter | — | Legacy Kafka messages without `metadata.manifest_id` that received a synthesized `synth-*` manifest ID for per-file tracking |
 | `rosocp_manifest_recommendation_deferred_total` | Counter | — | Recommendation runs deferred for synthesized manifest IDs pending the quiet period |
+| `rosocp_manifest_recommendation_retries_total` | Counter | — | Deferred manifest recommendation runs retried after an attempt failed or found the manifest still incomplete |
+| `rosocp_manifest_recommendation_abandoned_total` | Counter | — | Deferred runs abandoned because the manifest never became runnable within the pending TTL (one hour since its last renewal). A cluster-scoped log line names the manifest; a re-upload for the same date renews it |
+| `rosocp_manifest_recommendation_marker_errors_total` | Counter | — | Failures writing or clearing the durable deferred-run obligation (`pending_manifest_recommendations`). Non-zero means a retry survives only in memory, as before #1183 |
 | `rosocp_internal_endpoint_calls_total` | Counter | `endpoint`, `sa_name` | Internal platform endpoint invocations. Target `org_id` is logged per call. |
 | `rosocp_analytics_incomplete_total` | Counter | `error_type` | Analytics write failures during container ingestion. `error_type`: `history` or `quality`. Per-org/cluster context in structured logs. Increments in degraded mode (`ROS_INGEST_STRICT_ANALYTICS=false`); strict mode retries instead. |
 

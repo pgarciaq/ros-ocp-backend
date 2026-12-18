@@ -44,7 +44,9 @@ func TestRunManifestRecommendations_RunsVMWhenManifestComplete(t *testing.T) {
 	msg.Metadata.Org_id = orgID
 	msg.Metadata.Cluster_uuid = clusterUUID
 	msg.Metadata.Manifest_id = manifestID
-	require.NoError(t, runManifestRecommendations(ctx, pool, msg))
+	ran, err := runManifestRecommendations(ctx, pool, msg)
+	require.NoError(t, err)
+	require.True(t, ran, "a complete manifest must report that it ran; the first result distinguishes a real run from the incomplete-manifest no-op (#1183)")
 	assert.Equal(t, int32(1), vmRuns.Load())
 }
 
