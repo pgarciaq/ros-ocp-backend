@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -20,7 +21,12 @@ var docsDefaultPages = []string{
 }
 
 // docsDefaultRow captures the name and the raw default cell of a table row.
-var docsDefaultRow = regexp.MustCompile("^\\|\\s*`([A-Z][A-Z0-9_]+)`\\s*\\|([^|]*)\\|")
+//
+// The name pattern accepts mixed case on purpose (#1173, V21-LEG1-S28-03): the
+// table that still advertised UnleashClientAccessToken/UnleashHostname/
+// UnleashPort/UnleashScheme after the Config fields were deleted spelled the
+// viper keys in camel case, and the uppercase-only pattern skipped every row.
+var docsDefaultRow = regexp.MustCompile("^\\|\\s*`([A-Z][A-Za-z0-9_]*)`\\s*\\|([^|]*)\\|")
 
 // docsHeading captures a Markdown heading so the guard can tell whose default a
 // table column states.
@@ -28,6 +34,34 @@ var docsHeading = regexp.MustCompile(`^(#{1,6})\s+(.*\S)\s*$`)
 
 // docsBacktick captures the first backticked literal in a cell.
 var docsBacktick = regexp.MustCompile("`([^`]+)`")
+
+// docsViperKeyRow matches a table row whose name is a viper key rather than an
+// environment variable. Operator-facing env names are upper snake case; a name
+// carrying a lower-case letter is the mapstructure spelling of a Config field
+// (LogFormater, RBACHost, …).
+var docsViperKeyRow = regexp.MustCompile(`[a-z]`)
+
+// configViperKeys is the set of keys Config exposes: the mapstructure tag when
+// one is set, the Go field name otherwise. Neither is registered in
+// envDefaultValues, so a doc row can name a real field and still have no
+// comparable default — which is exactly how the deleted Unleash fields stayed
+// published (#1173, V21-LEG1-S28-03).
+func configViperKeys() map[string]bool {
+	keys := make(map[string]bool)
+	t := reflect.TypeOf(Config{})
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if tag, ok := field.Tag.Lookup("mapstructure"); ok {
+			name := strings.Split(tag, ",")[0]
+			if name != "" && name != "-" {
+				keys[strings.ToLower(name)] = true
+			}
+			continue
+		}
+		keys[strings.ToLower(field.Name)] = true
+	}
+	return keys
+}
 
 // docsProseDefault captures a prose default claim of the shape the reference
 // pages use: `NAME` (default 90, …). Only a claim whose value starts with a
@@ -70,6 +104,7 @@ func TestDocsDefaultsMatchCode(t *testing.T) {
 	proseCompared := 0
 	var mismatches []string
 	var pagesRead int
+	viperKeys := configViperKeys()
 	for _, rel := range docsDefaultPages {
 		raw, err := os.ReadFile(filepath.Join("..", "..", rel)) //nolint:gosec // G304: fixed docs tree
 		if err != nil {
@@ -106,6 +141,18 @@ func TestDocsDefaultsMatchCode(t *testing.T) {
 			// there, true here); the neighbouring column says what the chart
 			// wires. Comparing it with this service's default would be wrong.
 			if strings.Contains(strings.ToLower(heading), "koku") {
+				continue
+			}
+			// A viper-key row must name a Config field that still exists. The
+			// table published UnleashClientAccessToken/UnleashHostname/
+			// UnleashPort/UnleashScheme long after the struct block and every
+			// default for them were deleted, so an operator following the page
+			// configured a surface nothing reads. The name pattern is
+			// deliberately mixed case: the env-var rows are already covered by
+			// the other guards, and requiring uppercase here is what let these
+			// rows through (#1173, V21-LEG1-S28-03).
+			if docsViperKeyRow.MatchString(name) && !viperKeys[strings.ToLower(name)] {
+				mismatches = append(mismatches, fmt.Sprintf("%s:%d  %s is published with a default but no Config field carries that key", rel, i+1, name))
 				continue
 			}
 			// A cell offering two values ("`api` (chart) / `db` (binary)") is
