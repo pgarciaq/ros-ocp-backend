@@ -235,6 +235,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The settings layer stopped answering success for values it did not apply
+  ([#1173](https://github.com/pgarciaq/ros-ocp-backend/issues/1173)):** ten
+  findings — one P2 and nine P3 — across the settings API and its env locks.
+  - A business-hours PUT that omits `enabled` no longer overwrites a
+    concurrent administrator's committed flag: the decision moved into the
+    upsert (`COALESCE`), so the lost update is gone, and an explicit
+    `"enabled": null` is a `400` because a null names no state (an absent key
+    stays unchanged).
+  - A term may be named once per request: `short` and `short_term` in one body
+    is a `400` naming both, and the administrator lock is probed with the
+    stored ord spelling — the display spelling used to read "not locked" and
+    bypassed it on both the generic and VM routes.
+  - The idle `thresholds` object validates against its own vocabulary, so
+    `thresholds.enabled` (which had been lifted into the flat body and applied
+    under an undocumented spelling) is a `400`; the flat `exclude_*` lists,
+    which had no validation at all, now get the nested rules.
+  - `ROS_OOM_BASE_BUMP` is bounded to `(0, 1.0]` and `ROS_OOM_MAX_BUMP` to
+    `[1.0, 5.0]` at startup: `ROS_OOM_MAX_BUMP=16` used to reach a served 16×
+    memory request.
+  - The snapshot cost-rate lock follows the value in force. A stored tenant
+    rate beats the env, so the field is no longer reported locked while the
+    tenant's own rate is the one applied, and `DELETE …/cost-rate` is accepted
+    so the org can be released onto the administrator's value.
+  - An exported but empty environment variable is not an admin pin: every
+    settings env lock (threshold, VM, quota, cluster-quota, idle, snapshot,
+    HCP) now uses one `config.EnvPinned` predicate in both the overlay and the
+    lock report, so `ROS_…=` can no longer refuse a tenant a value it did not
+    replace.
+  - The deleted Unleash surface (docs table, compose service, `.env.example`,
+    Makefile target, ClowdApp pointer) is gone, the docs guards now fail on a
+    mixed-case viper key with no `Config` field, and the housekeeper flags are
+    bound once instead of through package vars nothing read.
 - **Two surfaces, two identities: the pinned variation row, exclude arity, UUID
   identity, fractional restart counts and a sub-scale weight
   ([#1174](https://github.com/pgarciaq/ros-ocp-backend/issues/1174)):** fifteen
