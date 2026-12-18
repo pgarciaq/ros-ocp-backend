@@ -93,13 +93,6 @@ func DeleteSnapshotCostRate(c echo.Context) error {
 	if engine.IsSettingsLocked("snapshot") {
 		return respondSettingsLockedForbidden(c)
 	}
-	if snapshot.IsFieldLocked("cost_per_gib_month_usd") {
-		return c.JSON(http.StatusForbidden, echo.Map{
-			"status":        "error",
-			"message":       "one or more fields are locked by environment configuration and cannot be modified via the API",
-			"locked_fields": []string{"cost_per_gib_month_usd"},
-		})
-	}
 	xrhid, err := requireXRHID(c)
 	if err != nil {
 		return err
@@ -115,7 +108,29 @@ func DeleteSnapshotCostRate(c echo.Context) error {
 		})
 	}
 
-	if err := snapshot.ClearSnapshotCostRate(c.Request().Context(), pool, orgID); err != nil {
+	// The env rate is only in force while the org holds no rate of its own
+	// (ResolveCostPerGiBMonthWithSource puts a stored rate first). When it does,
+	// this route is the only way to release the org onto the administrator's
+	// value, so refusing it left the two locked against each other (#1173,
+	// V21-LEG1-S10-06).
+	ctx := c.Request().Context()
+	hasStoredCostRate, err := snapshot.HasStoredCostRate(ctx, pool, orgID)
+	if err != nil {
+		hlog.Errorf("read snapshot cost rate: %v", err)
+		return c.JSON(http.StatusServiceUnavailable, echo.Map{
+			"status":  "error",
+			"message": "unable to read snapshot cost rate",
+		})
+	}
+	if snapshot.IsFieldLocked("cost_per_gib_month_usd", hasStoredCostRate) {
+		return c.JSON(http.StatusForbidden, echo.Map{
+			"status":        "error",
+			"message":       "one or more fields are locked by environment configuration and cannot be modified via the API",
+			"locked_fields": []string{"cost_per_gib_month_usd"},
+		})
+	}
+
+	if err := snapshot.ClearSnapshotCostRate(ctx, pool, orgID); err != nil {
 		hlog.Errorf("clear snapshot cost rate failed: %v", err)
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{
 			"status":  "error",

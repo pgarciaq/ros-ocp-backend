@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -470,7 +469,7 @@ func lockedHCPFieldsInUpdate(rawUpdate json.RawMessage) []string {
 	lockMap := hcpCorrelationEnvLockMap()
 	var locked []string
 	for envKey, field := range lockMap {
-		if _, set := os.LookupEnv(envKey); !set {
+		if !config.EnvPinned(envKey) {
 			continue
 		}
 		if _, ok := update[field]; ok {
@@ -509,52 +508,52 @@ func applyHCPEnvLocks(base HCPCorrelationSettings, cfg *config.Config) HCPCorrel
 	if cfg == nil {
 		return base
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_H_P99_THRESHOLD_S"); ok && cfg.HCPHP99ThresholdS > 0 {
+	if config.EnvPinned("ROS_HCP_H_P99_THRESHOLD_S") && cfg.HCPHP99ThresholdS > 0 {
 		base.HP99ThresholdS = cfg.HCPHP99ThresholdS
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_H_BASELINE_MULTIPLE"); ok && cfg.HCPHBaselineMultiple > 0 {
+	if config.EnvPinned("ROS_HCP_H_BASELINE_MULTIPLE") && cfg.HCPHBaselineMultiple > 0 {
 		base.HBaselineMultiple = cfg.HCPHBaselineMultiple
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_C_CPU_PCT"); ok && cfg.HCPCCPUPct > 0 {
+	if config.EnvPinned("ROS_HCP_C_CPU_PCT") && cfg.HCPCCPUPct > 0 {
 		base.CCPUPct = cfg.HCPCCPUPct
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_C_ETCD_P99_S"); ok && cfg.HCPCEtcdP99S > 0 {
+	if config.EnvPinned("ROS_HCP_C_ETCD_P99_S") && cfg.HCPCEtcdP99S > 0 {
 		base.CEtcdP99S = cfg.HCPCEtcdP99S
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_WINDOW_HOURS"); ok && cfg.HCPWindowHours > 0 {
+	if config.EnvPinned("ROS_HCP_WINDOW_HOURS") && cfg.HCPWindowHours > 0 {
 		base.WindowHours = cfg.HCPWindowHours
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_SKEW_MINUTES"); ok && cfg.HCPClockSkewMinutes > 0 {
+	if config.EnvPinned("ROS_HCP_SKEW_MINUTES") && cfg.HCPClockSkewMinutes > 0 {
 		base.SkewMinutes = cfg.HCPClockSkewMinutes
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_FRESHNESS_HOURS"); ok && cfg.HCPFreshnessHours > 0 {
+	if config.EnvPinned("ROS_HCP_FRESHNESS_HOURS") && cfg.HCPFreshnessHours > 0 {
 		base.FreshnessHours = cfg.HCPFreshnessHours
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_EXPIRY_HOURS"); ok && cfg.HCPAdvisoryExpiryHrs > 0 {
+	if config.EnvPinned("ROS_HCP_EXPIRY_HOURS") && cfg.HCPAdvisoryExpiryHrs > 0 {
 		base.ExpiryHours = cfg.HCPAdvisoryExpiryHrs
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_ZOMBIE_IDLE_REQ_PER_DAY"); ok && cfg.HCPZombieIdleReqPerDay > 0 {
+	if config.EnvPinned("ROS_HCP_ZOMBIE_IDLE_REQ_PER_DAY") && cfg.HCPZombieIdleReqPerDay > 0 {
 		base.ZombieIdleReqPerDay = cfg.HCPZombieIdleReqPerDay
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_ZOMBIE_IDLE_CPU_FLOOR_MC"); ok && cfg.HCPZombieIdleCPUFloorMC > 0 {
+	if config.EnvPinned("ROS_HCP_ZOMBIE_IDLE_CPU_FLOOR_MC") && cfg.HCPZombieIdleCPUFloorMC > 0 {
 		base.ZombieIdleCPUFloorMC = cfg.HCPZombieIdleCPUFloorMC
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_ZOMBIE_SHORT_WINDOW_DAYS"); ok && cfg.HCPZombieShortWindowDays > 0 {
+	if config.EnvPinned("ROS_HCP_ZOMBIE_SHORT_WINDOW_DAYS") && cfg.HCPZombieShortWindowDays > 0 {
 		base.ZombieShortWindowDays = cfg.HCPZombieShortWindowDays
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_ZOMBIE_SHORT_REQUIRED_DAYS"); ok && cfg.HCPZombieShortRequiredDays > 0 {
+	if config.EnvPinned("ROS_HCP_ZOMBIE_SHORT_REQUIRED_DAYS") && cfg.HCPZombieShortRequiredDays > 0 {
 		base.ZombieShortRequiredDays = cfg.HCPZombieShortRequiredDays
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_ZOMBIE_IDLE_WINDOW_DAYS"); ok && cfg.HCPZombieIdleWindowDays > 0 {
+	if config.EnvPinned("ROS_HCP_ZOMBIE_IDLE_WINDOW_DAYS") && cfg.HCPZombieIdleWindowDays > 0 {
 		base.ZombieIdleWindowDays = cfg.HCPZombieIdleWindowDays
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_SLEEP_WINDOW_DAYS"); ok && cfg.HCPSleepWindowDays > 0 {
+	if config.EnvPinned("ROS_HCP_SLEEP_WINDOW_DAYS") && cfg.HCPSleepWindowDays > 0 {
 		base.SleepWindowDays = cfg.HCPSleepWindowDays
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_SLEEP_BH_ACTIVITY_FLOOR_MC"); ok && cfg.HCPSleepBHActivityFloorMC > 0 {
+	if config.EnvPinned("ROS_HCP_SLEEP_BH_ACTIVITY_FLOOR_MC") && cfg.HCPSleepBHActivityFloorMC > 0 {
 		base.SleepBHActivityFloorMC = cfg.HCPSleepBHActivityFloorMC
 	}
-	if _, ok := os.LookupEnv("ROS_HCP_SLEEP_OUTSIDE_BH_IDLE_FLOOR_MC"); ok && cfg.HCPSleepOutsideBHIdleFloorMC > 0 {
+	if config.EnvPinned("ROS_HCP_SLEEP_OUTSIDE_BH_IDLE_FLOOR_MC") && cfg.HCPSleepOutsideBHIdleFloorMC > 0 {
 		base.SleepOutsideBHIdleFloorMC = cfg.HCPSleepOutsideBHIdleFloorMC
 	}
 	return base

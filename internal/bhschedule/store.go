@@ -9,16 +9,38 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// UpsertSchedule inserts or updates a schedule row at the given scope.
-// A write at a scope is a customer decision, so it clears reship_marker: when
-// the row was a reship placeholder, the same row becomes the customer's
-// override (#1161).
+// UpsertSchedule inserts or updates a schedule row at the given scope, writing
+// sched.Enabled unconditionally. A write at a scope is a customer decision, so
+// it clears reship_marker: when the row was a reship placeholder, the same row
+// becomes the customer's override (#1161).
 func UpsertSchedule(ctx context.Context, pool *pgxpool.Pool, sched Schedule) error {
-	_, err := pool.Exec(ctx, `
+	if _, err := UpsertScheduleRequested(ctx, pool, sched, &sched.Enabled); err != nil {
+		return err
+	}
+	return nil
+}
+
+// UpsertScheduleRequested inserts or updates a schedule row, letting a caller
+// that omitted `enabled` leave the stored value alone instead of writing back a
+// value it read earlier (#1173, V21-LEG5-API-B-05).
+//
+// requestedEnabled is nil when the body did not name the key. The INSERT arm
+// then takes the caller's resolved default (sched.Enabled); the conflict arm
+// keeps whatever the row holds, so two concurrent partial PUTs cannot undo each
+// other. Resolving "leave it alone" inside the statement is the point: a
+// handler that reads the row first and writes the value back loses a change
+// committed in between.
+//
+// The returned bool is the value the row now holds. Callers need it for the
+// response and for the prune decisions, which must describe the committed row
+// rather than the request.
+func UpsertScheduleRequested(ctx context.Context, pool *pgxpool.Pool, sched Schedule, requestedEnabled *bool) (bool, error) {
+	var effective bool
+	err := pool.QueryRow(ctx, `
 		INSERT INTO business_hours_schedules (
 			org_id, cluster_uuid, namespace, timezone, days, start_time, end_time,
 			off_hours_weight, enabled, updated_at
-		) VALUES ($1, $2::uuid, $3, $4, $5, $6::time, $7::time, $8, $9, NOW())
+		) VALUES ($1, $2::uuid, $3, $4, $5, $6::time, $7::time, $8, COALESCE($9::boolean, $10::boolean), NOW())
 		ON CONFLICT (org_id, cluster_uuid, namespace)
 		DO UPDATE SET
 			timezone = EXCLUDED.timezone,
@@ -26,16 +48,17 @@ func UpsertSchedule(ctx context.Context, pool *pgxpool.Pool, sched Schedule) err
 			start_time = EXCLUDED.start_time,
 			end_time = EXCLUDED.end_time,
 			off_hours_weight = EXCLUDED.off_hours_weight,
-			enabled = EXCLUDED.enabled,
+			enabled = COALESCE($9::boolean, business_hours_schedules.enabled),
 			reship_marker = false,
-			updated_at = NOW()`,
+			updated_at = NOW()
+		RETURNING enabled`,
 		sched.OrgID, sched.ClusterUUID, sched.Namespace, sched.Timezone, sched.Days,
-		sched.StartTime, sched.EndTime, sched.OffHoursWeight, sched.Enabled,
-	)
+		sched.StartTime, sched.EndTime, sched.OffHoursWeight, requestedEnabled, sched.Enabled,
+	).Scan(&effective)
 	if err != nil {
-		return fmt.Errorf("upserting business hours schedule: %w", err)
+		return false, fmt.Errorf("upserting business hours schedule: %w", err)
 	}
-	return nil
+	return effective, nil
 }
 
 // LoadScheduleAtScope returns the row stored at exactly this scope, or nil when

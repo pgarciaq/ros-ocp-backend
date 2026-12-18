@@ -260,22 +260,22 @@ func TestValidateBusinessHoursPut_OvernightAndZeroWidth(t *testing.T) {
 				EndTime:   end,
 			},
 			OffHoursWeight: &weight,
-			Enabled:        &enabled,
+			Enabled:        json.RawMessage("true"),
 		}
 	}
 
-	sched, err := validateBusinessHoursPut(base("22:00", "06:00"))
+	sched, err := validateBusinessHoursPut(base("22:00", "06:00"), &enabled)
 	require.NoError(t, err)
 	assert.Equal(t, "22:00", sched.StartTime)
 	assert.Equal(t, "06:00", sched.EndTime)
 	assert.True(t, isOvernightWindow(sched.StartTime, sched.EndTime))
 
-	sched, err = validateBusinessHoursPut(base("23:00", "00:00"))
+	sched, err = validateBusinessHoursPut(base("23:00", "00:00"), &enabled)
 	require.NoError(t, err)
 	assert.Equal(t, "23:00", sched.StartTime)
 	assert.Equal(t, "00:00", sched.EndTime)
 
-	_, err = validateBusinessHoursPut(base("08:00", "08:00"))
+	_, err = validateBusinessHoursPut(base("08:00", "08:00"), &enabled)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must differ")
 	assert.NotContains(t, err.Error(), "overnight windows are not supported")

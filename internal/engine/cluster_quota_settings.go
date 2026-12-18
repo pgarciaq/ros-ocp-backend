@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -124,17 +123,17 @@ func applyClusterQuotaEnvLocks(base ClusterQuotaSettings, cfg *config.Config) Cl
 	if cfg == nil {
 		return base
 	}
-	if _, ok := os.LookupEnv("ROS_CLUSTER_QUOTA_HEADROOM_PERCENT"); ok {
+	if config.EnvPinned("ROS_CLUSTER_QUOTA_HEADROOM_PERCENT") {
 		if cfg.ClusterQuotaHeadroomPercent >= 0 {
 			base.HeadroomPercent = cfg.ClusterQuotaHeadroomPercent
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_CLUSTER_QUOTA_HIGH_RISK_THRESHOLD_PERCENT"); ok {
+	if config.EnvPinned("ROS_CLUSTER_QUOTA_HIGH_RISK_THRESHOLD_PERCENT") {
 		if cfg.ClusterQuotaHighRiskThresholdPercent > 0 {
 			base.HighRiskThresholdPercent = cfg.ClusterQuotaHighRiskThresholdPercent
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_CLUSTER_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT"); ok {
+	if config.EnvPinned("ROS_CLUSTER_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT") {
 		if cfg.ClusterQuotaMediumRiskThresholdPercent > 0 {
 			base.MediumRiskThresholdPercent = cfg.ClusterQuotaMediumRiskThresholdPercent
 		}
@@ -244,7 +243,7 @@ func lockedClusterQuotaFieldsInUpdate(rawUpdate json.RawMessage) []string {
 	lockMap := clusterQuotaEnvLockMap()
 	var locked []string
 	for envKey, field := range lockMap {
-		if _, set := os.LookupEnv(envKey); !set {
+		if !config.EnvPinned(envKey) {
 			continue
 		}
 		if _, ok := update[field]; ok {

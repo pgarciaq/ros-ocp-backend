@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -677,7 +676,7 @@ func lockedVMFieldsInUpdate(rawUpdate json.RawMessage) []string {
 	lockMap := vmEnvLockMap()
 	var locked []string
 	for envKey, field := range lockMap {
-		if _, set := os.LookupEnv(envKey); !set {
+		if !config.EnvPinned(envKey) {
 			continue
 		}
 		topKey := field

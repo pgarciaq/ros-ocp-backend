@@ -80,13 +80,15 @@ func TestValidateIdleDetectionUpdate_RejectsUnknownNestedKey(t *testing.T) {
 }
 
 // The strict key set must not shrink what already works: every documented
-// nested key (and the nested `enabled` shape) keeps its 200.
+// nested key keeps its 200. The nested object holds threshold keys only —
+// `enabled`, `exclusions` and the exclusion lists are top-level names, and
+// nesting them was the V21-LEG1-S08-01 defect, so they are covered by
+// TestValidateIdleDetectionUpdate_ThresholdsRejectsFlatSettingNames instead.
 func TestValidateIdleDetectionUpdate_AcceptsNestedKnownKeys(t *testing.T) {
 	body := `{
 		"idle_detection": {
 			"enabled": true,
 			"thresholds": {
-				"enabled": false,
 				"cpu_utilization_percent": 3,
 				"memory_utilization_percent": 4,
 				"burst_ratio": 10,

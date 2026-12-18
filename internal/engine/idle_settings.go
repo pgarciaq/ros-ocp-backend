@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 
@@ -160,10 +159,10 @@ func idleConfigFromSettings(s IdleDetectionSettings) IdleConfig {
 	}
 	cfg := config.GetConfig()
 	if cfg != nil {
-		if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_CPU_MILLICORES"); ok {
+		if config.EnvPinned("ROS_IDLE_ZOMBIE_CPU_MILLICORES") {
 			out.ZombieCPUP95MC = cfg.IdleZombieCPUMillicores
 		}
-		if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_PEAK_MILLICORES"); ok {
+		if config.EnvPinned("ROS_IDLE_ZOMBIE_PEAK_MILLICORES") {
 			out.ZombieCPUPeakMC = cfg.IdleZombiePeakMillicores
 		}
 	}
@@ -225,25 +224,25 @@ func applyIdleEnvLocks(base IdleDetectionSettings, cfg *config.Config) IdleDetec
 	if cfg == nil {
 		return base
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_DETECTION_ENABLED"); ok {
+	if config.EnvPinned("ROS_IDLE_DETECTION_ENABLED") {
 		base.Enabled = cfg.IdleDetectionEnabled
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_CPU_UTILIZATION_PCT"); ok {
+	if config.EnvPinned("ROS_IDLE_CPU_UTILIZATION_PCT") {
 		if cfg.IdleCPUUtilizationPct > 0 {
 			base.Thresholds.CPUUtilizationPercent = cfg.IdleCPUUtilizationPct
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_MEMORY_UTILIZATION_PCT"); ok {
+	if config.EnvPinned("ROS_IDLE_MEMORY_UTILIZATION_PCT") {
 		if cfg.IdleMemUtilizationPct > 0 {
 			base.Thresholds.MemoryUtilizationPercent = cfg.IdleMemUtilizationPct
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_BURST_RATIO"); ok {
+	if config.EnvPinned("ROS_IDLE_BURST_RATIO") {
 		if cfg.IdleBurstRatio > 0 {
 			base.Thresholds.BurstRatio = cfg.IdleBurstRatio
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_MIN_OBSERVATION_DAYS"); ok {
+	if config.EnvPinned("ROS_IDLE_MIN_OBSERVATION_DAYS") {
 		if cfg.IdleMinObservationDays > 0 {
 			base.Thresholds.MinimumObservationDays = cfg.IdleMinObservationDays
 		}
@@ -251,26 +250,26 @@ func applyIdleEnvLocks(base IdleDetectionSettings, cfg *config.Config) IdleDetec
 	// Zombie thresholds accept 0 as an explicit disable, so the env value is
 	// applied whenever the variable is set — including 0 (#1010). GET then
 	// reports the same value the classifier consumes.
-	if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_CPU_MILLICORES"); ok {
+	if config.EnvPinned("ROS_IDLE_ZOMBIE_CPU_MILLICORES") {
 		base.Thresholds.ZombieCPUMillicores = cfg.IdleZombieCPUMillicores
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_ZOMBIE_PEAK_MILLICORES"); ok {
+	if config.EnvPinned("ROS_IDLE_ZOMBIE_PEAK_MILLICORES") {
 		base.Thresholds.ZombiePeakMillicores = cfg.IdleZombiePeakMillicores
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_GPU_SM_ACTIVE_BP"); ok {
+	if config.EnvPinned("ROS_IDLE_GPU_SM_ACTIVE_BP") {
 		if cfg.IdleGPUSMActiveBP > 0 {
 			base.Thresholds.GPUSMActiveBasisPoints = cfg.IdleGPUSMActiveBP
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_GPU_DRAM_ACTIVE_BP"); ok {
+	if config.EnvPinned("ROS_IDLE_GPU_DRAM_ACTIVE_BP") {
 		if cfg.IdleGPUDRAMActiveBP > 0 {
 			base.Thresholds.GPUDRAMActiveBasisPoints = cfg.IdleGPUDRAMActiveBP
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_EXCLUDE_NAMESPACES"); ok {
+	if config.EnvPinned("ROS_IDLE_EXCLUDE_NAMESPACES") {
 		base.Exclusions.Namespaces = splitCSVList(cfg.IdleExcludeNamespaces)
 	}
-	if _, ok := os.LookupEnv("ROS_IDLE_EXCLUDE_WORKLOAD_TYPES"); ok {
+	if config.EnvPinned("ROS_IDLE_EXCLUDE_WORKLOAD_TYPES") {
 		base.Exclusions.WorkloadTypes = splitCSVList(cfg.IdleExcludeWorkloadTypes)
 	}
 	return base
@@ -435,7 +434,7 @@ func lockedIdleFieldsInUpdate(update map[string]json.RawMessage) []string {
 		if !ok {
 			return
 		}
-		if _, set := os.LookupEnv(envKey); set {
+		if config.EnvPinned(envKey) {
 			locked = append(locked, name)
 		}
 	}
@@ -491,6 +490,25 @@ var idleKnownSettingKeys = map[string]struct{}{
 	"zombie_peak_millicores":       {},
 	"exclude_namespaces":           {},
 	"exclude_workload_types":       {},
+}
+
+// idleThresholdKeys is the key set accepted inside the nested `thresholds`
+// object — and only there (#1173, V21-LEG1-S08-01). It used to share
+// idleKnownSettingKeys, whose top-level names were then flattened to the top
+// level by UpdateIdleDetectionSettings: `thresholds.enabled` quietly acted as
+// `enabled` under a spelling no documentation offers, while
+// `thresholds.thresholds` and `thresholds.exclusions` persisted as keys the
+// stored decoder drops. A nested object must validate against its own
+// vocabulary, not the flat body's.
+var idleThresholdKeys = map[string]struct{}{
+	"cpu_utilization_percent":      {},
+	"memory_utilization_percent":   {},
+	"burst_ratio":                  {},
+	"minimum_observation_days":     {},
+	"gpu_sm_active_basis_points":   {},
+	"gpu_dram_active_basis_points": {},
+	"zombie_cpu_millicores":        {},
+	"zombie_peak_millicores":       {},
 }
 
 // idleKnownExclusionKeys is the key set accepted inside the nested
@@ -555,7 +573,7 @@ func validateIdleField(v *FieldValidator, key string, val json.RawMessage) {
 		// Sorted so a body with several unknowns reports them deterministically.
 		sort.Strings(names)
 		for _, tk := range names {
-			if _, ok := idleKnownSettingKeys[tk]; !ok {
+			if _, ok := idleThresholdKeys[tk]; !ok {
 				v.AddConstraint("thresholds."+tk, fmt.Sprintf("unknown field %q", tk))
 				continue
 			}
@@ -585,25 +603,52 @@ func validateIdleField(v *FieldValidator, key string, val json.RawMessage) {
 			v.AddConstraint("exclusions", "must be an object")
 			return
 		}
-		if len(ex.Namespaces) > 50 {
-			v.AddConstraint("exclusions.namespaces", "must have at most 50 entries")
+		validateIdleExcludeNamespaces(v, "exclusions.namespaces", ex.Namespaces)
+		validateIdleExcludeWorkloadTypes(v, "exclusions.workload_types", ex.WorkloadTypes)
+	case "exclude_namespaces":
+		// The flat spelling is documented and applied (it is the key
+		// idleDetectionStored reads), so it gets the same rules as the nested
+		// one. Before #1173 it fell through to validateIdleThresholdKey, which
+		// had no case for it, so any value — including a string where the
+		// decoder expects a list — was accepted and stored.
+		var list []string
+		if json.Unmarshal(val, &list) != nil {
+			v.AddConstraint(key, "must be an array of strings")
+			return
 		}
-		for _, wt := range ex.WorkloadTypes {
-			trimmed := strings.TrimSpace(wt)
-			if trimmed == "" {
-				v.AddConstraint("exclusions.workload_types", fmt.Sprintf("invalid workload type %q: must not be empty", wt))
-			} else if len(wt) > maxIdleWorkloadTypeLen {
-				v.AddConstraint("exclusions.workload_types", fmt.Sprintf("invalid workload type %q: exceeds maximum length of %d characters", wt, maxIdleWorkloadTypeLen))
-			} else if strings.ToLower(trimmed) == "<none>" {
-				v.AddConstraint("exclusions.workload_types", fmt.Sprintf("invalid workload type %q: sentinel values are not allowed", wt))
-			} else if strings.ContainsAny(wt, " \t\n\r") {
-				v.AddConstraint("exclusions.workload_types", fmt.Sprintf("invalid workload type %q: must not contain whitespace", wt))
-			} else if _, ok := knownWorkloadTypes[strings.ToLower(trimmed)]; !ok {
-				v.AddConstraint("exclusions.workload_types", fmt.Sprintf("invalid workload type %q: must be a recognized Kubernetes workload kind", wt))
-			}
+		validateIdleExcludeNamespaces(v, key, list)
+	case "exclude_workload_types":
+		var list []string
+		if json.Unmarshal(val, &list) != nil {
+			v.AddConstraint(key, "must be an array of strings")
+			return
 		}
+		validateIdleExcludeWorkloadTypes(v, key, list)
 	default:
 		validateIdleThresholdKey(v, key, key, val)
+	}
+}
+
+func validateIdleExcludeNamespaces(v *FieldValidator, path string, namespaces []string) {
+	if len(namespaces) > 50 {
+		v.AddConstraint(path, "must have at most 50 entries")
+	}
+}
+
+func validateIdleExcludeWorkloadTypes(v *FieldValidator, path string, workloadTypes []string) {
+	for _, wt := range workloadTypes {
+		trimmed := strings.TrimSpace(wt)
+		if trimmed == "" {
+			v.AddConstraint(path, fmt.Sprintf("invalid workload type %q: must not be empty", wt))
+		} else if len(wt) > maxIdleWorkloadTypeLen {
+			v.AddConstraint(path, fmt.Sprintf("invalid workload type %q: exceeds maximum length of %d characters", wt, maxIdleWorkloadTypeLen))
+		} else if strings.ToLower(trimmed) == "<none>" {
+			v.AddConstraint(path, fmt.Sprintf("invalid workload type %q: sentinel values are not allowed", wt))
+		} else if strings.ContainsAny(wt, " \t\n\r") {
+			v.AddConstraint(path, fmt.Sprintf("invalid workload type %q: must not contain whitespace", wt))
+		} else if _, ok := knownWorkloadTypes[strings.ToLower(trimmed)]; !ok {
+			v.AddConstraint(path, fmt.Sprintf("invalid workload type %q: must be a recognized Kubernetes workload kind", wt))
+		}
 	}
 }
 
@@ -663,6 +708,12 @@ func validateIdleThresholdKey(v *FieldValidator, path, key string, val json.RawM
 		}
 		// Likewise 0 disables the peak condition, hence zombie classification.
 		v.AddRangeInt64(path, n, 0, 1000)
+	default:
+		// Fail closed: every caller reaches this switch through an allowlist,
+		// so an unhandled key means the allowlist and the switch disagree —
+		// the shape #1173 found, where the key passed the check and then
+		// validated against nothing.
+		v.AddConstraint(path, fmt.Sprintf("unknown field %q", key))
 	}
 }
 

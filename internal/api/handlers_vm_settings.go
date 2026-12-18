@@ -290,6 +290,11 @@ func PutVMTermSettings(c echo.Context) error {
 
 	maxWin := engine.PluginMaxWindowDays(vmRecommendationType)
 	var lockedTerms []string
+	// Keyed on the storage ord: this route accepts both the display spelling
+	// (short_term) and the ord (short), and both write the same row, so a body
+	// naming one term twice must be rejected rather than silently last-wins
+	// (#1173, V21-LEG3-S06-03).
+	seenOrd := make(map[int]string, len(req.Terms))
 	for _, t := range req.Terms {
 		engineName, mapErr := vmTermNameToEngine(t.Name)
 		if mapErr != nil {
@@ -298,6 +303,24 @@ func PutVMTermSettings(c echo.Context) error {
 				"message": mapErr.Error(),
 			})
 		}
+		ord, ok := termNameToOrd[engineName]
+		if !ok {
+			// Unreachable while vmTermNameToEngine and termNameToOrd agree;
+			// failing closed keeps a future rename from writing ord 0.
+			return c.JSON(http.StatusBadRequest, echo.Map{
+				"status":  "error",
+				"message": "term name must be one of: short_term, medium_term, long_term",
+			})
+		}
+		if first, dup := seenOrd[ord]; dup {
+			return c.JSON(http.StatusBadRequest, echo.Map{
+				"status": "error",
+				"message": fmt.Sprintf(
+					"term %q named more than once (%q and %q); both spellings set the same term, so send it once",
+					termOrdNames[ord-1], first, t.Name),
+			})
+		}
+		seenOrd[ord] = t.Name
 		if t.WindowDays < 1 || t.WindowDays > maxWin {
 			return c.JSON(http.StatusBadRequest, echo.Map{
 				"status":  "error",

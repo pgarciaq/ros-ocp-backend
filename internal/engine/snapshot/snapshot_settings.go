@@ -3,7 +3,6 @@ package snapshot
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -120,34 +119,64 @@ var envLockMap = map[string]string{
 	"ROS_SNAPSHOT_INVENTORY_FRESH_HOURS": "inventory_fresh_hours",
 }
 
-// GetLockedFields returns the list of fields locked by environment variables.
-func GetLockedFields() []string {
+// GetLockedFields returns the fields the environment pins for this org.
+//
+// hasStoredCostRate says whether the org holds a cost rate of its own. It
+// matters for exactly one field: ResolveCostPerGiBMonthWithSource puts a stored
+// rate ahead of the env var, so with a stored rate the environment's value is
+// not the one in force and reporting the field as locked described a lock that
+// did not exist — while PUT's own lock check made the tenant unable to change
+// the value it did have (#1173, V21-LEG1-S10-06). Every other field resolves
+// env-first, so its lock is unconditional.
+func GetLockedFields(hasStoredCostRate bool) []string {
 	locked := make([]string, 0)
 	for envKey, fieldName := range envLockMap {
-		if _, ok := os.LookupEnv(envKey); ok {
+		if fieldName == "cost_per_gib_month_usd" && hasStoredCostRate {
+			continue
+		}
+		if config.EnvPinned(envKey) {
 			locked = append(locked, fieldName)
 		}
 	}
 	return locked
 }
 
-// IsFieldLocked returns true if the given JSON field name is locked by an env var.
-func IsFieldLocked(field string) bool {
-	for _, envKey := range []string{
-		"ROS_SNAPSHOT_ORPHAN_AGE_DAYS",
-		"ROS_SNAPSHOT_NEVER_RESTORED_DAYS",
-		"ROS_SNAPSHOT_STALE_DAYS",
-		"ROS_SNAPSHOT_REDUNDANT_THRESHOLD",
-		"ROS_SNAPSHOT_COST_PER_GIB_MONTH",
-		"ROS_SNAPSHOT_INVENTORY_FRESH_HOURS",
-	} {
-		if envLockMap[envKey] == field {
-			if _, ok := os.LookupEnv(envKey); ok {
-				return true
-			}
+// IsFieldLocked returns true if the given JSON field name is pinned by an env
+// var for this org. See GetLockedFields for hasStoredCostRate.
+func IsFieldLocked(field string, hasStoredCostRate bool) bool {
+	if field == "cost_per_gib_month_usd" && hasStoredCostRate {
+		return false
+	}
+	for envKey, fieldName := range envLockMap {
+		if fieldName != field {
+			continue
+		}
+		if config.EnvPinned(envKey) {
+			return true
 		}
 	}
 	return false
+}
+
+// HasStoredCostRate reports whether the org holds a cost rate of its own, i.e.
+// whether ResolveCostPerGiBMonthWithSource would return the tenant value ahead
+// of the environment's.
+func HasStoredCostRate(ctx context.Context, pool *pgxpool.Pool, orgID string) (bool, error) {
+	if pool == nil {
+		return false, nil
+	}
+	var columnValue *float64
+	err := pool.QueryRow(ctx, `
+		SELECT cost_per_gib_month_usd FROM snapshot_settings WHERE org_id = $1`, orgID,
+	).Scan(&columnValue)
+	if err == pgx.ErrNoRows || (err == nil && columnValue == nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("querying snapshot cost rate: %w", err)
+	}
+	_, set := storedCostPerGiBMonth(*columnValue)
+	return set, nil
 }
 
 // ResolveSnapshotSettings resolves snapshot classification settings.
@@ -177,10 +206,12 @@ func ResolveSnapshotSettings(
 
 // resolvedSnapshotSettings carries the resolved rate's provenance alongside the
 // settings, so the Settings API can say whether the rate is one somebody chose
-// (#1092).
+// (#1092), and whether the org still holds a rate of its own — which decides
+// whether the environment's rate is the one in force (#1173).
 type resolvedSnapshotSettings struct {
 	SnapshotSettings
-	costRateSource CostRateSource
+	costRateSource    CostRateSource
+	hasStoredCostRate bool
 }
 
 func resolveSnapshotSettings(
@@ -225,32 +256,36 @@ func resolveSnapshotSettings(
 
 	// Override with env variables (highest priority — locked)
 	if cfg.SnapshotOrphanAgeDays != 0 {
-		if _, ok := os.LookupEnv("ROS_SNAPSHOT_ORPHAN_AGE_DAYS"); ok {
+		if config.EnvPinned("ROS_SNAPSHOT_ORPHAN_AGE_DAYS") {
 			result.OrphanAgeDays = cfg.SnapshotOrphanAgeDays
 		}
 	}
 	if cfg.SnapshotNeverRestoredDays != 0 {
-		if _, ok := os.LookupEnv("ROS_SNAPSHOT_NEVER_RESTORED_DAYS"); ok {
+		if config.EnvPinned("ROS_SNAPSHOT_NEVER_RESTORED_DAYS") {
 			result.NeverRestoredDays = cfg.SnapshotNeverRestoredDays
 		}
 	}
 	if cfg.SnapshotStaleDays != 0 {
-		if _, ok := os.LookupEnv("ROS_SNAPSHOT_STALE_DAYS"); ok {
+		if config.EnvPinned("ROS_SNAPSHOT_STALE_DAYS") {
 			result.StaleDays = cfg.SnapshotStaleDays
 		}
 	}
 	if cfg.SnapshotRedundantThreshold != 0 {
-		if _, ok := os.LookupEnv("ROS_SNAPSHOT_REDUNDANT_THRESHOLD"); ok {
+		if config.EnvPinned("ROS_SNAPSHOT_REDUNDANT_THRESHOLD") {
 			result.RedundantThreshold = cfg.SnapshotRedundantThreshold
 		}
 	}
 	if cfg.SnapshotInventoryFreshHours > 0 {
-		if _, ok := os.LookupEnv("ROS_SNAPSHOT_INVENTORY_FRESH_HOURS"); ok {
+		if config.EnvPinned("ROS_SNAPSHOT_INVENTORY_FRESH_HOURS") {
 			result.InventoryFreshHours = cfg.SnapshotInventoryFreshHours
 		}
 	}
 
-	return resolvedSnapshotSettings{SnapshotSettings: result, costRateSource: costRateSource}, nil
+	return resolvedSnapshotSettings{
+		SnapshotSettings:  result,
+		costRateSource:    costRateSource,
+		hasStoredCostRate: storedCostSet,
+	}, nil
 }
 
 // applyStoredSnapshotThresholds overlays the thresholds the tenant actually set.
@@ -303,7 +338,7 @@ func ResolveCostPerGiBMonthWithSource(
 	if hasStoredValue {
 		return storedValue, CostRateSourceTenant
 	}
-	if _, ok := os.LookupEnv("ROS_SNAPSHOT_COST_PER_GIB_MONTH"); ok {
+	if config.EnvPinned("ROS_SNAPSHOT_COST_PER_GIB_MONTH") {
 		return cfg.SnapshotCostPerGiBMonth, CostRateSourceEnv
 	}
 	if rate, ok := StorageGBUsageRateFromCostData(costData); ok {
@@ -361,7 +396,7 @@ func GetSnapshotSettingsForAPI(ctx context.Context, pool *pgxpool.Pool, orgID st
 		CostPerGiBMonthUSD:       costRate,
 		CostPerGiBMonthUSDSource: resolved.costRateSource,
 		InventoryFreshHours:      resolved.InventoryFreshHours,
-		LockedFields:             engine.LockedFieldsForAPI("snapshot", GetLockedFields()),
+		LockedFields:             engine.LockedFieldsForAPI("snapshot", GetLockedFields(resolved.hasStoredCostRate)),
 		SettingsLocked:           engine.IsSettingsLocked("snapshot"),
 	}, nil
 }
@@ -411,8 +446,20 @@ func UpdateSnapshotSettings(ctx context.Context, pool *pgxpool.Pool, orgID strin
 		return err
 	}
 
-	// Check for locked fields
-	lockedAttempts := lockedFieldsInUpdate(update)
+	// Check for locked fields. The cost-rate lock depends on what the org
+	// currently holds, because a stored rate resolves ahead of the env var
+	// (#1173): with one, the environment is not in force and must not block the
+	// write. Read it only when the update names the field, so the common PUT
+	// still costs one statement.
+	hasStoredCostRate := false
+	if update.CostPerGiBMonthUSD != nil {
+		var err error
+		hasStoredCostRate, err = HasStoredCostRate(ctx, pool, orgID)
+		if err != nil {
+			return err
+		}
+	}
+	lockedAttempts := lockedFieldsInUpdate(update, hasStoredCostRate)
 	if len(lockedAttempts) > 0 {
 		return fmt.Errorf("%w: %v", engine.ErrFieldsLocked, lockedAttempts)
 	}
@@ -486,24 +533,24 @@ func (update SnapshotSettingsUpdate) insertRow() SnapshotSettingsRow {
 	return row
 }
 
-func lockedFieldsInUpdate(update SnapshotSettingsUpdate) []string {
+func lockedFieldsInUpdate(update SnapshotSettingsUpdate, hasStoredCostRate bool) []string {
 	var locked []string
-	if update.OrphanAgeDays != nil && IsFieldLocked("orphan_age_days") {
+	if update.OrphanAgeDays != nil && IsFieldLocked("orphan_age_days", hasStoredCostRate) {
 		locked = append(locked, "orphan_age_days")
 	}
-	if update.NeverRestoredDays != nil && IsFieldLocked("never_restored_days") {
+	if update.NeverRestoredDays != nil && IsFieldLocked("never_restored_days", hasStoredCostRate) {
 		locked = append(locked, "never_restored_days")
 	}
-	if update.StaleDays != nil && IsFieldLocked("stale_days") {
+	if update.StaleDays != nil && IsFieldLocked("stale_days", hasStoredCostRate) {
 		locked = append(locked, "stale_days")
 	}
-	if update.RedundantThreshold != nil && IsFieldLocked("redundant_threshold") {
+	if update.RedundantThreshold != nil && IsFieldLocked("redundant_threshold", hasStoredCostRate) {
 		locked = append(locked, "redundant_threshold")
 	}
-	if update.CostPerGiBMonthUSD != nil && IsFieldLocked("cost_per_gib_month_usd") {
+	if update.CostPerGiBMonthUSD != nil && IsFieldLocked("cost_per_gib_month_usd", hasStoredCostRate) {
 		locked = append(locked, "cost_per_gib_month_usd")
 	}
-	if update.InventoryFreshHours != nil && IsFieldLocked("inventory_fresh_hours") {
+	if update.InventoryFreshHours != nil && IsFieldLocked("inventory_fresh_hours", hasStoredCostRate) {
 		locked = append(locked, "inventory_fresh_hours")
 	}
 	return locked

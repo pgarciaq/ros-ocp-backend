@@ -335,10 +335,11 @@ exposed for list filtering when tag sync is enabled.
 Startup validation (`ValidateConfig`) logs **warnings** (non-fatal) when: internal tags auth is enabled without `ROS_TAGS_ALLOWED_SERVICE_ACCOUNTS`; CORS origins are empty or `*` in production; or `ROS_INTERNAL_ALLOWED_ORGS` is set while `ROS_INTERNAL_TAGS_AUTH_REQUIRED=false`.
 
 Quota percentage pins are validated by `engine.ValidateThresholdEnvConfig()` (called from service startup) and are
-**fatal** when invalid: both resolvers treat a non-positive high/medium value (and a negative headroom) as "unset" and
-fall back to the platform default, while `locked_fields` still reports the field as pinned — the tenant is refused a
-value that is not in force and the typo never surfaces. A non-integer or out-of-range `ROS_QUOTA_*` /
-`ROS_CLUSTER_QUOTA_*` value stops startup with the variable, field and accepted range named.
+**fatal** when invalid. Without the guard a resolver treats a non-positive high/medium value (and a negative
+headroom) as "unset" and falls back to the platform default, while `locked_fields` still reports the field as pinned —
+the tenant is refused a value that is not in force and the typo never surfaces. A non-integer, non-finite or
+out-of-range `ROS_QUOTA_*` / `ROS_CLUSTER_QUOTA_*` value stops startup with the variable, field and accepted range
+named; the same guard bounds `ROS_OOM_BASE_BUMP` to `(0, 1.0]` and `ROS_OOM_MAX_BUMP` to `[1.0, 5.0]`.
 
 Koku pushes resolved namespace tags via `POST /api/cost-management/v1/internal/tags/sync`
 using `Authorization: Bearer <service-account-token>`. Sync freshness is available at
@@ -430,8 +431,8 @@ denied requests. Alert when this rises unexpectedly.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ROS_OOM_BASE_BUMP` | `0.15` | Log-scaling factor for post-OOM memory bump. |
-| `ROS_OOM_MAX_BUMP` | `1.60` | Maximum memory bump multiplier after OOM kills. |
+| `ROS_OOM_BASE_BUMP` | `0.15` | Log-scaling factor for post-OOM memory bump. Accepted range `(0, 1.0]`; anything else stops startup. |
+| `ROS_OOM_MAX_BUMP` | `1.60` | Maximum memory bump multiplier after OOM kills. Accepted range `[1.0, 5.0]`; anything else stops startup. |
 
 ---
 
@@ -461,6 +462,13 @@ See [idle-detection.md](../features/idle-detection.md).
 Platform-wide defaults for sizing and classification. Each can lock the
 corresponding Settings API field when set. Full descriptions and tenant
 override behavior: [configurability.md](../../docs-site/architecture/configurability.md).
+
+**A variable locks a field only when it holds a non-empty value.** An exported
+but empty value (`ROS_QUOTA_HEADROOM_PERCENT=`) is treated as unset: the
+compiled default applies, the field stays out of `locked_fields`, and a tenant
+`PUT` is accepted. The same rule governs the snapshot, quota, cluster-quota,
+idle, VM and HCP settings, so a stray empty value in a deployment file cannot
+report a lock that does not lock.
 
 ### Container
 

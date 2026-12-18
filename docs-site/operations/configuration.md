@@ -283,8 +283,8 @@ See [features/tag-filtering.md](../features/tag-filtering.md).
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `ROS_OOM_BASE_BUMP` | `0.15` | Log-scaling factor for post-OOM memory bump. |
-| `ROS_OOM_MAX_BUMP` | `1.60` | Maximum memory bump multiplier after OOM kills. |
+| `ROS_OOM_BASE_BUMP` | `0.15` | Log-scaling factor for post-OOM memory bump. Accepted range `(0, 1.0]`; anything else stops startup. |
+| `ROS_OOM_MAX_BUMP` | `1.60` | Maximum memory bump multiplier after OOM kills. Accepted range `[1.0, 5.0]`; anything else stops startup. |
 
 ---
 
@@ -312,6 +312,13 @@ See [idle-detection.md](../features/idle-detection.md).
 Platform-wide defaults for sizing and classification. Each can lock the
 corresponding Settings API field when set. Full descriptions and tenant
 override behavior: [configurability.md](../architecture/configurability.md).
+
+**A variable locks a field only when it holds a non-empty value.** An exported
+but empty value (`ROS_QUOTA_HEADROOM_PERCENT=`) is treated as unset: the
+compiled default applies, the field stays out of `locked_fields`, and a tenant
+`PUT` is accepted. The same rule governs the snapshot, quota, cluster-quota,
+idle, VM and HCP settings, so a stray empty value in a deployment file cannot
+report a lock that does not lock.
 
 ### Container
 

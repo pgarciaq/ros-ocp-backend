@@ -1,8 +1,6 @@
 package vm
 
 import (
-	"os"
-
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 )
 
@@ -23,184 +21,184 @@ func VMRecConfigResolved() VMRecConfig {
 }
 
 func applyVMEnvLocks(base VMRecConfig, cfg *config.Config) VMRecConfig {
-	if _, ok := os.LookupEnv("ROS_VM_CPU_PERCENTILE_COST"); ok {
+	if config.EnvPinned("ROS_VM_CPU_PERCENTILE_COST") {
 		base.CPUPercentileCost = cfg.VMCPUPercentileCost
 	}
-	if _, ok := os.LookupEnv("ROS_VM_CPU_PERCENTILE_PERF"); ok {
+	if config.EnvPinned("ROS_VM_CPU_PERCENTILE_PERF") {
 		base.CPUPercentilePerf = cfg.VMCPUPercentilePerf
 	}
-	if _, ok := os.LookupEnv("ROS_VM_CPU_MARGIN_MIN"); ok {
+	if config.EnvPinned("ROS_VM_CPU_MARGIN_MIN") {
 		base.CPUMarginMin = cfg.VMCPUMarginMin
 	}
-	if _, ok := os.LookupEnv("ROS_VM_CPU_MARGIN_MAX"); ok {
+	if config.EnvPinned("ROS_VM_CPU_MARGIN_MAX") {
 		base.CPUMarginMax = cfg.VMCPUMarginMax
 	}
-	if _, ok := os.LookupEnv("ROS_VM_CPU_ADAPTIVE_MARGIN_ENABLED"); ok {
+	if config.EnvPinned("ROS_VM_CPU_ADAPTIVE_MARGIN_ENABLED") {
 		base.CPUAdaptiveMarginEnabled = cfg.VMCPUAdaptiveMarginEnabled
 	}
-	if _, ok := os.LookupEnv("ROS_VM_MEM_MARGIN_MIN"); ok {
+	if config.EnvPinned("ROS_VM_MEM_MARGIN_MIN") {
 		base.MemMarginMin = cfg.VMMemMarginMin
 	}
-	if _, ok := os.LookupEnv("ROS_VM_DOWNSIZE_HYSTERESIS_RATIO"); ok {
+	if config.EnvPinned("ROS_VM_DOWNSIZE_HYSTERESIS_RATIO") {
 		base.DownsizeHysteresisRatio = cfg.VMDownsizeHysteresisRatio
 	}
-	if _, ok := os.LookupEnv("ROS_VM_MIN_VCPU_CHANGE"); ok {
+	if config.EnvPinned("ROS_VM_MIN_VCPU_CHANGE") {
 		base.MinVCPUChange = cfg.VMMinVCPUChange
 	}
-	if _, ok := os.LookupEnv("ROS_VM_MIN_GIB_CHANGE"); ok {
+	if config.EnvPinned("ROS_VM_MIN_GIB_CHANGE") {
 		base.MinGiBChange = cfg.VMMinGiBChange
 	}
-	if _, ok := os.LookupEnv("ROS_VM_IDLE_CPU_MC"); ok {
+	if config.EnvPinned("ROS_VM_IDLE_CPU_MC") {
 		base.IdleCPUMC = cfg.VMIdleCPUMC
 	}
-	if _, ok := os.LookupEnv("ROS_VM_IDLE_MEMORY_MIB"); ok {
+	if config.EnvPinned("ROS_VM_IDLE_MEMORY_MIB") {
 		base.IdleMemoryMiB = cfg.VMIdleMemoryMiB
 	}
-	if _, ok := os.LookupEnv("ROS_VM_IDLE_CPU_MC_WINDOWS"); ok {
+	if config.EnvPinned("ROS_VM_IDLE_CPU_MC_WINDOWS") {
 		base.IdleCPUMCWindows = cfg.VMIdleCPUMCWindows
 	}
-	if _, ok := os.LookupEnv("ROS_VM_IDLE_MEMORY_MIB_WINDOWS"); ok {
+	if config.EnvPinned("ROS_VM_IDLE_MEMORY_MIB_WINDOWS") {
 		base.IdleMemoryMiBWindows = cfg.VMIdleMemoryMiBWindows
 	}
-	if _, ok := os.LookupEnv("ROS_VM_LINUX_MEMORY_FLOOR_GIB"); ok {
+	if config.EnvPinned("ROS_VM_LINUX_MEMORY_FLOOR_GIB") {
 		base.LinuxMemoryFloorGiB = cfg.VMLinuxMemoryFloorGiB
 	}
-	if _, ok := os.LookupEnv("ROS_VM_WINDOWS_MEMORY_FLOOR_GIB"); ok {
+	if config.EnvPinned("ROS_VM_WINDOWS_MEMORY_FLOOR_GIB") {
 		base.WindowsMemoryFloorGiB = cfg.VMWindowsMemoryFloorGiB
 	}
-	if _, ok := os.LookupEnv("ROS_VM_DISK_PROJECTION_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_DISK_PROJECTION_DAYS") {
 		base.DiskProjectionWindowDays = cfg.VMDiskProjectionDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_DISK_HEADROOM_PCT"); ok {
+	if config.EnvPinned("ROS_VM_DISK_HEADROOM_PCT") {
 		base.DiskHeadroomPct = cfg.VMDiskHeadroomPct
 	}
-	if _, ok := os.LookupEnv("ROS_VM_DISK_ROUND_STEP_GIB"); ok {
+	if config.EnvPinned("ROS_VM_DISK_ROUND_STEP_GIB") {
 		base.DiskRoundStepGiB = cfg.VMDiskRoundStepGiB
 	}
-	if _, ok := os.LookupEnv("ROS_VM_DISK_MIN_GROWTH_MIB_PER_DAY"); ok {
+	if config.EnvPinned("ROS_VM_DISK_MIN_GROWTH_MIB_PER_DAY") {
 		base.DiskMinGrowthMiBPerDay = cfg.VMDiskMinGrowthMiBPerDay
 	}
-	if _, ok := os.LookupEnv("ROS_VM_HIGH_IOPS_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_HIGH_IOPS_THRESHOLD") {
 		base.HighIOPSThreshold = cfg.VMHighIOPSThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_IO_SEQUENTIAL_THRESHOLD_BYTES"); ok {
+	if config.EnvPinned("ROS_VM_IO_SEQUENTIAL_THRESHOLD_BYTES") {
 		base.IOSequentialThresholdBytes = cfg.VMIOSequentialThresholdBytes
 	}
-	if _, ok := os.LookupEnv("ROS_VM_IO_RANDOM_THRESHOLD_BYTES"); ok {
+	if config.EnvPinned("ROS_VM_IO_RANDOM_THRESHOLD_BYTES") {
 		base.IORandomThresholdBytes = cfg.VMIORandomThresholdBytes
 	}
-	if _, ok := os.LookupEnv("ROS_VM_IO_MIN_IOPS_CLASSIFICATION"); ok {
+	if config.EnvPinned("ROS_VM_IO_MIN_IOPS_CLASSIFICATION") {
 		base.IOMinIOPSForClassification = cfg.VMIOMinIOPSClassification
 	}
-	if _, ok := os.LookupEnv("ROS_VM_ENABLE_INSTANCE_TYPE_MATCHING"); ok {
+	if config.EnvPinned("ROS_VM_ENABLE_INSTANCE_TYPE_MATCHING") {
 		base.EnableInstanceTypeMatching = cfg.VMEnableInstanceTypeMatching
 	}
-	if _, ok := os.LookupEnv("ROS_VM_ABANDONED_MIN_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_ABANDONED_MIN_DAYS") {
 		base.AbandonedMinDays = cfg.VMAbandonedMinDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_WINDOWS_KERNEL_RESERVE_GIB"); ok {
+	if config.EnvPinned("ROS_VM_WINDOWS_KERNEL_RESERVE_GIB") {
 		base.WindowsKernelReserveGiB = cfg.VMWindowsKernelReserveGiB
 	}
-	if _, ok := os.LookupEnv("ROS_VM_DOWNSIZE_STABILITY_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_DOWNSIZE_STABILITY_DAYS") {
 		base.DownsizeStabilityDays = cfg.VMDownsizeStabilityDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_CRASH_LOOP_RESTART_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_CRASH_LOOP_RESTART_THRESHOLD") {
 		base.CrashLoopRestartThreshold = cfg.VMCrashLoopRestartThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_IDLE_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_GPU_IDLE_THRESHOLD") {
 		base.GPUIdleThreshold = cfg.VMGPUIdleThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_UNDERUTIL_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_GPU_UNDERUTIL_THRESHOLD") {
 		base.GPUUnderutilThreshold = cfg.VMGPUUnderutilThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_COMPUTE_SATURATION_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_GPU_COMPUTE_SATURATION_THRESHOLD") {
 		base.GPUComputeSaturationThreshold = cfg.VMGPUComputeSaturationThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_FB_SATURATION_MIB"); ok {
+	if config.EnvPinned("ROS_VM_GPU_FB_SATURATION_MIB") {
 		base.GPUFBSaturationMiB = cfg.VMGPUFBSaturationMiB
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_TIMESLICE_MIN_REPLICAS"); ok {
+	if config.EnvPinned("ROS_VM_GPU_TIMESLICE_MIN_REPLICAS") {
 		base.GPUTimeSliceMinReplicas = cfg.VMGPUTimeSliceMinReplicas
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_TIMESLICE_MAX_REPLICAS"); ok {
+	if config.EnvPinned("ROS_VM_GPU_TIMESLICE_MAX_REPLICAS") {
 		base.GPUTimeSliceMaxReplicas = cfg.VMGPUTimeSliceMaxReplicas
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_TIMESLICE_FB_SAFETY_BP"); ok {
+	if config.EnvPinned("ROS_VM_GPU_TIMESLICE_FB_SAFETY_BP") {
 		base.GPUTimeSliceFBSafetyThresholdBP = cfg.VMGPUTimeSliceFBSafetyBP
 	}
-	if _, ok := os.LookupEnv("ROS_VM_GPU_TIMESLICE_DRAM_PENALTY_BP"); ok {
+	if config.EnvPinned("ROS_VM_GPU_TIMESLICE_DRAM_PENALTY_BP") {
 		base.GPUTimeSliceDRAMPenaltyThresholdBP = cfg.VMGPUTimeSliceDRAMPenaltyBP
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_THROUGHPUT_THRESHOLD_BPS"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_THROUGHPUT_THRESHOLD_BPS") {
 		base.NetworkThroughputThresholdBPS = cfg.VMNetworkThroughputThresholdBPS
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_PPS_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_PPS_THRESHOLD") {
 		base.NetworkPPSThreshold = cfg.VMNetworkPPSThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_DROP_RATIO_BP"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_DROP_RATIO_BP") {
 		base.NetworkDropRatioBP = cfg.VMNetworkDropRatioBP
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_SUSTAINED_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_SUSTAINED_DAYS") {
 		base.NetworkSustainedDays = cfg.VMNetworkSustainedDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_ENABLE_NETWORK_SERIES"); ok {
+	if config.EnvPinned("ROS_VM_ENABLE_NETWORK_SERIES") {
 		base.EnableNetworkSeries = cfg.VMEnableNetworkSeries
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_QOS_ENABLED"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_QOS_ENABLED") {
 		base.NetworkQoSEnabled = cfg.VMNetworkQoSEnabled
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_QOS_SRIOV_DROP_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_QOS_SRIOV_DROP_THRESHOLD") {
 		base.NetworkQoSSRIOVDropThreshold = cfg.VMNetworkQoSSRIOVDropThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_QOS_SRIOV_THROUGHPUT_BPS"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_QOS_SRIOV_THROUGHPUT_BPS") {
 		base.NetworkQoSSRIOVThroughputBPS = cfg.VMNetworkQoSSRIOVThroughputBPS
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NETWORK_QOS_DPDK_PPS_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_NETWORK_QOS_DPDK_PPS_THRESHOLD") {
 		base.NetworkQoSDPDKPPSThreshold = cfg.VMNetworkQoSDPDKPPSThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_STORAGE_TIERING_ENABLED"); ok {
+	if config.EnvPinned("ROS_VM_STORAGE_TIERING_ENABLED") {
 		base.StorageTieringEnabled = cfg.VMStorageTieringEnabled
 	}
-	if _, ok := os.LookupEnv("ROS_VM_STORAGE_TIERING_MIN_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_STORAGE_TIERING_MIN_DAYS") {
 		base.StorageTieringMinDays = cfg.VMStorageTieringMinDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_STORAGE_TIERING_COLD_MIN_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_STORAGE_TIERING_COLD_MIN_DAYS") {
 		base.StorageTieringColdMinDays = cfg.VMStorageTieringColdMinDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_STORAGE_TIERING_IOPS_MIN_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_STORAGE_TIERING_IOPS_MIN_DAYS") {
 		base.StorageTieringIOPSMinDays = cfg.VMStorageTieringIOPSMinDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_STORAGE_TIERING_THROUGHPUT_MIN_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_STORAGE_TIERING_THROUGHPUT_MIN_DAYS") {
 		base.StorageTieringThroughputMinDays = cfg.VMStorageTieringThroughputMinDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_STORAGE_TIERING_HIGH_IOPS_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_STORAGE_TIERING_HIGH_IOPS_THRESHOLD") {
 		base.StorageTieringHighIOPSThreshold = cfg.VMStorageTieringHighIOPSThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_VM_STORAGE_TIERING_HIGH_THROUGHPUT_BPS"); ok {
+	if config.EnvPinned("ROS_VM_STORAGE_TIERING_HIGH_THROUGHPUT_BPS") {
 		base.StorageTieringHighThroughputBPS = cfg.VMStorageTieringHighThroughputBPS
 	}
-	if _, ok := os.LookupEnv("ROS_VM_ENABLE_PLACEMENT_CHECKS"); ok {
+	if config.EnvPinned("ROS_VM_ENABLE_PLACEMENT_CHECKS") {
 		base.EnablePlacementChecks = cfg.VMEnablePlacementChecks
 	}
-	if _, ok := os.LookupEnv("ROS_VM_PLACEMENT_SKEW_RATIO"); ok {
+	if config.EnvPinned("ROS_VM_PLACEMENT_SKEW_RATIO") {
 		base.PlacementSkewRatio = cfg.VMPlacementSkewRatio
 	}
-	if _, ok := os.LookupEnv("ROS_VM_ENABLE_SHARED_PVC_CORRELATION"); ok {
+	if config.EnvPinned("ROS_VM_ENABLE_SHARED_PVC_CORRELATION") {
 		base.EnableSharedPVCCorrelation = cfg.VMEnableSharedPVCCorrelation
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NUMA_NODE_MEMORY_GIB"); ok {
+	if config.EnvPinned("ROS_VM_NUMA_NODE_MEMORY_GIB") {
 		base.NUMANodeMemoryGiB = cfg.VMNUMANodeMemoryGiB
 	}
-	if _, ok := os.LookupEnv("ROS_VM_NUMA_ASSUMED_SOCKETS"); ok {
+	if config.EnvPinned("ROS_VM_NUMA_ASSUMED_SOCKETS") {
 		base.NUMAAssumedSockets = cfg.VMNUMAAssumedSockets
 	}
-	if _, ok := os.LookupEnv("ROS_VM_ENABLE_POWER_SCHEDULE"); ok {
+	if config.EnvPinned("ROS_VM_ENABLE_POWER_SCHEDULE") {
 		base.EnablePowerSchedule = cfg.VMEnablePowerSchedule
 	}
-	if _, ok := os.LookupEnv("ROS_VM_POWER_OFF_MIN_IDLE_DAYS"); ok {
+	if config.EnvPinned("ROS_VM_POWER_OFF_MIN_IDLE_DAYS") {
 		base.PowerOffMinIdleDays = cfg.VMPowerOffMinIdleDays
 	}
-	if _, ok := os.LookupEnv("ROS_VM_POWER_OFF_IDLE_RATIO_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_VM_POWER_OFF_IDLE_RATIO_THRESHOLD") {
 		base.PowerOffIdleRatioThreshold = cfg.VMPowerOffIdleRatioThreshold
 	}
 	return base

@@ -23,6 +23,10 @@ func TestValidateThresholdEnvConfig(t *testing.T) {
 		"ROS_CLUSTER_QUOTA_HEADROOM_PERCENT",
 		"ROS_CLUSTER_QUOTA_HIGH_RISK_THRESHOLD_PERCENT",
 		"ROS_CLUSTER_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT",
+		// Same startup gate, same rule: an ambient OOM multiplier must not
+		// leak into a quota-only case (#1173).
+		"ROS_OOM_BASE_BUMP",
+		"ROS_OOM_MAX_BUMP",
 	}
 	clearAll := func(t *testing.T) {
 		t.Helper()

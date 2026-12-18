@@ -41,6 +41,14 @@ func UpsertBusinessHoursSchedule(ctx context.Context, pool *pgxpool.Pool, sched 
 	return bhschedule.UpsertSchedule(ctx, pool, sched)
 }
 
+// UpsertBusinessHoursScheduleRequested inserts or updates a schedule row,
+// leaving a stored `enabled` alone when the caller omitted it. See
+// bhschedule.UpsertScheduleRequested for why the decision lives in the
+// statement (#1173, V21-LEG5-API-B-05).
+func UpsertBusinessHoursScheduleRequested(ctx context.Context, pool *pgxpool.Pool, sched BusinessHoursSchedule, requestedEnabled *bool) (bool, error) {
+	return bhschedule.UpsertScheduleRequested(ctx, pool, sched, requestedEnabled)
+}
+
 // LoadBusinessHoursScheduleAtScope returns the row stored at exactly this
 // scope, or nil when the scope inherits (or has no row yet).
 func LoadBusinessHoursScheduleAtScope(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, namespace string) (*BusinessHoursSchedule, error) {

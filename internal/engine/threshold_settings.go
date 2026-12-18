@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
@@ -310,208 +309,208 @@ func InitThresholdDefaults(cfg *config.Config) {
 }
 
 func applyContainerEnvLocks(base SizingThresholdSettings, cfg *config.Config) SizingThresholdSettings {
-	if _, ok := os.LookupEnv("ROS_CONTAINER_CPU_COST_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_CONTAINER_CPU_COST_PERCENTILE") {
 		base.CPUCostPercentile = cfg.ContainerCPUCostPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_CPU_PERF_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_CONTAINER_CPU_PERF_PERCENTILE") {
 		base.CPUPerfPercentile = cfg.ContainerCPUPerfPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_MEM_COST_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_CONTAINER_MEM_COST_PERCENTILE") {
 		base.MemCostPercentile = cfg.ContainerMemCostPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_MEM_PERF_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_CONTAINER_MEM_PERF_PERCENTILE") {
 		base.MemPerfPercentile = cfg.ContainerMemPerfPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_MIN_MARGIN"); ok {
+	if config.EnvPinned("ROS_CONTAINER_MIN_MARGIN") {
 		base.MinMargin = cfg.ContainerMinMargin
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_MAX_MARGIN"); ok {
+	if config.EnvPinned("ROS_CONTAINER_MAX_MARGIN") {
 		base.MaxMargin = cfg.ContainerMaxMargin
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_LIMIT_MULTIPLIER"); ok {
+	if config.EnvPinned("ROS_CONTAINER_LIMIT_MULTIPLIER") {
 		base.LimitMultiplier = cfg.ContainerLimitMultiplier
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_CPU_FLOOR_MC"); ok {
+	if config.EnvPinned("ROS_CONTAINER_CPU_FLOOR_MC") {
 		base.CPUFloorMC = cfg.ContainerCPUFloorMC
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_MEM_FLOOR_KIB"); ok {
+	if config.EnvPinned("ROS_CONTAINER_MEM_FLOOR_KIB") {
 		base.MemFloorKiB = cfg.ContainerMemFloorKiB
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_IDLE_CPU_THRESHOLD_MC"); ok {
+	if config.EnvPinned("ROS_CONTAINER_IDLE_CPU_THRESHOLD_MC") {
 		base.IdleCPUThresholdMC = cfg.ContainerIdleCPUThresholdMC
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_IDLE_MEM_THRESHOLD_KIB"); ok {
+	if config.EnvPinned("ROS_CONTAINER_IDLE_MEM_THRESHOLD_KIB") {
 		base.IdleMemThresholdKiB = cfg.ContainerIdleMemThresholdKiB
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_MEM_TREND_SLOPE_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_CONTAINER_MEM_TREND_SLOPE_THRESHOLD") {
 		base.MemTrendSlopeThreshold = cfg.ContainerMemTrendSlopeThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_LOW_CONFIDENCE_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_CONTAINER_LOW_CONFIDENCE_THRESHOLD") {
 		base.LowConfidenceThreshold = cfg.ContainerLowConfidenceThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_CONTAINER_SPARSE_DATA_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_CONTAINER_SPARSE_DATA_THRESHOLD") {
 		base.SparseDataThreshold = cfg.ContainerSparseDataThreshold
 	}
 	return base
 }
 
 func applyNamespaceEnvLocks(base SizingThresholdSettings, cfg *config.Config) SizingThresholdSettings {
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_CPU_COST_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_CPU_COST_PERCENTILE") {
 		base.CPUCostPercentile = cfg.NamespaceCPUCostPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_CPU_PERF_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_CPU_PERF_PERCENTILE") {
 		base.CPUPerfPercentile = cfg.NamespaceCPUPerfPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_MEM_COST_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_MEM_COST_PERCENTILE") {
 		base.MemCostPercentile = cfg.NamespaceMemCostPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_MEM_PERF_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_MEM_PERF_PERCENTILE") {
 		base.MemPerfPercentile = cfg.NamespaceMemPerfPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_MIN_MARGIN"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_MIN_MARGIN") {
 		base.MinMargin = cfg.NamespaceMinMargin
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_MAX_MARGIN"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_MAX_MARGIN") {
 		base.MaxMargin = cfg.NamespaceMaxMargin
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_LIMIT_MULTIPLIER"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_LIMIT_MULTIPLIER") {
 		base.LimitMultiplier = cfg.NamespaceLimitMultiplier
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_CPU_FLOOR_MC"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_CPU_FLOOR_MC") {
 		base.CPUFloorMC = cfg.NamespaceCPUFloorMC
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_MEM_FLOOR_KIB"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_MEM_FLOOR_KIB") {
 		base.MemFloorKiB = cfg.NamespaceMemFloorKiB
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_IDLE_CPU_THRESHOLD_MC"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_IDLE_CPU_THRESHOLD_MC") {
 		base.IdleCPUThresholdMC = cfg.NamespaceIdleCPUThresholdMC
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_IDLE_MEM_THRESHOLD_KIB"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_IDLE_MEM_THRESHOLD_KIB") {
 		base.IdleMemThresholdKiB = cfg.NamespaceIdleMemThresholdKiB
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_MEM_TREND_SLOPE_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_MEM_TREND_SLOPE_THRESHOLD") {
 		base.MemTrendSlopeThreshold = cfg.NamespaceMemTrendSlopeThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_LOW_CONFIDENCE_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_LOW_CONFIDENCE_THRESHOLD") {
 		base.LowConfidenceThreshold = cfg.NamespaceLowConfidenceThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_NAMESPACE_SPARSE_DATA_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_NAMESPACE_SPARSE_DATA_THRESHOLD") {
 		base.SparseDataThreshold = cfg.NamespaceSparseDataThreshold
 	}
 	return base
 }
 
 func applyNodeEnvLocks(base NodeThresholdSettings, cfg *config.Config) NodeThresholdSettings {
-	if _, ok := os.LookupEnv("ROS_NODE_UNDERUTIL_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_NODE_UNDERUTIL_THRESHOLD") {
 		base.UnderutilThreshold = cfg.NodeUnderutilThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_OVERCOMMIT_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_NODE_OVERCOMMIT_THRESHOLD") {
 		base.OvercommitThreshold = cfg.NodeOvercommitThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_ALLOCATABLE_FACTOR"); ok {
+	if config.EnvPinned("ROS_NODE_ALLOCATABLE_FACTOR") {
 		base.AllocatableFactor = cfg.NodeAllocatableFactor
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_STRANDED_IMBALANCE_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_NODE_STRANDED_IMBALANCE_THRESHOLD") {
 		base.StrandedImbalanceThreshold = cfg.NodeStrandedImbalanceThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_EMA_ALPHA"); ok {
+	if config.EnvPinned("ROS_NODE_EMA_ALPHA") {
 		base.EMAAlpha = cfg.NodeEMAAlpha
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_COST_TARGET_UTILIZATION"); ok {
+	if config.EnvPinned("ROS_NODE_COST_TARGET_UTILIZATION") {
 		base.CostTargetUtilization = cfg.NodeCostTargetUtilization
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_PERF_TARGET_UTILIZATION"); ok {
+	if config.EnvPinned("ROS_NODE_PERF_TARGET_UTILIZATION") {
 		base.PerfTargetUtilization = cfg.NodePerfTargetUtilization
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_PERF_CONSOLIDATION_HEADROOM_MULTIPLIER"); ok {
+	if config.EnvPinned("ROS_NODE_PERF_CONSOLIDATION_HEADROOM_MULTIPLIER") {
 		base.PerfConsolidationHeadroomMultiplier = cfg.NodePerfConsolidationHeadroomMultiplier
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_TREND_MIN_DAYS"); ok {
+	if config.EnvPinned("ROS_NODE_TREND_MIN_DAYS") {
 		base.TrendMinDays = cfg.NodeTrendMinDays
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_ZOMBIE_CPU_MC"); ok {
+	if config.EnvPinned("ROS_NODE_ZOMBIE_CPU_MC") {
 		base.ZombieCPUP95MC = cfg.NodeZombieCPUP95MC
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_ZOMBIE_MAX_PODS"); ok {
+	if config.EnvPinned("ROS_NODE_ZOMBIE_MAX_PODS") {
 		base.ZombieMaxPods = cfg.NodeZombieMaxPods
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_IDLE_CPU_UTIL_PCT"); ok {
+	if config.EnvPinned("ROS_NODE_IDLE_CPU_UTIL_PCT") {
 		base.IdleCPUUtilPct = cfg.NodeIdleCPUUtilPct
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_IDLE_MEM_UTIL_PCT"); ok {
+	if config.EnvPinned("ROS_NODE_IDLE_MEM_UTIL_PCT") {
 		base.IdleMemUtilPct = cfg.NodeIdleMemUtilPct
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_IDLE_MAX_PODS"); ok {
+	if config.EnvPinned("ROS_NODE_IDLE_MAX_PODS") {
 		base.IdleMaxPods = cfg.NodeIdleMaxPods
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_POD_HEADROOM_CONSOLIDATION_GATE"); ok {
+	if config.EnvPinned("ROS_NODE_POD_HEADROOM_CONSOLIDATION_GATE") {
 		base.PodHeadroomConsolidationGate = cfg.NodePodHeadroomConsolidationGate
 	}
-	if _, ok := os.LookupEnv("ROS_NODE_POD_HEADROOM_NOTIFICATION_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_NODE_POD_HEADROOM_NOTIFICATION_THRESHOLD") {
 		base.PodHeadroomNotificationThreshold = cfg.NodePodHeadroomNotificationThreshold
 	}
 	return base
 }
 
 func applyGPUEnvLocks(base GPUThresholdSettings, cfg *config.Config) GPUThresholdSettings {
-	if _, ok := os.LookupEnv("ROS_GPU_IDLE_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_IDLE_THRESHOLD") {
 		base.IdleThreshold = cfg.GPUIdleThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_UNDERUTILIZED_SM_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_UNDERUTILIZED_SM_THRESHOLD") {
 		base.UnderutilizedSM = cfg.GPUUnderutilizedSMThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_UNDERUTILIZED_TENSOR_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_UNDERUTILIZED_TENSOR_THRESHOLD") {
 		base.UnderutilizedTensor = cfg.GPUUnderutilizedTensorThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_MEMBOUND_DRAM_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_MEMBOUND_DRAM_THRESHOLD") {
 		base.MemBoundDRAM = cfg.GPUMemBoundDRAMThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_MEMBOUND_TENSOR_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_MEMBOUND_TENSOR_THRESHOLD") {
 		base.MemBoundTensor = cfg.GPUMemBoundTensorThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_FB_HEADROOM_FACTOR"); ok {
+	if config.EnvPinned("ROS_GPU_FB_HEADROOM_FACTOR") {
 		base.FBHeadroomFactor = cfg.GPUFBHeadroomFactor
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_COMPUTE_BOUND_DRAM_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_COMPUTE_BOUND_DRAM_THRESHOLD") {
 		base.ComputeBoundDRAMThreshold = cfg.GPUComputeBoundDRAMThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_MIG_FB_PERCENTILE"); ok {
+	if config.EnvPinned("ROS_GPU_MIG_FB_PERCENTILE") {
 		base.MIGFBPercentile = cfg.GPUMIGFBPercentile
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_CONFIDENCE_DAYS_TIER1"); ok {
+	if config.EnvPinned("ROS_GPU_CONFIDENCE_DAYS_TIER1") {
 		base.ConfidenceDaysTier1 = cfg.GPUConfidenceDaysTier1
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_CONFIDENCE_DAYS_TIER2"); ok {
+	if config.EnvPinned("ROS_GPU_CONFIDENCE_DAYS_TIER2") {
 		base.ConfidenceDaysTier2 = cfg.GPUConfidenceDaysTier2
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_CONFIDENCE_DAYS_TIER3"); ok {
+	if config.EnvPinned("ROS_GPU_CONFIDENCE_DAYS_TIER3") {
 		base.ConfidenceDaysTier3 = cfg.GPUConfidenceDaysTier3
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_SPIKE_RATIO_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_SPIKE_RATIO_THRESHOLD") {
 		base.SpikeRatioThreshold = cfg.GPUSpikeRatioThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_SPIKE_CONFIDENCE_PENALTY"); ok {
+	if config.EnvPinned("ROS_GPU_SPIKE_CONFIDENCE_PENALTY") {
 		base.SpikeConfidencePenalty = cfg.GPUSpikeConfidencePenalty
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_NO_PROFILING_CONFIDENCE_FACTOR"); ok {
+	if config.EnvPinned("ROS_GPU_NO_PROFILING_CONFIDENCE_FACTOR") {
 		base.NoProfilingConfidenceFactor = cfg.GPUNoProfilingConfidenceFactor
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_TIMESLICING_MAJORITY_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_GPU_TIMESLICING_MAJORITY_THRESHOLD") {
 		base.TimeslicingMajorityThreshold = cfg.GPUTimeslicingMajorityThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_TIMESLICING_MIN_REPLICAS"); ok {
+	if config.EnvPinned("ROS_GPU_TIMESLICING_MIN_REPLICAS") {
 		base.TimeslicingMinReplicas = cfg.GPUTimeslicingMinReplicas
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_TIMESLICING_MAX_REPLICAS"); ok {
+	if config.EnvPinned("ROS_GPU_TIMESLICING_MAX_REPLICAS") {
 		base.TimeslicingMaxReplicas = cfg.GPUTimeslicingMaxReplicas
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_TIMESLICING_BASE_PENALTY"); ok {
+	if config.EnvPinned("ROS_GPU_TIMESLICING_BASE_PENALTY") {
 		base.TimeslicingBasePenalty = cfg.GPUTimeslicingBasePenalty
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_TIMESLICING_IMPACTED_WEIGHT"); ok {
+	if config.EnvPinned("ROS_GPU_TIMESLICING_IMPACTED_WEIGHT") {
 		base.TimeslicingImpactedWeight = cfg.GPUTimeslicingImpactedWeight
 	}
-	if _, ok := os.LookupEnv("ROS_GPU_NODE_FRESHNESS_DAYS"); ok {
+	if config.EnvPinned("ROS_GPU_NODE_FRESHNESS_DAYS") {
 		base.NodeFreshnessDays = cfg.GPUNodeFreshnessDays
 	}
 	normalizeGPUThresholdSettings(&base)
@@ -519,22 +518,22 @@ func applyGPUEnvLocks(base GPUThresholdSettings, cfg *config.Config) GPUThreshol
 }
 
 func applyPVCEnvLocks(base PVCThresholdSettings, cfg *config.Config) PVCThresholdSettings {
-	if _, ok := os.LookupEnv("ROS_PVC_OVERSIZED_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_PVC_OVERSIZED_THRESHOLD") {
 		base.OversizedThreshold = cfg.PVCOversizedThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_PVC_NEAR_FULL_THRESHOLD"); ok {
+	if config.EnvPinned("ROS_PVC_NEAR_FULL_THRESHOLD") {
 		base.NearFullThreshold = cfg.PVCNearFullThreshold
 	}
-	if _, ok := os.LookupEnv("ROS_PVC_MIN_TREND_DAYS"); ok {
+	if config.EnvPinned("ROS_PVC_MIN_TREND_DAYS") {
 		base.MinTrendDays = cfg.PVCMinTrendDays
 	}
-	if _, ok := os.LookupEnv("ROS_PVC_RECOMMENDED_SIZE_MULTIPLIER"); ok {
+	if config.EnvPinned("ROS_PVC_RECOMMENDED_SIZE_MULTIPLIER") {
 		base.RecommendedSizeMultiplier = cfg.PVCRecommendedSizeMultiplier
 	}
-	if _, ok := os.LookupEnv("ROS_PVC_MIN_RECOMMENDED_GIB"); ok {
+	if config.EnvPinned("ROS_PVC_MIN_RECOMMENDED_GIB") {
 		base.MinRecommendedGiB = cfg.PVCMinRecommendedGiB
 	}
-	if _, ok := os.LookupEnv("ROS_PVC_DAYS_TO_FULL_ALERT"); ok {
+	if config.EnvPinned("ROS_PVC_DAYS_TO_FULL_ALERT") {
 		base.DaysToFullAlert = cfg.PVCDaysToFullAlert
 	}
 	return base
@@ -746,7 +745,7 @@ func pvcEnvLockMap() map[string]string {
 func LockedFieldsFromEnvMap(lockMap map[string]string) []string {
 	locked := make([]string, 0)
 	for envKey, fieldName := range lockMap {
-		if _, ok := os.LookupEnv(envKey); ok {
+		if config.EnvPinned(envKey) {
 			locked = append(locked, fieldName)
 		}
 	}
@@ -756,7 +755,7 @@ func LockedFieldsFromEnvMap(lockMap map[string]string) []string {
 func isFieldLockedInMap(lockMap map[string]string, field string) bool {
 	for envKey, fieldName := range lockMap {
 		if fieldName == field {
-			if _, ok := os.LookupEnv(envKey); ok {
+			if config.EnvPinned(envKey) {
 				return true
 			}
 		}

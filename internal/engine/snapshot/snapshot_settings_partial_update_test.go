@@ -156,7 +156,7 @@ func TestSnapshotSettingsPartialUpdate_LockCheckSeesOnlyProvidedFields(t *testin
 	t.Setenv("ROS_SNAPSHOT_STALE_DAYS", "120")
 
 	staleDays := 45
-	locked := lockedFieldsInUpdate(SnapshotSettingsUpdate{StaleDays: &staleDays})
+	locked := lockedFieldsInUpdate(SnapshotSettingsUpdate{StaleDays: &staleDays}, false)
 	assert.Equal(t, []string{"stale_days"}, locked)
 
 	err := fmt.Errorf("%w: %v", engine.ErrFieldsLocked, locked)
@@ -164,7 +164,7 @@ func TestSnapshotSettingsPartialUpdate_LockCheckSeesOnlyProvidedFields(t *testin
 	assert.Equal(t, []string{"stale_days"}, engine.LockedFieldsFromError(err))
 
 	rate := 0.2
-	assert.Empty(t, lockedFieldsInUpdate(SnapshotSettingsUpdate{CostPerGiBMonthUSD: &rate}),
+	assert.Empty(t, lockedFieldsInUpdate(SnapshotSettingsUpdate{CostPerGiBMonthUSD: &rate}, false),
 		"a partial update that does not touch the locked field must stay allowed")
 }
 

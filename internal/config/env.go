@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"os"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -92,4 +93,28 @@ func BoundEnvNames() map[string]bool {
 // Call GetConfig() first in tests so viper is initialized.
 func EnvString(key string) string {
 	return strings.TrimSpace(viper.GetString(key))
+}
+
+// EnvPinned reports whether an environment variable actually pins a setting: it
+// must be present and hold a non-empty value.
+//
+// Empty is unset everywhere else in the config layer: Viper's own rule for
+// AutomaticEnv is `ok && (allowEmptyEnv || val != "")` (AllowEmptyEnv is off
+// here, so an exported empty string resolves the registered default), EnvString
+// trims and compares to "", and the startup validators skip empty input.
+// Presence alone is therefore not evidence that an operator chose a value — a
+// stray `ROS_QUOTA_HEADROOM_PERCENT=` in a deployment file leaves the default in
+// force, yet the settings lock layer used to report the field as admin-locked
+// and refuse the tenant's write, so the tenant could not change a value nobody
+// pinned (#1173, V21-LEG5-SVC-B-06).
+//
+// The comparison is exact, not trimmed: a whitespace-only value is not empty to
+// Viper either, and for the numeric and boolean knobs this guards it fails the
+// config decode at startup, so it cannot reach a settings layer.
+//
+// "0" is pinned: zero is a real value for the percentages and counts this
+// guards, so it must not be conflated with unset.
+func EnvPinned(key string) bool {
+	value, ok := os.LookupEnv(key)
+	return ok && value != ""
 }

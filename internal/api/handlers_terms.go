@@ -167,13 +167,28 @@ func PutTermSettings(c echo.Context) error {
 	// Validate and check locks.
 	maxWin := engine.PluginMaxWindowDays(rt)
 	var lockedTerms []string
+	// Keyed on the storage ord, not on the spelling: the payload language
+	// accepts two names per term, and both write the same row, so keying on
+	// the name would let a body name one term twice and silently drop the
+	// first value (#1173, V21-LEG3-S06-03).
+	seenOrd := make(map[int]string, len(req.Terms))
 	for _, t := range req.Terms {
-		if _, ok := termNameToOrd[t.Name]; !ok {
+		ord, ok := termNameToOrd[t.Name]
+		if !ok {
 			return c.JSON(http.StatusBadRequest, echo.Map{
 				"status":  "error",
 				"message": "term name must be one of: short, medium, long (short_term/medium_term/long_term also accepted)",
 			})
 		}
+		if first, dup := seenOrd[ord]; dup {
+			return c.JSON(http.StatusBadRequest, echo.Map{
+				"status": "error",
+				"message": fmt.Sprintf(
+					"term %q named more than once (%q and %q); both spellings set the same term, so send it once",
+					termOrdNames[ord-1], first, t.Name),
+			})
+		}
+		seenOrd[ord] = t.Name
 		if t.WindowDays < 1 || t.WindowDays > maxWin {
 			return c.JSON(http.StatusBadRequest, echo.Map{
 				"status":  "error",
@@ -198,7 +213,14 @@ func PutTermSettings(c echo.Context) error {
 				"message": "decay_halflife_hours must not exceed 8760 (1 year)",
 			})
 		}
-		if engine.IsTermLocked(rt, t.Name) {
+		// Probe the lock with the resolver's ord vocabulary, not the name the
+		// caller typed. TermEnvPrefix upper-cases whatever it receives, and
+		// only the ord spelling exists in the startup-validated env namespace
+		// (#792): `ROS_TERMS_CONTAINER_SHORT_TERM_*` targets no term and
+		// aborts startup, so probing `short_term` always read "not locked" and
+		// the documented display spelling bypassed the administrator's lock
+		// (#1173, V21-LEG3-S06-03).
+		if engine.IsTermLocked(rt, termOrdNames[ord-1]) {
 			lockedTerms = append(lockedTerms, t.Name)
 		}
 	}

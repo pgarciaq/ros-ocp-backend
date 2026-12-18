@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -125,17 +124,17 @@ func applyQuotaEnvLocks(base QuotaSettings, cfg *config.Config) QuotaSettings {
 	if cfg == nil {
 		return base
 	}
-	if _, ok := os.LookupEnv("ROS_QUOTA_HEADROOM_PERCENT"); ok {
+	if config.EnvPinned("ROS_QUOTA_HEADROOM_PERCENT") {
 		if cfg.QuotaHeadroomPercent >= 0 {
 			base.HeadroomPercent = cfg.QuotaHeadroomPercent
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_QUOTA_HIGH_RISK_THRESHOLD_PERCENT"); ok {
+	if config.EnvPinned("ROS_QUOTA_HIGH_RISK_THRESHOLD_PERCENT") {
 		if cfg.QuotaHighRiskThresholdPercent > 0 {
 			base.HighRiskThresholdPercent = cfg.QuotaHighRiskThresholdPercent
 		}
 	}
-	if _, ok := os.LookupEnv("ROS_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT"); ok {
+	if config.EnvPinned("ROS_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT") {
 		if cfg.QuotaMediumRiskThresholdPercent > 0 {
 			base.MediumRiskThresholdPercent = cfg.QuotaMediumRiskThresholdPercent
 		}
@@ -245,7 +244,7 @@ func lockedQuotaFieldsInUpdate(rawUpdate json.RawMessage) []string {
 	lockMap := quotaEnvLockMap()
 	var locked []string
 	for envKey, field := range lockMap {
-		if _, set := os.LookupEnv(envKey); !set {
+		if !config.EnvPinned(envKey) {
 			continue
 		}
 		if _, ok := update[field]; ok {

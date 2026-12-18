@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,7 +49,9 @@ type businessHoursPutRequest struct {
 	Timezone       string                    `json:"timezone"`
 	Schedule       businessHoursScheduleBody `json:"schedule"`
 	OffHoursWeight *float64                  `json:"off_hours_weight"`
-	Enabled        *bool                     `json:"enabled"`
+	// Enabled stays raw so an omitted key and an explicit null are
+	// distinguishable; a *bool reads both as nil (#1173, V21-LEG3-S06-04).
+	Enabled json.RawMessage `json:"enabled"`
 }
 
 type businessHoursSettingsResponse struct {
@@ -310,9 +313,17 @@ func (h *BusinessHoursSettingsHandler) putSettings(c echo.Context, clusterUUID, 
 		return badRequest(c, "invalid JSON body")
 	}
 
+	// An explicit null has no meaning here: absent already means "leave it as
+	// stored" (#1066), so accepting null would be a second spelling of "no
+	// value" that hides a client's serialization bug (#1173, V21-LEG3-S06-04).
+	requestedEnabled, err := parseOptionalBool(req.Enabled)
+	if err != nil {
+		return badRequest(c, err.Error())
+	}
+
 	// Validation is pure and comes first: a malformed body must be a 400 even
 	// when the database is unreachable, and it must never cost a query.
-	sched, err := validateBusinessHoursPut(req)
+	sched, err := validateBusinessHoursPut(req, requestedEnabled)
 	if err != nil {
 		return badRequest(c, err.Error())
 	}
@@ -336,25 +347,22 @@ func (h *BusinessHoursSettingsHandler) putSettings(c echo.Context, clusterUUID, 
 	// storage for the scope and arming an org-wide masu reship the caller never
 	// asked for. Only a scope with no stored row takes the documented default,
 	// which validateBusinessHoursPut already applied.
-	if req.Enabled == nil {
-		stored, lookupErr := engine.LoadBusinessHoursScheduleAtScope(ctx, pool, orgID, clusterUUID, namespace)
-		if lookupErr != nil {
-			hlog.Errorf("load stored business hours schedule: %v", lookupErr)
-			return serviceUnavailable(c, "unable to read the stored business hours schedule")
-		}
-		if stored != nil {
-			sched.Enabled = stored.Enabled
-		}
-	}
-
+	//
+	// The decision lives in the statement, not in a read before it: resolving
+	// the stored value in the handler and writing it back lost a concurrent
+	// change between the two queries (#1173, V21-LEG5-API-B-05). The returned
+	// value is the row as committed, which is what the prunes and the response
+	// must describe.
 	sched.OrgID = orgID
 	sched.ClusterUUID = clusterUUID
 	sched.Namespace = namespace
 
-	if err := engine.UpsertBusinessHoursSchedule(ctx, pool, sched); err != nil {
+	effectiveEnabled, err := engine.UpsertBusinessHoursScheduleRequested(ctx, pool, sched, requestedEnabled)
+	if err != nil {
 		hlog.Errorf("upsert business hours schedule: %v", err)
 		return serviceUnavailable(c, "unable to save business hours settings")
 	}
+	sched.Enabled = effectiveEnabled
 
 	if config.BusinessHoursFeatureEnabled() {
 		switch {
@@ -521,7 +529,7 @@ func (h *BusinessHoursSettingsHandler) reshipClusterIDs(ctx context.Context, poo
 	return []uuid.UUID{id}, nil
 }
 
-func validateBusinessHoursPut(req businessHoursPutRequest) (engine.BusinessHoursSchedule, error) {
+func validateBusinessHoursPut(req businessHoursPutRequest, requestedEnabled *bool) (engine.BusinessHoursSchedule, error) {
 	var sched engine.BusinessHoursSchedule
 
 	if req.Timezone == "" {
@@ -568,13 +576,34 @@ func validateBusinessHoursPut(req businessHoursPutRequest) (engine.BusinessHours
 	}
 	sched.OffHoursWeight = weight
 
+	// sched.Enabled is the default a scope with no stored row takes. A stored
+	// row keeps its own value when the body omits the key; the upsert decides
+	// that, not this function.
 	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
+	if requestedEnabled != nil {
+		enabled = *requestedEnabled
 	}
 	sched.Enabled = enabled
 
 	return sched, nil
+}
+
+// parseOptionalBool distinguishes an omitted key from an explicit null. A *bool
+// cannot: encoding/json decodes both into nil, so a client that serialized a
+// null silently took the "leave it alone" path (#1173, V21-LEG3-S06-04).
+func parseOptionalBool(raw json.RawMessage) (*bool, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, nil
+	}
+	if string(trimmed) == "null" {
+		return nil, fmt.Errorf("enabled must be true or false: a null value names no state, so omit the field to keep the stored value")
+	}
+	var v bool
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return nil, fmt.Errorf("enabled must be true or false")
+	}
+	return &v, nil
 }
 
 func timeWindowValid(start, end string) bool {
