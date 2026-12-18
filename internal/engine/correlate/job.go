@@ -18,32 +18,28 @@ import (
 const advisoryVerdict = "do_not_add_workers_first"
 
 // writeAdvisory upserts one fired advisory; reruns refresh evidence in place.
-func writeAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, windowStart, windowEnd time.Time, a Advice, p Policy) error {
-	signals := a.NSignals
-	if signals == nil {
-		signals = []string{}
-	}
-	_, err := pool.Exec(ctx, `
-		INSERT INTO hcp_correlation_advisories (
-			org_id, hc_cluster_id, management_cluster_uuid,
-			window_start, window_end, verdict, confidence,
-			h_p99_s, h_threshold_s, c_ratio, n_signals,
-			expires_at
-		) VALUES ($1,$2,$3,$4,$5,'do_not_add_workers_first','high',$6,$7,$8,$9,$10)
-		ON CONFLICT (org_id, hc_cluster_id, window_start, management_cluster_uuid)
-		DO UPDATE SET verdict = EXCLUDED.verdict, confidence = EXCLUDED.confidence,
-			h_p99_s = EXCLUDED.h_p99_s, h_threshold_s = EXCLUDED.h_threshold_s,
-			c_ratio = EXCLUDED.c_ratio, n_signals = EXCLUDED.n_signals,
-			expires_at = EXCLUDED.expires_at`,
-		orgID, hcID, mgmtCluster,
-		windowStart.UTC(), windowEnd.UTC(),
-		a.HCP99, a.HThreshold, a.CRatio, signals,
-		windowEnd.UTC().Add(time.Duration(p.AdvisoryExpiryHours)*time.Hour))
-	if err != nil {
-		return fmt.Errorf("write hcp advisory: %w", err)
-	}
-	metrics.HCPAdvisoriesTotal.WithLabelValues(advisoryVerdict).Inc()
-	return nil
+//
+// #1170: headroom is the lowest-precedence ranked verdict, so it never
+// displaces a zombie or sleep row on the same key — see writeAdvisoryRow. The
+// key still admits one verdict per (org, HC, window_start, management
+// cluster); that the window happens to be 24 keys a day is what keeps yielding
+// cheap.
+func writeAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, windowStart, windowEnd time.Time, a Advice, p Policy) (bool, error) {
+	cRatio := a.CRatio
+	return writeAdvisoryRow(ctx, pool, advisoryRow{
+		orgID:       orgID,
+		hcID:        hcID,
+		mgmtCluster: mgmtCluster,
+		verdict:     advisoryVerdict,
+		confidence:  "high",
+		windowStart: windowStart,
+		windowEnd:   windowEnd,
+		hP99:        a.HCP99,
+		hThreshold:  a.HThreshold,
+		cRatio:      &cRatio,
+		nSignals:    a.NSignals,
+		expiresAt:   windowEnd.UTC().Add(time.Duration(p.AdvisoryExpiryHours) * time.Hour),
+	})
 }
 
 // sweepExpired deletes lapsed advisories; every run self-cleans so no
@@ -133,8 +129,16 @@ func RunCycle(ctx context.Context, pool *pgxpool.Pool) (CycleResult, error) {
 			res.Silent++
 			continue
 		}
-		if err := writeAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, windowStart, windowEnd, advice, p); err != nil {
+		wrote, err := writeAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, windowStart, windowEnd, advice, p)
+		if err != nil {
 			return res, err
+		}
+		// #1170: a write withheld by a higher-precedence verdict served the
+		// tenant nothing, so it is silence for this candidate — the collision
+		// counter is where it is accounted.
+		if !wrote {
+			res.Silent++
+			continue
 		}
 		res.Fired++
 	}
@@ -180,7 +184,7 @@ func RunCycle(ctx context.Context, pool *pgxpool.Pool) (CycleResult, error) {
 // evaluateCandidate runs H/C/N for one HC and applies the verdict rule.
 // known=false means silence regardless of Fire.
 func evaluateCandidate(ctx context.Context, pool *pgxpool.Pool, c hcCandidate, windowStart, windowEnd time.Time, p Policy) (Advice, bool) {
-	hP99, hThreshold, hHigh, hKnown := evalH(ctx, pool, c.orgID, c.hcID, windowEnd, p)
+	hP99, hThreshold, hHigh, hKnown := evalH(ctx, pool, c.orgID, c.clusterUUID, c.hcID, windowEnd, p)
 	if !hKnown {
 		return Advice{}, false
 	}

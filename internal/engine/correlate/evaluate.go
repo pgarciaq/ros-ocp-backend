@@ -61,14 +61,21 @@ type bucketSample struct {
 }
 
 // loadBucketSamples reads cumulative bucket snapshots for hc+groups in [from, to).
-func loadBucketSamples(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, from, to time.Time) ([]bucketSample, error) {
+//
+// #1170 (ENGINE-01, same class one file away): cluster_uuid is in the rollup's
+// primary key and this read gates the H leg, so an HC reported by two farms
+// merged both farms' series into one sample set — the latest per
+// (verb, le, source) could come from either base. Scope it to the candidate's
+// own reporting cluster; the equality also restores the primary key's prefix,
+// which the org+HC-only predicate could not use.
+func loadBucketSamples(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, hcID string, from, to time.Time) ([]bucketSample, error) {
 	rows, err := pool.Query(ctx, `
 		SELECT verb_group, le, bucket_count, collected_at, source
 		FROM hosted_api_bucket_rollups
-		WHERE org_id = $1 AND hc_cluster_id = $2
-		  AND window_start >= $3 AND window_end <= $4
+		WHERE org_id = $1 AND cluster_uuid = $2 AND hc_cluster_id = $3
+		  AND window_start >= $4 AND window_end <= $5
 		ORDER BY verb_group, le, collected_at ASC`,
-		orgID, hcID, from, to)
+		orgID, clusterUUID, hcID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("load bucket samples: %w", err)
 	}
@@ -171,12 +178,12 @@ func filterGatingSource(in []bucketSample) []bucketSample {
 // evalH reports hosted pain: max group p99 vs max(absolute, multiple of the
 // 7-day baseline median). Baseline = median of daily p99s (day-aggregated
 // deltas), computed with the same quantile path — no second math.
-func evalH(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, windowEnd time.Time, p Policy) (p99, threshold float64, high, known bool) {
+func evalH(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, hcID string, windowEnd time.Time, p Policy) (p99, threshold float64, high, known bool) {
 	windowStart := windowEnd.Add(-time.Duration(p.HWindowHours) * time.Hour)
 	minSpan := time.Duration(p.HMinDataMinutes) * time.Minute
 	// One span covers the fire window plus the 7-day baseline (previous-day
 	// snapshots double as delta baselines, so a single query suffices).
-	all, err := loadBucketSamples(ctx, pool, orgID, hcID, windowStart.AddDate(0, 0, -8), windowEnd)
+	all, err := loadBucketSamples(ctx, pool, orgID, clusterUUID, hcID, windowStart.AddDate(0, 0, -8), windowEnd)
 	if err != nil || len(all) == 0 {
 		return 0, 0, false, false
 	}

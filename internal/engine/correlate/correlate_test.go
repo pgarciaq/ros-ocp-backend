@@ -54,7 +54,7 @@ func seedBucketWindow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, org
 				) VALUES ($1, $2, $3, $4, $5, 'mutating', $6, $7, $8, 'kubernetes')
 				ON CONFLICT (org_id, cluster_uuid, hc_cluster_id, window_start, window_end, verb_group, le, source)
 				DO UPDATE SET bucket_count = EXCLUDED.bucket_count, collected_at = EXCLUDED.collected_at`,
-			windowStart.UTC(), windowStart.Add(time.Hour).UTC(), orgID, hc, hc,
+			windowStart.UTC(), windowStart.Add(time.Hour).UTC(), orgID, corrMgmt, hc,
 			le, int64(cum), collected.UTC())
 		require.NoError(t, err)
 	}
@@ -283,7 +283,7 @@ func seedBucketWindowSourceAt(t *testing.T, ctx context.Context, pool *pgxpool.P
 				) VALUES ($1, $2, $3, $4, $5, 'mutating', $6, $7, $8, $9)
 				ON CONFLICT (org_id, cluster_uuid, hc_cluster_id, window_start, window_end, verb_group, le, source)
 				DO UPDATE SET bucket_count = EXCLUDED.bucket_count, collected_at = EXCLUDED.collected_at`,
-			windowStart.UTC(), windowStart.Add(time.Hour).UTC(), orgID, hc, hc,
+			windowStart.UTC(), windowStart.Add(time.Hour).UTC(), orgID, corrMgmt, hc,
 			le, int64(cum), collected.UTC(), source)
 		require.NoError(t, err)
 	}

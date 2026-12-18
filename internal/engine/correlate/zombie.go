@@ -10,7 +10,6 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/costgroups"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
-	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/hcp"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest"
@@ -128,6 +127,37 @@ type zombieCandidate struct {
 	incarnationStart time.Time
 }
 
+// zombieCandidatesSQL is the shipped candidate enumeration, a const so the plan
+// test can EXPLAIN it (#1170 S09-05).
+const zombieCandidatesSQL = `
+		WITH fresh AS (
+			SELECT DISTINCT org_id, cluster_uuid, hosted_cluster_id, hc_uid
+			FROM manifest_hcp_snapshots
+			WHERE hosted_cluster_id IS NOT NULL AND hosted_cluster_id != ''
+			  AND observed_at >= $1 AND complete = TRUE
+		), ident AS (
+			SELECT org_id, cluster_uuid, hosted_cluster_id,
+			       COUNT(*) FILTER (WHERE hc_uid <> '') AS uids,
+			       MIN(hc_uid) FILTER (WHERE hc_uid <> '') AS hc_uid
+			FROM fresh
+			GROUP BY 1, 2, 3
+		), incarnations AS (
+			SELECT org_id, cluster_uuid, hosted_cluster_id, hc_uid,
+			       MIN(observed_at) AS started_at
+			FROM manifest_hcp_snapshots
+			WHERE complete = TRUE
+			GROUP BY 1, 2, 3, 4
+		)
+		SELECT i.org_id, i.cluster_uuid::text, i.hosted_cluster_id,
+		       (i.uids > 1) AS ambiguous,
+		       COALESCE(i.hc_uid, '') AS hc_uid,
+		       inc.started_at AS incarnation_start
+		FROM ident i
+		LEFT JOIN incarnations inc
+		  ON inc.org_id = i.org_id AND inc.cluster_uuid = i.cluster_uuid
+		 AND inc.hosted_cluster_id = i.hosted_cluster_id
+		 AND COALESCE(inc.hc_uid, '') = COALESCE(i.hc_uid, '')`
+
 // enumerateZombieCandidates lists (org, mgmt, hc) triples with a fresh
 // complete association snapshot. Digest coverage is checked inside the
 // idle leg (per-day unknown, never assumed). No snapshot means no
@@ -140,29 +170,13 @@ type zombieCandidate struct {
 // incarnation bound the successor inherits the predecessor's idle days.
 // Fresh snapshots claiming two incarnations (mid-transition) are ambiguous:
 // precision-first skips them, mirroring ResolveHCAssociationForHC.
+//
+// #1170 (S09-05): the incarnation's first observation is one grouped
+// aggregate joined once per cycle. It used to be a correlated MIN() evaluated
+// per candidate row, re-scanning the snapshot table once per candidate every
+// hour.
 func enumerateZombieCandidates(ctx context.Context, pool *pgxpool.Pool, snapshotCutoff time.Time) ([]zombieCandidate, error) {
-	rows, err := pool.Query(ctx, `
-		WITH fresh AS (
-			SELECT DISTINCT org_id, cluster_uuid, hosted_cluster_id, hc_uid
-			FROM manifest_hcp_snapshots
-			WHERE hosted_cluster_id IS NOT NULL AND hosted_cluster_id != ''
-			  AND observed_at >= $1 AND complete = TRUE
-		), ident AS (
-			SELECT org_id, cluster_uuid, hosted_cluster_id,
-			       COUNT(*) FILTER (WHERE hc_uid <> '') AS uids,
-			       MIN(hc_uid) FILTER (WHERE hc_uid <> '') AS hc_uid
-			FROM fresh
-			GROUP BY 1, 2, 3
-		)
-		SELECT i.org_id, i.cluster_uuid::text, i.hosted_cluster_id,
-		       (i.uids > 1) AS ambiguous,
-		       COALESCE(i.hc_uid, '') AS hc_uid,
-		       (SELECT MIN(s.observed_at) FROM manifest_hcp_snapshots s
-		        WHERE s.org_id = i.org_id AND s.cluster_uuid = i.cluster_uuid
-		          AND s.hosted_cluster_id = i.hosted_cluster_id
-		          AND s.hc_uid = i.hc_uid AND s.complete = TRUE) AS incarnation_start
-		FROM ident i`,
-		snapshotCutoff)
+	rows, err := pool.Query(ctx, zombieCandidatesSQL, snapshotCutoff)
 	if err != nil {
 		return nil, fmt.Errorf("enumerate zombie candidates: %w", err)
 	}
@@ -313,18 +327,30 @@ func evalZombieIdle(days []zombieDayCPU, windowStart, windowEnd time.Time, floor
 	return peakUserMC, true, true
 }
 
+// zombieDailyTotalsSQL is the shipped per-day rollup read, a const so the plan
+// test can EXPLAIN it (#1170 S09-03).
+const zombieDailyTotalsSQL = `
+		SELECT source, verb_group, bucket_count, collected_at
+		FROM hosted_api_bucket_rollups
+		WHERE org_id = $1 AND cluster_uuid = $2 AND hc_cluster_id = $3
+		  AND le = '+Infinity'
+		  AND collected_at >= $4 AND collected_at < $5
+		ORDER BY source, verb_group, collected_at ASC`
+
 // zombieDailyTotals returns per-day hosted request totals per source (summed
 // over verb groups from +Inf-bucket deltas). Corroborating context only: API
 // counts never gate the zombie rule (#662). Counter resets resolve to the
 // post-reset value (apitax precedent).
-func zombieDailyTotals(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) (map[string]map[string]float64, error) {
-	rows, err := pool.Query(ctx, `
-		SELECT source, verb_group, bucket_count, collected_at
-		FROM hosted_api_bucket_rollups
-		WHERE org_id = $1 AND hc_cluster_id = $2 AND le = '+Infinity'
-		  AND collected_at >= $3 AND collected_at < $4
-		ORDER BY source, verb_group, collected_at ASC`,
-		orgID, hcID, windowStart, windowEnd)
+//
+// #1170 (ENGINE-01): cluster_uuid is in the rollup's primary key but was
+// absent from the read, so one HC reported by two farms had both farms' series
+// appended into one `pts` slice and delta = last - first spanned two unrelated
+// counter bases (a negative delta then clamped to `last`). The read is scoped
+// to the candidate's own reporting cluster — the same equality evalZombieStillOn
+// already uses for the management digests.
+func zombieDailyTotals(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) (map[string]map[string]float64, error) {
+	rows, err := pool.Query(ctx, zombieDailyTotalsSQL,
+		orgID, clusterUUID, hcID, windowStart, windowEnd)
 	if err != nil {
 		return nil, fmt.Errorf("load zombie buckets: %w", err)
 	}
@@ -421,8 +447,8 @@ type zombieAPIEvidence struct {
 // zombieAPIMaxDaily is a best-effort corroborating read of trailing
 // bucket deltas for signals context. Errors and absence yield unknown;
 // it never gates evaluation (API counts are non-discriminating, #662).
-func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) zombieAPIEvidence {
-	bySource, err := zombieDailyTotals(ctx, pool, orgID, hcID, windowStart.AddDate(0, 0, -1), windowEnd, minSpan)
+func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, hcID string, windowStart, windowEnd time.Time, minSpan time.Duration) zombieAPIEvidence {
+	bySource, err := zombieDailyTotals(ctx, pool, orgID, clusterUUID, hcID, windowStart.AddDate(0, 0, -1), windowEnd, minSpan)
 	if err != nil {
 		return zombieAPIEvidence{}
 	}
@@ -447,20 +473,11 @@ func zombieAPIMaxDaily(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 // carries peak daily user CPU (mC), h_threshold_s carries the floor;
 // c_ratio stays NULL; HC identity and CP/API evidence ride n_signals.
 //
-// #1084 precedence: zombie is the stricter verdict (it fires on days whose
-// peak is below the tenant's idle floor), so its write always replaces a
-// different verdict that holds the same key, and the replacement is counted.
-// Sleep writes never displace it — see writeSleepAdvisory.
+// #1170: zombie holds the top of the precedence (advisoryRankOrder) — a day
+// whose peak is below the tenant's idle floor is the stronger claim — so its
+// write replaces a ranked verdict on the same key and the replacement is
+// counted. Nothing in the ranked set displaces it; see writeAdvisoryRow.
 func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, peakUserMC, floorMC, cpReqMC int64, api zombieAPIEvidence, confidence string, windowStart, windowEnd time.Time, p Policy, lane ...string) error {
-	if prior, err := advisoryVerdictForWindow(ctx, pool, orgID, hcID, mgmtCluster, windowStart); err != nil {
-		// Observability is best-effort; the write is the contract.
-		logging.ForOrg(orgID, hcID).Warnf("correlator: could not read the advisory's prior verdict: %v", err)
-	} else if prior != "" && prior != zombieVerdict {
-		metrics.HCPAdvisoryVerdictCollisionsTotal.WithLabelValues(zombieVerdict, prior).Inc()
-		logging.ForOrg(orgID, hcID).Infof(
-			"correlator: %s replaces %s for this window (peak_user_mc=%d, idle_floor_mc=%d) — the stricter verdict stands (#1084)",
-			zombieVerdict, prior, peakUserMC, floorMC)
-	}
 	apiCtx := "api_max_daily:unknown (context, no gate)"
 	if api.known {
 		// #1069: the count comes from ONE source — name it so the evidence is
@@ -478,27 +495,20 @@ func writeZombieAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, m
 		signals = append(signals, "api_source:"+api.source)
 	}
 	signals = append(signals, lane...)
-	_, err := pool.Exec(ctx, `
-		INSERT INTO hcp_correlation_advisories (
-			org_id, hc_cluster_id, management_cluster_uuid,
-			window_start, window_end, verdict, confidence,
-			h_p99_s, h_threshold_s, c_ratio, n_signals,
-			expires_at
-		) VALUES ($1,$2,$3,$4,$5,'review_unused_hosted_cluster',$6,$7,$8,NULL,$9,$10)
-		ON CONFLICT (org_id, hc_cluster_id, window_start, management_cluster_uuid)
-		DO UPDATE SET verdict = EXCLUDED.verdict, confidence = EXCLUDED.confidence,
-			h_p99_s = EXCLUDED.h_p99_s, h_threshold_s = EXCLUDED.h_threshold_s,
-			c_ratio = EXCLUDED.c_ratio, n_signals = EXCLUDED.n_signals,
-			expires_at = EXCLUDED.expires_at`,
-		orgID, hcID, mgmtCluster,
-		windowStart.UTC(), windowEnd.UTC(), confidence,
-		float64(peakUserMC), float64(floorMC), signals,
-		windowEnd.UTC().Add(time.Duration(p.AdvisoryExpiryHours)*time.Hour))
-	if err != nil {
-		return fmt.Errorf("write zombie advisory: %w", err)
-	}
-	metrics.HCPAdvisoriesTotal.WithLabelValues(zombieVerdict).Inc()
-	return nil
+	_, err := writeAdvisoryRow(ctx, pool, advisoryRow{
+		orgID:       orgID,
+		hcID:        hcID,
+		mgmtCluster: mgmtCluster,
+		verdict:     zombieVerdict,
+		confidence:  confidence,
+		windowStart: windowStart,
+		windowEnd:   windowEnd,
+		hP99:        float64(peakUserMC),
+		hThreshold:  float64(floorMC),
+		nSignals:    signals,
+		expiresAt:   windowEnd.UTC().Add(time.Duration(p.AdvisoryExpiryHours) * time.Hour),
+	})
+	return err
 }
 
 // evaluateZombieForHC fires at most one advisory per HC per day.
@@ -526,16 +536,21 @@ func evaluateZombieForHC(ctx context.Context, pool *pgxpool.Pool, c zombieCandid
 		}
 	}
 	cpReq, stillOn, stillKnown := evalZombieStillOn(ctx, pool, c.orgID, c.clusterUUID, namespaces)
-	api := zombieAPIMaxDaily(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
+	// #1170 (S09-03): the API read is corroborating context for a WRITE. On
+	// the still-known-but-off path this candidate is silent, so the read below
+	// was one org-prefix scan of hosted_api_bucket_rollups per idle candidate
+	// per hourly cycle for nothing. The early-out is above it now; the
+	// !stillKnown path still needs the evidence.
+	if stillKnown && !stillOn {
+		return false, nil
+	}
+	api := zombieAPIMaxDaily(ctx, pool, c.orgID, c.clusterUUID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
 	if !stillKnown {
 		// Digests absent: snapshot + idle without CP proof — medium.
 		if err := writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peak, int64(p.ZombieIdleCPUFloorMC), 0, api, "medium", windowStart, windowEnd, p); err != nil {
 			return false, err
 		}
 		return true, nil
-	}
-	if !stillOn {
-		return false, nil
 	}
 	if err := writeZombieAdvisory(ctx, pool, c.orgID, c.hcID, c.clusterUUID, peak, int64(p.ZombieIdleCPUFloorMC), cpReq, api, "high", windowStart, windowEnd, p); err != nil {
 		return false, err

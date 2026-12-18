@@ -142,15 +142,17 @@ func evaluateZombieShortForHC(ctx context.Context, pool *pgxpool.Pool, c zombieC
 	}
 	cpReq, stillOn, stillKnown := evalZombieStillOn(ctx, pool, c.orgID, c.clusterUUID, namespaces)
 	_ = cpReq
-	api := zombieAPIMaxDaily(ctx, pool, c.orgID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
+	// #1170 (S09-03): same early-out as the standard lane — a silent
+	// still-on candidate must not pay for the corroborating API read.
+	if stillKnown && !stillOn {
+		return false, nil
+	}
+	api := zombieAPIMaxDaily(ctx, pool, c.orgID, c.clusterUUID, c.hcID, windowStart, windowEnd, time.Duration(p.HMinDataMinutes)*time.Minute)
 	if !stillKnown {
 		if err := writeZombieShortAdvisory(ctx, pool, c, peak, covered, api, "medium", windowStart, windowEnd, p); err != nil {
 			return false, err
 		}
 		return true, nil
-	}
-	if !stillOn {
-		return false, nil
 	}
 	if err := writeZombieShortAdvisory(ctx, pool, c, peak, covered, api, "high", windowStart, windowEnd, p); err != nil {
 		return false, err

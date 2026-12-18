@@ -10,7 +10,6 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
-	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
 )
@@ -425,13 +424,15 @@ func loadHCWorkerNodes(ctx context.Context, pool *pgxpool.Pool, orgID, hcID stri
 	return int(nodes), nil
 }
 
-// writeSleepAdvisory upserts one sleep-candidate advisory, mirroring the
-// zombie write semantics (in-place daily refresh, expiry sweep shared).
+// writeSleepAdvisory upserts one sleep-candidate advisory (in-place daily
+// refresh, expiry sweep shared).
 //
-// #1084 precedence: the uniqueness key carries no verdict, so only one rule
-// can hold a window. Zombie is the stricter verdict; when it already holds the
-// key this write is withheld (wrote=false) and the collision is counted, so
-// cycle order never decides which verdict the tenant sees.
+// #1170: the uniqueness key carries no verdict, so only one rule can hold a
+// window. Sleep outranks headroom (see advisoryRankOrder): headroom is
+// re-served on its next hourly key, while sleep has one key a day. When a
+// higher-precedence verdict already holds the key this write is withheld
+// (wrote=false) and the collision is counted, so cycle order never decides
+// which verdict the tenant sees.
 func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mgmtCluster string, bhPeak, outsidePeak, outsideHourPeak int64, sched *sleepSchedule, workerNodes int, windowStart, windowEnd time.Time, p Policy) (bool, error) {
 	reclaim := float64(workerNodes) * sched.weeklyOutsideHours()
 	// #1076: one evidence builder for the server and the robne CLI. The CLI
@@ -444,38 +445,19 @@ func writeSleepAdvisory(ctx context.Context, pool *pgxpool.Pool, orgID, hcID, mg
 		WorkerNodes:             workerNodes,
 		ReclaimNodeHoursPerWeek: reclaim,
 	}, advisory.SleepScheduleLabel(sched.Days, sched.StartMin, sched.EndMin, sched.Timezone))
-	tag, err := pool.Exec(ctx, `
-		INSERT INTO hcp_correlation_advisories (
-			org_id, hc_cluster_id, management_cluster_uuid,
-			window_start, window_end, verdict, confidence,
-			h_p99_s, h_threshold_s, c_ratio, n_signals, expires_at
-		) VALUES ($1,$2,$3,$4,$5,$6,'high',$7,$8,NULL,$9,$10)
-		ON CONFLICT (org_id, hc_cluster_id, window_start, management_cluster_uuid)
-		DO UPDATE SET verdict = EXCLUDED.verdict, confidence = EXCLUDED.confidence,
-			h_p99_s = EXCLUDED.h_p99_s, h_threshold_s = EXCLUDED.h_threshold_s,
-			c_ratio = EXCLUDED.c_ratio, n_signals = EXCLUDED.n_signals,
-			expires_at = EXCLUDED.expires_at
-		WHERE hcp_correlation_advisories.verdict = EXCLUDED.verdict`,
-		orgID, hcID, mgmtCluster,
-		windowStart.UTC(), windowEnd.UTC(), sleepVerdict,
-		float64(bhPeak), float64(outsidePeak), signals,
-		windowEnd.UTC().Add(time.Duration(p.AdvisoryExpiryHours)*time.Hour))
-	if err != nil {
-		return false, fmt.Errorf("write sleep advisory: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		prior, perr := advisoryVerdictForWindow(ctx, pool, orgID, hcID, mgmtCluster, windowStart)
-		if perr != nil || prior == "" {
-			prior = "unknown"
-		}
-		metrics.HCPAdvisoryVerdictCollisionsTotal.WithLabelValues(prior, sleepVerdict).Inc()
-		logging.ForOrg(orgID, hcID).Infof(
-			"correlator: sleep advisory withheld — %s already holds this window (bh_active_peak_mc=%d, bh_floor_mc=%d, zombie_floor_mc=%d); the stricter verdict stands (#1084)",
-			prior, bhPeak, p.SleepBHActivityFloorMC, p.ZombieIdleCPUFloorMC)
-		return false, nil
-	}
-	metrics.HCPAdvisoriesTotal.WithLabelValues(sleepVerdict).Inc()
-	return true, nil
+	return writeAdvisoryRow(ctx, pool, advisoryRow{
+		orgID:       orgID,
+		hcID:        hcID,
+		mgmtCluster: mgmtCluster,
+		verdict:     sleepVerdict,
+		confidence:  "high",
+		windowStart: windowStart,
+		windowEnd:   windowEnd,
+		hP99:        float64(bhPeak),
+		hThreshold:  float64(outsidePeak),
+		nSignals:    signals,
+		expiresAt:   windowEnd.UTC().Add(time.Duration(p.AdvisoryExpiryHours) * time.Hour),
+	})
 }
 
 // evaluateSleepForHC fires at most one sleep-candidate advisory per HC per

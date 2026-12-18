@@ -235,6 +235,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **HCP advisory verdicts now follow one precedence order instead of cycle
+  order, and two hosted-cluster reads stop merging unrelated farms
+  ([#1170](https://github.com/pgarciaq/ros-ocp-backend/issues/1170)):** seven
+  V21 audit findings on the W2/W3/W8 correlator and its read path:
+  - `hcp_correlation_advisories` is unique on a key that carries no verdict, so
+    when two rules claimed one window the last writer won. `window_h = 24 ×
+    sleep_window_days` is a legal tuning, and for runs in `[00:00, 01:00)` UTC
+    it made headroom's hourly window and sleep's daily window share one
+    `window_start`; headroom wrote first, sleep's conditional update never
+    matched, and headroom's 24h expiry outlived the day, so the sleep verdict
+    was dropped again every day. Every ranked writer now goes through one
+    guarded upsert with the order
+    `review_unused_hosted_cluster > schedule_nonprod_sleep > do_not_add_workers_first`.
+    The order is the key-grain asymmetry: sleep and zombie hold one day-key
+    each, headroom holds 24 hour-keys re-served hourly, so the hour-keyed
+    verdict yields to the day-keyed ones, and the more specific day-keyed
+    finding keeps the window. `tune_noisy_webhook` stays outside the order
+    (management-cluster-scoped, `hc_cluster_id = ''`). A withheld write is
+    counted on `rosocp_hcp_advisory_verdict_collisions_total{kept,dropped}`,
+    logged, and **is not counted as a firing** on `rosocp_hcp_advisories_total`.
+    A stored verdict the running binary cannot rank is never displaced (it
+    expires instead), so a rollback cannot clobber a newer deployment's output.
+  - Zombie's corroborating `api_max_daily_requests` read and the H-leg sample
+    read both omitted `cluster_uuid`, which is in the rollup's primary key, so
+    one hosted cluster reported by two farms had both farms' counter bases
+    appended into one series — `delta = last - first` then spanned two
+    unrelated bases and a negative delta was clamped to `last`. Both reads are
+    scoped to the candidate's own reporting cluster.
+  - The same read ran before the still-known-and-on early-out, so every idle
+    candidate that was going to be silent anyway paid for one org-prefix scan
+    of `hosted_api_bucket_rollups` per hourly cycle. The early-out now precedes
+    the read; migration `000242` adds an
+    `(org_id, cluster_uuid, hc_cluster_id, le, collected_at)` index with
+    `INCLUDE (source, verb_group, bucket_count)` so the read is index-only
+    (the primary key's trailing `le` equality still forced a heap visit for
+    every projected column).
+  - The zombie candidate enumeration's incarnation bound was a correlated
+    `MIN(observed_at)` subquery re-evaluating the snapshot table once per
+    candidate per hour; it is one grouped aggregate joined once.
+  - `zombie_api_source_1069_test.go` seeded only the current month's rollup
+    partition while its fixture's window landed in the previous month for runs
+    on the 1st before 18:00 UTC, so a single-test run then had nothing to read.
+
 - **A deferred recommendation run now survives a restart, and a destroyed
   cluster's Kruize experiments are no longer orphaned
   ([#1183](https://github.com/pgarciaq/ros-ocp-backend/issues/1183)):** three

@@ -140,15 +140,41 @@ The correlator's advisories are served by
 **`GET /recommendations/openshift/hcp/advisories`** — every verdict in one
 org-scoped list, with typed per-verdict `details` plus the raw correlator
 `evidence` (key:value signals). One advisory exists per hosted cluster per
-window (the rules are predicate-partitioned — an idle-always cluster routes
-to the zombie rule, never the sleep rule, and vice versa). The partition
-holds only while `z_idle_cpu_floor_mc <= sleep_bh_activity_floor_mc`; the
-API rejects the reverse order (a day could then match both rules for one
-window), and if a `ROS_HCP_*` env-var deployment still holds it, the
-stricter zombie verdict keeps the row and the withheld write is counted on
-`rosocp_hcp_advisory_verdict_collisions_total{kept,dropped}` (#1084). The
-response is unpaginated with a 500-row cap; rows expire per the correlator's
-`expiry_h`.
+window, so when two rules could claim the same window the outcome is a fixed
+precedence, never a race between rules:
+
+| Rank | Verdict | Key grain | Windows per cluster per day |
+|---|---|---|---|
+| 3 (highest) | `review_unused_hosted_cluster` | one per UTC day | 1 |
+| 2 | `schedule_nonprod_sleep` | one per UTC day | 1 |
+| 1 | `do_not_add_workers_first` | one per UTC hour | 24 |
+
+The order follows how many chances a verdict gets to be seen. A day-keyed
+verdict holds a single window: if another rule displaces it, that cluster
+shows no sleep or zombie advisory until tomorrow. An hour-keyed headroom
+verdict holds 24 windows, each re-served on a shifted hour — losing one of
+them costs a single hourly instance that the next run replaces. So the
+hour-keyed verdict yields, and between the two day-keyed rules the more
+specific finding (`review_unused_hosted_cluster` — idle all day — which
+implies sleep's predicate) keeps the window. `tune_noisy_webhook` is outside
+the order: it is management-cluster-scoped (`hosted_cluster_id` is null) and
+holds a key no per-cluster rule can touch.
+
+A displaced write is not a firing: it increments
+`rosocp_hcp_advisory_verdict_collisions_total{kept,dropped}` and its own log
+line, and the displaced verdict is not counted on the advisories counter.
+A stored verdict the running binary does not recognise is never displaced —
+it is left to expire rather than clobbered, so a rollback cannot overwrite a
+newer deployment's output. This ordering was implemented in #1170 after a
+demonstrated case (**#1084** was the first): `window_h = 24 × sleep_window_days`
+is a legal tuning, and for runs just after 00:00 UTC it made headroom's
+hourly window and sleep's daily window share one key; headroom wrote first,
+sleep's write was dropped, and since headroom's expiry outlived the day the
+sleep verdict was dropped again the next day. The
+`z_idle_cpu_floor_mc <= sleep_bh_activity_floor_mc` cross-validation remains —
+it keeps a day from matching both the zombie and sleep predicates, which is a
+data-quality rule — but the serving outcome no longer depends on it or on a
+`ROS_HCP_*` override order.
 
 | Verdict | Meaning |
 |---|---|
