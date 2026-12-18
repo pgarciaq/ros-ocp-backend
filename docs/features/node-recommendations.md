@@ -65,7 +65,7 @@ one `daily_node_digests` read ([#517](https://github.com/pgarciaq/ros-ocp-backen
 the handler slices in memory so chart windows stay calendar-based (`start_date` /
 `end_date`, default 14 days) and enrich stays `MAX(bucket_date)` × max term length.
 
-Gated behind the `ROS_VISUAL_INSIGHTS_ENABLED` Unleash feature toggle.
+Gated behind the `ROS_VISUAL_INSIGHTS_ENABLED` environment variable.
 
 ([Issue #23](https://github.com/pgarciaq/ros-ocp-backend/issues/23))
 

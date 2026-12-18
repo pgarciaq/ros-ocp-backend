@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.."
 
 cp -n .env.example .env 2>/dev/null || true
 
-docker compose -f scripts/docker-compose.yml up -d db-ros kafka zookeeper kafka-create-topics nginx unleash-edge
+docker compose -f scripts/docker-compose.yml up -d db-ros kafka zookeeper kafka-create-topics nginx
 
 echo "Waiting for db-ros..."
 for _ in $(seq 1 30); do

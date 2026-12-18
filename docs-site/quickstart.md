@@ -81,7 +81,7 @@ On startup the processor logs enabled plugins, for example:
 
 ```bash
 docker compose -f scripts/docker-compose.yml up -d \
-  db-ros kafka zookeeper kafka-create-topics nginx unleash-edge
+  db-ros kafka zookeeper kafka-create-topics nginx
 ```
 
 | Service | Port | Why |
@@ -89,7 +89,6 @@ docker compose -f scripts/docker-compose.yml up -d \
 | `db-ros` | 15432 | PostgreSQL for ROS-OCP |
 | `kafka` | 29092 | `hccm.ros.events` topic |
 | `nginx` | 8888 | Serves CSV URLs the processor downloads |
-| `unleash-edge` | 3063 | Namespace feature flag for org `3340851` |
 
 Wait until `db-ros` accepts connections:
 

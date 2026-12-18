@@ -21,7 +21,7 @@ ROS Optimizations pages with ~18K workloads of recommendations (container, names
 ```bash
 # ros-ocp-backend side (this repo)
 cp .env.example .env   # once
-docker compose -f scripts/docker-compose.yml up -d db-ros kafka zookeeper kafka-create-topics nginx unleash-edge
+docker compose -f scripts/docker-compose.yml up -d db-ros kafka zookeeper kafka-create-topics nginx
 go run rosocp.go db migrate up
 ```
 

@@ -183,7 +183,6 @@ The `scripts/docker-compose.yml` provides:
 | `kruize-autotune` | 8080 | Kruize engine (legacy) |
 | `ingress` | 3000 | Insights ingress (file upload → S3 → Kafka) |
 | `sources-api-go` | 8002 | Sources API |
-| `unleash-edge` | 3063 | Feature flags (offline mode) |
 | `nginx` | 8888 | Serves sample CSV files for testing |
 
 ### Sending Test Data
@@ -822,39 +821,13 @@ Deployed alongside Koku in a single Helm chart (`cost-onprem-chart/`):
 
 ---
 
-## Feature Flags (Unleash)
+## Feature Flags
 
-ros-ocp-backend uses [Unleash](https://www.getunleash.io/) for feature flag management.
-
-### Current State
-
-The `internal/featureflags` package initializes the Unleash SDK client. As of now,
-the `flags.go` file is empty — no feature flags are actively checked in production code.
-The infrastructure is wired and ready for when new features need gradual rollout.
-
-### Local Development
-
-The docker-compose stack includes `unleash-edge` in offline mode with an empty
-feature set (`.unleash/bootstrap.json`). No external Unleash server is needed.
-
-### Finding Active Flags
-
-To discover what flags the code checks at any point:
-
-```bash
-# Search for Unleash IsEnabled calls
-grep -rn "unleash.IsEnabled\|IsFeatureEnabled" internal/
-
-# Check the bootstrap file for locally-defined flags
-cat .unleash/bootstrap.json
-```
-
-### Adding a New Feature Flag
-
-1. Define the flag name as a constant in `internal/featureflags/flags.go`
-2. Check it where needed: `unleash.IsEnabled("ros.my_feature", unleash.WithContext(...))`
-3. Add the flag to `.unleash/bootstrap.json` for local dev (set `enabled: true/false`)
-4. Register the flag in the Unleash server (production) with appropriate rollout strategy
+ros-ocp-backend has no feature-flag client. Feature gating is done with the
+plugin allowlist/denylist (`ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS`,
+see [Operations → Configuration](docs-site/operations/configuration.md)): a
+disabled plugin stops ingesting and its API prefixes answer 404. There is no
+per-org switch and no gradual-rollout mechanism.
 
 ### Metrics That Need Operator Changes
 

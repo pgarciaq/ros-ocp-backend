@@ -210,14 +210,10 @@ ROS_ENABLED_PLUGINS=container,node,gpu,pvc,quota,cluster-quota,snapshot,vm,hcp,s
 | `ROS_BUSINESS_HOURS_ENABLED` | `true` | Business-hours routes, ingestion dual-stream, reship poller. |
 | `ROS_THRESHOLD_RECALCULATION_ENABLED` | `true` | Async recalc when tenant threshold settings change. |
 
-Unleash (feature flags) — configured by Clowder in SaaS; local defaults:
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `UnleashClientAccessToken` | `rosocp:dev.token` | Unleash API token. |
-| `UnleashHostname` | `0.0.0.0` | Unleash host. |
-| `UnleashPort` | `3063` | Unleash port. |
-| `UnleashScheme` | `http` | Unleash URL scheme. |
+Unleash (feature flags) is **not** configured or read: there is no feature-flag
+client in the service, and a Clowder `featureFlags` section in the environment
+is ignored. Feature gating is done with `ROS_ENABLED_PLUGINS` /
+`ROS_DISABLED_PLUGINS` (above).
 
 ---
 
