@@ -102,6 +102,18 @@ func auxiliaryIngestHookErrors(err error) ([]plugin.HookError, bool) {
 	return out, true
 }
 
+// auxiliaryFatalCause returns the fatal cause carried alongside an
+// *AuxiliaryError, or nil when the error is purely auxiliary (#1171). A
+// non-nil cause keeps its own transient/permanent classification: the
+// auxiliary domains are still recorded, but the file still fails.
+func auxiliaryFatalCause(err error) error {
+	var aux *ingestion.AuxiliaryError
+	if errors.As(err, &aux) {
+		return aux.Fatal
+	}
+	return nil
+}
+
 // applyIngestHookFailures records non-fatal auxiliary failures and keeps the
 // per-cluster degradation flag in step with them. `kind` labels the log line:
 // "IngestHook" for real hooks, "auxiliary digest domain" for post-commit

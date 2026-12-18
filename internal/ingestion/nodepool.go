@@ -62,7 +62,9 @@ func upsertNodepoolRow(ctx context.Context, pool *pgxpool.Pool, r NodepoolRow, o
 		DO UPDATE SET spec_replicas = EXCLUDED.spec_replicas,
 			status_replicas = EXCLUDED.status_replicas,
 			autoscaling = EXCLUDED.autoscaling,
-			collected_at = EXCLUDED.collected_at`,
+			collected_at = EXCLUDED.collected_at
+		-- #1171 (S18-03): the same freshness rule as the other rollups.
+		WHERE EXCLUDED.collected_at >= hosted_nodepool_rollups.collected_at`,
 		r.WindowStart.UTC(), r.WindowEnd.UTC(), orgID, clusterUUID, r.HCClusterID,
 		r.PoolName, r.SpecReplicas, r.StatusReplicas, r.Autoscaling,
 		r.CollectedAt.UTC(), r.Source,

@@ -25,6 +25,14 @@ type AuxFailure struct {
 // the dispatcher decides that policy instead of the flush site swallowing it.
 type AuxiliaryError struct {
 	Failures []AuxFailure
+
+	// Fatal is the cause that must still fail the file, carried ALONGSIDE
+	// the auxiliary failures so one Flush can report both (#1171). A
+	// non-nil Fatal never becomes an auxiliary domain: it keeps the
+	// caller's transient/permanent classification, so a retryable cleanup
+	// failure is not reclassified as a recorded degradation. Callers apply
+	// Failures first, then decide on Fatal.
+	Fatal error
 }
 
 func (e *AuxiliaryError) Error() string {
@@ -32,14 +40,22 @@ func (e *AuxiliaryError) Error() string {
 	for _, f := range e.Failures {
 		parts = append(parts, fmt.Sprintf("%s: %v", f.Domain, f.Err))
 	}
-	return "auxiliary digest flush failed after container digests committed: " + strings.Join(parts, "; ")
+	msg := "auxiliary digest flush failed after container digests committed: " + strings.Join(parts, "; ")
+	if e.Fatal != nil {
+		msg += "; fatal: " + e.Fatal.Error()
+	}
+	return msg
 }
 
-// Unwrap exposes each failure to errors.Is / errors.As.
+// Unwrap exposes each failure — and the fatal cause, when set — to
+// errors.Is / errors.As.
 func (e *AuxiliaryError) Unwrap() []error {
-	errs := make([]error, 0, len(e.Failures))
+	errs := make([]error, 0, len(e.Failures)+1)
 	for _, f := range e.Failures {
 		errs = append(errs, f.Err)
+	}
+	if e.Fatal != nil {
+		errs = append(errs, e.Fatal)
 	}
 	return errs
 }

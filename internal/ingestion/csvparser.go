@@ -99,11 +99,19 @@ func ParseCSVRows(r io.Reader) ([]MetricRow, error) {
 }
 
 // forEachCSVRow parses CSV rows one at a time without retaining a full-slice copy.
+// A file whose rows were ALL rejected is an error, not a silent no-op
+// (#1171, S17-01): the pre-#1171 parser returned (0, nil), so a producer
+// format drift completed the file and stored nothing — the same gap
+// forEachVMCSVRow closed in #999/#1086.
 func forEachCSVRow(ctx context.Context, r io.Reader, fn func(MetricRow) error) (int, error) {
 	count := 0
 	validatorSkipped := 0
+	var firstReject error
 	skipped, err := libcsv.ForEachRow(ctx, r, func(row libcsv.Row) error {
 		if valErr := ValidateMetricRow(row); valErr != nil {
+			if firstReject == nil {
+				firstReject = valErr
+			}
 			logging.GetLogger().Debugf("ParseCSVRows: skipping row: %v", valErr)
 			validatorSkipped++
 			return nil
@@ -119,5 +127,18 @@ func forEachCSVRow(ctx context.Context, r io.Reader, fn func(MetricRow) error) (
 		metrics.IncCSVRowsSkipped("container", totalSkipped)
 		logging.GetLogger().Warnf("ParseCSVRows: skipped %d malformed or invalid rows", totalSkipped)
 	}
-	return count, err
+	if err != nil {
+		return count, err
+	}
+	if count == 0 && totalSkipped > 0 {
+		// libcsv reports only a skip COUNT for parse-level rejections, so
+		// the reason can be unknown here even though the rejection is not.
+		if firstReject != nil {
+			return 0, fmt.Errorf("container CSV parsed 0 rows: every one of %d row(s) was rejected (first rejection: %v)",
+				totalSkipped, firstReject)
+		}
+		return 0, fmt.Errorf("container CSV parsed 0 rows: every one of %d row(s) was rejected by the parser",
+			totalSkipped)
+	}
+	return count, nil
 }

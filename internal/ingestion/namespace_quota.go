@@ -3,6 +3,7 @@ package ingestion
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,46 +35,6 @@ type namespaceQuotaDigestAgg struct {
 	objectCountUsed    int64
 }
 
-func groupNamespaceQuotaRows(rows []NamespaceMetricRow, orgID, clusterUUID string) map[namespaceQuotaDigestKey]*namespaceQuotaDigestAgg {
-	out := make(map[namespaceQuotaDigestKey]*namespaceQuotaDigestAgg)
-	for _, row := range rows {
-		if !namespaceRowHasQuotaHardOrUsed(row) {
-			continue
-		}
-		reportDate := time.Date(
-			row.IntervalEnd.Year(), row.IntervalEnd.Month(), row.IntervalEnd.Day(),
-			0, 0, 0, 0, time.UTC,
-		)
-		key := namespaceQuotaDigestKey{
-			orgID:       orgID,
-			clusterUUID: clusterUUID,
-			namespace:   row.Namespace,
-			quotaName:   row.QuotaName,
-			reportDate:  reportDate,
-		}
-		agg, ok := out[key]
-		if !ok {
-			agg = &namespaceQuotaDigestAgg{key: key}
-			out[key] = agg
-		}
-		agg.cpuRequestHard = maxInt64NS(agg.cpuRequestHard, row.CPURequestHardMC)
-		agg.cpuRequestUsed = maxInt64NS(agg.cpuRequestUsed, row.CPURequestUsedMC)
-		agg.cpuLimitHard = maxInt64NS(agg.cpuLimitHard, row.CPULimitHardMC)
-		agg.cpuLimitUsed = maxInt64NS(agg.cpuLimitUsed, row.CPULimitUsedMC)
-		agg.memoryRequestHard = maxInt64NS(agg.memoryRequestHard, row.MemoryRequestHardBytes)
-		agg.memoryRequestUsed = maxInt64NS(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
-		agg.memoryLimitHard = maxInt64NS(agg.memoryLimitHard, row.MemoryLimitHardBytes)
-		agg.memoryLimitUsed = maxInt64NS(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
-		agg.storageRequestHard = maxInt64NS(agg.storageRequestHard, row.StorageRequestHardBytes)
-		agg.storageRequestUsed = maxInt64NS(agg.storageRequestUsed, row.StorageRequestUsedBytes)
-		agg.podsHard = maxInt64NS(agg.podsHard, row.PodsHard)
-		agg.podsUsed = maxInt64NS(agg.podsUsed, row.PodsUsed)
-		agg.objectCountHard = maxInt64NS(agg.objectCountHard, row.ObjectCountHard)
-		agg.objectCountUsed = maxInt64NS(agg.objectCountUsed, row.ObjectCountUsed)
-	}
-	return out
-}
-
 func namespaceRowHasQuotaHardOrUsed(r NamespaceMetricRow) bool {
 	return r.CPURequestHardMC > 0 || r.CPULimitHardMC > 0 ||
 		r.MemoryRequestHardBytes > 0 || r.MemoryLimitHardBytes > 0 ||
@@ -83,15 +44,26 @@ func namespaceRowHasQuotaHardOrUsed(r NamespaceMetricRow) bool {
 		r.StorageRequestUsedBytes > 0 || r.PodsUsed > 0 || r.ObjectCountUsed > 0
 }
 
-// UpsertNamespaceQuotaDigestsFromRows persists per-ResourceQuota daily snapshots.
-func UpsertNamespaceQuotaDigestsFromRows(ctx context.Context, pool *pgxpool.Pool, rows []NamespaceMetricRow, orgID, clusterUUID string) error {
-	groups := groupNamespaceQuotaRows(rows, orgID, clusterUUID)
-	for _, agg := range groups {
-		if err := upsertNamespaceQuotaDigest(ctx, pool, agg); err != nil {
-			return err
+// sortNamespaceQuotaAggs orders aggs by the digest table's unique index —
+// (org_id, cluster_uuid, namespace, quota_name, report_date) — so concurrent
+// writers acquire row locks in the same order and cannot deadlock
+// (docs/agents/db-upsert-safety.md).
+func sortNamespaceQuotaAggs(aggs []*namespaceQuotaDigestAgg) {
+	slices.SortFunc(aggs, func(a, b *namespaceQuotaDigestAgg) int {
+		if c := cmpStr(a.key.orgID, b.key.orgID); c != 0 {
+			return c
 		}
-	}
-	return nil
+		if c := cmpStr(a.key.clusterUUID, b.key.clusterUUID); c != 0 {
+			return c
+		}
+		if c := cmpStr(a.key.namespace, b.key.namespace); c != 0 {
+			return c
+		}
+		if c := cmpStr(a.key.quotaName, b.key.quotaName); c != 0 {
+			return c
+		}
+		return a.key.reportDate.Compare(b.key.reportDate)
+	})
 }
 
 func upsertNamespaceQuotaDigest(ctx context.Context, pool *pgxpool.Pool, agg *namespaceQuotaDigestAgg) error {

@@ -144,6 +144,11 @@ func TestParseCSVRows(t *testing.T) {
 		assert.Empty(t, rows)
 	})
 
+	// #1171 (S17-01): a file whose ONLY row is rejected is a parse failure,
+	// not an empty file. The pre-fix expectation here (no error, no rows)
+	// let a producer format drift complete the file and store nothing, so
+	// the day silently vanished from recommendations. Header-only stays a
+	// no-op above; this case must error and say how many rows were dropped.
 	t.Run("NaN values cause row skip", func(t *testing.T) {
 		csv := strings.Join([]string{
 			"interval_start,interval_end,namespace,pod,workload,workload_type,container_name,cpu_request_container_avg,cpu_limit_container_avg,cpu_usage_container_avg,cpu_throttle_container_avg,memory_request_container_avg,memory_limit_container_avg,memory_usage_container_avg,memory_rss_usage_container_avg,oom_count",
@@ -151,7 +156,11 @@ func TestParseCSVRows(t *testing.T) {
 		}, "\n")
 
 		rows, err := ParseCSVRows(strings.NewReader(csv))
-		require.NoError(t, err)
+		require.Error(t, err, "an all-rejected file must not look like a successful empty one")
+		assert.Contains(t, err.Error(), "parsed 0 rows",
+			"the error must name the all-rejected shape, not a generic parse failure")
+		assert.Contains(t, err.Error(), "1 row(s) was rejected",
+			"the rejected-row count is the only reason libcsv exposes")
 		assert.Empty(t, rows)
 	})
 

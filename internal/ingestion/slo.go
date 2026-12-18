@@ -61,7 +61,10 @@ func upsertSLOBucketRow(ctx context.Context, pool *pgxpool.Pool, r SLORow, orgID
 			verb_group, le, bucket_count, collected_at, source
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (org_id, cluster_uuid, hc_cluster_id, window_start, window_end, verb_group, le, source)
-		DO UPDATE SET bucket_count = EXCLUDED.bucket_count, collected_at = EXCLUDED.collected_at`,
+		DO UPDATE SET bucket_count = EXCLUDED.bucket_count, collected_at = EXCLUDED.collected_at
+		-- #1171 (S18-03): keep the freshest snapshot; an older redelivery
+		-- must not regress a bucket.
+		WHERE EXCLUDED.collected_at >= hosted_api_bucket_rollups.collected_at`,
 		r.WindowStart.UTC(), r.WindowEnd.UTC(), orgID, clusterUUID, r.HCClusterID,
 		r.VerbGroup, le, r.BucketCount, r.CollectedAt.UTC(), r.Source,
 	)
@@ -149,7 +152,14 @@ func UpsertWorkerPressureDerived(ctx context.Context, pool *pgxpool.Pool, orgID,
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (org_id, cluster_uuid, hc_cluster_id, window_start, window_end)
 		DO UPDATE SET pressured = EXCLUDED.pressured, coverage_pct = EXCLUDED.coverage_pct,
-			signals_present = EXCLUDED.signals_present, observed_at = EXCLUDED.observed_at`,
+			signals_present = EXCLUDED.signals_present, observed_at = EXCLUDED.observed_at
+		-- #1171 (S18-03): future-proofing, inert today. The only caller
+		-- passes observedAt == window_end (correlate/job.go), and window_end
+		-- is part of the conflict key — a second write for the same key
+		-- always carries the same observed_at. The guard states the rule the
+		-- other three rollups now rely on so a future caller with a real
+		-- observation clock inherits it.
+		WHERE EXCLUDED.observed_at >= hosted_worker_pressure.observed_at`,
 		windowStart.UTC(), windowEnd.UTC(), orgID, clusterUUID, hcClusterID,
 		pressured, coveragePct, signals, observedAt.UTC(),
 	)

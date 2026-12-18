@@ -64,3 +64,47 @@ func TestContainerBatch_AuxiliaryGPUFailureIsNonFatal(t *testing.T) {
 		clusterUUID).Scan(&gpuCount))
 	assert.Equal(t, 0, gpuCount, "the injected constraint must still reject GPU digests")
 }
+
+// #1171 (S17-04): one Flush can hit a domain failure AND a staged-run delete
+// failure. The delete is not a domain — labelling it one would put a non-plugin
+// name into the plugin-labelled hook-error metric — and it is not swallowed by
+// the domain report either: it rides AuxiliaryError.Fatal, so the caller
+// records the degradation and still fails the file.
+func TestContainerBatch_StagedRunDeleteFailureRidesFatal(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-batch-del-" + uuid.NewString()[:8]
+	clusterUUID := uuid.NewString()
+	manifestID := "m-batch-del-" + uuid.NewString()[:8]
+
+	batch, err := NewContainerDigestBatch(ctx, pool, orgID, clusterUUID, manifestID,
+		ParseDigestOptions{EnableGPU: true, EnableNode: true})
+	require.NoError(t, err)
+
+	testutil.RejectTableWritesFor(t, ctx, pool, "gpu_container_digests", clusterUUID)
+	testutil.RejectTableDeletesFor(t, ctx, pool, "container_metric_samples_staging", clusterUUID)
+
+	_, err = batch.AddFile(ctx, strings.NewReader(containerGPUNodeCSV("10")))
+	require.NoError(t, err)
+	// Force the staged path so Flush has a run of its own to delete.
+	require.NoError(t, batch.stageDigestGroups(ctx))
+	require.Equal(t, 1, batch.digestBatchesStaged)
+
+	err = batch.Flush(ctx)
+	var aux *AuxiliaryError
+	require.ErrorAs(t, err, &aux, "the delete failure must not replace the auxiliary report")
+	require.Len(t, aux.Failures, 1)
+	assert.Equal(t, "gpu", aux.Failures[0].Domain, "the domain that failed is still reported")
+	require.Error(t, aux.Fatal, "the staged-run delete failure must still fail the file")
+	assert.Contains(t, aux.Fatal.Error(), "delete staged samples for run",
+		"the fatal cause must name the cleanup that failed")
+	assert.NotContains(t, aux.Error(), "staging_cleanup",
+		"a cleanup is not a plugin domain and must not be labelled as one")
+
+	// The staged rows survived, so the retry (and the 24h sweep) still own them.
+	var stagedLeft int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT count(*) FROM container_metric_samples_staging WHERE run_id = $1`,
+		batch.runID).Scan(&stagedLeft))
+	assert.Greater(t, stagedLeft, 0)
+}

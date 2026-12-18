@@ -389,6 +389,23 @@ func partitionContainerFiles(files []vmFamilyFile) (containerFiles, otherFiles [
 	return containerFiles, otherFiles
 }
 
+// applyDeferredBatchAux records construction-time auxiliary failures on a
+// path that never reaches Flush (#1171): the all-files-done replay, where the
+// BH prune still ran but no primary write follows.
+func applyDeferredBatchAux(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	kafkaMsg types.KafkaMsg,
+	aux *ingestion.AuxiliaryError,
+) {
+	if aux == nil {
+		return
+	}
+	auxErrs, _ := auxiliaryIngestHookErrors(aux)
+	applyIngestHookFailures(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid,
+		"auxiliary digest domain", auxErrs, true)
+}
+
 // processContainerFileBatch digests a manifest's container CSVs in ONE batch
 // (#758, #707's container analog): per-file streams computed and replaced
 // the same container/day digest key, so count-based producer splits lost
@@ -433,10 +450,17 @@ func processContainerFileBatch(
 	if allDone {
 		log.Infof("skipping fully-processed container batch for manifest %s (%d files)",
 			manifestID, len(containerFiles))
+		// #1171: construction already ran the BH prune, so a no-op replay
+		// must not hide a prune failure it deferred. Recording it keeps the
+		// degradation visible without re-failing done files.
+		applyDeferredBatchAux(ctx, pool, kafkaMsg, batch.DeferredAuxiliaryFailures())
 		return nil, false
 	}
 
 	var succeeded []string
+	// degradationRecorded tracks an auxiliary failure already applied to the
+	// cluster flag in THIS run, so the hook observer cannot clear it (#1171).
+	degradationRecorded := false
 	for _, f := range containerFiles {
 		if err := ctx.Err(); err != nil {
 			return err, false
@@ -475,19 +499,32 @@ func processContainerFileBatch(
 		// (#1009): the container data landed, so the files are still done and
 		// the degradation is recorded like a hook failure.
 		auxErrs, auxiliary := auxiliaryIngestHookErrors(err)
-		if !auxiliary {
-			if isTransientKafkaProcessingError(err) {
-				return err, false
+		if auxiliary {
+			applyIngestHookFailures(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid,
+				"auxiliary digest domain", auxErrs, true)
+			// #1171: the hook observer below clears the cluster flag when it
+			// has nothing to report. It must not erase a degradation this
+			// run just recorded, or the failure becomes invisible again.
+			degradationRecorded = true
+		}
+		// #1171: a fatal cause can travel with the auxiliary failures (a
+		// failed staged-run delete, a constructor prune error). It keeps the
+		// classification it would have had alone.
+		fatal := err
+		if auxiliary {
+			fatal = auxiliaryFatalCause(err)
+		}
+		if fatal != nil {
+			if isTransientKafkaProcessingError(fatal) {
+				return fatal, false
 			}
 			// Permanent flush failure fails the whole batch's succeeded files:
 			// none were marked done, and their data did not land.
 			for _, filename := range succeeded {
-				handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeContainer), err)
+				handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeContainer), fatal)
 			}
 			return nil, true
 		}
-		applyIngestHookFailures(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid,
-			"auxiliary digest domain", auxErrs, true)
 	}
 	// Per-file hook observers (#1083): the batch bypasses DispatchCSV, so it
 	// runs the hooks once for the file set with the batch's coverage (before
@@ -501,8 +538,10 @@ func processContainerFileBatch(
 		if len(hookErrs) > 0 {
 			applyIngestHookFailures(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid,
 				"IngestHook", hookErrs, true)
-		} else if err := engine.SetClusterIngestHooksFailed(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, false); err != nil {
-			log.Warnf("unable to clear ingest_hooks_failed: %v", err)
+		} else if !degradationRecorded {
+			if err := engine.SetClusterIngestHooksFailed(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, false); err != nil {
+				log.Warnf("unable to clear ingest_hooks_failed: %v", err)
+			}
 		}
 	}
 	for _, filename := range succeeded {
@@ -575,10 +614,15 @@ func processNamespaceFileBatch(
 	if allDone {
 		log.Infof("skipping fully-processed namespace batch for manifest %s (%d files)",
 			manifestID, len(namespaceFiles))
+		// #1171: same rule as the container batch — a deferred prune failure
+		// stays visible on a no-op replay.
+		applyDeferredBatchAux(ctx, pool, kafkaMsg, batch.DeferredAuxiliaryFailures())
 		return nil, false
 	}
 
 	var succeeded []string
+	// Same rule as the container batch (#1171).
+	degradationRecorded := false
 	for _, f := range namespaceFiles {
 		if err := ctx.Err(); err != nil {
 			return err, false
@@ -613,15 +657,33 @@ func processNamespaceFileBatch(
 	}
 
 	if err := batch.Flush(ctx); err != nil {
-		if isTransientKafkaProcessingError(err) {
-			return err, false
+		// #1171: namespace construction defers BH-prune failures, so this
+		// path now shares the container batch's auxiliary treatment — the
+		// namespace digests landed, and the degradation is recorded instead
+		// of failing files whose primary data would only be replayed.
+		auxErrs, auxiliary := auxiliaryIngestHookErrors(err)
+		if auxiliary {
+			applyIngestHookFailures(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid,
+				"auxiliary digest domain", auxErrs, true)
+			// #1171: keep the parity clear below from erasing the
+			// degradation this run just recorded.
+			degradationRecorded = true
 		}
-		// Permanent flush failure fails the whole batch's succeeded files:
-		// none were marked done, and their data did not land.
-		for _, filename := range succeeded {
-			handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeNamespace), err)
+		fatal := err
+		if auxiliary {
+			fatal = auxiliaryFatalCause(err)
 		}
-		return nil, true
+		if fatal != nil {
+			if isTransientKafkaProcessingError(fatal) {
+				return fatal, false
+			}
+			// Permanent flush failure fails the whole batch's succeeded files:
+			// none were marked done, and their data did not land.
+			for _, filename := range succeeded {
+				handlePermanentFileError(ctx, pool, log, kafkaMsg, filename, string(types.PayloadTypeNamespace), fatal)
+			}
+			return nil, true
+		}
 	}
 	for _, filename := range succeeded {
 		markFileDone(ctx, pool, log, manifestID, filename)
@@ -631,7 +693,7 @@ func processNamespaceFileBatch(
 	// data path. Only when files actually ingested: an all-done replay runs
 	// no plugin, and clearing unconditionally could hide a later hook failure
 	// (#758 review finding).
-	if len(succeeded) > 0 {
+	if len(succeeded) > 0 && !degradationRecorded {
 		if err := engine.SetClusterIngestHooksFailed(ctx, pool, kafkaMsg.Metadata.Org_id, kafkaMsg.Metadata.Cluster_uuid, false); err != nil {
 			log.Warnf("unable to clear ingest_hooks_failed: %v", err)
 		}
@@ -786,6 +848,25 @@ func processNativeFile(
 	reportType := string(csvType)
 	if csvType == types.PayloadTypeUnknown {
 		log.Infof("skipping unrecognized file %s (type %s)", filename, reportType)
+		markFileDone(ctx, pool, log, manifestID, filename)
+		return nil, false
+	}
+
+	// #1171 (S18-01/DATA-02): the published contract is that
+	// ROS_DISABLED_PLUGINS=namespace "stops namespace ingestion"
+	// (docs-site/known-issues.md). The batch gate alone did not: a
+	// namespace manifest skipped by the batch fell through to this
+	// per-file replacement ingest, which keeps the LAST part only
+	// (sample_count 12 instead of 24 for a two-part file). Container is
+	// deliberately NOT gated here — its deny path has a tested
+	// "fallback still ingests" contract (#1159).
+	if csvType == types.PayloadTypeNamespace && !plugin.EnabledFor("namespace") {
+		log.Infof("skipping namespace file %s: namespace plugin disabled", filename)
+		// Create the tracking row before marking it done: markFileDone is an
+		// UPDATE, and the typed branches create the row via markFileProcessing.
+		// Without it the file would stay un-tracked and every manifest retry
+		// would re-skip it instead of completing.
+		markFileProcessing(ctx, pool, log, kafkaMsg, filename, reportType)
 		markFileDone(ctx, pool, log, manifestID, filename)
 		return nil, false
 	}

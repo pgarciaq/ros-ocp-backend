@@ -17,23 +17,15 @@ func namespaceUsageDedupeKey(row NamespaceMetricRow) string {
 	return row.Namespace + "|" + row.IntervalStart.UTC().Format(time.RFC3339Nano)
 }
 
+// appendNamespaceUsageDigestRow appends one row to its all-hours digest key.
+// The caller dedupes per key at digest time (#1005): a row-keyed dedupe map
+// held across a whole manifest would grow with the sample count and defeat
+// the staging bound.
 func appendNamespaceUsageDigestRow(
 	groups map[NamespaceDigestKey][]NamespaceMetricRow,
-	dedupeSeen map[string]struct{},
 	row NamespaceMetricRow,
 	orgID, clusterUUID string,
 ) {
-	// A nil map means the caller dedupes per key at digest time (the manifest
-	// batch, #1005) — a row-keyed map held across a whole manifest would grow
-	// with the sample count and defeat the staging bound.
-	if dedupeSeen != nil {
-		key := namespaceUsageDedupeKey(row)
-		if _, ok := dedupeSeen[key]; ok {
-			return
-		}
-		dedupeSeen[key] = struct{}{}
-	}
-
 	bucketDate := time.Date(
 		row.IntervalStart.Year(), row.IntervalStart.Month(), row.IntervalStart.Day(),
 		0, 0, 0, 0, time.UTC,
@@ -129,13 +121,28 @@ func accumulateNamespaceQuotaRow(
 	agg.objectCountUsed = maxInt64NS(agg.objectCountUsed, row.ObjectCountUsed)
 }
 
+// upsertNamespaceQuotaDigestsFromAggs is the single quota writer: entries are
+// ordered by the table's unique index and the whole loop is retried on a
+// PostgreSQL deadlock (#1171, S17-02). Autocommit per row is intentional —
+// the upsert is GREATEST(existing, excluded), so a partial run is exact and
+// idempotent under a retry.
 func upsertNamespaceQuotaDigestsFromAggs(ctx context.Context, pool *pgxpool.Pool, aggs map[namespaceQuotaDigestKey]*namespaceQuotaDigestAgg) error {
-	for _, agg := range aggs {
-		if err := upsertNamespaceQuotaDigest(ctx, pool, agg); err != nil {
-			return err
-		}
+	if len(aggs) == 0 {
+		return nil
 	}
-	return nil
+	entries := make([]*namespaceQuotaDigestAgg, 0, len(aggs))
+	for _, agg := range aggs {
+		entries = append(entries, agg)
+	}
+	sortNamespaceQuotaAggs(entries)
+	return WithDeadlockRetry("flush_namespace_quota_digests", func() error {
+		for _, agg := range entries {
+			if err := upsertNamespaceQuotaDigest(ctx, pool, agg); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func parseAndDigestNamespaceCSVStream(
@@ -166,9 +173,23 @@ func parseAndDigestNamespaceCSVStream(
 	startTime := time.Now()
 
 	rowCount, err := forEachNamespaceCSVRow(ctx, r, func(row NamespaceMetricRow) error {
-		appendNamespaceUsageDigestRow(groupedAll, dedupeSeen, row, orgID, clusterUUID)
-		appendNamespaceBusinessHoursRow(groupedBH, row, orgID, clusterUUID, scheduleCache)
+		// #1171 (S17-06): dedupe AHEAD of both schedule appends, not just
+		// the all-hours one. The batch path dedupes per key, so a duplicate
+		// interval used to reach only the business-hours set — the two
+		// schedules then disagreed (BH sample_count 2x all-hours) on the
+		// same input. Quota still sees every row: its aggregate is a MAX, so
+		// a duplicate carrying a larger hard limit must not be dropped.
+		dedupeKey := namespaceUsageDedupeKey(row)
+		_, duplicate := dedupeSeen[dedupeKey]
+		if !duplicate {
+			dedupeSeen[dedupeKey] = struct{}{}
+		}
 		accumulateNamespaceQuotaRow(quotaAggs, row, orgID, clusterUUID)
+		if duplicate {
+			return nil
+		}
+		appendNamespaceUsageDigestRow(groupedAll, row, orgID, clusterUUID)
+		appendNamespaceBusinessHoursRow(groupedBH, row, orgID, clusterUUID, scheduleCache)
 
 		// #822 (owner decision 2026-11-14, option a): no mid-stream
 		// flush — the stream paths do NOT honor

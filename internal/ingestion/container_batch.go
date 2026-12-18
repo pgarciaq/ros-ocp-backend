@@ -64,6 +64,13 @@ type ContainerDigestBatch struct {
 	// first run's rows.
 	runID string
 
+	// setupAux holds construction-time auxiliary failures (#1171). The BH
+	// prune only garbage-collects schedule_type='business_hours' rows, so
+	// its failure must not abort a batch whose primary digests would then
+	// never be written at all. Carried to the caller through Flush (or
+	// DeferredAuxiliaryFailures on the no-op replay path).
+	setupAux []AuxFailure
+
 	groupedAll map[DigestKey][]metricSample
 	groupedBH  map[DigestKey][]metricSample
 
@@ -124,12 +131,15 @@ func NewContainerDigestBatch(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 		}
 		if b.scheduleCache != nil && !b.scheduleCache.ProducesBusinessHoursDigests() {
 			if err := pruneBusinessHoursDigests(ctx, pool, orgID, clusterUUID); err != nil {
-				return nil, err
+				// #1171 (DATA-03): a failed prune is auxiliary. Aborting
+				// construction would fail the file before a single primary
+				// digest was written, turning a best-effort GC into data loss.
+				b.setupAux = append(b.setupAux, AuxFailure{Domain: "business_hours_prune", Err: err})
 			}
 		}
 		if b.scheduleCache != nil && !b.scheduleCache.ProducesNodeBusinessHoursDigests() {
 			if err := bhschedule.PruneClusterNodeBusinessHoursDigests(ctx, pool, orgID, clusterUUID); err != nil {
-				return nil, err
+				b.setupAux = append(b.setupAux, AuxFailure{Domain: "node_business_hours_prune", Err: err})
 			}
 		}
 		if opts.EnableNode && b.scheduleCache != nil && b.scheduleCache.ProducesNodeBusinessHoursDigests() {
@@ -273,10 +283,16 @@ func (b *ContainerDigestBatch) stageDigestGroups(ctx context.Context) error {
 	b.memSamples = 0
 	clear(b.groupedAll)
 	clear(b.groupedBH)
+	// #1171 (S17-05): coverage is part of the memory bound too — it is
+	// bounded by the distinct group count, not the row count, but keeping
+	// it across a staging boundary would let the bound grow with the file
+	// set. finalizeStagedGroups rebuilds it from the staged keys it already
+	// streams (zero extra query), so Coverage() after Flush is unchanged.
+	clear(b.coverage)
 	b.digestBatchesStaged++
 	metrics.SetIngestGroupsInMemory(0)
 	logging.ForOrg(b.orgID, b.clusterUUID).Infof(
-		"ContainerDigestBatch: staged %d samples across %d groups (batch %d)", queued, len(grouped), b.digestBatchesStaged)
+		"ContainerDigestBatch: staged %d samples across %d groups (batch %d)", staged, len(grouped), b.digestBatchesStaged)
 	_ = start
 	return nil
 }
@@ -310,7 +326,7 @@ func (b *ContainerDigestBatch) Coverage() []IngestCoverage {
 func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 	if b.totalRows == 0 && b.digestBatchesStaged == 0 {
 		logging.ForOrg(b.orgID, b.clusterUUID).Info("ContainerDigestBatch: no rows parsed")
-		return nil
+		return b.deferredAuxError()
 	}
 
 	if b.digestBatchesStaged > 0 {
@@ -319,20 +335,20 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 			// lingering until the retention sweep; the retry takes a fresh
 			// run ID and re-processes the un-done files from scratch (#1006).
 			b.cleanupStagedRun(ctx)
-			return err
+			return b.withFatal(err)
 		}
 	} else {
 		grouped := mergeDigestGroups(b.groupedAll, b.groupedBH)
 		metrics.SetIngestGroupsInMemory(len(grouped))
 		if err := ensureDigestPartitionsForKeys(ctx, b.pool, grouped); err != nil {
-			return fmt.Errorf("digest partitions: %w", err)
+			return b.withFatal(fmt.Errorf("digest partitions: %w", err))
 		}
 		if singleIngestTxEligible(b.totalRows, len(grouped), 0) {
 			if err := commitContainerDigestsInSingleTx(ctx, b.pool, grouped, b.scheduleCache, b.orgID, b.clusterUUID); err != nil {
-				return err
+				return b.withFatal(err)
 			}
 		} else if err := upsertContainerDigests(ctx, b.pool, grouped, b.scheduleCache); err != nil {
-			return err
+			return b.withFatal(err)
 		}
 	}
 
@@ -375,17 +391,56 @@ func (b *ContainerDigestBatch) Flush(ctx context.Context) error {
 		}
 	}
 
+	// The staged-run delete is a cleanup, not a domain: it must not swallow
+	// the auxiliary failures above (#1171, S17-04), and it must not turn a
+	// retryable cleanup failure into a recorded degradation either. It rides
+	// Fatal, so the caller reports the domains AND fails the file.
+	var deleteErr error
 	if b.digestBatchesStaged > 0 {
 		if err := deleteStagedContainerRun(ctx, b.pool, b.runID); err != nil {
-			return fmt.Errorf("delete staged samples for run %s: %w", b.runID, err)
+			deleteErr = fmt.Errorf("delete staged samples for run %s: %w", b.runID, err)
 		}
 	}
-	if len(auxFailures) > 0 {
-		return &AuxiliaryError{Failures: auxFailures}
+	if len(b.setupAux) > 0 || len(auxFailures) > 0 {
+		failures := make([]AuxFailure, 0, len(b.setupAux)+len(auxFailures))
+		failures = append(failures, b.setupAux...)
+		failures = append(failures, auxFailures...)
+		return &AuxiliaryError{Failures: failures, Fatal: deleteErr}
+	}
+	if deleteErr != nil {
+		return deleteErr
 	}
 	logging.ForOrg(b.orgID, b.clusterUUID).Infof(
 		"ContainerDigestBatch: finalized %d rows (staged batches: %d)", b.totalRows, b.digestBatchesStaged)
 	return nil
+}
+
+// deferredAuxError returns the construction-time auxiliary failures, or nil.
+func (b *ContainerDigestBatch) deferredAuxError() error {
+	if len(b.setupAux) == 0 {
+		return nil
+	}
+	return &AuxiliaryError{Failures: b.setupAux}
+}
+
+// withFatal attaches the construction-time auxiliary failures to a fatal
+// flush error so one Flush reports both: the caller records the degradation
+// and still fails the file.
+func (b *ContainerDigestBatch) withFatal(cause error) error {
+	if len(b.setupAux) == 0 {
+		return cause
+	}
+	return &AuxiliaryError{Failures: b.setupAux, Fatal: cause}
+}
+
+// DeferredAuxiliaryFailures exposes the construction-time auxiliary failures
+// (BH prune) to a caller that never reaches Flush — the all-files-done replay
+// path, where a no-op run must not hide the degradation (#1171).
+func (b *ContainerDigestBatch) DeferredAuxiliaryFailures() *AuxiliaryError {
+	if len(b.setupAux) == 0 {
+		return nil
+	}
+	return &AuxiliaryError{Failures: b.setupAux}
 }
 
 // cleanupStagedRun best-effort deletes this run's staged samples; a failure is
@@ -466,6 +521,14 @@ func (b *ContainerDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 			return fmt.Errorf("scan staged sample: %w", err)
 		}
 		key.ScheduleType = ScheduleType(scheduleType)
+		// #1171 (S17-05): coverage was cleared at the last staging
+		// boundary; rebuild it here from the rows already being scanned, so
+		// no extra query and Coverage() still returns the full file-set.
+		b.coverage[IngestCoverage{
+			Namespace:    key.Namespace,
+			Workload:     key.Workload,
+			WorkloadType: key.WorkloadType,
+		}] = struct{}{}
 		read++
 		if haveCurrent && key != currentKey {
 			// Key transition: safe to flush the chunk without splitting a

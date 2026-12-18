@@ -391,8 +391,12 @@ func flushNodeDigestsOnSender(
 				machineset_name = EXCLUDED.machineset_name,
 				sample_count = EXCLUDED.sample_count,
 				node_gpu_count = EXCLUDED.node_gpu_count,
-				node_gpu_cards = EXCLUDED.node_gpu_cards,
-				node_gpu_cards_physical = EXCLUDED.node_gpu_cards_physical,
+				-- #1171 (S17-03): a re-drive without GPU UUIDs must not
+				-- erase evidence an earlier drive captured. COALESCE keeps
+				-- the stored card count; the marker stays true unless the
+				-- incoming row carries its own count.
+				node_gpu_cards = COALESCE(EXCLUDED.node_gpu_cards, daily_node_digests.node_gpu_cards),
+				node_gpu_cards_physical = EXCLUDED.node_gpu_cards IS NOT NULL OR daily_node_digests.node_gpu_cards_physical,
 				pressure_state = EXCLUDED.pressure_state`,
 				key.BucketDate.Format("2006-01-02"), orgID, clusterUUID, key.Node, string(scheduleType),
 				cpuP50, cpuP95, cpuMax, memP50, memP95, memMax,

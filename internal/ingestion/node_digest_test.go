@@ -412,12 +412,16 @@ func TestAggregateNodeDigests_GPUCardsPerNodeDay(t *testing.T) {
 	assert.Equal(t, int64(2), *nodeGPUCards(result[key(day2)].gpuUUIDs, result[key(day2)].gpuMIG),
 		"two cards on day 2 — the count is per node-day")
 
-	keyB := NodeDayKey{Node: "gpu-b", BucketDate: day1}
-	if acc, ok := result[keyB]; ok {
-		if acc.gpuUUIDs != nil {
-			assert.Equal(t, int64(1), *nodeGPUCards(acc.gpuUUIDs, acc.gpuMIG))
-		}
-	}
+	// #1171 (S17-06): keyB used day1 verbatim — 10:00 — but aggregation
+	// truncates BucketDate to midnight, so the lookup NEVER matched and the
+	// whole assertion was dead: `if ok` silently skipped it. It now uses the
+	// same truncated key and asserts unconditionally.
+	keyB := NodeDayKey{Node: "gpu-b", BucketDate: time.Date(day1.Year(), day1.Month(), day1.Day(), 0, 0, 0, 0, time.UTC)}
+	accB, ok := result[keyB]
+	require.True(t, ok, "the fixture's second node must have a digest row (pre-fix: the lookup silently missed)")
+	require.NotNil(t, accB.gpuUUIDs, "gpu-b carried one UUID on day 1")
+	assert.Equal(t, int64(1), *nodeGPUCards(accB.gpuUUIDs, accB.gpuMIG),
+		"gpu-b has one card on day 1")
 }
 
 func TestAggregateNodeDigests_GPUCardsNilWithoutUUIDs(t *testing.T) {

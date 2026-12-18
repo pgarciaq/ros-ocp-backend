@@ -92,6 +92,31 @@ func TestParseNamespaceCSVRows_EmptyCSV(t *testing.T) {
 	}
 }
 
+// #1171 (S17-01): the namespace twin of the container rule — a file whose
+// rows were ALL rejected is a parse failure, not an empty file. The header-only
+// case above stays a no-op: there is nothing to reject.
+func TestParseNamespaceCSVRows_AllRowsRejectedIsAnError(t *testing.T) {
+	csv := strings.Join([]string{
+		"interval_start,interval_end,namespace,cpu_request_namespace_sum,cpu_usage_namespace_avg,memory_request_namespace_sum,memory_usage_namespace_avg",
+		"bad-date,2026-03-20 01:00:00 +0000 UTC,ns1,0.500,0.250,1073741824,536870912",
+		"not-a-timestamp,2026-03-20 02:00:00 +0000 UTC,ns1,0.600,0.300,1073741824,536870912",
+	}, "\n")
+
+	rows, err := ParseNamespaceCSVRows(strings.NewReader(csv))
+	if err == nil {
+		t.Fatalf("expected an error for an all-rejected namespace file, got %d rows", len(rows))
+	}
+	if !strings.Contains(err.Error(), "parsed 0 rows") {
+		t.Errorf("expected 'parsed 0 rows' in the error, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "2 row(s) was rejected") {
+		t.Errorf("expected the rejected count in the error, got: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("expected no rows, got %d", len(rows))
+	}
+}
+
 func TestParseNamespaceCSVRows_MalformedRowsSkipped(t *testing.T) {
 	before := csvRowsSkippedTotal("namespace")
 	csv := strings.Join([]string{

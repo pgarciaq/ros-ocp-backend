@@ -63,6 +63,10 @@ func upsertAPITaxRow(ctx context.Context, pool *pgxpool.Pool, r APITaxRow, orgID
 	if r.HasRejected {
 		rejected = r.RejectedCount
 	}
+	// #1171 (S18-03): a redelivery carrying an older snapshot must not
+	// regress the stored window. collected_at is NOT NULL and never zero
+	// (the parser rejects an empty timestamp), so the guard needs no NULL
+	// branch; >= keeps a same-instant refresh refreshing.
 	_, err := pool.Exec(ctx, `
 		INSERT INTO hosted_api_tax_rollups (
 			window_start, window_end, org_id, cluster_uuid, webhook_name,
@@ -72,7 +76,8 @@ func upsertAPITaxRow(ctx context.Context, pool *pgxpool.Pool, r APITaxRow, orgID
 		DO UPDATE SET bucket_count = EXCLUDED.bucket_count,
 			total_count = EXCLUDED.total_count,
 			rejected_count = EXCLUDED.rejected_count,
-			collected_at = EXCLUDED.collected_at`,
+			collected_at = EXCLUDED.collected_at
+		WHERE EXCLUDED.collected_at >= hosted_api_tax_rollups.collected_at`,
 		r.WindowStart.UTC(), r.WindowEnd.UTC(), orgID, clusterUUID, r.WebhookName,
 		le, r.BucketCount, total, rejected, r.CollectedAt.UTC(), r.Source,
 	)

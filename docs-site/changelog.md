@@ -235,6 +235,54 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Batch ingest no longer loses a file's data to auxiliary work, a disabled
+  domain, or a re-drive
+  ([#1171](https://github.com/pgarciaq/ros-ocp-backend/issues/1171)):** twelve
+  findings from the V21 audit, each fixed at its mechanism:
+  - The business-hours prune in both manifest batch constructors runs on a
+    best-effort path, but its failure aborted construction — so a cluster with
+    no enabled schedule lost the whole file's container/namespace digests, the
+    file stayed un-done, and the retry repeated the loss. The prune failure is
+    now auxiliary: the primary digests commit, the files are marked done, and
+    the degradation is recorded on `ingest_hooks_failed` (including on the
+    all-files-done replay and no-rows exits, where nothing else would surface
+    it).
+  - `ROS_DISABLED_PLUGINS=namespace` did not stop namespace ingestion: the
+    batch gate skipped, then the per-file native path ingested the same files
+    and kept only the last part of a split day. The gate now sits in the
+    per-file entry point, so a disabled domain writes no digest and no quota
+    snapshot for any server path.
+  - A container or namespace CSV whose rows were ALL rejected looked like a
+    successful empty file — the day vanished from recommendations with no
+    error. It is now a parse failure naming the rejected count; header-only
+    files stay a no-op.
+  - The namespace quota writer issued one autocommit upsert per key in map
+    order with no retry, so a 40P01 from concurrent flushes failed the whole
+    flush. It now sorts by the unique index and retries (see
+    `docs/agents/db-upsert-safety.md`).
+  - Staged-run cleanup rode as a removable domain instead of failing the file;
+    it now rides the fatal cause so a failed delete is retried, not ignored.
+  - Staging cleared the sample maps but not the coverage set or the namespace
+    quota aggregate, so both grew with the file set rather than the batch.
+    Coverage is now cleared at the boundary and rebuilt from the staged rows
+    finalize already streams (no extra query); quota aggregates flush at each
+    boundary, exact under the writer's `GREATEST`.
+  - Business-hours digests were exempt from the duplicate-interval collapse, so
+    a re-uploaded or overlapping part double-counted the BH digest while the
+    all-hours digest collapsed it and the two schedules disagreed. Both dedupe
+    now, and the stream path dedupes ahead of both schedule appends.
+  - The staging log printed the per-chunk `queued` count, which resets every
+    1000 rows, so a 1,500-row boundary logged 500.
+  - A node re-drive without `gpu_uuid` erased a previously captured
+    `node_gpu_cards`/`node_gpu_cards_physical` in both writers (server and
+    `librobne/pgdigest`, i.e. `robne ingest`). Both keep the stored count and
+    only clear the physical marker when the incoming row supplies its own.
+  - The four hosted rollup upserts (`hosted_api_tax_rollups`,
+    `hosted_api_bucket_rollups`, `hosted_nodepool_rollups`,
+    `hosted_worker_pressure`) accepted a redelivery of an older snapshot,
+    regressing the stored window for every downstream delta/p99 read. Each now
+    keeps the freshest (`>=` so a same-instant re-emit still refreshes).
+
 - **Grouped lists answer CSV on every route
   ([#1222](https://github.com/pgarciaq/ros-ocp-backend/issues/1222)):** a
   request carrying both `group_by[...]` and `format=csv` reached the grouped

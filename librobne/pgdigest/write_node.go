@@ -84,8 +84,11 @@ func queueNodeInsert(batch *pgx.Batch, orgID, clusterUUID, scheduleType string, 
 				node_role = EXCLUDED.node_role,
 				sample_count = EXCLUDED.sample_count,
 				node_gpu_count = EXCLUDED.node_gpu_count,
-				node_gpu_cards = EXCLUDED.node_gpu_cards,
-				node_gpu_cards_physical = EXCLUDED.node_gpu_cards_physical`,
+				-- #1171 (S17-03): the same rule as the server writer — a
+				-- re-drive without GPU UUIDs preserves the card count and
+				-- its physical marker instead of erasing captured evidence.
+				node_gpu_cards = COALESCE(EXCLUDED.node_gpu_cards, daily_node_digests.node_gpu_cards),
+				node_gpu_cards_physical = EXCLUDED.node_gpu_cards IS NOT NULL OR daily_node_digests.node_gpu_cards_physical`,
 		d.BucketDate.Format("2006-01-02"), orgID, clusterUUID, d.Node, scheduleType,
 		d.CPUUsageP50MC, d.CPUUsageP95MC, d.CPUUsageMaxMC,
 		d.MemUsageP50KiB, d.MemUsageP95KiB, d.MemUsageMaxKiB,

@@ -71,11 +71,17 @@ type NamespaceDigestResult struct {
 }
 
 // forEachNamespaceCSVRow parses namespace CSV rows one at a time without retaining a full-slice copy.
+// A file whose rows were ALL rejected is an error, not a silent no-op
+// (#1171, S17-01) — the container rule, applied to the namespace family.
 func forEachNamespaceCSVRow(ctx context.Context, r io.Reader, fn func(NamespaceMetricRow) error) (int, error) {
 	count := 0
 	validatorSkipped := 0
+	var firstReject error
 	skipped, err := libcsv.ForEachNamespace(ctx, r, func(row libcsv.NamespaceRow) error {
 		if valErr := ValidateNamespaceMetricRow(row); valErr != nil {
+			if firstReject == nil {
+				firstReject = valErr
+			}
 			logging.GetLogger().Debugf("ParseNamespaceCSVRows: skipping row: %v", valErr)
 			validatorSkipped++
 			return nil
@@ -91,7 +97,18 @@ func forEachNamespaceCSVRow(ctx context.Context, r io.Reader, fn func(NamespaceM
 		metrics.IncCSVRowsSkipped("namespace", totalSkipped)
 		logging.GetLogger().Warnf("ParseNamespaceCSVRows: skipped %d malformed or invalid rows", totalSkipped)
 	}
-	return count, err
+	if err != nil {
+		return count, err
+	}
+	if count == 0 && totalSkipped > 0 {
+		if firstReject != nil {
+			return 0, fmt.Errorf("namespace CSV parsed 0 rows: every one of %d row(s) was rejected (first rejection: %v)",
+				totalSkipped, firstReject)
+		}
+		return 0, fmt.Errorf("namespace CSV parsed 0 rows: every one of %d row(s) was rejected by the parser",
+			totalSkipped)
+	}
+	return count, nil
 }
 
 // ParseNamespaceCSVRows reads a namespace metrics CSV and converts numeric

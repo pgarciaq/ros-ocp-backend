@@ -58,6 +58,11 @@ type NamespaceDigestBatch struct {
 	// manifest must neither delete nor read this run's rows.
 	runID string
 
+	// setupAux holds construction-time auxiliary failures (#1171): a failed
+	// BH prune garbage-collects only, so it must not abort a batch whose
+	// primary digests would then never be written.
+	setupAux []AuxFailure
+
 	groupedAll map[NamespaceDigestKey][]NamespaceMetricRow
 	groupedBH  map[NamespaceDigestKey][]NamespaceMetricRow
 	// quotaAggs is a MAX aggregate per (namespace, quota, day). It is tiny
@@ -99,7 +104,9 @@ func NewNamespaceDigestBatch(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 		}
 		if b.scheduleCache != nil && !b.scheduleCache.ProducesBusinessHoursDigests() {
 			if err := pruneBusinessHoursDigests(ctx, pool, orgID, clusterUUID); err != nil {
-				return nil, err
+				// #1171 (DATA-03): auxiliary GC, never a reason to lose the
+				// whole file's namespace digests.
+				b.setupAux = append(b.setupAux, AuxFailure{Domain: "business_hours_prune", Err: err})
 			}
 		}
 	}
@@ -135,7 +142,7 @@ func (b *NamespaceDigestBatch) AddFile(ctx context.Context, r io.Reader) ([]Metr
 		// (dedupeNamespaceDigestRows), so the in-memory window needs no
 		// row-keyed dedupe map — that map would itself grow with the
 		// sample count and defeat the staging bound.
-		appendNamespaceUsageDigestRow(b.groupedAll, nil, row, b.orgID, b.clusterUUID)
+		appendNamespaceUsageDigestRow(b.groupedAll, row, b.orgID, b.clusterUUID)
 		appendNamespaceBusinessHoursRow(b.groupedBH, row, b.orgID, b.clusterUUID, b.scheduleCache)
 		accumulateNamespaceQuotaRow(b.quotaAggs, row, b.orgID, b.clusterUUID)
 		if b.memSamples >= defaultNamespaceStageSampleThreshold ||
@@ -157,6 +164,17 @@ func (b *NamespaceDigestBatch) AddFile(ctx context.Context, r io.Reader) ([]Metr
 // losslessly at finalize. A failure mid-way deletes THIS run's partial rows so
 // the in-memory maps stay the single copy (no double count at finalize).
 func (b *NamespaceDigestBatch) stageDigestGroups(ctx context.Context) error {
+	// #1171 (S17-05): the quota aggregate is a per-key MAX, exact under the
+	// writer's GREATEST(existing, EXCLUDED), so it flushes at every staging
+	// boundary instead of growing for the whole run. If a later Flush fails,
+	// the snapshot left behind is self-healing: the retry re-derives from
+	// scratch and the upsert keeps the larger value.
+	if len(b.quotaAggs) > 0 {
+		if err := upsertNamespaceQuotaDigestsFromAggs(ctx, b.pool, b.quotaAggs); err != nil {
+			return fmt.Errorf("flush namespace quota digests at staging boundary: %w", err)
+		}
+		clear(b.quotaAggs)
+	}
 	if len(b.groupedAll) == 0 && len(b.groupedBH) == 0 {
 		return nil
 	}
@@ -229,7 +247,7 @@ func (b *NamespaceDigestBatch) stageDigestGroups(ctx context.Context) error {
 func (b *NamespaceDigestBatch) Flush(ctx context.Context) error {
 	if b.totalRows == 0 && b.digestBatchesStaged == 0 {
 		logging.ForOrg(b.orgID, b.clusterUUID).Info("NamespaceDigestBatch: no rows parsed")
-		return nil
+		return b.deferredAuxError()
 	}
 
 	upsertStart := time.Now()
@@ -247,7 +265,7 @@ func (b *NamespaceDigestBatch) Flush(ctx context.Context) error {
 			// until the retention sweep; the retry takes a fresh run ID and
 			// re-processes the un-done files from scratch.
 			b.cleanupStagedRun(ctx)
-			return err
+			return b.withFatal(err)
 		}
 	} else {
 		grouped := mergeNamespaceDigestGroups(b.groupedAll, b.groupedBH)
@@ -257,26 +275,63 @@ func (b *NamespaceDigestBatch) Flush(ctx context.Context) error {
 			if err := WithDeadlockRetry("flush_namespace_digest_groups", func() error {
 				return upsertNamespaceDigests(ctx, b.pool, dedupeNamespaceDigestGroups(grouped), b.scheduleCache)
 			}); err != nil {
-				return err
+				return b.withFatal(err)
 			}
 		}
 	}
 
 	if len(b.quotaAggs) > 0 {
 		if err := upsertNamespaceQuotaDigestsFromAggs(ctx, b.pool, b.quotaAggs); err != nil {
-			return fmt.Errorf("upsert namespace quota digests: %w", err)
+			return b.withFatal(fmt.Errorf("upsert namespace quota digests: %w", err))
 		}
 	}
 
+	// The staged-run delete is a cleanup, not a domain: it must not swallow
+	// the construction-time auxiliary failures (#1171, S17-04), and it must
+	// not become a recorded degradation itself. It rides Fatal.
+	var deleteErr error
 	if b.digestBatchesStaged > 0 {
 		if err := deleteStagedNamespaceRun(ctx, b.pool, b.runID); err != nil {
-			return fmt.Errorf("delete staged namespace samples for run %s: %w", b.runID, err)
+			deleteErr = fmt.Errorf("delete staged namespace samples for run %s: %w", b.runID, err)
 		}
+	}
+	if len(b.setupAux) > 0 {
+		return &AuxiliaryError{Failures: b.setupAux, Fatal: deleteErr}
+	}
+	if deleteErr != nil {
+		return deleteErr
 	}
 	writeOK = true
 	logging.ForOrg(b.orgID, b.clusterUUID).Infof(
 		"NamespaceDigestBatch: finalized %d rows (staged batches: %d)", b.totalRows, b.digestBatchesStaged)
 	return nil
+}
+
+// deferredAuxError returns the construction-time auxiliary failures, or nil.
+func (b *NamespaceDigestBatch) deferredAuxError() error {
+	if len(b.setupAux) == 0 {
+		return nil
+	}
+	return &AuxiliaryError{Failures: b.setupAux}
+}
+
+// withFatal attaches the construction-time auxiliary failures to a fatal
+// flush error so one Flush reports both.
+func (b *NamespaceDigestBatch) withFatal(cause error) error {
+	if len(b.setupAux) == 0 {
+		return cause
+	}
+	return &AuxiliaryError{Failures: b.setupAux, Fatal: cause}
+}
+
+// DeferredAuxiliaryFailures exposes the construction-time auxiliary failures
+// to a caller that never reaches Flush — the all-files-done replay path
+// (#1171).
+func (b *NamespaceDigestBatch) DeferredAuxiliaryFailures() *AuxiliaryError {
+	if len(b.setupAux) == 0 {
+		return nil
+	}
+	return &AuxiliaryError{Failures: b.setupAux}
 }
 
 // cleanupStagedRun best-effort deletes this run's staged samples; a failure is
@@ -413,14 +468,16 @@ func (b *NamespaceDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 	return nil
 }
 
-// dedupeNamespaceDigestGroups removes duplicate samples within each ALL-HOURS
-// key — the stream path dedupes by namespace|interval_start, and since both
-// fields are fixed by the key the per-key form is equivalent. Business-hours
-// keys deliberately keep duplicates: the stream path does not dedupe them
-// (preserve that asymmetry — parts are disjoint by construction).
+// dedupeNamespaceDigestGroups removes duplicate samples within each key — the
+// stream path dedupes by namespace|interval_start, and since both fields are
+// fixed by the key the per-key form is equivalent. It applies to EVERY
+// schedule type (#1171, S17-06): the earlier all-hours-only exemption assumed
+// parts are disjoint by construction, which a re-upload or overlapping part
+// falsifies — and the business-hours digest then double-counted a sample the
+// all-hours digest collapsed, so the two schedules disagreed on the same data.
 func dedupeNamespaceDigestGroups(grouped map[NamespaceDigestKey][]NamespaceMetricRow) map[NamespaceDigestKey][]NamespaceMetricRow {
 	for key, rows := range grouped {
-		if key.ScheduleType != ScheduleTypeAllHours || len(rows) < 2 {
+		if len(rows) < 2 {
 			continue
 		}
 		seen := make(map[string]struct{}, len(rows))

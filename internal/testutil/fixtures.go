@@ -530,3 +530,35 @@ func RejectTableWritesFor(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 			fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s`, table, constraint))
 	})
 }
+
+// RejectTableDeletesFor makes every DELETE of one cluster's rows from table
+// fail, dropped again at the end of the test. A CHECK constraint cannot reject
+// a DELETE, so this is a row-scoped BEFORE DELETE trigger. It exists to prove
+// the #1171 cleanup paths: a best-effort prune or a staged-run delete that
+// fails must not be silent, and must not be mistaken for a digest failure.
+// table is a test-supplied literal identifier, never tenant input.
+func RejectTableDeletesFor(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table, clusterUUID string) {
+	t.Helper()
+	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	fn := "fn_reject_delete_" + suffix
+	trigger := "tr_reject_delete_" + suffix
+	_, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $fn$
+		BEGIN
+			IF OLD.cluster_uuid = '%s'::uuid THEN
+				RAISE EXCEPTION 'delete rejected for cluster %s (test injection)';
+			END IF;
+			RETURN OLD;
+		END
+		$fn$`, fn, clusterUUID, clusterUUID))
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, fmt.Sprintf(
+		`CREATE TRIGGER %s BEFORE DELETE ON %s FOR EACH ROW EXECUTE FUNCTION %s()`,
+		trigger, table, fn))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON %s`, trigger, table))
+		_, _ = pool.Exec(bg, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, fn))
+	})
+}
