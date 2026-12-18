@@ -1060,3 +1060,108 @@ Validated 2026-12-08 against the local API target (no cluster):
   `savings_per_gpu_cents` 75000 on the list surface — the same overstatement;
 - teardown left no `clusters`, `gpu_container_digests`, `daily_node_digests`,
   `node_gpu_timeslicing_recommendations` or `recommendation_thresholds` rows.
+
+## The ROS UI flow lane — eight V21 repairs, browser-driven (#1214)
+
+`iqe-ros-ocp-plugin/iqe_ros_ocp/tests/ui/test_v21_flow_repairs.py` (commit
+`fc83e8e`, branch `pgarciaq-rosocp-superpowers-phase17`) pins the batch-1..3 UI
+repairs against the on-prem shell. It is the lane #1201–#1215's completion
+reports deferred their coverage to; nothing in the REST suites can see these
+contracts, because every one of them is about what the *browser* sends or
+renders.
+
+**Entered by deep link, never by tab click.** The `tab` / `sub` / `*_term` /
+`*_engine` / `*_filter_by[...]` parameters are the route contract the tests are
+about, and the on-prem shell's tab buttons are host-app markup that has already
+drifted from the cloud app (`//button[@id="projects"]` matches nothing in
+current koku-ui). A tab click also adds ~20-30 s of federation delay on this
+lab; a hard navigation costs 20-40 s.
+
+| Test | Repair | What is read (the discriminating observable) |
+|---|---|---|
+| `breakdown_deep_link_requests_its_own_projection` | #1201 | the `GET …/recommendations/openshift/<uuid>` carries `filter[term]` and `filter[engine]` from the URL |
+| `vm_and_pvc_rows_carry_the_projection` | #1201 | the VM row `href` carries `term` + `engine`; the PVC row `href` carries `term` |
+| `vm_term_labels_fall_back_to_the_vm_family` | #1202 | on a 500 `/settings/vm/terms`, the term dropdown offers 7/15/30 and not "Last 24 hrs (24h)" |
+| `decay_save_reports_on_its_own_tab` | #1204 | a same-tab save shows its banner; a save whose tab changed shows nothing |
+| `containers_cluster_cell_filters_on_the_uuid` | #1208 | clicking the cluster cell sends `filter[cluster]=<uuid>`, not the alias |
+| `stored_order_by_is_upgraded_before_the_request` | #1208 | `ctr_order_by=cpu_current_request:asc` is sent as `order_by=cpu_request_current` |
+| `pvc_back_link_survives_a_stateless_entry` | #1210 | the breadcrumb `href` is the Storage PVC tab, from a fresh document and from the not-found view |
+| `namespaces_cluster_cell_filters_on_the_uuid` | #1215 | same as the containers cell, on the namespaces route |
+
+**Two assertions had to be shaped by the pre-fix code, not by the issue text.**
+
+*#1201's rendered value cannot discriminate.* An earlier draft also asserted the
+rendered memory limit. The display labels already read the URL first; the pre-fix
+bug is only that the **request** dropped the projection, so a rendered-value
+assertion passes against the defect. The request is the assertion.
+
+*#1204's switched-tab silence passes vacuously.* The parent commit clears the
+banner inside the very reload the save triggers (`loadSettings` opens with
+`setAlert(null)`), so pre-fix *no* save reports at all — the switched-tab
+assertion alone would pass. The test therefore asserts the same-tab confirmation
+first (which the parent fails) and the switched-tab silence second (which guards
+the shipped behaviour). The fix's own comment says it: *"the success message used
+to be wiped by the very load it triggered, so a save never showed an outcome."*
+
+**Read-only against the shared lab.** Term-settings `PUT`s are fulfilled in the
+browser; the tab-race leg holds one and releases it after the switch. The VM
+settings `GET` is answered 500 to reach the fallback family. Everything else is
+a `GET`. Verified by the request log during the runs below, not assumed.
+
+**Run it** (the #949 path's prerequisites are not needed — no DSN, no fixtures):
+
+```bash
+# laptop: reach the lab
+sshuttle --dns -r <hypervisor> 192.168.122.0/24
+
+podman run -d --name iqe1214-browser --network host \
+  mcr.microsoft.com/playwright:v1.49.0-noble \
+  npx playwright run-server --port 3000 --host 0.0.0.0
+
+podman run -d --name iqe1214-runner --network host \
+  -v "$HOME/dev/koku/iqe-ros-ocp-plugin:/mnt/iqe:ro" \
+  -v /tmp/opencode/iqe1214/config:/iqe-local-config:ro \
+  quay.io/pgarciaq/iqe-core:20261206-1112 sleep infinity
+
+podman exec iqe1214-runner /bin/bash -lc \
+  'rsync -a --delete /mnt/iqe/ /tmp/work/iqe-ros-ocp-plugin/ && \
+   cd /tmp/work/iqe-ros-ocp-plugin && /iqe_venv/bin/python -m pytest \
+     iqe_ros_ocp/tests/ui/test_v21_flow_repairs.py -q --no-header -p no:cacheprovider'
+```
+
+Environment for the run: `ENV_FOR_DYNACONF=cost_onprem`,
+`IQE_ADDITIONAL_CONF_PATH=/iqe-local-config`,
+`DYNACONF_IQE_VAULT_LOADER_ENABLED=false`,
+`PYTHONPATH=/tmp/work/iqe-ros-ocp-plugin`. Markers are
+`ui` + `cost_ocp_on_prem`, requirement `ROS-OCP-UI`.
+
+**Skip vs fail.** The file has no skips. Its data-dependent legs poll for a row
+whose `cluster_alias` differs from its `cluster_uuid` and **fail** naming the
+missing fixture: a lab where every cluster is self-aliased cannot exercise the
+cluster-cell legs, and silently passing would be worse. The containers leg
+derives its project filter from the namespaces list because the lab's newest 100
+container rows all sit on one self-aliased cluster.
+
+**Mutation evidence** (2026-12-18, `koku-ui` fork):
+
+- fix image `koku-ui:phase17-1215-202612141838` → `8 passed in 519.66s`;
+- head with the six fixes' files reverted (`git status` 28 files, no overlapping
+  files) built as `koku-ui:mut1214b-202612180142` → `8 failed in 501.83s`, each
+  naming its mechanism:
+  `filter[term]=medium_term is missing` · `the VM row link dropped the active
+  term` · `a 30-day long term … is missing` · `a save that never left its tab
+  reported nothing` · `sent ['demo-bench'] instead of the UUID 1f859c07…` (twice)
+  · `carried order_by=['cpu_current_request']` · `resolved to
+  '/openshift/cost-management/optimizations/pvc-breakdown'`;
+- the revert was applied to all six repairs at once, so what is demonstrated is
+  "each leg reddens, naming its mechanism, when the fixes are absent" — not the
+  stronger "each leg stays green when only another repair is reverted", which
+  would need one image per repair.
+
+**Timing.** 8 tests, ~8.7 min single-threaded on this lab (per test 40-112 s,
+dominated by the 20-40 s hard navigations).
+
+**Deferred, not covered here.** #1203's live half needs the Unleash quality flag;
+#1215's HCP half needs a lane that can seed an HCP cluster (the lab reports 0 HCP
+rows in every scope); #1204's snapshot-request guard is pinned by a Jest test in
+koku-ui.
