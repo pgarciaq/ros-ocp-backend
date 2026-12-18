@@ -226,6 +226,102 @@ func TestPersistGPUMIG_ServerAndCLIWriteSameWorkloadType(t *testing.T) {
 		"a later CLI write must agree with the server's row")
 }
 
+// TestWriteGPUContainerDigests_PersistsTheContainersKind is V21-LEG3-S19-02 at
+// the writer: csv.GPUDataset.Kinds is computed for every GPU container, but the
+// digest writer stamped every persisted row as a deployment. A statefulset's
+// stored digest therefore disagreed with the kind its own recommendation id is
+// hashed from, and the pool round trip handed the MIG persist path the wrong
+// kind — so the MIG id resolved to no container detail.
+func TestWriteGPUContainerDigests_PersistsTheContainersKind(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	cluster := seedMIGWorld(t, pool)
+	start := testutil.RecentStart()
+
+	const ns, wl, container = "ns-writer-kind", "wl-writer-kind", "ctr-writer-kind"
+	key := libgpu.GPUContainerKey{Namespace: ns, Workload: wl, ContainerName: container}
+	days := make([]libgpu.GPUDigestRow, 0, 3)
+	for day := 0; day < 3; day++ {
+		days = append(days, libgpu.GPUDigestRow{
+			IntervalStart:       start.AddDate(0, 0, day),
+			NodeName:            "gpu-node-kind",
+			GPUModelName:        "NVIDIA A100-SXM4-40GB",
+			FBUsageMinMiB:       400,
+			FBUsageMaxMiB:       1200,
+			FBUsageAvgMiB:       800,
+			SMActiveMin:         8,
+			SMActiveMax:         18,
+			SMActiveAvg:         12,
+			DRAMActiveMin:       5,
+			DRAMActiveMax:       20,
+			DRAMActiveAvg:       12,
+			TensorPipeActiveMin: 2,
+			TensorPipeActiveMax: 12,
+			TensorPipeActiveAvg: 8,
+			GPUCount:            1,
+		})
+	}
+	grouped := map[libgpu.GPUContainerKey][]libgpu.GPUDigestRow{key: days}
+	kinds := map[libgpu.GPUContainerKey]string{key: "statefulset"}
+
+	require.NoError(t, pgdigest.WriteGPUContainerDigests(
+		ctx, pool, testutil.TestOrgID, cluster, grouped, kinds))
+
+	readGrouped, readKinds, err := pgdigest.ReadGPUContainerDigestsWithKinds(
+		ctx, pool, testutil.TestOrgID, cluster, start, start.AddDate(0, 0, 6), pgdigest.ScheduleAllHours)
+	require.NoError(t, err)
+	require.Len(t, readGrouped[key], 3, "the writer's rows must round-trip")
+	assert.Equal(t, "statefulset", readKinds[key],
+		"the persisted digest must carry the container's kind, not the table default")
+
+	// The MIG persist path reads exactly this kind back and hashes the item id
+	// from it, so the id chain closes on the same row a detail request looks up.
+	containerID := model.NativeContainerID(cluster, ns, wl, "statefulset", container)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO recommendation_sets (
+			org_id, cluster_uuid, namespace, workload, workload_type,
+			container_name, container_id, term, engine, stale, updated_at
+		) VALUES ($1, $2::uuid, $3, $4, 'statefulset', $5, $6, 'short', 'cost', false, now())`,
+		testutil.TestOrgID, cluster, ns, wl, container, containerID)
+	require.NoError(t, err)
+
+	require.NoError(t, engine.PersistGPUMIGRecommendationSets(
+		ctx, pool, testutil.TestOrgID, cluster, migTerms(), nil))
+
+	kind := readMIGKind(t, pool, cluster, wl)
+	require.Equal(t, "statefulset", kind)
+	assert.Equal(t, containerID, model.NativeContainerID(cluster, ns, wl, kind, container),
+		"a digest persisted with the real kind yields a MIG id that equals its container recommendation id")
+}
+
+// TestWriteGPUContainerDigests_UnknownKindUsesTheTableDefault keeps the fallback
+// meaningful: an absent kind (a container the digest never saw) still persists a
+// readable value rather than an empty string.
+func TestWriteGPUContainerDigests_UnknownKindUsesTheTableDefault(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	cluster := seedMIGWorld(t, pool)
+	start := testutil.RecentStart()
+
+	key := libgpu.GPUContainerKey{Namespace: "ns-no-kind", Workload: "wl-no-kind", ContainerName: "ctr-no-kind"}
+	grouped := map[libgpu.GPUContainerKey][]libgpu.GPUDigestRow{key: {{
+		IntervalStart: start,
+		NodeName:      "gpu-node-kind",
+		GPUModelName:  "NVIDIA A100-SXM4-40GB",
+		FBUsageMaxMiB: 1200,
+		GPUCount:      1,
+	}}}
+
+	require.NoError(t, pgdigest.WriteGPUContainerDigests(
+		ctx, pool, testutil.TestOrgID, cluster, grouped, nil))
+
+	_, readKinds, err := pgdigest.ReadGPUContainerDigestsWithKinds(
+		ctx, pool, testutil.TestOrgID, cluster, start, start.AddDate(0, 0, 6), pgdigest.ScheduleAllHours)
+	require.NoError(t, err)
+	assert.Equal(t, pgdigest.DefaultGPUWorkloadType, readKinds[key],
+		"an unknown kind falls back to the table default, never an empty string")
+}
+
 // TestPersistGPUMIG_KindTieBreak pins the side map's documented rule, because a
 // wrong pick here hashes a different item id. The digest's natural key omits
 // workload_type, so one container can hold rows under several kinds: the latest

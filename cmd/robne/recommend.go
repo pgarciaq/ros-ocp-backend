@@ -165,7 +165,7 @@ func persistAllDigestsOnPool(ctx context.Context, pool *pgxpool.Pool, result rec
 	if err := pgdigest.WriteNodeDigests(ctx, pool, result.OrgID, result.ClusterID, result.NodeDigests); err != nil {
 		return err
 	}
-	if err := pgdigest.WriteGPUContainerDigests(ctx, pool, result.OrgID, result.ClusterID, result.GPUDigests); err != nil {
+	if err := pgdigest.WriteGPUContainerDigests(ctx, pool, result.OrgID, result.ClusterID, result.GPUDigests, result.GPUDigestKinds); err != nil {
 		return err
 	}
 	if err := pgdigest.WritePVCDigests(ctx, pool, result.OrgID, result.ClusterID, result.PVCDigests); err != nil {
@@ -177,7 +177,7 @@ func persistAllDigestsOnPool(ctx context.Context, pool *pgxpool.Pool, result rec
 	if err := pgdigest.WriteNodeDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHNodeDigests); err != nil {
 		return err
 	}
-	if err := pgdigest.WriteGPUContainerDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHGPUDigests); err != nil {
+	if err := pgdigest.WriteGPUContainerDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHGPUDigests, result.BHGPUDigestKinds); err != nil {
 		return err
 	}
 	if err := pgdigest.WriteVMDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHVMDigests); err != nil {
@@ -971,6 +971,8 @@ func digestResultFromLoad(fl fileLoad) recommendResult {
 		BHNodeDigests:       fl.nodeBHDigests,
 		GPUDigests:          fl.gpuGrouped,
 		BHGPUDigests:        fl.gpuBHGrouped,
+		GPUDigestKinds:      fl.gpuKinds,
+		BHGPUDigestKinds:    fl.gpuBHKinds,
 		PVCDigests:          fl.pvcGrouped,
 		VMDigests:           fl.vmDigests,
 		BHVMDigests:         fl.vmBHDigests,
@@ -1265,6 +1267,7 @@ func attachBusinessHoursRecs(out *recommendResult, fl fileLoad, f commonFlags) e
 	}
 	out.BHNodeDigests = fl.nodeBHDigests
 	out.BHGPUDigests = fl.gpuBHGrouped
+	out.BHGPUDigestKinds = fl.gpuBHKinds
 	out.BHVMDigests = fl.vmBHDigests
 	if pluginEnabled(fl.plugins, "node") {
 		out.BHNodeRecs = recommendNodesFrom(fl, fl.nodeBHDigests)

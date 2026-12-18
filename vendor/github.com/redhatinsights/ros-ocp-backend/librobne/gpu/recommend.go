@@ -73,7 +73,14 @@ type GPURec struct {
 	// this recommendation — the same len(windowRows) convention the container
 	// and namespace recommenders use. #1076: the node time-slicing explanation
 	// reported the container count here instead.
-	DataDays int
+	//
+	// #1174 / V21-LEG1-S25-03: DataDaysKnown separates "not measured" from an
+	// observed zero. Without it a group could only skip every zero, which
+	// reports the strongest container when the weakest one observed nothing.
+	// Recommendation producers set it true; a zero with Known false means the
+	// caller did not carry coverage at all.
+	DataDays      int
+	DataDaysKnown bool
 }
 
 // GPUThresholds holds the configurable thresholds for GPU workload classification
@@ -380,6 +387,7 @@ func RecommendGPUWithSettings(digests []GPUDigestRow, settings GPUThresholdSetti
 		GPUCount:          gpuCount,
 		MixedGPUModels:    mixedGPUModels,
 		DataDays:          len(digests),
+		DataDaysKnown:     true,
 	}
 
 	var sumTensor, sumDRAM, sumSM int64

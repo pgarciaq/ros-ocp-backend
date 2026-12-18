@@ -140,6 +140,57 @@ func TestComputeWeightedDigest_UniformScaleInvariance(t *testing.T) {
 	}
 }
 
+// TestComputeWeightedDigest_SubScaleUniformWeightKept pins
+// V21-LEG5-SVC-A-05-S26: a positive weight small enough that
+// weight*weightScale rounds to 0 is still evidence. Before the fix the
+// scaled weight was dropped, so an accepted off_hours_weight of 0.00001
+// over a fully observed day produced an empty digest (P95=0, Count=0)
+// while the all-hours stream reported P95 and Count for the same samples.
+// Uniformity is the fixture's point: every sample carries the same
+// weight, so the digest must equal the unweighted one at any scale
+// (#1017), including scales below one fixed-point unit.
+func TestComputeWeightedDigest_SubScaleUniformWeightKept(t *testing.T) {
+	ns := []int{1, 2, 21}
+	// 0.00001 is the smallest weight the settings API accepts;
+	// 0.00004 and 0.000049999 sit either side of the 0.5-unit rounding
+	// boundary at weightScale=10000.
+	ws := []float64{0.00001, 0.00004, 0.000049999, 0.00005}
+	for _, n := range ns {
+		values := make([]int64, n)
+		for i := range values {
+			values[i] = int64(i*17 + 5)
+		}
+		want := ComputeDigest(append([]int64(nil), values...))
+		for _, w := range ws {
+			weights := make([]float64, n)
+			for i := range weights {
+				weights[i] = w
+			}
+			got := ComputeWeightedDigest(append([]int64(nil), values...), weights)
+			if got != want {
+				t.Fatalf("n=%d uniform w=%v: weighted %+v != unweighted %+v (sub-scale weight dropped)",
+					n, w, got, want)
+			}
+		}
+	}
+}
+
+// TestComputeWeightedDigest_SubScaleWeightInMixedSetKept pins the mixed
+// half of V21-LEG5-SVC-A-05-S26: a sub-scale weight keeps one unit of
+// influence instead of vanishing, so its sample's value reaches the
+// digest (Count and Max) rather than being silently deleted.
+func TestComputeWeightedDigest_SubScaleWeightInMixedSetKept(t *testing.T) {
+	values := []int64{10, 20, 30, 900}
+	weights := []float64{1, 1, 1, 0.00001}
+	got := ComputeWeightedDigest(append([]int64(nil), values...), weights)
+	if got.Count != 4 {
+		t.Fatalf("Count=%d, want 4: the sub-scale weight's sample was dropped", got.Count)
+	}
+	if got.Max != 900 {
+		t.Fatalf("Max=%d, want 900: the sub-scale weight's sample never reached the digest", got.Max)
+	}
+}
+
 // TestComputeWeightedDigest_ScaleInvariance pins the other half of #1017
 // for non-uniform weights: multiplying every weight by a constant is the
 // same evidence re-expressed, so the digest must not change.

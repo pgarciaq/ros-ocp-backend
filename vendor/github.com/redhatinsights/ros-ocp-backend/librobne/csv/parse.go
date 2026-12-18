@@ -451,6 +451,14 @@ func optionalRoundedInt(record []string, i int) int64 {
 	if err != nil {
 		return 0
 	}
+	// #1174 / V21-LEG5-DATA-01: ParseFloat accepts "NaN" and "Inf" without an
+	// error, and a non-finite float-to-int64 conversion is implementation-
+	// defined (MinInt64 on amd64). Every other optional* helper here treats an
+	// unusable value as absent, so a non-finite count is missing data (0), not
+	// an extreme that later sums into a digest.
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
 	return int64(math.Round(f))
 }
 

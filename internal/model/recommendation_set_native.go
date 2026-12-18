@@ -443,7 +443,7 @@ func buildNativeContainerKeysPageQuery(
 
 	if keysOnlySort || pin != nil {
 		pageKeys = pageKeys.Order(nativeContainerKeysPageOrder(pageSortExpr, orderHow))
-		pageKeys = applyNativeContainerKeysPageSeek(pageKeys, opts, pageSortExpr)
+		pageKeys = applyNativeContainerKeysPageSeek(pageKeys, opts, pageSortExpr, orderHow)
 	} else {
 		// #1025: the seek runs on the page subquery after dedup — see
 		// applyNativeContainerPageSeekOnPage.

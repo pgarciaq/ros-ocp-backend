@@ -68,7 +68,13 @@ type NodeGPUGroup struct {
 	// never overstates the evidence behind a group verdict (#1076). Zero means
 	// the input did not carry it (hand-built test groups); production paths set
 	// it from GPURec.DataDays.
-	DataDays int
+	//
+	// #1174 / V21-LEG1-S25-03: DataDaysKnown distinguishes that "not carried"
+	// zero from a container that was measured and observed nothing. The group
+	// aggregates only measured values, so an unset field cannot raise the
+	// weakest known coverage to the strongest container's.
+	DataDays      int
+	DataDaysKnown bool
 }
 
 // NodeGPUContainer pairs a container identity with its per-container GPU recommendation.

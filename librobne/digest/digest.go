@@ -119,9 +119,17 @@ func ComputeWeightedDigest(values []int64, weights []float64) Digest {
 	for i := range values {
 		if weights[i] > 0 {
 			scaledW := int64(math.Round(weights[i] * float64(weightScale)))
-			if scaledW > 0 {
-				pairs = append(pairs, weightedPair{values[i], scaledW})
+			if scaledW < 1 {
+				// V21-LEG5-SVC-A-05-S26: a positive weight below half of
+				// one fixed-point unit is still evidence. Dropping it made
+				// an accepted off_hours_weight of 0.00001 yield an empty
+				// digest while the all-hours stream reported the same
+				// samples. Keeping one unit preserves #1017's uniform
+				// parity at any scale and gives a sub-scale weight the
+				// smallest representable influence instead of none.
+				scaledW = 1
 			}
+			pairs = append(pairs, weightedPair{values[i], scaledW})
 		}
 	}
 	pn := len(pairs)

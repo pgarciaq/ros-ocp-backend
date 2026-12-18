@@ -53,6 +53,30 @@ func TestForEachVM_OperatorFloatFormattedIntegers(t *testing.T) {
 	assert.InDelta(t, 1024, *rows[0].NetRxBytesPerSec, 0.001)
 }
 
+// TestForEachVM_OperatorFractionalRestartCountKept pins the end-to-end half
+// of V21-LEG3-S19-03: averageVMSamples writes restart_count as a mean, so
+// "2.500000" is a legitimate operator row. Before the fix the row was
+// counted skipped and dropped whole — losing its CPU, memory and disk usage
+// and the restart evidence the crash-loop notification exists to see.
+func TestForEachVM_OperatorFractionalRestartCountKept(t *testing.T) {
+	row := strings.Replace(operatorVMUsageRow,
+		"1048576.000000,524288.000000,0.000000,1,A100,",
+		"1048576.000000,524288.000000,2.500000,1,A100,", 1)
+	require.NotEqual(t, operatorVMUsageRow, row, "fixture must carry a fractional restart_count")
+
+	var rows []VMRow
+	skipped, err := ForEachVM(context.Background(), strings.NewReader(operatorVMUsageHeader+"\n"+row+"\n"), func(r VMRow) error {
+		rows = append(rows, r)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, skipped, "a fractional restart_count must not drop the row")
+	require.Len(t, rows, 1, "the VM row must survive")
+	require.NotNil(t, rows[0].RestartCount)
+	assert.Equal(t, int32(3), *rows[0].RestartCount, "2.5 rounds half away from zero")
+	assert.InDelta(t, 1500, rows[0].CPUUsageMC, 0.001, "usage columns must survive with the row")
+}
+
 // operatorGPUDeviceCSV mirrors the ros-openshift-vm-gpu-device companion,
 // whose max_slices also goes through floatToString in the operator.
 const operatorGPUDeviceCSV = "interval_start,namespace,vm_name,gpu_uuid,gpu_model," +
@@ -96,10 +120,36 @@ func TestParseOptionalInt32_IntegerFormats(t *testing.T) {
 	assert.Nil(t, v)
 }
 
-func TestParseOptionalInt32_RejectsNonIntegralAndOutOfRange(t *testing.T) {
-	for _, in := range []string{"1.5", "-1", "-0.5", "2147483648", "1e12", "NaN", "Inf", "abc"} {
+// TestParseOptionalInt32_RejectsNegativeOutOfRangeAndNonFinite pins the
+// half of V21-LEG3-S19-03 that must not change: a count is non-negative and
+// finite, so those inputs stay errors. Fractional finite values are no
+// longer errors — see TestParseOptionalInt32_RoundsFractionalCounts.
+func TestParseOptionalInt32_RejectsNegativeOutOfRangeAndNonFinite(t *testing.T) {
+	for _, in := range []string{"-1", "-0.5", "-1.5", "2147483648", "2147483647.6", "1e12", "NaN", "Inf", "-Inf", "abc"} {
 		v, err := parseOptionalInt32(in)
 		assert.Errorf(t, err, "input %q must be rejected", in)
 		assert.Nilf(t, v, "input %q must not yield a value", in)
+	}
+}
+
+// TestParseOptionalInt32_RoundsFractionalCounts pins V21-LEG3-S19-03:
+// koku-metrics-operator's averageVMSamples writes restart_count as
+// sum/count, so a legitimate row can carry 2.500000. Rejecting it dropped
+// the whole VM row (usage and crash-loop evidence). Rounding is half away
+// from zero, matching the integer columns' existing convention.
+func TestParseOptionalInt32_RoundsFractionalCounts(t *testing.T) {
+	cases := map[string]int32{
+		"2.500000": 3,
+		"2.499999": 2,
+		"0.500000": 1,
+		"0.499999": 0,
+		"1.500000": 2,
+		"2.000000": 2,
+	}
+	for in, want := range cases {
+		v, err := parseOptionalInt32(in)
+		require.NoErrorf(t, err, "input %q must parse", in)
+		require.NotNilf(t, v, "input %q", in)
+		assert.Equalf(t, want, *v, "input %q must round half away from zero", in)
 	}
 }

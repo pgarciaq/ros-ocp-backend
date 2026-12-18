@@ -573,12 +573,26 @@ func parseOptionalFloatValue(s string) (float64, error) {
 	return *v, nil
 }
 
-// parseOptionalInt32 parses an optional non-negative 32-bit integer. The
-// collector formats every Prometheus value with
+// parseOptionalInt32 parses an optional non-negative 32-bit integer count.
+// The collector formats every Prometheus value with
 // strconv.FormatFloat(v, 'f', 6, 64), so integer columns such as
-// restart_count and gpu_max_slices arrive as "0.000000" (#999). A decimal
-// value is accepted when it is integral and in range; anything else is
-// rejected, so a genuinely fractional count never silently truncates.
+// restart_count and gpu_max_slices arrive as "0.000000" (#999).
+//
+// A finite fractional value is accepted and rounded half away from zero
+// (V21-LEG3-S19-03). restart_count is the reason: the operator's
+// averageVMSamples writes it as sum/count over merged windows, so
+// "2.500000" is a legitimate row, and rejecting it dropped the whole VM
+// row — usage and crash-loop evidence included. Sums of raw counts are
+// integral, so a mean cannot be recovered exactly by any stored
+// convention; rounding understates a mean below 0.5 to 0, which is a
+// producer-side aggregation problem (tracked against
+// koku-metrics-operator), not a reason to discard the row.
+//
+// Negative, non-finite, and out-of-range values remain errors. The
+// function serves three columns — restart_count, gpu_count and
+// gpu_max_slices (parse_vm.go row parse) — so this rule applies to all
+// three; the GPU columns are not averaged by the operator and stay
+// integral in practice.
 func parseOptionalInt32(s string) (*int32, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -590,13 +604,17 @@ func parseOptionalInt32(s string) (*int32, error) {
 		if ferr != nil {
 			return nil, err
 		}
-		if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
-			return nil, fmt.Errorf("not an integer: %q", s)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, fmt.Errorf("not a finite number: %q", s)
 		}
-		if f < 0 || f > math.MaxInt32 {
+		if f < 0 {
+			return nil, fmt.Errorf("negative value: %q", s)
+		}
+		r := math.Round(f) // half away from zero
+		if r > math.MaxInt32 {
 			return nil, fmt.Errorf("out of range: %q", s)
 		}
-		v = int64(f)
+		v = int64(r)
 	}
 	if v < 0 {
 		return nil, fmt.Errorf("negative value %d", v)

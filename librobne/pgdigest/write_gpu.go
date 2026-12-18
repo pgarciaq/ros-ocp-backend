@@ -13,8 +13,8 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/librobne/gpu"
 )
 
-// DefaultGPUWorkloadType is stamped when GPUContainerKey has no workload type
-// (table default; unique key does not include workload_type).
+// DefaultGPUWorkloadType is stamped when a container's workload kind is unknown
+// (table default; the digest's natural key does not include workload_type).
 const DefaultGPUWorkloadType = "deployment"
 
 // GPUContainerDigest is one already-computed gpu_container_digests row.
@@ -24,16 +24,31 @@ type GPUContainerDigest struct {
 	Row          gpu.GPUDigestRow
 }
 
+// gpuWorkloadType resolves the persisted kind for a container. #1174 /
+// V21-LEG3-S19-02: this used to be DefaultGPUWorkloadType unconditionally, so a
+// statefulset's persisted digest claimed to be a deployment while the response
+// and the MIG row hashed their ids from the real kind — the two could not be
+// joined by id. The kind is computed upstream (csv.GPUDataset.Kinds); only an
+// absent value falls back to the table default.
+func gpuWorkloadType(kinds map[gpu.GPUContainerKey]string, key gpu.GPUContainerKey) string {
+	if kind := kinds[key]; kind != "" {
+		return kind
+	}
+	return DefaultGPUWorkloadType
+}
+
 // WriteGPUContainerDigests upserts already-computed GPU container days as all_hours
 // with last-write-wins (same as ingest). Unique key includes org_id (#512 PR-3).
+// kinds is each container's workload kind (csv.GPUDataset.Kinds); it is required
+// so a caller cannot silently persist the default kind.
 // Empty grouped is a no-op.
-func WriteGPUContainerDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow) error {
-	return WriteGPUContainerDigestsWithSchedule(ctx, pool, orgID, clusterUUID, ScheduleAllHours, grouped)
+func WriteGPUContainerDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow, kinds map[gpu.GPUContainerKey]string) error {
+	return WriteGPUContainerDigestsWithSchedule(ctx, pool, orgID, clusterUUID, ScheduleAllHours, grouped, kinds)
 }
 
 // WriteGPUContainerDigestsWithSchedule upserts GPU container days with scheduleType.
-func WriteGPUContainerDigestsWithSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, scheduleType string, grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow) error {
-	rows := flattenGPUWrites(grouped)
+func WriteGPUContainerDigestsWithSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, scheduleType string, grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow, kinds map[gpu.GPUContainerKey]string) error {
+	rows := flattenGPUWrites(grouped, kinds)
 	if len(rows) == 0 {
 		return nil
 	}
@@ -60,11 +75,12 @@ func WriteGPUContainerDigestsWithSchedule(ctx context.Context, pool *pgxpool.Poo
 	})
 }
 
-func flattenGPUWrites(grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow) []GPUContainerDigest {
+func flattenGPUWrites(grouped map[gpu.GPUContainerKey][]gpu.GPUDigestRow, kinds map[gpu.GPUContainerKey]string) []GPUContainerDigest {
 	var out []GPUContainerDigest
 	for k, days := range grouped {
+		workloadType := gpuWorkloadType(kinds, k)
 		for _, row := range days {
-			out = append(out, GPUContainerDigest{Key: k, WorkloadType: DefaultGPUWorkloadType, Row: row})
+			out = append(out, GPUContainerDigest{Key: k, WorkloadType: workloadType, Row: row})
 		}
 	}
 	slices.SortFunc(out, func(a, b GPUContainerDigest) int {

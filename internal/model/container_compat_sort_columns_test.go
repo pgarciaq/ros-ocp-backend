@@ -187,16 +187,15 @@ func TestCompatContainerList_RequestOrderByUsesNativeColumns(t *testing.T) {
 	}
 }
 
-func TestCompatContainerList_VariationOrderByUsesPinnedRowColumns(t *testing.T) {
+func TestCompatContainerList_ShortVariationOrderByUsesPinnedRowColumns(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	setupCompatSortDB(t, pool)
 	seedCompatSortContainers(t, pool, false)
 
-	// Every per-term key lands on the same generic column: the compat list
-	// collapses to the short/cost row and ignores term/engine for row
-	// selection, so that row's variation is the value every response displays.
-	// The medium keys are here on purpose — their own row's mirrored variation
-	// would invert the asserted order if the sort read it.
+	// The short keys resolve to the pinned short/cost row: that row's
+	// variation is the value the collapsed response displays for the short
+	// term. The medium/long keys read their own sibling row instead — see
+	// TestCompatContainerList_MediumVariationSortsByRequestedSibling (#1174).
 	for _, tc := range []struct {
 		name    string
 		orderBy string
@@ -204,7 +203,6 @@ func TestCompatContainerList_VariationOrderByUsesPinnedRowColumns(t *testing.T) 
 	}{
 		{"cpu short cost", "recommendation_sets.cpu_variation_short_cost_pct", compatSortByCPUDESC},
 		{"memory short performance", "recommendation_sets.memory_variation_short_performance_pct", compatSortByMemDESC},
-		{"cpu medium performance", "recommendation_sets.cpu_variation_medium_performance_pct", compatSortByCPUDESC},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := compatContainerOrder(t, tc.orderBy)

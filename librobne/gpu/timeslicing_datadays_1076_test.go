@@ -36,8 +36,8 @@ func TestGroupGPURecsByNodeAndModel_DataDaysTakesWeakestContainer(t *testing.T) 
 	keyLong := GPUContainerKey{Namespace: "ns", Workload: "wl", ContainerName: "long-lived"}
 	keyFresh := GPUContainerKey{Namespace: "ns", Workload: "wl", ContainerName: "fresh"}
 	recs := map[GPUContainerKey][]*GPURec{
-		keyLong:  {{GPUModelName: "T4", Term: "medium", DataDays: 7}},
-		keyFresh: {{GPUModelName: "T4", Term: "medium", DataDays: 4}},
+		keyLong:  {{GPUModelName: "T4", Term: "medium", DataDays: 7, DataDaysKnown: true}},
+		keyFresh: {{GPUModelName: "T4", Term: "medium", DataDays: 4, DataDaysKnown: true}},
 	}
 	nodeMap := map[GPUContainerKey]string{keyLong: "node-1", keyFresh: "node-1"}
 

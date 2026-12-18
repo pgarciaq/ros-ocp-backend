@@ -169,6 +169,42 @@ func TestPostTagsSync_FeatureGateAndAuth(t *testing.T) {
 // dev-token auth the handler requires. #814: the payload is deliberately a
 // raw string, not a marshaled tags.SyncRequest, so the fixture pins the wire
 // contract (what koku's builder sends) rather than this repo's Go types.
+// TestPostTagsSync_NonUUIDClusterUUIDReturns400 is #1174 finding C's wire
+// contract (V21-LEG5-API-B-06 / V21-LEG3-S06-01): a namespace_tags entry whose
+// cluster_uuid is not a UUID is rejected rather than accepted. The scope:
+// before the fix the raw string was stored and later compared against a uuid[]
+// column, so two spellings of one cluster competed for a single UPDATE target
+// and the non-UUID value simply matched nothing. The validator unit tests cover
+// canonicalisation; this pins what the ingest caller sees — 400, bad_request,
+// and a message naming the offending index.
+func TestPostTagsSync_NonUUIDClusterUUIDReturns400(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	e := setupTagsSyncEcho(t)
+	rec := postTagsSyncRawJSON(t, e, `{
+		"org_id": "`+testutil.TestOrgID+`",
+		"synced_at": "2026-11-18T12:00:00Z",
+		"tag_keys": [{"key": "environment", "values": ["production"]}],
+		"namespace_tags": [{
+			"cluster_uuid": "not-a-uuid",
+			"namespace": "`+testutil.TestNamespace+`",
+			"tags": {"environment": "production"}
+		}]
+	}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"status":"bad_request"`)
+	assert.Contains(t, rec.Body.String(), "namespace_tags[0]: cluster_uuid")
+	assert.Contains(t, rec.Body.String(), "is not a valid UUID")
+
+	// Rejected means not stored: the request must not half-apply.
+	var rows int
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM org_container_keys WHERE org_id = $1`, testutil.TestOrgID).Scan(&rows))
+	assert.Zero(t, rows, "a rejected payload must not write rows")
+}
+
 func postTagsSyncRawJSON(t *testing.T, e *echo.Echo, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/internal/tags/sync", bytes.NewReader([]byte(body)))

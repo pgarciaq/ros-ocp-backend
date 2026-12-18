@@ -51,7 +51,7 @@ func RecommendPVCs(ctx context.Context, grouped map[PVCKey][]PVCDigestRow, cfg E
 			return nil, err
 		}
 		for _, tc := range cfg.Terms {
-			windowed := windowDigests(digests, tc.WindowDays)
+			windowed := windowDigests(digests, effectiveWindowDays(tc))
 			rec := ComputePVCRecommendation(windowed, cfg.OrgID, cfg.ClusterUUID, tc, cfg.Settings, cfg.NotifThresholds)
 			results = append(results, rec)
 		}
@@ -75,6 +75,27 @@ func windowDigests(digests []PVCDigestRow, windowDays int) []PVCDigestRow {
 		}
 	}
 	return result
+}
+
+// effectiveWindowDays resolves the observation window for a term. #1174 /
+// V21-LEG1-S25-04: a non-positive WindowDays makes windowDigests select
+// nothing, and an empty slice is classified healthy — a configuration gap
+// reported as an observation. The product entry point rejects 0, so this is
+// the embedding boundary; the replica target answers the same case the same
+// way (#1076): fall back to the documented default instead of silently
+// changing the answer. A named term uses its own default window; an unknown
+// name is bounded by the shortest documented window rather than left empty.
+func effectiveWindowDays(tc types.TermConfig) int {
+	if tc.WindowDays > 0 {
+		return tc.WindowDays
+	}
+	defaults := DefaultTerms()
+	for _, d := range defaults {
+		if d.Name == tc.Name {
+			return d.WindowDays
+		}
+	}
+	return defaults[0].WindowDays
 }
 
 // ComputePVCRecommendation classifies a windowed PVC digest series for one term.

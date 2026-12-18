@@ -51,10 +51,16 @@ func GroupGPURecsByNodeAndModel(
 			}
 			// #1076: the group's data coverage is the containers' observed-day
 			// count, not their number. Take the minimum so the group verdict is
-			// backed by the weakest container; ignore unset (0) values so a
-			// recommendation built without the field cannot zero the group.
-			if rec.DataDays > 0 && (g.DataDays == 0 || rec.DataDays < g.DataDays) {
+			// backed by the weakest container.
+			// #1174 / V21-LEG1-S25-03: only measured values participate. The
+			// old rule skipped every zero to protect groups built without the
+			// field, which conflated "not carried" with "observed nothing" and
+			// let a group of [0, 7] report 7. DataDaysKnown carries that
+			// distinction, so an unset rec is ignored and a measured zero is
+			// the weakest known coverage.
+			if rec.DataDaysKnown && (!g.DataDaysKnown || rec.DataDays < g.DataDays) {
 				g.DataDays = rec.DataDays
+				g.DataDaysKnown = true
 			}
 			g.Containers = append(g.Containers, NodeGPUContainer{
 				Namespace: key.Namespace,

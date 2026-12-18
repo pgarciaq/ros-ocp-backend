@@ -112,11 +112,24 @@ func (s *SyncService) SyncOrgTags(ctx context.Context, req SyncRequest) (int, er
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// #1174: write the same identity the validator checked. The values below
+	// go through unnest($2::uuid[]), which normalises case, braces and the
+	// hyphenless spelling; trimming and canonicalising here means the reset
+	// and the UPDATE cannot disagree about what a value is, including when
+	// ValidateSyncRequest was bypassed by a direct Sync caller.
 	validNamespaceTags := make([]NamespaceTags, 0, len(req.NamespaceTags))
 	for _, nt := range req.NamespaceTags {
-		if nt.Namespace == "" || nt.ClusterUUID == "" {
+		cluster := strings.TrimSpace(nt.ClusterUUID)
+		namespace := strings.TrimSpace(nt.Namespace)
+		if namespace == "" || cluster == "" {
 			continue
 		}
+		canonical, err := canonicalClusterUUID(cluster)
+		if err != nil {
+			return 0, fmt.Errorf("cluster_uuid %q is not a valid UUID: %w", cluster, err)
+		}
+		nt.ClusterUUID = canonical
+		nt.Namespace = namespace
 		validNamespaceTags = append(validNamespaceTags, nt)
 	}
 

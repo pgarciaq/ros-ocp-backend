@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -24,6 +26,21 @@ const (
 	// ENABLED_TAG_LIMIT still meets the same total.
 	maxTotalTagValuesPerSync = 100_000
 )
+
+// canonicalClusterUUID parses a cluster UUID into the spelling PostgreSQL
+// will store. sync.go casts these values to uuid inside
+// unnest($2::uuid[]), which accepts braces, the hyphenless form and any
+// case; the duplicate check must therefore compare the parsed value, or two
+// spellings of one cluster pass validation and then collapse at the cast
+// (#1174, same rule as #951's canonicalClusterUUID in internal/api, which
+// this package cannot import).
+func canonicalClusterUUID(raw string) (string, error) {
+	u, err := uuid.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
 
 // ValidateSyncRequest checks the inbound tag sync payload before database work.
 func ValidateSyncRequest(req SyncRequest) error {
@@ -72,6 +89,11 @@ func ValidateSyncRequest(req SyncRequest) error {
 	// tag maps are ambiguous — the stored resolved_tags would be whichever
 	// row Postgres happened to apply last, so replaying an identical payload
 	// could persist different configuration. Reject instead of guessing.
+	//
+	// #1174: identity is the parsed UUID, not the text. sync.go writes these
+	// through unnest($2::uuid[]), which normalises case, braces and the
+	// hyphenless form, so comparing raw text let two spellings of one cluster
+	// through to compete for a single UPDATE target.
 	seenNamespaces := make(map[string]int, len(req.NamespaceTags))
 	for i, nt := range req.NamespaceTags {
 		cluster := strings.TrimSpace(nt.ClusterUUID)
@@ -79,11 +101,15 @@ func ValidateSyncRequest(req SyncRequest) error {
 		if cluster == "" || namespace == "" {
 			continue
 		}
-		key := cluster + "\x00" + namespace
+		canonical, err := canonicalClusterUUID(cluster)
+		if err != nil {
+			return fmt.Errorf("namespace_tags[%d]: cluster_uuid %q is not a valid UUID", i, cluster)
+		}
+		key := canonical + "\x00" + namespace
 		if prev, ok := seenNamespaces[key]; ok {
 			return fmt.Errorf(
 				"namespace_tags[%d] duplicates namespace_tags[%d] for cluster_uuid %q namespace %q; send one entry per namespace",
-				i, prev, cluster, namespace,
+				i, prev, canonical, namespace,
 			)
 		}
 		seenNamespaces[key] = i

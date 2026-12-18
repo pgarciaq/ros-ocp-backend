@@ -166,8 +166,10 @@ func (r *RecommendationSet) GetRecommendationSets(orgID string, opts listoptions
 		offset = 0
 	}
 	var keys []RecommendationSetResult
-	err := pinned.Session(&gorm.Session{}).
-		Order(listoptions.SQLOrderByFragment(compatContainerOrderByColumn(opts.OrderBy), opts.OrderHow)).
+	sort := compatContainerOrderBy(opts.OrderBy)
+	page := applyCompatSiblingJoin(pinned.Session(&gorm.Session{}), sort)
+	err := page.
+		Order(listoptions.SQLOrderByFragment(sort.expr, opts.OrderHow)).
 		Order("recommendation_sets.container_id ASC").
 		Offset(offset).
 		Limit(limit).

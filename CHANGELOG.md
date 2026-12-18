@@ -235,6 +235,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Two surfaces, two identities: the pinned variation row, exclude arity, UUID
+  identity, fractional restart counts and a sub-scale weight
+  ([#1174](https://github.com/pgarciaq/ros-ocp-backend/issues/1174)):** fifteen
+  V21 audit finding IDs (five P2, ten P3) across the tag-filter, list, ingest
+  and digest paths.
+  - Container and namespace lists ordered by a per-term variation key now sort
+    on that term and engine's own stored row — both `medium` and the legacy
+    `medium_term` spellings the kruize poller wrote — so the order matches the
+    variation each row displays; the HCP container list follows the same pin.
+    The dormant `recommendation_sets` reader keeps its divergent pin, now
+    pinned by a test instead of a hardcoded route, so re-routing it cannot
+    silently drop containers the count keeps.
+  - Two exclude tag filters now mean "carries neither": each filter is negated
+    on its own, matching the container and namespace lists, so the node, VM,
+    PVC and cluster-quota endpoints drop a row carrying only one excluded
+    value. The API exclude subqueries keep their org predicate, with a
+    cross-org negative control.
+  - `POST /internal/tags/sync` compares `cluster_uuid` as a UUID: two spellings
+    of one cluster are a 400 duplicate instead of two competing tag maps for
+    one namespace, a non-UUID value is a 400 rather than a 500, and the writer
+    trims exactly what the validator trims.
+  - A finite fractional `restart_count` — the metrics operator averages the
+    samples — is rounded and kept instead of dropping the VM's whole row, and
+    a non-finite container count parses as absent (0) instead of an
+    implementation-defined extreme.
+  - A positive off-hours weight below the fixed-point quantum no longer rounds
+    the digest to zero and empty; node GPU groups report `data_days` only from
+    containers that measured coverage, so an observed zero is coverage and an
+    unset field cannot raise the group; an out-of-range PVC term window falls
+    back to the documented default instead of reporting a saturated PVC
+    healthy; and a keyset continuation seeks in the direction its page was
+    sorted with.
+  - CLI GPU digest writes persist the container's real workload kind, so a
+    server-side recompute of `/gpu/mig` hashes item ids that join the container
+    recommendation; the reship dedup reset is covered as tenant-scoped.
+
 - **HCP advisory verdicts now follow one precedence order instead of cycle
   order, and two hosted-cluster reads stop merging unrelated farms
   ([#1170](https://github.com/pgarciaq/ros-ocp-backend/issues/1170)):** seven

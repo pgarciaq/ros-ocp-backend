@@ -99,32 +99,38 @@ type HCPCapacityOut struct {
 }
 
 type recommendResult struct {
-	Recs                []types.ContainerRec
-	BHRecs              []types.ContainerRec
-	NamespaceRecs       []namespace.NamespaceRec
-	BHNamespaceRecs     []namespace.NamespaceRec
-	NodeRecs            []node.Rec
-	BHNodeRecs          []node.Rec
-	GPURecs             []gpuRecRow
-	GPUTimeslicing      []gpu.TimeslicingRec
-	BHGPURecs           []gpuRecRow
-	BHGPUTimeslicing    []gpu.TimeslicingRec
-	PVCRecs             []pvc.PVCRec
-	VMRecs              []vm.VMRecommendation
-	BHVMRecs            []vm.VMRecommendation
-	QuotaRecs           []quota.QuotaRec
-	ClusterQuotaRecs    []quota.ClusterQuotaRec
-	SnapshotRecs        []snapshot.SnapshotRec
-	HCPCapacity         []HCPCapacityOut
-	HCPAdvisories       []advisory.Advisory
-	Digests             []types.KeyedDigest
-	BHDigests           []types.KeyedDigest
-	NamespaceDigests    map[namespace.NamespaceKey][]types.DigestRow
-	BHNamespaceDigests  map[namespace.NamespaceKey][]types.DigestRow
-	NodeDigests         []node.DigestRow
-	BHNodeDigests       []node.DigestRow
-	GPUDigests          map[gpu.GPUContainerKey][]gpu.GPUDigestRow
-	BHGPUDigests        map[gpu.GPUContainerKey][]gpu.GPUDigestRow
+	Recs               []types.ContainerRec
+	BHRecs             []types.ContainerRec
+	NamespaceRecs      []namespace.NamespaceRec
+	BHNamespaceRecs    []namespace.NamespaceRec
+	NodeRecs           []node.Rec
+	BHNodeRecs         []node.Rec
+	GPURecs            []gpuRecRow
+	GPUTimeslicing     []gpu.TimeslicingRec
+	BHGPURecs          []gpuRecRow
+	BHGPUTimeslicing   []gpu.TimeslicingRec
+	PVCRecs            []pvc.PVCRec
+	VMRecs             []vm.VMRecommendation
+	BHVMRecs           []vm.VMRecommendation
+	QuotaRecs          []quota.QuotaRec
+	ClusterQuotaRecs   []quota.ClusterQuotaRec
+	SnapshotRecs       []snapshot.SnapshotRec
+	HCPCapacity        []HCPCapacityOut
+	HCPAdvisories      []advisory.Advisory
+	Digests            []types.KeyedDigest
+	BHDigests          []types.KeyedDigest
+	NamespaceDigests   map[namespace.NamespaceKey][]types.DigestRow
+	BHNamespaceDigests map[namespace.NamespaceKey][]types.DigestRow
+	NodeDigests        []node.DigestRow
+	BHNodeDigests      []node.DigestRow
+	GPUDigests         map[gpu.GPUContainerKey][]gpu.GPUDigestRow
+	BHGPUDigests       map[gpu.GPUContainerKey][]gpu.GPUDigestRow
+	// GPUDigestKinds / BHGPUDigestKinds carry each container's workload kind
+	// beside its digests. #1174 / V21-LEG3-S19-02: the writer used to stamp
+	// every persisted digest as a deployment, so a statefulset's stored kind
+	// disagreed with the kind its own recommendation id was hashed from.
+	GPUDigestKinds      map[gpu.GPUContainerKey]string
+	BHGPUDigestKinds    map[gpu.GPUContainerKey]string
 	PVCDigests          map[pvc.PVCKey][]pvc.PVCDigestRow
 	VMDigests           []vm.DailyVMDigest
 	BHVMDigests         []vm.DailyVMDigest

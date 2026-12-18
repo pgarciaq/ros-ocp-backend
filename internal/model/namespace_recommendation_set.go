@@ -142,8 +142,12 @@ func (r *NamespaceRecommendationSet) GetNamespaceRecommendationSets(orgID string
 		offset = 0
 	}
 	var keys []NamespaceRecommendationSetResult
-	err := pinned.Session(&gorm.Session{}).
-		Order(listoptions.SQLOrderByFragment(opts.OrderBy, opts.OrderHow)).
+	// #1174: the twelve per-term keys must read the sibling row they name, not
+	// the pinned short/cost row (see compatNamespaceOrderBy).
+	sort := compatNamespaceOrderBy(opts.OrderBy)
+	page := applyNamespaceCompatSiblingJoin(pinned.Session(&gorm.Session{}), sort)
+	err := page.
+		Order(listoptions.SQLOrderByFragment(sort.expr, opts.OrderHow)).
 		// #608: tiebreak must match the native keyset order
 		// (cluster_uuid, namespace_name) so compat and native serve the same
 		// elements under tied sort keys (last_reported_at ties across a

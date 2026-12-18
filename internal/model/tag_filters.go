@@ -398,35 +398,40 @@ func TagFilterExistsClause(orgID, clusterExpr, namespaceExpr string, filters []T
 // existsBlockBuilder builds one EXISTS block for a filter direction.
 type existsBlockBuilder func(filters []TagFilter, nextArg int) (string, []interface{}, int)
 
-// composeExistsClauses ANDs one positive block with one negated block, each
-// over its own filter direction. The negation must apply to the whole EXISTS:
-// negating a column predicate inside it would evaluate NULL for rows that
-// never carried the key and drop them — the opposite of what exclude means
-// (koku keeps the no-key rows).
+// composeExistsClauses ANDs one positive block with one negated block per
+// exclude filter. The negation must apply to the whole EXISTS: negating a
+// column predicate inside it would evaluate NULL for rows that never carried
+// the key and drop them — the opposite of what exclude means (koku keeps the
+// no-key rows).
+//
+// #1174: exclude means "carries none of these", so each exclude filter is
+// negated on its own. Passing the whole exclude slice to one builder and
+// prefixing a single NOT emitted NOT (has_env AND has_team): a row tagged
+// production and nothing else survived an exclusion that names it. The three
+// sibling helpers (applyAPITagFiltersToKeys, applyDBTagFiltersToKeys,
+// applyDBTagFiltersToClusterNamespace) already negate per filter; this keeps
+// the surfaces in agreement.
 func composeExistsClauses(filters []TagFilter, nextArg int, build existsBlockBuilder) (string, []interface{}, int) {
 	include, exclude := splitTagFilterDirections(filters)
 
 	var blocks []string
 	var args []interface{}
 	idx := nextArg
-	for _, dir := range []struct {
-		filters []TagFilter
-		negate  bool
-	}{
-		{filters: include},
-		{filters: exclude, negate: true},
-	} {
-		if len(dir.filters) == 0 {
-			continue
+
+	if len(include) > 0 {
+		clause, blockArgs, next := build(include, idx)
+		if clause != "" {
+			blocks = append(blocks, clause)
+			args = append(args, blockArgs...)
+			idx = next
 		}
-		clause, blockArgs, next := build(dir.filters, idx)
+	}
+	for _, f := range exclude {
+		clause, blockArgs, next := build([]TagFilter{f}, idx)
 		if clause == "" {
 			continue
 		}
-		if dir.negate {
-			clause = "NOT " + clause
-		}
-		blocks = append(blocks, clause)
+		blocks = append(blocks, "NOT "+clause)
 		args = append(args, blockArgs...)
 		idx = next
 	}

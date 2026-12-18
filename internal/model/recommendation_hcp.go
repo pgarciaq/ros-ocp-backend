@@ -226,8 +226,10 @@ func GetHCPRecommendationSets(orgID, scope string, opts listoptions.ListOptions,
 		offset = 0
 	}
 	var keys []RecommendationSetResult
-	if err := pinned.Session(&gorm.Session{}).
-		Order(listoptions.SQLOrderByFragment(compatContainerOrderByColumn(opts.OrderBy), opts.OrderHow)).
+	sort := compatContainerOrderBy(opts.OrderBy)
+	page := applyCompatSiblingJoin(pinned.Session(&gorm.Session{}), sort)
+	if err := page.
+		Order(listoptions.SQLOrderByFragment(sort.expr, opts.OrderHow)).
 		Order("recommendation_sets.container_id ASC").
 		Offset(offset).
 		Limit(limit).

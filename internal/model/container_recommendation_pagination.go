@@ -137,13 +137,20 @@ func nativeContainerKeysSeekAfterLegacy(namespace, workload, workloadType, conta
 		[]interface{}{namespace, workload, workloadType, container}
 }
 
-func applyNativeContainerKeysPageSeek(query *gorm.DB, opts listoptions.ListOptions, sortExpr string) *gorm.DB {
+// applyNativeContainerKeysPageSeek applies the keyset seek to the container keys
+// page. orderHow must be the value the page ordered by: #1174 /
+// V21-LEG1-S13-03 — this used to read opts.OrderHow raw while
+// nativeContainerKeysPageOrder ordered with nativeContainerOrderHow(opts.OrderHow),
+// so an empty OrderHow ordered DESC and then seeked ASC (returning nothing to a
+// cursor handed out by the default ordering). ListAPIOptions defaults the value
+// today, which is what kept the divergence latent.
+func applyNativeContainerKeysPageSeek(query *gorm.DB, opts listoptions.ListOptions, sortExpr, orderHow string) *gorm.DB {
 	if !opts.HasCursor {
 		return query
 	}
 	if opts.AfterContainerSortPresent {
 		clause, args := nativeContainerKeysSeekAfter(
-			sortExpr, opts.OrderHow, opts.AfterContainerSortValue,
+			sortExpr, orderHow, opts.AfterContainerSortValue,
 			opts.AfterContainerClusterUUID, opts.AfterNamespace, opts.AfterWorkload, opts.AfterWorkloadType, opts.AfterContainer,
 		)
 		return query.Where(clause, args...)
