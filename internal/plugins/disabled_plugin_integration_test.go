@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -70,45 +69,6 @@ const gpuContainerCSV = "" +
 	"0.3,0.4,0.35," +
 	"0.5,0.6,0.55\n"
 
-// dispatchContainerIngestAndHooks mirrors services.nativeCSVIngestViaPlugins for csvType "container".
-func dispatchContainerIngestAndHooks(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, r *strings.Reader) error {
-	ingestors := plugin.ByTrait[plugin.CSVIngestor]()
-	var matched plugin.CSVIngestor
-	for _, ing := range ingestors {
-		for _, tname := range ing.SupportedCSVTypes() {
-			if tname == "container" {
-				matched = ing
-				break
-			}
-		}
-		if matched != nil {
-			break
-		}
-	}
-	if matched == nil {
-		return nil
-	}
-	result, err := matched.IngestCSV(ctx, pool, r, orgID, clusterUUID)
-	if err != nil {
-		return err
-	}
-	if len(result.Rows) == 0 && len(result.Coverage) == 0 {
-		return nil
-	}
-	hooks := plugin.ByTrait[plugin.IngestHook]()
-	for _, hook := range hooks {
-		for _, ht := range hook.HookAfterCSVTypes() {
-			if ht == "container" {
-				if hookErr := hook.AfterIngest(ctx, pool, result, orgID, clusterUUID); hookErr != nil {
-					return hookErr
-				}
-				break
-			}
-		}
-	}
-	return nil
-}
-
 // TestDisabledGPUPlugin_NoGPUDigestRows uses testcontainers (skipped under -short) to prove that when the GPU
 // plugin is blocklisted, container CSV processing still writes container digests but does not populate gpu_container_digests.
 func TestDisabledGPUPlugin_NoGPUDigestRows(t *testing.T) {
@@ -122,10 +82,15 @@ func TestDisabledGPUPlugin_NoGPUDigestRows(t *testing.T) {
 	clusterUUID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 	r := strings.NewReader(gpuContainerCSV)
-	require.NoError(t, dispatchContainerIngestAndHooks(ctx, pool, orgID, clusterUUID, r))
+	handled, result, hookErrs, err := plugin.DispatchCSV(ctx, pool, r, orgID, clusterUUID, "container")
+	require.NoError(t, err)
+	require.True(t, handled, "the enabled container plugin must claim its CSV")
+	assert.Empty(t, hookErrs)
+	assert.Empty(t, result.Rows, "the production container ingestor streams and retains no rows")
+	assert.NotEmpty(t, result.Coverage, "streaming returns per-file digest-group coverage")
 
 	var containerDigests int
-	err := pool.QueryRow(ctx,
+	err = pool.QueryRow(ctx,
 		`SELECT count(*) FROM daily_container_digests WHERE org_id = $1`,
 		orgID).Scan(&containerDigests)
 	require.NoError(t, err)
@@ -136,5 +101,6 @@ func TestDisabledGPUPlugin_NoGPUDigestRows(t *testing.T) {
 		`SELECT count(*) FROM gpu_container_digests WHERE cluster_uuid = $1`,
 		clusterUUID).Scan(&gpuDigests)
 	require.NoError(t, err)
-	assert.Equal(t, 0, gpuDigests, "GPU IngestHook disabled — expect no gpu_container_digests rows")
+	assert.Equal(t, 0, gpuDigests,
+		"pipeline gate: plugin.EnabledFor(\"gpu\") is false, so the streaming parse writes no GPU digests")
 }
