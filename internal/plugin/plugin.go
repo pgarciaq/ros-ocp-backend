@@ -78,15 +78,17 @@ type Plugin interface {
 }
 
 // IngestResult is a CSVIngestor's per-file output, handed to IngestHook
-// plugins. Exactly one channel is populated by the production ingestors:
+// plugins. Both channels are optional:
 //
 //   - Rows carries the fully parsed rows when the ingestor retains them.
 //   - Coverage carries the compact per-file summary when the ingestor writes
 //     as it parses (the streaming container path retains no rows, #1083).
 //
-// Coverage is bounded by the digest group count (#758), never by the CSV row
-// count, so handing it to hooks does not reintroduce the peak-memory problem
-// streaming removed.
+// The zero value is valid and common: most production ingestors persist their
+// own data and return neither channel on success, so an empty result is not a
+// failure signal. Coverage is bounded by the digest group count (#758), never
+// by the CSV row count, so handing it to hooks does not reintroduce the
+// peak-memory problem streaming removed.
 type IngestResult struct {
 	Rows     []ingestion.MetricRow
 	Coverage []ingestion.IngestCoverage

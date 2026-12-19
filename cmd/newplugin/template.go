@@ -39,10 +39,6 @@ func (o Options) needsEcho() bool {
 	return o.Traits[traitAPI]
 }
 
-func (o Options) needsIngestion() bool {
-	return o.Traits[traitCSV] || o.Traits[traitIngestHook]
-}
-
 func (o Options) overridePhase() bool {
 	return o.Phase != 1
 }
@@ -91,9 +87,6 @@ func generatePluginGo(o Options) string {
 	}
 	if o.needsPGX() || o.needsEcho() {
 		b.WriteString("\n")
-	}
-	if o.needsIngestion() {
-		fmt.Fprintf(&b, "\t\"%s/internal/ingestion\"\n", o.Module)
 	}
 	fmt.Fprintf(&b, "\t\"%s/internal/plugin\"\n", o.Module)
 	b.WriteString(")\n\n")
@@ -149,7 +142,7 @@ func writeCSVSection(b *strings.Builder, o Options, typ string) {
 	if live {
 		header += " ---\n"
 	} else {
-		header += " (uncomment to enable; add imports: context, io, pgxpool, ingestion) ---\n"
+		header += " (uncomment to enable; add imports: context, io, pgxpool) ---\n"
 	}
 	b.WriteString(header)
 
@@ -158,13 +151,13 @@ func writeCSVSection(b *strings.Builder, o Options, typ string) {
 	return nil
 }
 
-func (p *%s) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error) {
+func (p *%s) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
 	_ = ctx
 	_ = pool
 	_ = r
 	_ = orgID
 	_ = clusterUUID
-	return nil, nil
+	return plugin.IngestResult{}, nil
 }
 `, typ, typ)
 	b.WriteString(commentBlock(live, body))
@@ -177,7 +170,7 @@ func writeIngestHookSection(b *strings.Builder, o Options, typ string) {
 	if live {
 		header += " ---\n"
 	} else {
-		header += " (uncomment to enable; add imports: context, pgxpool, ingestion) ---\n"
+		header += " (uncomment to enable; add imports: context, pgxpool) ---\n"
 	}
 	b.WriteString(header)
 
@@ -186,10 +179,10 @@ func writeIngestHookSection(b *strings.Builder, o Options, typ string) {
 	return nil
 }
 
-func (p *%s) AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []ingestion.MetricRow, orgID, clusterUUID string) error {
+func (p *%s) AfterIngest(ctx context.Context, pool *pgxpool.Pool, result plugin.IngestResult, orgID, clusterUUID string) error {
 	_ = ctx
 	_ = pool
-	_ = rows
+	_ = result
 	_ = orgID
 	_ = clusterUUID
 	return nil
