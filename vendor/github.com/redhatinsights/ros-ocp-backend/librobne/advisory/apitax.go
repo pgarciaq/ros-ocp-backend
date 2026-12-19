@@ -109,6 +109,12 @@ func EvaluateAPITax(rows []csv.APITaxRow, windowStart, windowEnd time.Time, minS
 	}
 	sort.Strings(sources)
 
+	// The server reads rollups in [windowStart-2h, windowEnd] and orders
+	// them by webhook, le, collected_at (loadAPITaxSamples). Reproduce both
+	// here: filtering feeds the histogram and totals, and the ordering makes
+	// the first/last totals pair independent of CSV row order.
+	rangeStart := windowStart.Add(-2 * time.Hour)
+
 	// Totals pairs (first/last per webhook, reset-aware) — the server
 	// scans each source's rows in collected order.
 	type hot struct {
@@ -126,9 +132,25 @@ func EvaluateAPITax(rows []csv.APITaxRow, windowStart, windowEnd time.Time, minS
 		sort.Strings(webhooks)
 		for _, webhook := range webhooks {
 			sub := byWebhook[webhook]
+			// Canonical order: le, then collected_at. The grouping loop
+			// built sub as a fresh slice, so this does not reorder the
+			// caller's rows.
+			sort.SliceStable(sub, func(i, j int) bool {
+				if sub[i].Le != sub[j].Le {
+					return sub[i].Le < sub[j].Le
+				}
+				return sub[i].CollectedAt.Before(sub[j].CollectedAt)
+			})
 			samples := make([]Sample, 0, len(sub))
 			var totals APITaxTotals
 			for _, r := range sub {
+				// Same rollup-range predicate as the server's
+				// loadAPITaxSamples: window_start >= from AND
+				// window_end <= to. Out-of-range rows feed neither the
+				// histogram nor the totals accumulator.
+				if r.WindowStart.Before(rangeStart) || r.WindowEnd.After(windowEnd) {
+					continue
+				}
 				samples = append(samples, Sample{Group: r.WebhookName, LE: r.Le, Count: float64(r.BucketCount), Collected: r.CollectedAt})
 				if r.HasTotal && r.HasRejected {
 					totals.Observe(r.TotalCount, r.RejectedCount)

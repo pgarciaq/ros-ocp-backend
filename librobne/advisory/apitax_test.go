@@ -161,3 +161,83 @@ func TestAPITax_AtThresholdRejectedRateFires(t *testing.T) {
 	rate := got.Details["webhook_rejected_rate"].(float64)
 	assert.InDelta(t, 0.05, rate, 1e-9)
 }
+
+func TestEvaluateAPITax_RollupsOutsideServerRangeDoNotSeedTotals(t *testing.T) {
+	ws := time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
+	we := ws.Add(time.Hour)
+
+	rows := taxWindow(ws, 0.1, 0, 0) // p99 well below 2s
+	// In-range totals: baseline (200,30), hot (300,30) -> 0% rejected.
+	for i := range rows {
+		if rows[i].Le != taxLEs[len(taxLEs)-1] {
+			continue
+		}
+		rows[i].HasTotal, rows[i].HasRejected = true, true
+		if rows[i].CollectedAt.Before(ws) {
+			rows[i].TotalCount, rows[i].RejectedCount = 200, 30
+		} else {
+			rows[i].TotalCount, rows[i].RejectedCount = 300, 30
+		}
+	}
+
+	// Lower-bound violation on totals: one day back, outside [ws-2h, we].
+	oldTotals := csv.APITaxRow{
+		WebhookName: "slow.mutating.example",
+		WindowStart: ws.Add(-24 * time.Hour), WindowEnd: ws.Add(-23 * time.Hour),
+		Le: taxLEs[len(taxLEs)-1], BucketCount: 1,
+		TotalCount: 100, HasTotal: true, RejectedCount: 0, HasRejected: true,
+		CollectedAt: ws.Add(-24 * time.Hour), Source: "kubernetes",
+	}
+	// Lower-bound violation on the histogram: its collection time is inside
+	// the WindowP99 interval, so a totals-only filter would still fire on it.
+	oldSample := csv.APITaxRow{
+		WebhookName: "slow.mutating.example",
+		WindowStart: ws.Add(-24 * time.Hour), WindowEnd: ws.Add(-23 * time.Hour),
+		Le: 3.0, BucketCount: 100000,
+		CollectedAt: ws.Add(55 * time.Minute), Source: "kubernetes",
+	}
+	// Upper-bound violation: WindowEnd is past we. Both its totals and its
+	// high-LE sample would move the verdict if the row survived.
+	tooLate := csv.APITaxRow{
+		WebhookName: "slow.mutating.example",
+		WindowStart: ws, WindowEnd: we.Add(time.Hour),
+		Le: taxLEs[len(taxLEs)-1], BucketCount: 100000,
+		TotalCount: 400, HasTotal: true, RejectedCount: 60, HasRejected: true,
+		CollectedAt: ws.Add(55 * time.Minute), Source: "kubernetes",
+	}
+	rows = append([]csv.APITaxRow{oldTotals, oldSample, tooLate}, rows...)
+
+	assert.Nil(t, EvaluateAPITax(rows, ws, we, 30*time.Minute),
+		"server filters both rollup bounds before histogram and totals; in-range totals are (200,30)->(300,30) = 0%")
+}
+
+func TestEvaluateAPITax_TotalsUseServerOrdering(t *testing.T) {
+	ws := time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
+	we := ws.Add(time.Hour)
+
+	rows := taxWindow(ws, 0.1, 0, 0) // p99 well below 2s
+	// Totals live on one LE so only collected_at ordering decides the pair.
+	// Baseline is (200,30), current is (300,30): canonical order gives 0%.
+	current := -1
+	for i := range rows {
+		rows[i].HasTotal, rows[i].HasRejected = false, false
+		if rows[i].Le != 0.5 {
+			continue
+		}
+		rows[i].HasTotal, rows[i].HasRejected = true, true
+		if rows[i].CollectedAt.Before(ws) {
+			rows[i].TotalCount, rows[i].RejectedCount = 200, 30
+		} else {
+			rows[i].TotalCount, rows[i].RejectedCount = 300, 30
+			current = i
+		}
+	}
+	require.NotEqual(t, -1, current, "fixture must contain the current LE=0.5 row")
+	// CSV order is deliberately inverted within the LE: current first.
+	front := rows[current]
+	copy(rows[1:current+1], rows[0:current])
+	rows[0] = front
+
+	assert.Nil(t, EvaluateAPITax(rows, ws, we, 30*time.Minute),
+		"server order is le,collected_at: (200,30)->(300,30) = 0%; CSV order must not matter")
+}
