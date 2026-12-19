@@ -1814,3 +1814,21 @@ func TestGPUKind_FromDigestToPersistedRow(t *testing.T) {
 	assert.Equal(t, "statefulset", persisted["train-kind"],
 		"the CLI persist path must write the workload kind")
 }
+
+func TestLoadPathADigests_GPUOnlyLoadsNodeInventory(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "1234567"
+	cluster := testutil.TestClusterUUID
+	day := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	cards := int64(2)
+	require.NoError(t, pgdigest.WriteNodeDigests(ctx, pool, orgID, cluster, []node.DigestRow{{
+		BucketDate: day, Node: "gpu-1", SampleCount: 24,
+		NodeGPUCards: &cards, NodeGPUCardsPhysical: true,
+	}}))
+
+	fl := fileLoad{plugins: []string{"gpu"}, orgID: orgID, clusterID: cluster}
+	require.NoError(t, loadPathADigests(ctx, pool, &fl, day, day))
+	require.NotEmpty(t, fl.nodeDigests)
+	assert.Equal(t, 2, fl.gpuNodeCards["gpu-1"])
+}

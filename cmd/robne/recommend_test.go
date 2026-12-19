@@ -312,6 +312,31 @@ func TestRecommend_GPUPluginStdout(t *testing.T) {
 	require.NotNil(t, env.GPUTimeslicingRecommendations)
 }
 
+func TestRecommend_GPUOnlyLoadsNodeCardInventory(t *testing.T) {
+	cwd := t.TempDir()
+	csvPath := filepath.Join(cwd, "ocp_ros_usage.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte(gpuNodeInventoryCSV("app", "api", "cluster-a", "gpu-1")), 0o600))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ROBNE_NO_USER_CONFIG", "1")
+	t.Chdir(cwd)
+
+	fl, err := loadFiles(commonFlags{
+		inputs: []string{csvPath}, plugins: "gpu", noUserConfig: true,
+		now: "2026-08-01T02:00:00Z",
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, fl.nodeDigests, "GPU-only file load must read node inventory")
+	assert.Equal(t, 2, fl.gpuNodeCards["gpu-1"])
+
+	result, err := computeRecommendations(commonFlags{
+		inputs: []string{csvPath}, plugins: "gpu", noUserConfig: true,
+		now: "2026-08-01T02:00:00Z", format: "json",
+	})
+	require.NoError(t, err)
+	assert.Empty(t, result.NodeRecs, "loading inventory must not enable node output")
+	assert.NotEmpty(t, result.GPURecs)
+}
+
 func TestRecommend_DefaultPluginsRunsNodeSkipsGPUWithoutModel(t *testing.T) {
 	cwd := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(oneDayNodeCSV()), 0o600))
@@ -1330,6 +1355,28 @@ func weekdayGPUCSV(ns, wl, cluster, nodeName string, day time.Time) string {
 	return b.String()
 }
 
+// gpuNodeInventoryCSV renders 24 hourly GPU rows for one node. 23 rows use
+// GPU-aaa and the last uses GPU-bbb while the advertised allocatable count
+// is 8, so a regression to slot count cannot pass: physical cards = 2.
+func gpuNodeInventoryCSV(ns, wl, cluster, nodeName string) string {
+	var b strings.Builder
+	b.WriteString("interval_start,interval_end,namespace,workload,workload_type,container_name,pod,node,cluster_id,accelerator_model_name,gpu_uuid,node_allocatable_gpu_count,cpu_request_container_avg,cpu_usage_container_avg,memory_request_container_avg,memory_usage_container_avg\n")
+	for h := 0; h < 24; h++ {
+		start := fmt.Sprintf("2026-08-01 %02d:00:00 +0000 UTC", h)
+		end := fmt.Sprintf("2026-08-01 %02d:00:00 +0000 UTC", h+1)
+		if h == 23 {
+			end = "2026-08-02 00:00:00 +0000 UTC"
+		}
+		uuid := "GPU-aaa"
+		if h == 23 {
+			uuid = "GPU-bbb"
+		}
+		fmt.Fprintf(&b, "%s,%s,%s,%s,deployment,%s,%s-0,%s,%s,NVIDIA A100-SXM4-80GB,%s,8,0.2,0.05,104857600,52428800\n",
+			start, end, ns, wl, wl, wl, nodeName, cluster, uuid)
+	}
+	return b.String()
+}
+
 func weekdayVMCSV(ns, name string, day time.Time) string {
 	var b strings.Builder
 	b.WriteString(vmUsageHeader())
@@ -1635,6 +1682,12 @@ func TestRecommend_BusinessHoursGPUWeekdaySiblings(t *testing.T) {
 		format:       "json",
 	})
 	require.NoError(t, err)
+	require.NotEmpty(t, result.BHGPUDigestKinds)
+	require.NotEmpty(t, result.BHGPURecs)
+	for _, row := range result.BHGPURecs {
+		assert.Equal(t, "deployment", row.WorkloadType,
+			"file-path BH GPU rows must carry the kind from DailyGPUDigestsWeighted")
+	}
 
 	var buf bytes.Buffer
 	require.NoError(t, writeRecs(&buf, result, "json"))

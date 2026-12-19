@@ -390,16 +390,19 @@ func loadPathADigests(ctx context.Context, q pgdigest.Querier, fl *fileLoad, sta
 			fl.namespaceBHGrouped = bhNS
 		}
 	}
-	if wantNode {
+	// Node digests are also the GPU card inventory (#1167 S15-01): a
+	// GPU-only run needs them to bound time-slicing by physical cards. The
+	// empty-input hard error and the BH node read stay node-plugin-only.
+	if wantNode || wantGPU {
 		rows, err := pgdigest.ReadNodeDigests(ctx, q, orgID, cluster, start, end)
 		if err != nil {
 			return err
 		}
-		if len(rows) == 0 && fl.pluginsExplicit {
+		if len(rows) == 0 && wantNode && fl.pluginsExplicit {
 			return fmt.Errorf("no node digest rows for org_id=%s cluster_uuid=%s", orgID, cluster)
 		}
 		fl.nodeDigests = rows
-		if fl.bhEnabled {
+		if wantNode && fl.bhEnabled {
 			bh, err := pgdigest.ReadNodeDigestsWithSchedule(ctx, q, orgID, cluster, start, end, pgdigest.ScheduleBusinessHours)
 			if err != nil {
 				return err
@@ -783,7 +786,10 @@ func loadFiles(f commonFlags) (fileLoad, error) {
 			}
 		}
 	}
-	if wantNode {
+	// GPU-only runs still need node digests: they are the physical card
+	// inventory the time-slicing bound consumes (#1167 S15-01). Node
+	// recommendations remain gated by the node plugin in attachFileOnlyRecs.
+	if wantNode || wantGPU {
 		th := node.DefaultThresholdSettings()
 		out.nodeDigests = csv.DailyNodeDigests(csvLoaded.Rows, th.AllocatableFactor)
 	}
@@ -882,17 +888,18 @@ type fileLoad struct {
 	hcContextLoaded bool
 	hcTier          string
 	hcWorkerNodes   int
-	// #722 zombie context: management digests, association namespaces,
-	// raw NodePool rows (short lane), and the 72h snapshot freshness.
+	// #722/#723 headroom context: management digests and association
+	// namespaces from all context payloads (headroom's C leg and window
+	// proof). Zombie uses the selected management scope below instead.
 	hcContextDigests  []types.KeyedDigest
 	hcAssocNamespaces []string
-	// hcAssocMapNonEmpty mirrors the server's len(hcMap) > 0 guard
-	// (#1014): at least one complete topology entry resolves a namespace,
-	// to any HC. Empty namespaces for the primary are only "unknown"
-	// (medium) when association data exists at all.
-	hcAssocMapNonEmpty bool
-	hcNodepoolRows     []csv.NodepoolRow
-	hcSnapshotFresh    bool
+	// Zombie association scope (#1167): selected only when exactly one
+	// management scope is a candidate for the primary.
+	hcZombieContextDigests   []types.KeyedDigest
+	hcZombieAssocNamespaces  []string
+	hcZombieAssocMapNonEmpty bool
+	hcNodepoolRows           []csv.NodepoolRow
+	hcSnapshotFresh          bool
 	// #723 window proof: the latest complete snapshot's observation time
 	// for the primary and the strict incarnation rule.
 	hcSnapshotObserved   time.Time
@@ -1200,6 +1207,7 @@ func loadBusinessHoursDigests(fl *fileLoad, csvLoaded csv.LoadResult) error {
 			return bhschedule.ScheduleWeight(r.IntervalStart, s)
 		})
 		fl.gpuBHGrouped = ds.Grouped
+		fl.gpuBHKinds = ds.Kinds
 		fl.gpuBHNodeMap = ds.NodeMap
 		fl.gpuBHNodeLastSeen = ds.NodeLastSeen
 	}

@@ -13,8 +13,9 @@ org_id: "1234567"                 # required for PostgreSQL write (Phase 2a); op
 # PVC days: org_id must match existing rows for this cluster_uuid (conflict does not rewrite it; #508).
 cluster_uuid: "local-cluster"     # stdout (a)(b): any string. postgres:// (c): must be an RFC 4122 UUID.
 
-# Engine clock for decay / staleness only (spec §3). Flag --now overrides this.
-# Term windows stay on the latest digest day (same as the processor).
+# Engine clock for decay / staleness and VM term windows (spec §3). Flag --now
+# overrides this. Container/namespace term windows stay on each container's
+# latest digest day (same as the processor); VM windows end on this clock (#1013).
 # If both omitted: max interval_end (else interval_start) across ingested rows.
 # now: "2026-08-07T00:00:00Z"
 
