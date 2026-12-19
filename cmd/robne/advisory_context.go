@@ -9,7 +9,17 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/csv"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/topology"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
+
+// zombieContextScope is one management cluster's association inputs.
+// It is local to loadAdvisoryContext; only the selected scope reaches fileLoad.
+type zombieContextScope struct {
+	snapshots []pgrec.SnapshotRow
+	digests   []types.KeyedDigest
+}
 
 // loadAdvisoryContext loads the extra --input payloads and extracts the
 // cross-cluster facts the W8 sleep advisory needs, joined on the primary
@@ -28,6 +38,11 @@ import (
 // "context payloads can carry any CSV kind".
 func loadAdvisoryContext(fl *fileLoad, _ commonFlags, extraInputs []string, primaryClusterID string) error {
 	var latestObserved string
+	// Zombie association is per management cluster (#1167): snapshots and
+	// still-on digests from one farm must never resolve or corroborate
+	// another farm's hosted cluster. Scopes without a manifest cluster_id
+	// cannot prove an association and are not accumulated.
+	zombieScopes := map[string]*zombieContextScope{}
 	for _, in := range extraInputs {
 		if isPostgresURL(in) {
 			return fmt.Errorf("context --input %q: a postgres:// URL is valid only as the first (primary) input", in)
@@ -50,18 +65,24 @@ func loadAdvisoryContext(fl *fileLoad, _ commonFlags, extraInputs []string, prim
 			}
 		}
 
+		// Zombie scope: every snapshot entry is association input for the
+		// management cluster that observed it, before any primary filter.
+		var zscope *zombieContextScope
+		if m := loaded.Manifest; m != nil && m.ClusterUUID != "" {
+			key := strings.ToLower(m.ClusterUUID)
+			zscope = zombieScopes[key]
+			if zscope == nil {
+				zscope = &zombieContextScope{}
+				zombieScopes[key] = zscope
+			}
+			for _, e := range m.Topology.HCPSnapshot {
+				zscope.snapshots = append(zscope.snapshots, snapshotRowFromTopology(e))
+			}
+		}
+
 		// Tier (latest-wins over the topology entries naming the primary).
 		if m := loaded.Manifest; m != nil {
 			for _, e := range m.Topology.HCPSnapshot {
-				// #1014: the server's evaluateZombieForHC guards on
-				// len(hcMap) == 0 before the still-on leg. Resolve the
-				// same signal here — any complete entry with a namespace,
-				// whichever HC it names — so a namespace-less snapshot
-				// for the primary alone cannot be mistaken for "map
-				// non-empty, no namespaces for this HC".
-				if e.Complete && e.HCPNamespace != "" {
-					fl.hcAssocMapNonEmpty = true
-				}
 				if e.HostedClusterID != primaryClusterID || !e.Complete {
 					continue
 				}
@@ -81,9 +102,6 @@ func loadAdvisoryContext(fl *fileLoad, _ commonFlags, extraInputs []string, prim
 				// rule — every complete entry for this HC must name one
 				// HostedCluster UID (a recreated HC fails, not downstream).
 				if observed, perr := time.Parse(time.RFC3339, e.ObservedAt); perr == nil {
-					if !fl.now.IsZero() && observed.After(fl.now.Add(-advisory.ZombieSnapshotFreshHours*time.Hour)) {
-						fl.hcSnapshotFresh = true
-					}
 					if !fl.hcSnapshotSeen {
 						fl.hcSnapshotSeen = true
 						fl.hcSnapshotConsistent = true
@@ -130,6 +148,9 @@ func loadAdvisoryContext(fl *fileLoad, _ commonFlags, extraInputs []string, prim
 				return fmt.Errorf("context --input %q: %w", in, derr)
 			}
 			fl.hcContextDigests = append(fl.hcContextDigests, digests...)
+			if zscope != nil {
+				zscope.digests = append(zscope.digests, digests...)
+			}
 		}
 
 		// SLO rows (API context; #723's H leg): identity-joined on
@@ -137,7 +158,95 @@ func loadAdvisoryContext(fl *fileLoad, _ commonFlags, extraInputs []string, prim
 		// HCs are invisible by design.
 		fl.sloRows = append(fl.sloRows, loaded.SLORows...)
 	}
+	selectZombieScope(fl, zombieScopes, primaryClusterID)
 	return nil
+}
+
+// snapshotRowFromTopology converts a manifest topology entry into the
+// persisted-snapshot shape the shared resolver consumes. Unparseable or
+// empty timestamps become zero time (unknown), never an error.
+func snapshotRowFromTopology(e topology.HCPSnapshotEntry) pgrec.SnapshotRow {
+	return pgrec.SnapshotRow{
+		HCPNamespace:     e.HCPNamespace,
+		HostedClusterID:  e.HostedClusterID,
+		HcUID:            e.HcUID,
+		HcpUID:           e.HcpUID,
+		NamespaceUID:     e.NamespaceUID,
+		NamespaceCreated: parseTopologyTime(e.NamespaceCreatedAt),
+		ObservedAt:       parseTopologyTime(e.ObservedAt),
+		Complete:         e.Complete,
+		Diagnostics:      e.Diagnostics,
+		HcTier:           e.HcTier,
+	}
+}
+
+func parseTopologyTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.UTC()
+}
+
+// scopeHasFreshPrimary applies the service's candidate rule: a management
+// scope is a candidate when any complete snapshot names the primary and was
+// observed within ZombieSnapshotFreshHours of the run's now.
+func scopeHasFreshPrimary(snaps []pgrec.SnapshotRow, primaryClusterID string, now time.Time) bool {
+	if now.IsZero() {
+		return false
+	}
+	cutoff := now.Add(-advisory.ZombieSnapshotFreshHours * time.Hour)
+	for _, s := range snaps {
+		if s.Complete && s.HostedClusterID == primaryClusterID && s.ObservedAt.After(cutoff) {
+			return true
+		}
+	}
+	return false
+}
+
+// selectZombieScope resolves the primary's association inside exactly one
+// management scope. Zero candidates is no evidence; multiple candidates are
+// ambiguous and fail closed rather than choosing by map/input order.
+func selectZombieScope(fl *fileLoad, scopes map[string]*zombieContextScope, primaryClusterID string) {
+	// Clear first so a repeated call can never retain a prior selection.
+	fl.hcSnapshotFresh = false
+	fl.hcZombieContextDigests = nil
+	fl.hcZombieAssocNamespaces = nil
+	fl.hcZombieAssocMapNonEmpty = false
+
+	var selected *zombieContextScope
+	for _, scope := range scopes {
+		if !scopeHasFreshPrimary(scope.snapshots, primaryClusterID, fl.now) {
+			continue
+		}
+		if selected != nil {
+			// More than one management scope proves the primary: the
+			// service cannot disambiguate, so neither may the CLI.
+			fl.hcSnapshotFresh = false
+			fl.hcZombieContextDigests = nil
+			fl.hcZombieAssocNamespaces = nil
+			fl.hcZombieAssocMapNonEmpty = false
+			return
+		}
+		selected = scope
+	}
+	if selected == nil {
+		return
+	}
+
+	assoc := pgrec.ResolveHCAssociation(selected.snapshots)
+	fl.hcZombieAssocMapNonEmpty = len(assoc) > 0
+	for ns, hc := range assoc {
+		if hc == primaryClusterID {
+			fl.hcZombieAssocNamespaces = append(fl.hcZombieAssocNamespaces, ns)
+		}
+	}
+	sort.Strings(fl.hcZombieAssocNamespaces)
+	fl.hcZombieContextDigests = append(fl.hcZombieContextDigests, selected.digests...)
+	fl.hcSnapshotFresh = true
 }
 
 func appendUniqueString(dst []string, v string) []string {
@@ -149,13 +258,17 @@ func appendUniqueString(dst []string, v string) []string {
 	return append(dst, v)
 }
 
+// sleepCandidateWithCoverage is a test seam. Production always uses the
+// shared builder; tests replace it to prove the caller gate runs first.
+var sleepCandidateWithCoverage = advisory.SleepCandidateWithCoverage
+
 // computeSleepAdvisory runs the W8 sleep-candidate evaluation over the
 // primary's evidence legs and the loaded context facts (#721, #760). Silence
 // on any missing input mirrors the server's never-fail-on-evidence posture:
 // no schedule, no context facts, or no evidence legs means no advisory row —
 // never an error.
 func computeSleepAdvisory(fl fileLoad) []advisory.Advisory {
-	if !fl.bhEnabled || !fl.hcContextLoaded || fl.hcTier == "" {
+	if !fl.bhEnabled || !fl.hcContextLoaded || fl.hcTier != advisory.TierNonProd {
 		return nil
 	}
 	if len(fl.sleepBHLegs) == 0 || len(fl.sleepOffLegs) == 0 {
@@ -173,7 +286,7 @@ func computeSleepAdvisory(fl fileLoad) []advisory.Advisory {
 	// path AND-collapses the rows' fingerprints in the coverage assembly.
 	// The gate is user-workload-scoped in the advisory (the server's
 	// shape) — a stale platform row never silences user evidence.
-	got := advisory.SleepCandidateWithCoverage(
+	got := sleepCandidateWithCoverage(
 		fl.clusterID, fl.hcTier, sums, fl.sleepCoverage, fl.bhSchedule, pol,
 		fl.hcWorkerNodes, syncedExact, syncedPrefixes, fl.now)
 	if got == nil {
@@ -192,11 +305,12 @@ func computeSleepAdvisory(fl fileLoad) []advisory.Advisory {
 // An empty namespace list for the primary is NOT silence (#1014): with a
 // non-empty association map the server hands the empty slice to
 // evalZombieStillOn and fires medium. The two caller-level guards here are
-// the server's own: hcAssocMapNonEmpty is evaluateZombieForHC's
+// the server's own: hcZombieAssocMapNonEmpty is evaluateZombieForHC's
 // len(hcMap) > 0 check, and the per-HC emptiness is decided inside
-// evaluateZombieLanes.
+// evaluateZombieLanes. Both association and digests come from the one
+// selected management scope (#1167) — never pooled across farms.
 func computeZombieAdvisory(fl fileLoad) []advisory.Advisory {
-	if !fl.hcSnapshotFresh || len(fl.containerDigests) == 0 || !fl.hcAssocMapNonEmpty {
+	if !fl.hcSnapshotFresh || len(fl.containerDigests) == 0 || !fl.hcZombieAssocMapNonEmpty {
 		return nil
 	}
 	syncedExact, syncedPrefixes := splitPlatformNamespaces(zombiePlatformEntries(fl))
@@ -205,8 +319,8 @@ func computeZombieAdvisory(fl fileLoad) []advisory.Advisory {
 		Now:             fl.now,
 		HostedDigests:   fl.containerDigests,
 		HostedBHDigests: fl.containerBHDigests,
-		MgmtDigests:     fl.hcContextDigests,
-		AssocNamespaces: fl.hcAssocNamespaces,
+		MgmtDigests:     fl.hcZombieContextDigests,
+		AssocNamespaces: fl.hcZombieAssocNamespaces,
 		SnapshotFresh:   fl.hcSnapshotFresh,
 		NodepoolRows:    fl.hcNodepoolRows,
 		SLORows:         fl.sloRows,

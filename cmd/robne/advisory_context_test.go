@@ -5,11 +5,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/bhschedule"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
 
 // csvTimeFmt is the container-CSV timestamp layout the flexible parser
@@ -94,6 +99,67 @@ func writeAdvisoryFixtureOff(t *testing.T, tier string, offCPU func(h int) strin
 
 func pad2(n int) string {
 	return fmt.Sprintf("%02d", n)
+}
+
+func TestComputeSleepAdvisory_CallerGateStopsBeforeBuilder(t *testing.T) {
+	orig := sleepCandidateWithCoverage
+	t.Cleanup(func() { sleepCandidateWithCoverage = orig })
+
+	calls := 0
+	sleepCandidateWithCoverage = func(
+		_, _ string,
+		_ map[string]map[advisory.DayKey]advisory.DaySum,
+		_ advisory.DayCoverage,
+		_ bhschedule.Schedule,
+		_ advisory.SleepPolicy,
+		_ int,
+		_ map[string]bool,
+		_ []string,
+		_ time.Time,
+	) *advisory.Advisory {
+		calls++
+		return &advisory.Advisory{Verdict: "schedule_nonprod_sleep"}
+	}
+
+	base := fileLoad{
+		bhEnabled:       true,
+		hcContextLoaded: true,
+		sleepBHLegs:     []types.KeyedDigest{{}},
+		sleepOffLegs:    []types.KeyedDigest{{}},
+		now:             time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC),
+	}
+
+	prod := base
+	prod.hcTier = "prod"
+	// The pre-fix caller admits every non-empty tier, so the fake returns a
+	// sleep verdict for production and the call count proves the gate was missed.
+	assert.Nil(t, computeSleepAdvisory(prod))
+	assert.Zero(t, calls, "prod must stop at the caller gate, before the builder")
+
+	nonProd := base
+	nonProd.hcTier = advisory.TierNonProd
+	// The non-prod positive control proves the gate does not suppress the
+	// declared tier the server does serve.
+	assert.Len(t, computeSleepAdvisory(nonProd), 1)
+	assert.Equal(t, 1, calls, "non-prod must still reach the builder")
+}
+
+func TestComputeSleepAdvisory_ProdTierIsSilent(t *testing.T) {
+	guestDir, mgmtDir := writeAdvisoryFixture(t, "prod")
+	cfgPath := filepath.Join(t.TempDir(), "adv.yaml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`business_hours:
+  enabled: true
+  timezone: UTC
+  days: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+  start_time: "09:00"
+  end_time: "17:00"
+`), 0o600))
+	f := commonFlags{inputs: []string{guestDir, mgmtDir}, configPath: cfgPath, noUserConfig: true, now: "2026-10-30T00:00:00Z"}
+	result, err := executeRecommend(f)
+	require.NoError(t, err)
+	// The pre-fix builder already rejects prod; this permanent end-to-end
+	// guard catches a future caller change that bypasses it.
+	require.Empty(t, result.HCPAdvisories, "prod tier must be silent, matching the server gate")
 }
 
 func TestComputeSleepAdvisory_AssemblyFires(t *testing.T) {
@@ -330,8 +396,40 @@ func TestComputeZombieAdvisory_NoContextPayloadIsSilent(t *testing.T) {
 // shape is the subject of the #1014 cases.
 func writeMgmtManifest(t *testing.T, dir, snapshot string) {
 	t.Helper()
-	manifest := `{"cluster_id": "cccccccc-1111-1111-1111-111111111111", "cr_status": {"topology": {"hcpSnapshot": [` + snapshot + `]}}}`
+	writeScopedMgmtManifest(t, dir, "cccccccc-1111-1111-1111-111111111111", snapshot)
+}
+
+func writeScopedMgmtManifest(t *testing.T, dir, clusterID, snapshot string) {
+	t.Helper()
+	manifest := `{"cluster_id": "` + clusterID + `", "cr_status": {"topology": {"hcpSnapshot": [` + snapshot + `]}}}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600))
+}
+
+// writeZombieContextVariant clones the fixture's management CSV header into
+// another management-cluster scope. rows is a complete set of data rows.
+func writeZombieContextVariant(t *testing.T, mgmtDir, name, clusterID, snapshot, rows string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(mgmtDir, "ros-openshift-container-202610.csv")) //nolint:gosec // G304: test fixture tempdir
+
+	require.NoError(t, err)
+	header, _, found := strings.Cut(string(raw), "\n")
+	require.True(t, found, "fixture CSV must have a header and rows")
+	dir := filepath.Join(filepath.Dir(mgmtDir), name)
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	writeScopedMgmtManifest(t, dir, clusterID, snapshot)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ros-openshift-container-202610.csv"), []byte(header+"\n"+rows), 0o600)) //nolint:gosec // G703: test fixture tempdir
+	return dir
+}
+
+func runZombieFixture(t *testing.T, guestDir string, mgmtDirs ...string) recommendResult {
+	t.Helper()
+	result, err := executeRecommend(commonFlags{
+		inputs:       append([]string{guestDir}, mgmtDirs...),
+		noUserConfig: true,
+		now:          "2026-10-30T00:00:00Z",
+	})
+	require.NoError(t, err)
+	return result
 }
 
 // TestComputeZombieAdvisory_EmptyAssociationFiresMedium pins #1014 end to
@@ -377,6 +475,81 @@ func TestComputeZombieAdvisory_NoAssociationMapIsSilent(t *testing.T) {
 	result, err := executeRecommend(f)
 	require.NoError(t, err)
 	assert.Empty(t, result.HCPAdvisories, "an association map with no namespaces is the server's len(hcMap)==0 guard: silence")
+}
+
+func TestComputeZombieAdvisory_EmptyHostedClusterIDIsNotAssociation(t *testing.T) {
+	guestDir, mgmtDir := writeZombieFixture(t, zombieDays14(), "0.001", "0.5", "")
+	writeMgmtManifest(t, mgmtDir,
+		`{"hcpNamespace":"","hostedClusterID":"bbbbbbbb-1111-1111-1111-111111111111","hcUID":"uid-hc-1","observedAt":"2026-10-29T12:00:00Z","complete":true},`+
+			`{"hcpNamespace":"clusters-hc9","hostedClusterID":"","hcUID":"uid-hc-1","observedAt":"2026-10-29T12:00:00Z","complete":true}`)
+	result := runZombieFixture(t, guestDir, mgmtDir)
+	// Pre-fix the namespace-bearing empty ID sets map-non-empty without a
+	// primary namespace, so the unknown/medium path fires. The shared resolver
+	// ignores that entry and the empty map reaches the service's silence guard.
+	assert.Empty(t, result.HCPAdvisories)
+}
+
+func TestComputeZombieAdvisory_ConflictedAssociationDropsNamespace(t *testing.T) {
+	guestDir, mgmtDir := writeZombieFixture(t, zombieDays14(), "0.001", "0", "")
+	writeMgmtManifest(t, mgmtDir,
+		`{"hcpNamespace":"clusters-hc9","hostedClusterID":"bbbbbbbb-1111-1111-1111-111111111111","hcUID":"uid-hc-1","observedAt":"2026-10-29T12:00:00Z","complete":true},`+
+			`{"hcpNamespace":"clusters-hc9","hostedClusterID":"dddddddd-9999-9999-9999-999999999999","hcUID":"uid-hc-2","observedAt":"2026-10-29T12:00:00Z","complete":true},`+
+			`{"hcpNamespace":"clusters-other","hostedClusterID":"dddddddd-9999-9999-9999-999999999999","hcUID":"uid-hc-2","observedAt":"2026-10-29T12:00:00Z","complete":true}`)
+	result := runZombieFixture(t, guestDir, mgmtDir)
+	// Pre-fix the primary namespace is kept and the zero-request digest makes
+	// still-on known-false (silence). Conflict removal leaves the unrelated
+	// mapping, which is the server's non-empty-map/no-primary-namespace medium.
+	require.Len(t, result.HCPAdvisories, 1)
+	assert.Equal(t, "review_unused_hosted_cluster", result.HCPAdvisories[0].Verdict)
+	assert.Equal(t, "medium", result.HCPAdvisories[0].Confidence)
+}
+
+func TestComputeZombieAdvisory_IncarnationChangeDropsNamespace(t *testing.T) {
+	guestDir, mgmtDir := writeZombieFixture(t, zombieDays14(), "0.001", "0", "")
+	writeMgmtManifest(t, mgmtDir,
+		`{"hcpNamespace":"clusters-hc9","hostedClusterID":"bbbbbbbb-1111-1111-1111-111111111111","hcUID":"uid-hc-1","observedAt":"2026-10-29T12:00:00Z","complete":true},`+
+			`{"hcpNamespace":"clusters-hc9","hostedClusterID":"bbbbbbbb-1111-1111-1111-111111111111","hcUID":"uid-hc-2","observedAt":"2026-10-29T12:00:00Z","complete":true},`+
+			`{"hcpNamespace":"clusters-other","hostedClusterID":"dddddddd-9999-9999-9999-999999999999","hcUID":"uid-hc-3","observedAt":"2026-10-29T12:00:00Z","complete":true}`)
+	result := runZombieFixture(t, guestDir, mgmtDir)
+	// Pre-fix ignores the incarnation tuple and keeps the zero-request
+	// namespace, producing silence. The resolver sees two UIDs, drops only the
+	// recreated HC's namespace, and leaves the unrelated map entry → medium.
+	require.Len(t, result.HCPAdvisories, 1)
+	assert.Equal(t, "medium", result.HCPAdvisories[0].Confidence)
+}
+
+func TestComputeZombieAdvisory_AssociationAndDigestsAreManagementScoped(t *testing.T) {
+	guestDir, mgmtA := writeZombieFixture(t, zombieDays14(), "0.001", "0", "")
+	var farmBRows string
+	for _, d := range zombieDays14() {
+		farmBRows += zombieContainerRow(d, "clusters-hc9", "kube-apiserver", "0.05", "1.5")
+		farmBRows += zombieContainerRow(d, "clusters-other-b", "kube-apiserver", "0.05", "1.5")
+	}
+	mgmtB := writeZombieContextVariant(t, mgmtA, "mgmt-b", "cccccccc-2222-2222-2222-222222222222",
+		`{"hcpNamespace":"clusters-hc9","hostedClusterID":"dddddddd-9999-9999-9999-999999999999","hcUID":"uid-hc-2","observedAt":"2026-10-29T12:00:00Z","complete":true},`+
+			`{"hcpNamespace":"clusters-other-b","hostedClusterID":"dddddddd-9999-9999-9999-999999999999","hcUID":"uid-hc-2","observedAt":"2026-10-29T12:00:00Z","complete":true}`,
+		farmBRows)
+	result := runZombieFixture(t, guestDir, mgmtA, mgmtB)
+	// Farm A resolves its own zero-request namespace and is known-not-on.
+	// Global snapshots conflict into a false medium; pooled digests add farm
+	// B's high request to farm A's namespace and produce a false high.
+	assert.Empty(t, result.HCPAdvisories)
+}
+
+func TestComputeZombieAdvisory_AmbiguousManagementScopeIsSilent(t *testing.T) {
+	guestDir, mgmtA := writeZombieFixture(t, zombieDays14(), "0.001", "0", "")
+	var farmBRows string
+	for _, d := range zombieDays14() {
+		farmBRows += zombieContainerRow(d, "clusters-hc9", "kube-apiserver", "0.05", "1.5")
+	}
+	mgmtB := writeZombieContextVariant(t, mgmtA, "mgmt-b", "cccccccc-2222-2222-2222-222222222222",
+		`{"hcpNamespace":"clusters-hc9","hostedClusterID":"bbbbbbbb-1111-1111-1111-111111111111","hcUID":"uid-hc-1","observedAt":"2026-10-29T12:00:00Z","complete":true}`,
+		farmBRows)
+	result := runZombieFixture(t, guestDir, mgmtA, mgmtB)
+	// Pre-fix pools both farms' same-namespace digests and emits a false high.
+	// Two complete fresh primary snapshots make the management scope ambiguous;
+	// the service-aligned caller must fail closed without choosing a farm.
+	assert.Empty(t, result.HCPAdvisories)
 }
 
 func TestComputeZombieAdvisory_ShortLaneFires(t *testing.T) {
