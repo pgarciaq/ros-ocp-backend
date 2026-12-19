@@ -235,6 +235,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The plugin authoring path matches the `IngestResult` contract
+  ([#1168](https://github.com/pgarciaq/ros-ocp-backend/issues/1168)):** `make
+  new-plugin TRAITS=csv` now emits `IngestCSV(...) (plugin.IngestResult, error)`
+  and the matching `IngestHook` method, so the generated package's interface
+  assertions pass `go vet`. The architecture and plugin
+  reference pages distinguish retained `Rows` from bounded streaming
+  `Coverage`, name the streaming pipeline as the GPU/node digest writer, and
+  state that an empty result is a successful ingest. The disabled-GPU
+  integration test now calls the production `plugin.DispatchCSV` instead of a
+  private copy of the retired row gate. Golden guards join the published
+  signature and digest-ownership text to the canonical implementation.
 - **The settings layer stopped answering success for values it did not apply
   ([#1173](https://github.com/pgarciaq/ros-ocp-backend/issues/1173)):** ten
   findings — one P2 and nine P3 — across the settings API and its env locks.
