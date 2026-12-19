@@ -34,8 +34,13 @@ type dashboardThresholdStep struct {
 }
 
 type dashboardFieldDefaults struct {
-	Unit       string  `json:"unit"`
-	NoValue    *string `json:"noValue"`
+	Unit    string  `json:"unit"`
+	NoValue *string `json:"noValue"`
+	Custom  struct {
+		ThresholdsStyle struct {
+			Mode string `json:"mode"`
+		} `json:"thresholdsStyle"`
+	} `json:"custom"`
 	Thresholds *struct {
 		Mode  string                   `json:"mode"`
 		Steps []dashboardThresholdStep `json:"steps"`
@@ -214,6 +219,65 @@ func TestDashboard_ThresholdStepsWithinUnitRange(t *testing.T) {
 	}
 	require.NotZero(t, checked,
 		"expected at least one bounded-unit panel; without it this range check is vacuous")
+}
+
+// dashboardThresholdColorAt resolves a value against absolute threshold steps
+// in their configured order. The base step has a nil value and is active for
+// every input; each later step takes over at or above its value.
+func dashboardThresholdColorAt(steps []dashboardThresholdStep, value float64) string {
+	color := ""
+	for _, step := range steps {
+		if step.Value != nil && *step.Value > value {
+			continue
+		}
+		color = step.Color
+	}
+	return color
+}
+
+// #1184: a success ratio is healthy at the top of its 0-1 range, so red must be
+// the lower band. A step-range check cannot catch a green base that paints a
+// 75% success ratio healthy; resolve the colour at concrete values instead.
+func TestDashboard_SuccessRatioThresholdsResolveFailureRed(t *testing.T) {
+	d := loadDashboard(t)
+
+	seen := map[string]bool{
+		"Container recommendation success ratio": false,
+		"Namespace recommendation success ratio": false,
+	}
+
+	for _, p := range d.panels {
+		if _, ok := seen[p.Title]; !ok {
+			continue
+		}
+		seen[p.Title] = true
+
+		defaults := p.FieldConfig.Defaults
+		if !assert.NotNilf(t, defaults.Thresholds,
+			"panel %d %q has no thresholds; a success ratio must resolve to a health colour (#1184)",
+			p.ID, p.Title) {
+			continue
+		}
+		assert.Equalf(t, "area", defaults.Custom.ThresholdsStyle.Mode,
+			"panel %d %q must shade its red lower band; an absent or off style is invisible (#1184)",
+			p.ID, p.Title)
+		assert.Equalf(t, "absolute", defaults.Thresholds.Mode,
+			"panel %d %q must use absolute thresholds so 0.8 is a ratio, not a percentage (#1184)",
+			p.ID, p.Title)
+		assert.Equalf(t, "red", dashboardThresholdColorAt(defaults.Thresholds.Steps, 0.75),
+			"panel %d %q resolves a 75%% success ratio to the wrong colour (#1184)", p.ID, p.Title)
+		assert.Equalf(t, "green", dashboardThresholdColorAt(defaults.Thresholds.Steps, 0.8),
+			"panel %d %q must put the 0.8 boundary in the green band (#1184)", p.ID, p.Title)
+		assert.Equalf(t, "green", dashboardThresholdColorAt(defaults.Thresholds.Steps, 0.95),
+			"panel %d %q resolves a 95%% success ratio to the wrong colour (#1184)", p.ID, p.Title)
+		assert.Nilf(t, defaults.NoValue,
+			"panel %d %q sets noValue for an absent series; it must stay no-data (#1184)",
+			p.ID, p.Title)
+	}
+
+	for title, found := range seen {
+		assert.Truef(t, found, "success-ratio panel %q is missing; both siblings must be checked (#1184)", title)
+	}
 }
 
 // #1081: `noValue: "0"` renders a green zero when the series is absent — the

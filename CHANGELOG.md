@@ -235,6 +235,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Recommendation success-ratio panels shade a failure red
+  ([#1184](https://github.com/pgarciaq/ros-ocp-backend/issues/1184)):** both the
+  container and namespace panels had a green base and a red `0.8` step on a
+  0–1 `percentunit` axis with threshold shading off, so a 75% success ratio
+  read as healthy and the red band was the healthy top of the range. The base
+  is now red, green starts at `0.8`, and `thresholdsStyle: area` makes the
+  lower band visible. Series identity (`palette-classic`) and absent-series
+  no-data behaviour are unchanged; a Go contract test resolves the colour at
+  `0.75`, `0.8`, and `0.95` for both panels.
 - **The plugin authoring path matches the `IngestResult` contract
   ([#1168](https://github.com/pgarciaq/ros-ocp-backend/issues/1168)):** `make
   new-plugin TRAITS=csv` now emits `IngestCSV(...) (plugin.IngestResult, error)`

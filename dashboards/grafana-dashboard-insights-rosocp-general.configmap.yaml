@@ -1046,7 +1046,7 @@ data:
                   "mode": "none"
                 },
                 "thresholdsStyle": {
-                  "mode": "off"
+                  "mode": "area"
                 }
               },
               "links": [],
@@ -1055,10 +1055,10 @@ data:
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "green"
+                    "color": "red"
                   },
                   {
-                    "color": "red",
+                    "color": "green",
                     "value": 0.8
                   }
                 ]
@@ -1278,7 +1278,7 @@ data:
                   "mode": "none"
                 },
                 "thresholdsStyle": {
-                  "mode": "off"
+                  "mode": "area"
                 }
               },
               "links": [],
@@ -1287,10 +1287,10 @@ data:
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "green"
+                    "color": "red"
                   },
                   {
-                    "color": "red",
+                    "color": "green",
                     "value": 0.8
                   }
                 ]
