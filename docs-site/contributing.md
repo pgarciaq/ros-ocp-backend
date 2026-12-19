@@ -111,7 +111,7 @@ Plugin interfaces:
 | Interface | Purpose |
 |-----------|---------|
 | `CSVIngestor` | Owns CSV parsing for a payload type |
-| `IngestHook` | Runs after CSV parsing (e.g., GPU digest upserts) |
+| `IngestHook` | Runs after CSV parsing with `IngestResult{Rows, Coverage}` |
 | `APIProvider` | Registers HTTP routes |
 | `APIEnricher` | Enriches another plugin's API responses |
 | `RetentionProvider` | Owns data retention sweeps for its tables |

@@ -1,6 +1,6 @@
 # gpu
 
-> **Last verified:** 2026-09-14
+> **Last verified:** 2026-12-19
 
 Package: [`internal/plugins/gpu`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/gpu)
 
@@ -23,7 +23,7 @@ Package: [`internal/plugins/gpu`](https://github.com/pgarciaq/ros-ocp-backend/bl
 | Trait | Supported |
 |-------|-----------|
 | CSVIngestor | No |
-| IngestHook | Yes — after `container` CSV; upserts `gpu_container_digests` |
+| IngestHook | Yes — after `container` CSV; writes `gpu_container_digests` only when the ingestor retains `Rows`; no-op on the production streaming path, where the streaming pipeline writes the digests |
 | APIEnricher | Yes — decorates container list/detail `gpu` map |
 | APIProvider | Yes — fleet summary, time-slicing list/detail, MIG list, history |
 | RetentionProvider | Yes — sweeps `gpu_container_digests`, `node_gpu_timeslicing_recommendations`, `node_gpu_timeslicing_recommendation_history`; also prunes `gpu_mig_recommendation_sets` via date-based DELETE |
@@ -40,7 +40,7 @@ for thresholds and implementation.
 
 ## What it does
 
-GPU metrics piggyback on container ingestion (DCGM SM/DRAM/FB profiling, model, MIG profile). The engine classifies workloads and exposes:
+GPU metrics piggyback on container ingestion (DCGM SM/DRAM/FB profiling, model, MIG profile). The streaming pipeline writes `gpu_container_digests` while it parses the container CSV; the `gpu` hook returns early when `Rows` is empty. A row-retaining ingestor can still use the hook to upsert GPU digests. The engine classifies workloads and exposes:
 
 - Container list/detail enrichment — `gpu` block on `GET /recommendations/openshift` list/detail. Container **detail** may nest `gpu.{term}.business_hours` when a namespace schedule applies (code **80**). List `gpu` maps omit that object.
 - **MIG** — smallest profile fit per workload (`GET .../gpu/mig`) — all-hours

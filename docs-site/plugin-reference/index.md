@@ -1,6 +1,6 @@
 # Plugin Reference
 
-> **Last verified:** 2026-12-08
+> **Last verified:** 2026-12-19
 
 This section documents each recommendation plugin: endpoints, settings, savings behavior,
 and links to feature docs.
@@ -94,13 +94,13 @@ What each plugin needs from other plugins, by level (**CSVs → digests → recs
 |---|---|---|---|
 | container | — | — | — (foundation) |
 | namespace | — | — | — |
-| node | **container** | CSVs: node hook derives node digests from container rows (`node/plugin.go`) | node digests go stale (recs not needed) |
+| node | **container** | CSVs: the streaming pipeline writes node digests while parsing container CSVs (`node/plugin.go`); the hook only handles retained `Rows` | node digests go stale (recs not needed) |
 | vm | — | — | — |
 | pvc / snapshot / cluster-quota | — | — | — |
 | slo | — | — | — (reads node digests for worker pressure; no hard requirement) |
-| hcp | **container** | observer reads container rows via hook; `hcp-capacity` CSV ingested as fleet-capacity history (W4); routes registered only when enabled | HCP rows unobserved (no association); capacity history absent; surface 404s when disabled |
+| hcp | **container** | observer reads `Coverage` (not only `Rows`) through the `IngestHook`; `hcp-capacity` CSV ingested as fleet-capacity history (W4); routes registered only when enabled | HCP rows unobserved (no association); capacity history absent; surface 404s when disabled |
 | quota | **container** | recs: aggregates sum `recommendation_sets` (`engine/quota/recommend_quota.go`) | soft: aggregates read as zeros (documented one-cycle lag) |
-| gpu | **container** | CSVs (hook) + recs (MIG history, `has_gpu` marking) | soft: core GPU recs unaffected; history + flags degrade (degradation must be user-visible via notification code, not logs-only) |
+| gpu | **container** | CSVs: the streaming pipeline writes GPU digests; retained `Rows` can drive the hook; recs (MIG history, `has_gpu` marking) | soft: core GPU recs unaffected; history + flags degrade (degradation must be user-visible via notification code, not logs-only) |
 | business-hours (each variant) | its own entity (see [BH digest sources](business-hours.md#per-entity-digest-sources)) | digests of that entity + shared schedules | that variant is dead; others unaffected |
 
 ### Enablement drag (transitive closure)

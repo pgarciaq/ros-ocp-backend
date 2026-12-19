@@ -1,6 +1,6 @@
 # node
 
-> **Last verified:** 2026-12-11
+> **Last verified:** 2026-12-19
 
 Package: [`internal/plugins/node`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/node)
 
@@ -21,14 +21,14 @@ Package: [`internal/plugins/node`](https://github.com/pgarciaq/ros-ocp-backend/b
 
 | Trait | Supported |
 |-------|-----------|
-| IngestHook | Yes — extracts node capacity/usage after container CSV |
+| IngestHook | Yes — after `container` CSV; derives node digests only when the ingestor retains `Rows`; no-op on the production streaming path, where the streaming pipeline writes `daily_node_digests` |
 | APIProvider | Yes — list, detail, utilization, machinesets |
 | RetentionProvider | Yes |
 | TermProvider | Yes — short/medium/long (max 90 days) |
 
 ## What it does
 
-1. After container ingest, upsert node allocatable and P95 usage into `daily_node_digests`.
+1. The streaming pipeline upserts node allocatable and P95 usage into `daily_node_digests` while parsing container CSVs. The `node` `IngestHook` is a no-op when `Rows` is empty; a row-retaining ingestor can still use it to derive the digests.
 2. Classify each node (underutilized, overcommitted, stranded CPU/memory, well_utilized).
 3. Produce dual-engine recommendations (`cost` at ~80% target, `performance` at ~55%).
 4. Compute fleet-aware consolidation (`node_count_reduction`) and optional `suggested_instance_type`.

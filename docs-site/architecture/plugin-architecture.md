@@ -1,6 +1,6 @@
 # Recommendation Plugin Architecture — Current Design
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-19
 
 > **Date:** 2026-05-18  
 > **Status:** Implemented (iterative; outer Kafka dispatch remains partly explicit)  
@@ -32,8 +32,8 @@ This document describes **compile-time, in-process plugins** behind small Go int
 
 **Inside `processContainerCSVNative`:**
 
-- Matching `CSVIngestor` plugins receive the CSV via `nativeCSVIngestViaPlugins` (which delegates to `plugin.DispatchCSV`: run the claiming ingestor, then fire matching `IngestHook`s on the returned `[]MetricRow`).
-- **Fallback:** when no `CSVIngestor` handles `"container"`, `processContainerDigestFallback` runs `ParseAndDigestCSV` and conditionally `UpsertGPUDigests` / `UpsertNodeDigests` only when `plugin.EnabledFor("gpu")` / `plugin.EnabledFor("node")`.
+- Matching `CSVIngestor` plugins receive the CSV via `nativeCSVIngestViaPlugins` (which delegates to `plugin.DispatchCSV`: run the claiming ingestor, then fire matching `IngestHook`s with the returned `IngestResult{Rows, Coverage}`).
+- **Fallback:** when no `CSVIngestor` handles `"container"`, `processContainerDigestFallback` runs the same streaming parse with `EnableGPU` / `EnableNode` set from `plugin.EnabledFor("gpu")` / `plugin.EnabledFor("node")`, then fires the coverage hooks.
 
 **Container CSV native path** (`internal/services/report_processor.go`):
 
@@ -45,9 +45,11 @@ This document describes **compile-time, in-process plugins** behind small Go int
 **GPU and node digest upserts** (`internal/ingestion/pipeline.go` + plugins):
 
 - Container and namespace CSV ingest use streaming parsers ([`pipeline_stream.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/ingestion/pipeline_stream.go), [`namespace_stream.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/ingestion/namespace_stream.go)) that flush usage samples and digest groups incrementally.
-- `ParseAndDigestCSV` returns `[]MetricRow` (nil on the streaming path).
-- **Plugin path:** `IngestHook` (`gpu`, `node`) runs `UpsertGPUDigests` / `UpsertNodeDigests`.
-- **Fallback path:** upserts run only when `plugin.EnabledFor("gpu")` / `plugin.EnabledFor("node")`.
+- `ParseAndDigestCSV` returns `[]IngestCoverage` — one entry per digest group, never the CSV rows.
+- **Streaming path:** the pipeline writes GPU/node digests while it parses, gated by `ParseDigestOptions{EnableGPU, EnableNode}` from the claiming ingestor (`ContainerPlugin.IngestCSV`) or the fallback.
+- **Hook path:** `IngestHook` (`gpu`, `node`) still runs once per successfully processed file, but it returns early when `Rows` is empty. On the production streaming path `Rows` is empty, so the hook is a no-op rather than a second writer.
+- **Row-retaining path:** an ingestor that returns `Rows` gives those hooks the samples they need for `UpsertGPUDigests` / `UpsertNodeDigests`.
+- **Fallback path:** `processContainerDigestFallback` uses the same streaming parser and enable flags; the upsert runs only when `plugin.EnabledFor("gpu")` / `plugin.EnabledFor("node")`.
 - `ingestion.ProcessCSVToDigests` remains for CLI/tools/tests and **always** chains GPU + node upserts (no registry awareness).
 - Non-fatal `IngestHook` failures increment Prometheus `ros_ocp_plugin_hook_errors_total`.
 
@@ -162,14 +164,14 @@ type Plugin interface {
 type CSVIngestor interface {
 	Plugin
 	SupportedCSVTypes() []string
-	IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) ([]ingestion.MetricRow, error)
+	IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (IngestResult, error)
 }
 
 // IngestHook runs after a CSVIngestor has parsed matching CSV types.
 type IngestHook interface {
 	Plugin
 	HookAfterCSVTypes() []string
-	AfterIngest(ctx context.Context, pool *pgxpool.Pool, rows []ingestion.MetricRow, orgID, clusterUUID string) error
+	AfterIngest(ctx context.Context, pool *pgxpool.Pool, result IngestResult, orgID, clusterUUID string) error
 }
 
 // APIProvider registers HTTP routes on the authenticated API group.
@@ -210,19 +212,20 @@ type TermProvider interface {
 }
 ```
 
-**IngestHook data contract (confirmed — Option B):**
+**IngestHook data contract (confirmed — `IngestResult{Rows, Coverage}`):**
 
-After the container `CSVIngestor` parses the CSV, hooks receive `[]MetricRow` — an alias of `librobne/csv.Row` (`internal/ingestion/models.go`). That type is already the de facto DTO for `upsertGPUDigests` and `upsertNodeDigests`.
+After the container `CSVIngestor` parses the CSV, hooks receive one `IngestResult` for the file. `Rows` carries fully parsed `ingestion.MetricRow` values only when the ingestor retains them. `Coverage` carries one `ingestion.IngestCoverage` entry per digest group when the ingestor streams. Both fields may be empty; an empty result is a valid successful ingest, not a failure signal.
 
-**Why Option B (in-memory `[]MetricRow`):**
+**Why the in-memory result:**
 
-- Avoids an extra DB round-trip
-- Hooks are trivially unit-testable with in-memory slices
-- `MetricRow` can grow additively as the CSV schema evolves — hooks that only read fields they need remain compatible
+- Avoids an extra DB round-trip.
+- Hooks are unit-testable with in-memory rows or coverage.
+- `MetricRow` can grow additively as the CSV schema evolves — hooks that only read fields they need remain compatible.
+- `Coverage` lets file observers see what landed without reintroducing the row-scale peak memory that streaming removed (#758, #1083).
 
 **Rejected — Option C** (hooks re-query DB after container writer persists rows): adds I/O, couples hooks to table shapes, and complicates tests.
 
-**Note:** Kafka/message types and routing details stay in **`internal/types`** and **`internal/api`**; traits reference **`ingestion.MetricRow`** where needed rather than duplicating models.
+**Note:** Kafka/message types and routing details stay in **`internal/types`** and **`internal/api`**; traits reference **`ingestion.MetricRow`** and **`ingestion.IngestCoverage`** through `IngestResult` rather than duplicating models. On the production streaming container path, the pipeline—not the GPU/node hooks—writes those domains' digests.
 
 ---
 
@@ -270,7 +273,7 @@ import (
 **Hook orchestration rule:**
 
 - Ingest-hook dispatch is orchestrated from `internal/services/report_processor.go`, **not** from `internal/ingestion/`.
-- This avoids import cycles (`ingestion` imports `plugin` for `CSVIngestor` / `[]MetricRow` plumbing).
+- This avoids import cycles (`plugin` imports `ingestion` for the `IngestResult` payload types).
 
 **Container CSV seam:**
 
@@ -584,7 +587,7 @@ Detailed testing expectations per phase are in [§16](#16-test-strategy).
 |------|------------|
 | **Over-abstraction** | Keep trait count small; forbid “misc” traits—justify each with ≥2 plugins. |
 | **Hook ordering bugs** | Integration tests with partial enable sets; document hook contracts; optional deterministic sort. |
-| **Double CSV fetch** | Eliminated for hooks on the container path by passing **`[]MetricRow`** from the primary ingestor (§4). Hooks must not re-download the same URL unless a future use case explicitly requires it. |
+| **Double CSV fetch** | Hooks receive the primary ingestor's **`IngestResult`** (§4). Streaming hooks must use `Coverage` or return early; they must not re-download the same URL unless a future use case explicitly requires it. |
 | **Migration skew when toggling plugins** | Document: enabling a plugin on an old DB requires migrations; CI runs full migration suite with all plugins registered. |
 | **Shared table ownership** | **Core** owns org/cluster/account globals; plugins own domain digest and recommendation tables. |
 | **RBAC / OpenAPI drift** | **APIProvider** registration is gated behind existing RBAC middleware. The dynamic spec endpoint (`ServeFilteredOpenAPI` in `openapi_handler.go`, served at `/api/cost-management/v1/recommendations/openshift/openapi.json`) filters out disabled plugin paths at runtime via the `x-plugin-required` annotation on each operation. |
@@ -599,7 +602,7 @@ Detailed testing expectations per phase are in [§16](#16-test-strategy).
 | **gRPC microservices per domain** | Operational overhead, network latency, duplicated auth and paging semantics; contradicts “single binary” deployment model. |
 | **HashiCorp go-plugin** | Same IPC/process isolation benefits/drawbacks as gRPC for this scale; unnecessary when compile-time registration suffices. |
 | **Wasm extensions** | Embedding a Wasm runtime adds security surface and latency; team expertise and toolchain cost outweigh benefits for internal recommendation types. |
-| **IngestHook loads rows from DB after container write (Option C)** | Extra I/O and tight coupling to table schemas; hooks harder to unit test — **`[]MetricRow`** passed in-process is the confirmed contract (§4). |
+| **IngestHook loads rows from DB after container write (Option C)** | Extra I/O and tight coupling to table schemas; hooks harder to unit test — **`IngestResult`** passed in-process is the confirmed contract (§4). |
 
 ---
 
@@ -628,7 +631,7 @@ A **trait-based, compile-time plugin model** with `ROS_ENABLED_PLUGINS` / `ROS_D
 
 **Confirmed mechanics:**
 
-- `IngestHook` receives `[]MetricRow` (§4)
+- `IngestHook` receives `IngestResult{Rows, Coverage}` (§4); the streaming pipeline owns GPU/node digest writes on the production container path
 - Hook failures are **non-fatal** and increment `ros_ocp_plugin_hook_errors_total` (§6.1.1)
 - Migrations remain **one central numbered directory** with `-- plugin:` headers (§6.4)
 - Echo **static-before-param** routing; core registers catch-alls last (§6.2)

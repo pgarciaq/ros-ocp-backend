@@ -1,6 +1,6 @@
 # Plugin traits
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-19
 
 Author-facing catalog of **trait interfaces** — optional capabilities a recommendation
 plugin can implement beyond the base [`Plugin`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/plugin.go)
@@ -67,7 +67,7 @@ Use when the operator / payload introduces a file this domain is responsible for
 
 Runs once per matching file after `CSVIngestor.IngestCSV` succeeds (`HookAfterCSVTypes` + `AfterIngest`), even when the ingestor returned no rows (#1083). `AfterIngest` receives `IngestResult{Rows, Coverage}`; use `Rows` when you need samples and `Coverage` to observe what landed. Row-only hooks must return early when `Rows` is empty so they never double-write the pipeline’s data.
 
-Classic pattern: `gpu` and `node` hook after `container` CSV to upsert domain digests without claiming the container file.
+Classic pattern: `gpu` and `node` hook after `container` CSV to observe or derive domain data without claiming the container file. On the production streaming path the streaming pipeline writes their digests, so both hooks return early when `Rows` is empty; a row-retaining ingestor can still drive those hook writes.
 
 Hooks are non-fatal by default (errors increment Prometheus counters). See [Plugin Architecture §6.1](plugin-architecture.md#61-ingestion-report_processorgo).
 
