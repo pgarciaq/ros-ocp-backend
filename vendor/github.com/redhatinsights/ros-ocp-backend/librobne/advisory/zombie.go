@@ -231,15 +231,20 @@ func evalZombieStillOn(mgmtDigests []types.KeyedDigest, namespaces []string, now
 //
 // Shared with the server's internal/engine/correlate (one implementation, so
 // the CLI and the batch correlator cannot drift).
-var ZombieAPISourcePrecedence = []string{"kubernetes", "metrics-server"}
+var zombieAPISourcePrecedence = [...]string{"kubernetes", "metrics-server"}
+
+// ZombieAPISourcePrecedence is a compatibility copy of the documented order.
+// Mutating it cannot change PickZombieAPISource, which iterates the internal
+// array: the documented contract is not writable at runtime.
+var ZombieAPISourcePrecedence = append([]string(nil), zombieAPISourcePrecedence[:]...)
 
 // PickZombieAPISource applies the documented precedence to per-source daily
-// totals: the first name in ZombieAPISourcePrecedence with evidence, then any
-// remaining non-empty source in lexicographic order, and the legacy
+// totals: the first name in the internal precedence order with evidence, then
+// any remaining non-empty source in lexicographic order, and the legacy
 // empty-source rows last. Deterministic for a given input, so repeated runs
 // over the same rows report the same number and the same source.
 func PickZombieAPISource(bySource map[string]map[string]float64) (string, map[string]float64, bool) {
-	for _, name := range ZombieAPISourcePrecedence {
+	for _, name := range zombieAPISourcePrecedence {
 		if totals, ok := bySource[name]; ok && len(totals) > 0 {
 			return name, totals, true
 		}

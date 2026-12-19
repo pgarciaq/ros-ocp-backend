@@ -507,3 +507,16 @@ func TestZombie_StillFiresWhenP95BelowFloor(t *testing.T) {
 	assert.NotNil(t, EvaluateZombieStandard(in),
 		"p95 below the floor is idle: the floor applies to the p95 measure")
 }
+
+func TestPickZombieAPISource_ExportedPrecedenceMutationDoesNotAffectBehavior(t *testing.T) {
+	orig := append([]string(nil), ZombieAPISourcePrecedence...)
+	t.Cleanup(func() { ZombieAPISourcePrecedence = orig })
+
+	ZombieAPISourcePrecedence[0] = "bogus"
+	got, _, ok := PickZombieAPISource(map[string]map[string]float64{
+		"kubernetes":     {"2026-12-01": 1},
+		"metrics-server": {"2026-12-01": 2},
+	})
+	require.True(t, ok)
+	assert.Equal(t, "kubernetes", got, "the documented order is internal; the exported slice is a compatibility copy")
+}
