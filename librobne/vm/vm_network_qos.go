@@ -27,8 +27,13 @@ func EvaluateNetworkQoS(digest Digest, isNetworkBound bool, cfg VMRecConfig) []V
 		avgPacketBytes = totalBPS / totalPPS
 	}
 
+	// Zero is a valid tenant/env threshold meaning "any observed drop".
+	// Keep it distinct from a no-drop digest: dropRatio >= 0 alone would
+	// make the SR-IOV hint fire for every network-bound VM. Negative values
+	// are rejected at startup; direct librobne callers keep the historical
+	// 0.01 fallback.
 	dropThreshold := cfg.NetworkQoSSRIOVDropThreshold
-	if dropThreshold <= 0 {
+	if dropThreshold < 0 {
 		dropThreshold = 0.01
 	}
 	throughputThreshold := float64(cfg.NetworkQoSSRIOVThroughputBPS)
@@ -37,7 +42,7 @@ func EvaluateNetworkQoS(digest Digest, isNetworkBound bool, cfg VMRecConfig) []V
 	}
 	dropRatio := float64(digest.NetDropRatioMaxBP) / 10000.0
 
-	if dropRatio >= dropThreshold || totalBPS >= throughputThreshold {
+	if (dropRatio > 0 && dropRatio >= dropThreshold) || totalBPS >= throughputThreshold {
 		msg := fmt.Sprintf(
 			"VM has sustained high throughput (%.1f Gbps) with %.1f%% packet drops — SR-IOV may reduce drops and improve performance",
 			totalBPS/1e9, dropRatio*100,

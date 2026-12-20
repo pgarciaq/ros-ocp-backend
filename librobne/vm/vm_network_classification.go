@@ -20,8 +20,12 @@ func vmClassifySeriesNetwork(digests []Digest, cfg VMRecConfig) bool {
 	if ppsThreshold <= 0 {
 		ppsThreshold = 100_000
 	}
+	// Zero is a valid tenant/env threshold: any observed drop counts. Negative
+	// values are rejected at startup; direct librobne callers that bypass the
+	// server keep the historical 10 BP fallback rather than an always-true
+	// predicate.
 	dropBP := cfg.NetworkDropRatioBP
-	if dropBP <= 0 {
+	if dropBP < 0 {
 		dropBP = 10
 	}
 

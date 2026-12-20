@@ -32,6 +32,13 @@ var startCmdLog = logging.GetLogger()
 // runServiceStartup runs plugin registry init, tag DB health check, and startup logging.
 func runServiceStartup(ctx context.Context) {
 	plugin.Init()
+	// #1235: all raw VM pins were range/syntax-checked before Viper in
+	// config.initConfig. This effective-settings pass catches cross-field
+	// ordering violations, including unrounded GPU fractions that would
+	// collapse to the same int32 basis-point value in the API projection.
+	if err := vm.ValidateVMEnvConfig(); err != nil {
+		startCmdLog.Fatal(err)
+	}
 	services.WireLibrobneMalformedJSONReporter()
 	_ = db.GetPool()
 	// #792: refuse to start on admin term configuration that cannot be

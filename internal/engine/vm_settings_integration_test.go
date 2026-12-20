@@ -52,6 +52,17 @@ func TestValidateVMSettingsResponse_AcceptsDefaults(t *testing.T) {
 	assert.Equal(t, int32(2), resp.MemoryFloors.WindowsGiB)
 }
 
+func TestValidateVMSettingsResponse_RejectsInvalidHistoryRetention(t *testing.T) {
+	resp := vm.VMSettingsResponseFromConfig(vm.DefaultVMRecConfig())
+	resp.HistoryRetentionDays = 0
+
+	err := vm.ValidateVMSettingsResponse(resp)
+	require.Error(t, err)
+	var valErr *engine.ThresholdValidationError
+	require.ErrorAs(t, err, &valErr)
+	assert.Contains(t, valErr.Error(), "history_retention_days")
+}
+
 func TestValidateVMSettingsResponse_RejectsLowMemoryFloor(t *testing.T) {
 	resp := vm.VMSettingsResponseFromConfig(vm.DefaultVMRecConfig())
 	resp.MemoryFloors.LinuxGiB = 0

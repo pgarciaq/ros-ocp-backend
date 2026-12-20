@@ -235,6 +235,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Every VM environment pin is validated, and legitimate zeros keep their
+  meaning ([#1235](https://github.com/pgarciaq/ros-ocp-backend/issues/1235)):**
+  all 61 `ROS_VM_*` variables now share one range contract with the tenant
+  Settings API. Raw syntax and ranges are checked before Viper decodes the
+  configuration, so an invalid pin stops startup naming the variable and
+  accepted range instead of surfacing as a generic unmarshal failure or a
+  silent zero. A second startup pass validates the complete effective settings,
+  including cross-field ordering and unrounded GPU fractions.
+  `ROS_VM_REC_HISTORY_RETENTION_DAYS` is covered too (`1..3650`). Empty
+  assignments stay unset; the 15 numeric pins whose tenant contract accepts
+  zero apply that zero with tenant-equivalent semantics. Two runtime fallbacks
+  used to break that equivalence: `ROS_VM_NETWORK_DROP_RATIO_BP=0` restored
+  10 BP, and `ROS_VM_NETWORK_QOS_SRIOV_DROP_THRESHOLD=0` restored 0.01. Both
+  now honour zero, while the SR-IOV hint additionally requires an observed
+  drop so zero cannot fire on a no-drop day. The public configurability and VM
+  pages document the full zero-valid set. Cost: fixed startup-only lookups;
+  no request-path change.
 - **Malformed documentation tables are now a lint failure
   ([#1232](https://github.com/pgarciaq/ros-ocp-backend/issues/1232)):** the
   HCP correlator-settings table had its header and delimiter on one line, and

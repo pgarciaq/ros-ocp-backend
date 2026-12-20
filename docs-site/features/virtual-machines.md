@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-2026-12-17
+2026-12-20
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -226,7 +226,10 @@ is balanced (0.5–2.0). `MatchInstanceType()` then recommends **n1.*** sizes an
 
 Configure via `GET/PUT .../settings/vm` → `network` (`throughput_threshold_bps`,
 `pps_threshold`, `drop_ratio_bp`, `sustained_days`, `enable_network_series`) or admin env
-`ROS_VM_NETWORK_*`. Older CSVs without network columns still parse (fields default to zero).
+`ROS_VM_NETWORK_*`. `drop_ratio_bp: 0` (or `ROS_VM_NETWORK_DROP_RATIO_BP=0`) is
+maximum sensitivity: any observed drop with high PPS marks the day, while a
+no-drop day does not. Older CSVs without network columns still parse (fields
+default to zero).
 
 ## GPU recommendations
 
@@ -436,10 +439,30 @@ PUT/DELETE return `403` and GET includes `settings_locked: true` plus `locked_fi
 `ROS_SETTINGS_LOCKED_VM=false` to allow tenant VM settings while other features stay frozen.
 Generic `.../settings/terms?recommendation_type=vm` also honors `ROS_SETTINGS_LOCKED_TERMS` when set.
 
+### Environment validation and zero values
+
+All 61 `ROS_VM_*` environment pins are checked at startup against the same
+ranges as the tenant Settings API. A malformed or out-of-range pin stops
+startup and names the variable plus its accepted range; cross-field rules such
+as `cpu_margin_min <= cpu_margin_max` are checked on the complete effective
+configuration. `ROS_VM_REC_HISTORY_RETENTION_DAYS` accepts `1..3650`.
+
+An empty assignment (`ROS_VM_CPU_MARGIN_MIN=`) stays unset. An explicit `0` is
+a real value on the 15 zero-valid pins listed in the
+[Configurability Reference](../architecture/configurability.md#vm-environment-validation)
+— margins, idle thresholds, Windows kernel reserve, disk headroom, network
+drop ratio, four GPU thresholds, and the SR-IOV drop threshold — and has the
+same meaning as a tenant writing zero. Every other numeric VM pin rejects
+zero. In particular, `ROS_VM_NETWORK_DROP_RATIO_BP=0` and
+`ROS_VM_NETWORK_QOS_SRIOV_DROP_THRESHOLD=0` mean "any observed drop"; they do
+not restore the compiled 10 BP / 0.01 defaults, and a no-drop digest does not
+satisfy the drop branch.
+
 ??? example "GET settings (abbreviated)"
     ```json
     {
       "enabled": true,
+      "history_retention_days": 90,
       "thresholds": {
         "cpu_percentile_cost": 0.95,
         "cpu_percentile_perf": 0.99,
@@ -734,6 +757,9 @@ When a VM is **network-bound** (`is_network_bound`, n1 series) and latest digest
 | **66** | Very high PPS with small average packet size (&lt;256 B) — consider **DPDK** |
 
 Tune via `GET/PUT .../settings/vm` → `network_qos` or env vars `ROS_VM_NETWORK_QOS_*` (see [configuration](../configuration.md)).
+`network_qos.sriov_drop_threshold: 0` (or
+`ROS_VM_NETWORK_QOS_SRIOV_DROP_THRESHOLD=0`) means any observed drop can raise
+the SR-IOV hint; the no-drop case remains false.
 
 ### Storage tiering hints (67–69)
 

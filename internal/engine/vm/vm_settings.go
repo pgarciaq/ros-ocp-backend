@@ -11,6 +11,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
+	"github.com/redhatinsights/ros-ocp-backend/internal/vmsettings"
 )
 
 const vmRecommendationType = "vm"
@@ -717,89 +718,95 @@ func ValidateVMSettingsUpdate(rawUpdate json.RawMessage) error {
 	return v.Result()
 }
 
+// ValidateVMSettingsResponse validates a complete VM settings document. The
+// ranges and cross-field constraints come from internal/vmsettings, the same
+// contract used by the environment preflight; do not add a second range table
+// here. HistoryRetentionDays is included even though tenants cannot write it.
 func ValidateVMSettingsResponse(resp VMSettingsResponse) error {
 	v := &engine.FieldValidator{}
+	values := vmSettingsNumericValues(resp)
 
-	v.AddRangeFloat("thresholds.cpu_percentile_cost", resp.Thresholds.CPUPercentileCost, 0.01, 1.0)
-	v.AddRangeFloat("thresholds.cpu_percentile_perf", resp.Thresholds.CPUPercentilePerf, 0.01, 1.0)
-	v.AddRangeFloat("thresholds.cpu_margin_min", resp.Thresholds.CPUMarginMin, 0.0, 5.0)
-	v.AddRangeFloat("thresholds.cpu_margin_max", resp.Thresholds.CPUMarginMax, 0.0, 5.0)
-	if resp.Thresholds.CPUMarginMin > resp.Thresholds.CPUMarginMax {
-		v.AddConstraint("thresholds.cpu_margin_min", "must be less than or equal to cpu_margin_max")
-	}
-	v.AddRangeFloat("thresholds.mem_margin_min", resp.Thresholds.MemMarginMin, 0.0, 5.0)
-	v.AddRangeFloat("thresholds.downsize_hysteresis_ratio", resp.Thresholds.DownsizeHysteresisRatio, 0.01, 1.0)
-	v.AddRangeInt("thresholds.min_vcpu_change", int(resp.Thresholds.MinVCPUChange), 1, 64)
-	v.AddRangeInt("thresholds.min_gib_change", int(resp.Thresholds.MinGiBChange), 1, 1024)
-	v.AddRangeInt64("thresholds.idle_cpu_mc", resp.Thresholds.IdleCPUMC, 0, 100000)
-	v.AddRangeInt64("thresholds.idle_memory_mib", resp.Thresholds.IdleMemoryMiB, 0, 1048576)
-	v.AddRangeInt64("thresholds.idle_cpu_mc_windows", resp.Thresholds.IdleCPUMCWindows, 0, 100000)
-	v.AddRangeInt64("thresholds.idle_memory_mib_windows", resp.Thresholds.IdleMemoryMiBWindows, 0, 1048576)
-	v.AddRangeInt("thresholds.abandoned_min_days", int(resp.Thresholds.AbandonedMinDays), 1, 90)
-
-	v.AddRangeInt("memory_floors.linux_gib", int(resp.MemoryFloors.LinuxGiB), 1, 1024)
-	v.AddRangeInt("memory_floors.windows_gib", int(resp.MemoryFloors.WindowsGiB), 1, 1024)
-	v.AddRangeFloat("memory_floors.windows_kernel_reserve_gib", resp.MemoryFloors.WindowsKernelReserveGiB, 0.0, 64.0)
-
-	v.AddRangeInt("stability.downsize_stability_days", resp.Stability.DownsizeStabilityDays, 1, 30)
-	v.AddRangeInt("stability.crash_loop_restart_threshold", int(resp.Stability.CrashLoopRestartThreshold), 1, 100)
-
-	v.AddRangeInt("disk.projection_window_days", int(resp.Disk.ProjectionWindowDays), 1, 365)
-	v.AddRangeFloat("disk.headroom_pct", resp.Disk.HeadroomPct, 0.0, 5.0)
-	v.AddRangeInt("disk.round_step_gib", int(resp.Disk.RoundStepGiB), 1, 1024)
-	v.AddRangeInt64("disk.min_growth_mib_per_day", resp.Disk.MinGrowthMiBPerDay, 1, 1048576)
-
-	v.AddRangeInt64("io.high_iops_threshold", resp.IO.HighIOPSThreshold, 1, 10000000)
-	v.AddRangeInt64("io.sequential_threshold_bytes", resp.IO.SequentialThresholdBytes, 4096, 1048576)
-	v.AddRangeInt64("io.random_threshold_bytes", resp.IO.RandomThresholdBytes, 512, 524288)
-	if resp.IO.RandomThresholdBytes >= resp.IO.SequentialThresholdBytes {
-		v.AddConstraint("io.random_threshold_bytes", "must be less than sequential_threshold_bytes")
-	}
-	v.AddRangeInt64("io.min_iops_for_classification", resp.IO.MinIOPSForClassification, 1, 1000000)
-
-	v.AddRangeInt64("network.throughput_threshold_bps", resp.Network.ThroughputThresholdBPS, 1, 1_000_000_000_000)
-	v.AddRangeInt64("network.pps_threshold", resp.Network.PPSThreshold, 1, 100_000_000)
-	v.AddRangeInt("network.drop_ratio_bp", int(resp.Network.DropRatioBP), 0, 10000)
-	v.AddRangeInt("network.sustained_days", resp.Network.SustainedDays, 1, 90)
-
-	v.AddRangeInt("gpu.idle_threshold_bp", int(resp.GPU.IdleThresholdBP), 0, 10000)
-	v.AddRangeInt("gpu.underutil_threshold_bp", int(resp.GPU.UnderutilThresholdBP), 0, 10000)
-	v.AddRangeInt("gpu.fb_saturation_mib", int(resp.GPU.FBSaturationMiB), 0, 1048576)
-	v.AddRangeInt("gpu.compute_saturation_threshold_bp", int(resp.GPU.ComputeSaturationThresholdBP), 0, 10000)
-	if resp.GPU.IdleThresholdBP > resp.GPU.UnderutilThresholdBP {
-		v.AddConstraint("gpu.idle_threshold_bp", "must be less than or equal to underutil_threshold_bp")
-	}
-	if resp.GPU.UnderutilThresholdBP > resp.GPU.ComputeSaturationThresholdBP {
-		v.AddConstraint("gpu.underutil_threshold_bp", "must be less than or equal to compute_saturation_threshold_bp")
+	for _, spec := range vmsettings.All() {
+		if spec.Kind == vmsettings.Bool {
+			continue
+		}
+		value, ok := values[spec.Field]
+		if !ok {
+			v.AddConstraint("settings", "missing validation value for "+spec.Field)
+			continue
+		}
+		if spec.APIInteger {
+			v.AddRangeInt64(spec.Field, int64(value), int64(spec.Min), int64(spec.Max))
+			continue
+		}
+		v.AddRangeFloat(spec.Field, value, spec.Min, spec.Max)
 	}
 
-	v.AddRangeInt("gpu.gpu_timeslice_min_replicas", int(resp.GPU.TimeSliceMinReplicas), 1, 16)
-	v.AddRangeInt("gpu.gpu_timeslice_max_replicas", int(resp.GPU.TimeSliceMaxReplicas), 1, 32)
-	if resp.GPU.TimeSliceMinReplicas > resp.GPU.TimeSliceMaxReplicas {
-		v.AddConstraint("gpu.gpu_timeslice_min_replicas", "must be less than or equal to gpu_timeslice_max_replicas")
+	for _, violation := range vmsettings.ValidateCrossField(values) {
+		v.AddConstraint(violation.Field, violation.Message)
 	}
-	v.AddRangeInt("gpu.gpu_timeslice_fb_safety_threshold_bp", int(resp.GPU.TimeSliceFBSafetyThresholdBP), 1000, 10000)
-	v.AddRangeInt("gpu.gpu_timeslice_dram_penalty_threshold_bp", int(resp.GPU.TimeSliceDRAMPenaltyThresholdBP), 1000, 10000)
-
-	v.AddRangeInt("placement.placement_skew_ratio", resp.Placement.PlacementSkewRatio, 2, 20)
-	v.AddRangeFloat("placement.numa_node_memory_gib", resp.Placement.NUMANodeMemoryGiB, 1.0, 2048.0)
-	v.AddRangeInt("placement.numa_assumed_sockets", resp.Placement.NUMAAssumedSockets, 1, 64)
-
-	v.AddRangeInt("power_schedule.min_idle_days", int(resp.PowerSchedule.MinIdleDays), 1, 90)
-	v.AddRangeFloat("power_schedule.idle_ratio_threshold", resp.PowerSchedule.IdleRatioThreshold, 0.01, 1.0)
-
-	v.AddRangeFloat("network_qos.sriov_drop_threshold", resp.NetworkQoS.SRIOVDropThreshold, 0.0, 1.0)
-	v.AddRangeInt64("network_qos.sriov_throughput_bps", resp.NetworkQoS.SRIOVThroughputBPS, 1, 1_000_000_000_000)
-	v.AddRangeInt64("network_qos.dpdk_pps_threshold", resp.NetworkQoS.DPDKPPSThreshold, 1, 100_000_000)
-
-	v.AddRangeInt("storage_tiering.min_days", resp.StorageTiering.MinDays, 1, 90)
-	v.AddRangeInt("storage_tiering.cold_min_days", resp.StorageTiering.ColdMinDays, 1, 90)
-	v.AddRangeInt("storage_tiering.iops_min_days", resp.StorageTiering.IOPSMinDays, 1, 90)
-	v.AddRangeInt("storage_tiering.throughput_min_days", resp.StorageTiering.ThroughputMinDays, 1, 90)
-	v.AddRangeInt64("storage_tiering.high_iops_threshold", resp.StorageTiering.HighIOPSThreshold, 1, 10_000_000)
-	v.AddRangeInt64("storage_tiering.high_throughput_bps", resp.StorageTiering.HighThroughputBPS, 1, 1_000_000_000_000)
-
 	return v.Result()
+}
+
+// vmSettingsNumericValues flattens the API document into the canonical
+// vmsettings field names. Keep this a pure projection: validation ranges and
+// ordering rules belong in internal/vmsettings.
+func vmSettingsNumericValues(resp VMSettingsResponse) map[string]float64 {
+	return map[string]float64{
+		"history_retention_days":                      float64(resp.HistoryRetentionDays),
+		"thresholds.cpu_percentile_cost":              resp.Thresholds.CPUPercentileCost,
+		"thresholds.cpu_percentile_perf":              resp.Thresholds.CPUPercentilePerf,
+		"thresholds.cpu_margin_min":                   resp.Thresholds.CPUMarginMin,
+		"thresholds.cpu_margin_max":                   resp.Thresholds.CPUMarginMax,
+		"thresholds.mem_margin_min":                   resp.Thresholds.MemMarginMin,
+		"thresholds.downsize_hysteresis_ratio":        resp.Thresholds.DownsizeHysteresisRatio,
+		"thresholds.min_vcpu_change":                  float64(resp.Thresholds.MinVCPUChange),
+		"thresholds.min_gib_change":                   float64(resp.Thresholds.MinGiBChange),
+		"thresholds.idle_cpu_mc":                      float64(resp.Thresholds.IdleCPUMC),
+		"thresholds.idle_memory_mib":                  float64(resp.Thresholds.IdleMemoryMiB),
+		"thresholds.idle_cpu_mc_windows":              float64(resp.Thresholds.IdleCPUMCWindows),
+		"thresholds.idle_memory_mib_windows":          float64(resp.Thresholds.IdleMemoryMiBWindows),
+		"thresholds.abandoned_min_days":               float64(resp.Thresholds.AbandonedMinDays),
+		"memory_floors.linux_gib":                     float64(resp.MemoryFloors.LinuxGiB),
+		"memory_floors.windows_gib":                   float64(resp.MemoryFloors.WindowsGiB),
+		"memory_floors.windows_kernel_reserve_gib":    resp.MemoryFloors.WindowsKernelReserveGiB,
+		"stability.downsize_stability_days":           float64(resp.Stability.DownsizeStabilityDays),
+		"stability.crash_loop_restart_threshold":      float64(resp.Stability.CrashLoopRestartThreshold),
+		"disk.projection_window_days":                 float64(resp.Disk.ProjectionWindowDays),
+		"disk.headroom_pct":                           resp.Disk.HeadroomPct,
+		"disk.round_step_gib":                         float64(resp.Disk.RoundStepGiB),
+		"disk.min_growth_mib_per_day":                 float64(resp.Disk.MinGrowthMiBPerDay),
+		"io.high_iops_threshold":                      float64(resp.IO.HighIOPSThreshold),
+		"io.sequential_threshold_bytes":               float64(resp.IO.SequentialThresholdBytes),
+		"io.random_threshold_bytes":                   float64(resp.IO.RandomThresholdBytes),
+		"io.min_iops_for_classification":              float64(resp.IO.MinIOPSForClassification),
+		"network.throughput_threshold_bps":            float64(resp.Network.ThroughputThresholdBPS),
+		"network.pps_threshold":                       float64(resp.Network.PPSThreshold),
+		"network.drop_ratio_bp":                       float64(resp.Network.DropRatioBP),
+		"network.sustained_days":                      float64(resp.Network.SustainedDays),
+		"gpu.idle_threshold_bp":                       float64(resp.GPU.IdleThresholdBP),
+		"gpu.underutil_threshold_bp":                  float64(resp.GPU.UnderutilThresholdBP),
+		"gpu.fb_saturation_mib":                       float64(resp.GPU.FBSaturationMiB),
+		"gpu.compute_saturation_threshold_bp":         float64(resp.GPU.ComputeSaturationThresholdBP),
+		"gpu.gpu_timeslice_min_replicas":              float64(resp.GPU.TimeSliceMinReplicas),
+		"gpu.gpu_timeslice_max_replicas":              float64(resp.GPU.TimeSliceMaxReplicas),
+		"gpu.gpu_timeslice_fb_safety_threshold_bp":    float64(resp.GPU.TimeSliceFBSafetyThresholdBP),
+		"gpu.gpu_timeslice_dram_penalty_threshold_bp": float64(resp.GPU.TimeSliceDRAMPenaltyThresholdBP),
+		"placement.placement_skew_ratio":              float64(resp.Placement.PlacementSkewRatio),
+		"placement.numa_node_memory_gib":              resp.Placement.NUMANodeMemoryGiB,
+		"placement.numa_assumed_sockets":              float64(resp.Placement.NUMAAssumedSockets),
+		"power_schedule.min_idle_days":                float64(resp.PowerSchedule.MinIdleDays),
+		"power_schedule.idle_ratio_threshold":         resp.PowerSchedule.IdleRatioThreshold,
+		"network_qos.sriov_drop_threshold":            resp.NetworkQoS.SRIOVDropThreshold,
+		"network_qos.sriov_throughput_bps":            float64(resp.NetworkQoS.SRIOVThroughputBPS),
+		"network_qos.dpdk_pps_threshold":              float64(resp.NetworkQoS.DPDKPPSThreshold),
+		"storage_tiering.min_days":                    float64(resp.StorageTiering.MinDays),
+		"storage_tiering.cold_min_days":               float64(resp.StorageTiering.ColdMinDays),
+		"storage_tiering.iops_min_days":               float64(resp.StorageTiering.IOPSMinDays),
+		"storage_tiering.throughput_min_days":         float64(resp.StorageTiering.ThroughputMinDays),
+		"storage_tiering.high_iops_threshold":         float64(resp.StorageTiering.HighIOPSThreshold),
+		"storage_tiering.high_throughput_bps":         float64(resp.StorageTiering.HighThroughputBPS),
+	}
 }
 
 // DeleteVMTermSettings removes tenant VM term overrides.

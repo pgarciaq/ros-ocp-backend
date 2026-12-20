@@ -1,6 +1,6 @@
 # Configurability Reference
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-20
 
 Complete environment variable reference for ROS-OCP Backend recommendation engines,
 classification thresholds, retention, and platform settings.
@@ -701,6 +701,47 @@ Fixed methodological floors (not tunable, no env var): 30m minimum data per wind
 OpenShift Virtualization rightsizing (`vm` plugin). Requires `vm` not in `ROS_DISABLED_PLUGINS` (enabled by default). Tenant thresholds via **`/settings/vm`**; term windows via **`/settings/vm/terms`** (separate from generic `/settings/terms`).
 
 Implementation: [`vm_settings.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/vm/vm_settings.go), [`vm_config.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/vm/config.go), [`handlers_vm_settings.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/api/handlers_vm_settings.go).
+
+### VM environment validation
+
+All **61** `ROS_VM_*` pins are validated at startup against the same
+[`vmsettings` contract](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/vmsettings/contract.go)
+as the tenant Settings API:
+
+- **Before configuration decoding:** every non-empty raw value must be a valid
+  boolean, integer, or finite number in the accepted range for its field.
+  Integer parsing keeps Viper's base-0 forms (`010`, `0x10`, `1_0`). A pin whose
+  env and tenant API share an integer unit (`ROS_VM_GPU_FB_SATURATION_MIB`) also
+  rejects a fractional value, so the runtime threshold always equals the value
+  the Settings API reports. A malformed value stops startup naming the variable
+  and its accepted range, rather than surfacing later as a generic Viper error
+  or a surprising zero.
+- **After plugin initialization:** the complete effective VM configuration is
+  checked again, including the cross-field ordering rules (CPU margin,
+  random/sequential I/O, GPU idle/underutilized/compute-saturation thresholds,
+  and time-slice min/max replicas). GPU checks use the raw fractions so two
+  values cannot become equal through basis-point truncation and hide a bad
+  ordering.
+- **Empty means unset:** `ROS_VM_*=` leaves the compiled/tenant value in force,
+  exactly as `config.EnvPinned` defines presence. An invalid pin stops every
+  service startup path (`api`, `processor`, `recommendation-poller`,
+  `housekeeper`).
+- **Zero is not universally unset:** the 15 numeric pins below accept an
+  explicit zero, and that zero has the same meaning as a tenant writing zero.
+  Every other numeric VM pin rejects zero; booleans use `true`/`false`.
+  `ROS_VM_REC_HISTORY_RETENTION_DAYS` accepts `1..3650` days (default 90).
+
+| Zero-valid `ROS_VM_*` pins | Zero semantics |
+|---|---|
+| `ROS_VM_CPU_MARGIN_MIN`, `ROS_VM_CPU_MARGIN_MAX`, `ROS_VM_MEM_MARGIN_MIN` | No minimum/maximum margin floor (`0%`). |
+| `ROS_VM_IDLE_CPU_MC`, `ROS_VM_IDLE_MEMORY_MIB`, `ROS_VM_IDLE_CPU_MC_WINDOWS`, `ROS_VM_IDLE_MEMORY_MIB_WINDOWS` | No positive idle threshold; the same strict `<` predicate remains in force. |
+| `ROS_VM_WINDOWS_KERNEL_RESERVE_GIB` | No Windows kernel/driver memory reserve. |
+| `ROS_VM_DISK_HEADROOM_PCT` | No additional headroom above projected disk growth. |
+| `ROS_VM_NETWORK_DROP_RATIO_BP` | Maximum sensitivity: with high PPS, any observed drop satisfies the drop branch; a no-drop day still does not. |
+| `ROS_VM_GPU_IDLE_THRESHOLD`, `ROS_VM_GPU_UNDERUTIL_THRESHOLD` | Zero disables those lower classification bands; an observed value must still be below the zero threshold. |
+| `ROS_VM_GPU_FB_SATURATION_MIB` | Auto-detect 90% of the matched catalog GPU's frame buffer. |
+| `ROS_VM_GPU_COMPUTE_SATURATION_THRESHOLD` | Zero threshold: any positive utilization satisfies the compute-saturation comparison. |
+| `ROS_VM_NETWORK_QOS_SRIOV_DROP_THRESHOLD` | Any observed drop satisfies the SR-IOV drop branch; a no-drop digest does not. The throughput branch is independent and can still raise the hint. |
 
 ### VM thresholds, disk, I/O, stability (`/settings/vm`)
 

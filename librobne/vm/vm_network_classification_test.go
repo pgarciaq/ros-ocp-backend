@@ -51,6 +51,67 @@ func TestVMClassifySeriesNetwork_Disabled(t *testing.T) {
 	assert.False(t, vmClassifySeriesNetwork(digests, cfg))
 }
 
+// A zero drop threshold is a real tenant/env value: any observed drop with
+// enough packets marks the day. The old <=0 fallback silently restored 10 BP,
+// so a 1 BP drop day was missed even though the tenant had asked for maximum
+// sensitivity.
+func TestVMClassifySeriesNetwork_ZeroDropRatioMeansAnyObservedDrop(t *testing.T) {
+	cfg := DefaultVMRecConfig()
+	cfg.NetworkSustainedDays = 1
+	cfg.NetworkThroughputThresholdBPS = 1_000_000_000
+	cfg.NetworkPPSThreshold = 1_000
+	cfg.NetworkDropRatioBP = 0
+
+	digests := []Digest{{
+		NetThroughputP95BPS: 1_000_000,
+		NetPPSP95:           1_500,
+		NetDropRatioMaxBP:   1,
+	}}
+	assert.True(t, vmClassifySeriesNetwork(digests, cfg))
+}
+
+// Zero must stay sensitive, not become an always-true predicate: a no-drop
+// digest cannot satisfy the drop branch.
+func TestVMClassifySeriesNetwork_ZeroDropRatioStillRequiresADrop(t *testing.T) {
+	cfg := DefaultVMRecConfig()
+	cfg.NetworkSustainedDays = 1
+	cfg.NetworkThroughputThresholdBPS = 1_000_000_000
+	cfg.NetworkPPSThreshold = 1_000
+	cfg.NetworkDropRatioBP = 0
+
+	digests := []Digest{{
+		NetThroughputP95BPS: 1_000_000,
+		NetPPSP95:           1_500,
+		NetDropRatioMaxBP:   0,
+	}}
+	assert.False(t, vmClassifySeriesNetwork(digests, cfg))
+}
+
+// Direct librobne callers can bypass server validation. A negative threshold
+// keeps the pre-#1235 fallback (10 BP); only an exact zero means "any observed
+// drop", so an invalid negative cannot turn the drop branch into always-true.
+func TestVMClassifySeriesNetwork_NegativeDropRatioKeepsLegacyFallback(t *testing.T) {
+	cfg := DefaultVMRecConfig()
+	cfg.NetworkSustainedDays = 1
+	cfg.NetworkThroughputThresholdBPS = 1_000_000_000
+	cfg.NetworkPPSThreshold = 1_000
+	cfg.NetworkDropRatioBP = -1
+
+	noDrops := []Digest{{
+		NetThroughputP95BPS: 1_000_000,
+		NetPPSP95:           1_500,
+		NetDropRatioMaxBP:   0,
+	}}
+	assert.False(t, vmClassifySeriesNetwork(noDrops, cfg))
+
+	belowFallback := []Digest{{
+		NetThroughputP95BPS: 1_000_000,
+		NetPPSP95:           1_500,
+		NetDropRatioMaxBP:   5,
+	}}
+	assert.False(t, vmClassifySeriesNetwork(belowFallback, cfg))
+}
+
 func TestVMClassifySeries_NetworkOptimizedWhenBalanced(t *testing.T) {
 	cfg := DefaultVMRecConfig()
 	cfg.NetworkSustainedDays = 1

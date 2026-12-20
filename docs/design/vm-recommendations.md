@@ -552,7 +552,19 @@ When the platform locks VM settings, `settings_locked` is `true` and `locked_fie
 | `ROS_VM_GPU_TIMESLICE_FB_SAFETY_BP` | `8000` | `gpu.gpu_timeslice_fb_safety_threshold_bp` |
 | `ROS_VM_GPU_TIMESLICE_DRAM_PENALTY_BP` | `5000` | `gpu.gpu_timeslice_dram_penalty_threshold_bp` |
 
-Source: [`internal/config/config.go`](../../internal/config/config.go), [`internal/engine/vm/vm_config.go`](../../internal/engine/vm/vm_config.go). Full table: [configurability.md](../architecture/configurability.md).
+Source: [`internal/config/config.go`](../../internal/config/config.go), [`internal/engine/vm/vm_config.go`](../../internal/engine/vm/vm_config.go). Full table: [configurability.md](../architecture/configurability.md); public [Configurability Reference](../../docs-site/architecture/configurability.md#vm-environment-validation).
+
+**Validation contract (#1235):** all 61 pins, including the admin-only
+`ROS_VM_REC_HISTORY_RETENTION_DAYS`, are checked before Viper decodes the
+configuration. The canonical ranges and cross-field rules live in
+[`internal/vmsettings/contract.go`](../../internal/vmsettings/contract.go) and
+are shared with `ValidateVMSettingsResponse`, so tenant writes and admin pins
+cannot drift. Raw GPU fractions are checked before their int32 basis-point
+projection. A bad pin stops startup naming the variable and accepted range.
+Empty stays unset. The 15 pins for which zero is a tenant-valid value keep that
+same value through `applyVMEnvLocks`; notably network drop ratio `0` and
+SR-IOV drop threshold `0` mean "any observed drop" (with the observed-drop
+guard), not the compiled default.
 
 ---
 

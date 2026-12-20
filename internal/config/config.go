@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/viper"
 
 	clowder "github.com/redhatinsights/app-common-go/pkg/api/v1"
+
+	"github.com/redhatinsights/ros-ocp-backend/internal/vmsettings"
 )
 
 // defaultDBMaxConns is the pgxpool max per process when ROS_DB_MAX_CONNS is unset.
@@ -608,6 +610,12 @@ func migrateLegacyStaleCleanupDaysEnv() {
 
 func initConfig() {
 	_ = godotenv.Load() // loads .env into process environment if present; no-op otherwise
+	// #1235: validate raw VM pins before Viper coerces them. A malformed value
+	// must name the variable and its accepted range, not disappear into the
+	// generic "cannot unmarshal configuration" failure below.
+	if err := vmsettings.ValidateEnvValues(os.LookupEnv); err != nil {
+		log.Fatalf("config: %v", err)
+	}
 	migrateLegacyStaleCleanupDaysEnv()
 	viper.AutomaticEnv()
 	if clowder.IsClowderEnabled() {
