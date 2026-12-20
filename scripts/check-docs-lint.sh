@@ -23,6 +23,11 @@
 # docs/adr/ or to the repo root — and fails when it exists at neither. Fenced
 # code is skipped: snippets are quoted artifacts, not links.
 #
+# Table structure is gated too (#1232). A small fence-aware line check catches
+# rows outside a table, a header and delimiter joined on one physical line,
+# and a bordered row wrapped onto a continuation line. It is intentionally not
+# a Markdown parser or a general column-width lint.
+#
 # Hard mode (CI and `make docs-lint`): omit DOCS_LINT_SOFT → exit 1 on findings.
 # Soft mode (report-only): DOCS_LINT_SOFT=1 or --soft, exposed as
 # `make docs-lint-soft`, exits 0 after printing the same findings. CI runs the
@@ -373,7 +378,269 @@ for md in sorted(docs_site.rglob("*.md")):
         if in_fence:
             block.append(line)
 
+# Malformed table structures (#1232). This is deliberately a small
+# line-oriented check for the three observed publish failures, not a Markdown
+# parser: fenced examples are skipped, and only source-adjacent rows form a
+# table. Ambiguous Markdown is left alone rather than re-implementing the
+# renderer's block grammar.
+TABLE_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+TABLE_END_BORDER_RE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
+TABLE_CODE_SPAN_RE = re.compile(r"(?<!\\)(`+)(.+?)(?<!`)\1(?!`)")
+TABLE_DELIM_CELL_RE = re.compile(r"^[|:\- ]*$")
+TABLE_ATX_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+TABLE_HR_RE = re.compile(r"^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})$")
+TABLE_COMMENT_RE = re.compile(r"^ {0,3}<!--.*--!?\>$")
+
+
+def table_unfenced(text: str) -> list[tuple[int, str]]:
+    """(1-based source line, line) outside backtick/tilde fenced code."""
+    out: list[tuple[int, str]] = []
+    fence_char = ""
+    fence_len = 0
+    for number, line in enumerate(text.splitlines(), 1):
+        match = TABLE_FENCE_RE.match(line)
+        if fence_char:
+            if (
+                match
+                and match.group(1)[0] == fence_char
+                and len(match.group(1)) >= fence_len
+                and not match.group(2).strip()
+            ):
+                fence_char = ""
+                fence_len = 0
+            continue
+        if match:
+            fence_char = match.group(1)[0]
+            fence_len = len(match.group(1))
+            continue
+        out.append((number, line))
+    return out
+
+
+def table_pipe_positions(row: str) -> list[int]:
+    """Offsets of unescaped pipes outside paired backtick spans."""
+    masked = list(row)
+    for match in TABLE_CODE_SPAN_RE.finditer(row):
+        for index in range(match.start(), match.end()):
+            if masked[index] == "|":
+                masked[index] = "\0"
+    positions: list[int] = []
+    index = 0
+    while index < len(masked):
+        if masked[index] == "\\":
+            index += 2
+            continue
+        if masked[index] == "|":
+            positions.append(index)
+        index += 1
+    return positions
+
+
+def table_has_end_border(row: str) -> bool:
+    return TABLE_END_BORDER_RE.search(row.rstrip(" ")) is not None
+
+
+def table_split_row(raw: str, bordered: bool) -> list[str]:
+    row = raw.strip(" ")
+    positions = table_pipe_positions(row)
+    if bordered:
+        if row.startswith("|"):
+            row = row[1:]
+            positions = [position - 1 for position in positions if position > 0]
+        if table_has_end_border(row):
+            row = TABLE_END_BORDER_RE.sub("", row)
+            positions = [position for position in positions if position < len(row)]
+    cells: list[str] = []
+    start = 0
+    for position in positions:
+        cells.append(row[start:position])
+        start = position + 1
+    cells.append(row[start:])
+    return cells
+
+
+def table_bordered(row: str) -> bool:
+    stripped = row.strip(" ")
+    return stripped.startswith("|") or table_has_end_border(stripped)
+
+
+def table_delimiter(cells: list[str]) -> bool:
+    # Python-Markdown accepts blank delimiter cells; only the character set
+    # matters. Matching that keeps a renderer-valid one-column table from
+    # becoming an orphan finding.
+    return bool(cells) and all(
+        TABLE_DELIM_CELL_RE.match(cell) is not None for cell in cells
+    )
+
+
+def table_boundary(lines: list[tuple[int, str]], index: int) -> bool:
+    """Block starts this corpus uses before a table."""
+    if index == 0:
+        return True
+    previous_number, previous = lines[index - 1]
+    number, _ = lines[index]
+    if number != previous_number + 1:
+        return True  # a removed fence is not adjacency
+    stripped = previous.strip(" ")
+    if not stripped:
+        return True
+    if (
+        TABLE_ATX_RE.match(previous)
+        or TABLE_HR_RE.match(previous)
+        or TABLE_COMMENT_RE.match(previous)
+    ):
+        return True
+    if re.match(r"^ {0,3}(?:=+|-+)[ \t]*$", previous) and index >= 2:
+        title_number, title = lines[index - 2]
+        return title_number == previous_number - 1 and bool(title.strip(" "))
+    return False
+
+
+def table_at(lines: list[tuple[int, str]], index: int):
+    """(width, bordered, indent) for a valid table start, else None."""
+    if index + 1 >= len(lines) or not table_boundary(lines, index):
+        return None
+    number, header = lines[index]
+    delimiter_number, delimiter = lines[index + 1]
+    if delimiter_number != number + 1:
+        return None
+    if not header.strip(" ") or not delimiter.strip(" "):
+        return None
+    bordered = table_bordered(header)
+    header_cells = table_split_row(header, bordered)
+    delimiter_cells = table_split_row(delimiter, bordered)
+    if len(header_cells) != len(delimiter_cells) or not header_cells:
+        return None
+    if len(header_cells) == 1 and not bordered:
+        return None
+    if not table_delimiter(delimiter_cells):
+        return None
+    indent = len(header) - len(header.lstrip(" "))
+    return len(header_cells), bordered, indent
+
+
+def table_row_start(line: str) -> bool:
+    stripped = line.lstrip(" ")
+    return len(line) - len(stripped) <= 3 and stripped.startswith("|")
+
+
+def table_location(md: Path, start: int, end: int) -> str:
+    lines = str(start) if start == end else f"{start}-{end}"
+    return f"{md}:{lines}"
+
+
+def table_joined_delimiter(line: str) -> bool:
+    """True when one physical line holds a header and its delimiter row."""
+    if not (table_row_start(line) or table_has_end_border(line)):
+        return False
+    for match in re.finditer(r"\|\|", line):
+        header = line[: match.start() + 1]
+        delimiter = line[match.start() + 1 :]
+        bordered = table_bordered(header)
+        header_cells = table_split_row(header, bordered)
+        delimiter_cells = table_split_row(delimiter, bordered)
+        if (
+            header_cells
+            and len(header_cells) == len(delimiter_cells)
+            and (len(header_cells) > 1 or bordered)
+            and table_delimiter(delimiter_cells)
+        ):
+            return True
+    return False
+
+
+def table_structure_findings(md: Path) -> list[str]:
+    lines = table_unfenced(md.read_text(encoding="utf-8", errors="replace"))
+    findings: list[str] = []
+    index = 0
+    while index < len(lines):
+        number, line = lines[index]
+        valid = table_at(lines, index)
+        if valid is not None:
+            width, bordered, indent = valid
+            end_index = index + 2
+            previous_number = number + 1
+            while end_index < len(lines):
+                body_number, body = lines[end_index]
+                if body_number != previous_number + 1 or not body.strip(" "):
+                    break
+                if TABLE_COMMENT_RE.match(body):
+                    break
+                end_index += 1
+                previous_number = body_number
+
+            if bordered and width > 1:
+                for body_index in range(index + 2, end_index - 1):
+                    previous_number, previous = lines[body_index]
+                    continuation_number, continuation = lines[body_index + 1]
+                    if continuation_number != previous_number + 1:
+                        continue
+                    if not table_row_start(previous) or table_has_end_border(previous):
+                        continue
+                    if len(table_split_row(previous, True)) != width:
+                        continue
+                    continuation_indent = len(continuation) - len(
+                        continuation.lstrip(" ")
+                    )
+                    if continuation_indent <= indent or table_row_start(continuation):
+                        continue
+                    if not table_has_end_border(continuation):
+                        continue
+                    if len(table_split_row(previous + " " + continuation, True)) != width:
+                        continue
+                    findings.append(
+                        f"{md}:{continuation_number}: row split across a line break"
+                    )
+            index = end_index
+            continue
+
+        if table_joined_delimiter(line) and table_boundary(lines, index):
+            end = number
+            end_index = index + 1
+            previous_number = number
+            while end_index < len(lines):
+                body_number, body = lines[end_index]
+                if body_number != previous_number + 1 or not table_row_start(body):
+                    break
+                end = body_number
+                previous_number = body_number
+                end_index += 1
+            findings.append(
+                f"{table_location(md, number, end)}: "
+                "header and delimiter joined on one line"
+            )
+            index = end_index
+            continue
+
+        if table_row_start(line) and len(table_pipe_positions(line)) >= 2:
+            end = number
+            end_index = index + 1
+            previous_number = number
+            while end_index < len(lines):
+                body_number, body = lines[end_index]
+                if (
+                    body_number != previous_number + 1
+                    or not table_row_start(body)
+                    or len(table_pipe_positions(body)) < 2
+                ):
+                    break
+                end = body_number
+                previous_number = body_number
+                end_index += 1
+            findings.append(f"{table_location(md, number, end)}: rows outside a table")
+            index = end_index
+            continue
+
+        index += 1
+    return findings
+
+
+table_findings: list[str] = []
+for md in sorted(docs_site.rglob("*.md")):
+    table_findings.extend(table_structure_findings(md))
+
 print(f"  nise switch-flag misuse:      {len(nise_flags)}")
+print(f"  malformed table blocks:       {len(table_findings)}")
 print(f"  escaped (Pages 404 risk):     {len(escaped)}")
 print(f"  escaped (allowlisted files):  {len(escaped_skipped)}  [{', '.join(sorted(SKIP_ESCAPE_FILES)) or 'none'}]")
 print(f"  broken in-site targets:       {len(broken)}")
@@ -391,6 +658,7 @@ def show(title: str, rows: list[str], limit: int = 40) -> None:
 
 show("ESCAPED — rewrite to GitHub blob/{{ git_branch }} or in-site path", escaped)
 show("NISE flag misuse — see the recipes page flag table", nise_flags)
+show("MALFORMED tables — repair the three structural forms (#1232)", table_findings)
 show("BROKEN in-site — fix path or remove", broken)
 show("BROKEN anchors — point at an existing heading (ids follow GitHub's slug rule)", anchors)
 show("DEAD ADR references — repoint to the current path or drop the link (#1141)", adr_dead)
@@ -415,6 +683,7 @@ else:
 findings = (
     len(escaped) + len(broken) + len(anchors) + len(slug_drift)
     + len(missing_stamps) + len(nise_flags) + len(adr_dead)
+    + len(table_findings)
 )
 if findings == 0:
     print("\ndocs-lint: all checks passed")

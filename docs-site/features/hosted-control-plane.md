@@ -1,6 +1,6 @@
 # Hosted Control Plane Recommendations
 
-> **Last verified:** 2026-12-17
+> **Last verified:** 2026-12-20
 
 !!! success "Status: Shipped"
     Per-hosted-cluster rightsizing for OpenShift HyperShift control planes:
@@ -263,7 +263,8 @@ Thin cross-plane policy via **`GET/PUT/DELETE /settings/hcp-correlation`**.
 PUT replaces the whole domain (all fields required); values take effect on
 the next hourly run (at most one cycle of delay, no recalculation):
 
-| Setting | Default | Env var (locks value) ||---------|---------|----------------------|
+| Setting | Default | Env var (locks value) |
+|---------|---------|----------------------|
 | `h_p99_threshold_s` | 0.30 | `ROS_HCP_H_P99_THRESHOLD_S` |
 | `h_baseline_multiple` | 3 | `ROS_HCP_H_BASELINE_MULTIPLE` |
 | `c_cpu_pct` | 80 | `ROS_HCP_C_CPU_PCT` |

@@ -235,6 +235,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Malformed documentation tables are now a lint failure
+  ([#1232](https://github.com/pgarciaq/ros-ocp-backend/issues/1232)):** the
+  HCP correlator-settings table had its header and delimiter on one line, and
+  the OpenAPI `fleet-savings-summary` row wrapped into a second rendered row.
+  `make docs-lint` now recognizes those two structures and rows orphaned
+  outside a table, while leaving fenced examples, code-span pipes and escaped
+  pipes alone. The two live pages are repaired; the ADR orphan-row mechanism
+  repaired by #1165 remains covered by a fixture.
 - **Recommendation success-ratio panels shade a failure red
   ([#1184](https://github.com/pgarciaq/ros-ocp-backend/issues/1184)):** both the
   container and namespace panels had a green base and a red `0.8` step on a

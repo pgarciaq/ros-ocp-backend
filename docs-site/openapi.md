@@ -1,6 +1,6 @@
 # API Specification
 
-> **Last verified:** 2026-12-14
+> **Last verified:** 2026-12-20
 
 The ROS-OCP Backend API is documented using the OpenAPI 3.0 specification.
 
@@ -65,8 +65,7 @@ reviewed while leaving a generated client nothing to decode.
 | PVCs | `/recommendations/openshift/notification-codes` | GET | Notification code catalog — `filter[plugin]=container|namespace|node|gpu|pvc|snapshot|vm|quota|cluster-quota` |
 | Fleet | `/recommendations/openshift/fleet-summary` | GET | Fleet-wide recommendation counts and health summary |
 | Fleet | `/recommendations/openshift/fleet-heatmap` | GET | Cluster × metric heatmap for fleet overview |
-| Fleet | `/recommendations/openshift/savings-summary` | GET | Fleet savings rollup — `by_plugin.pvc` honors `term` only (engine-agnostic); `by_plugin.snapshot` is term-independent (sums all snapshot rows); container, node, and VM honor `engine` (default `cost`) and `term` (default `medium`). **Note:** both are filters, so the canonical spelling is `filter[term]` / `filter[engine]`; the
-  flat `term` / `engine` aliases are accepted compatibility forms. |
+| Fleet | `/recommendations/openshift/savings-summary` | GET | Fleet savings rollup — `by_plugin.pvc` honors `term` only (engine-agnostic); `by_plugin.snapshot` is term-independent (sums all snapshot rows); container, node, and VM honor `engine` (default `cost`) and `term` (default `medium`). **Note:** both are filters, so the canonical spelling is `filter[term]` / `filter[engine]`; the flat `term` / `engine` aliases are accepted compatibility forms. |
 | Quota | `/recommendations/openshift/quota` | GET | Namespace ResourceQuota right-sizing (`quota` plugin) |
 | Quota | `/recommendations/openshift/quota/detail` | GET | ResourceQuota detail |
 | Quota | `/recommendations/openshift/cluster-quota` | GET | ClusterResourceQuota right-sizing (`cluster-quota` plugin) |

@@ -306,7 +306,7 @@ docs-sync-check: ## List known docs/ ↔ docs-site parallel pairs (DIFF expected
 	./scripts/check-docs-sync.sh
 
 .PHONY: docs-lint
-docs-lint: ## Docs-site link lint (escaped/broken relative links + Class A stamps)
+docs-lint: ## Docs-site link/anchor/Class A/table-structure lint
 	./scripts/check-docs-lint.sh
 
 .PHONY: docs-lint-soft

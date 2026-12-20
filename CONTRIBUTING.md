@@ -1,6 +1,6 @@
 # Contributing to ros-ocp-backend
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-20
 
 ## License
 
@@ -1276,9 +1276,15 @@ duplicate schema change (#1060).
    When a target moved, point the link at the current path and keep the label
    the ADR was written against; when it no longer exists, keep the path as
    literal text instead of a link.
+6. **Malformed table structure** (issue #1232) — rows orphaned outside a
+   table, a header and delimiter joined on one physical line, or a bordered
+   row continued on a non-bordered line. Fenced code is skipped. This targets
+   the three structural signatures that break the rendered table, not general
+   column-width validation; code-span pipes and escaped pipes stay cell
+   content.
 
 `make docs-lint` fails on escaped/broken relative links, dead anchors, dead ADR
-references, or missing Class A stamps.
+references, missing Class A stamps, or malformed table blocks.
 `make docs-lint-soft` is report-only. CI workflow `docs-lint.yml` runs the hard check.
 Does **not** replace `make docs-drift`. One-shot rewriter used for the backlog:
 [`scripts/fix-docs-site-links.py`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/scripts/fix-docs-site-links.py).

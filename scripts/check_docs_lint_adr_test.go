@@ -21,7 +21,7 @@ import (
 // assertions target the ADR count line specifically, not the exit code, so a
 // failure here names the ADR gate rather than an unrelated missing stamp.
 
-func runDocsLint(t *testing.T, files map[string]string) string {
+func runDocsLintResult(t *testing.T, files map[string]string) (string, error) {
 	t.Helper()
 	root, err := filepath.Abs("..")
 	require.NoError(t, err)
@@ -42,8 +42,14 @@ func runDocsLint(t *testing.T, files map[string]string) string {
 
 	cmd := exec.Command(treeScript) //nolint:gosec // G204: test harness runs the repo's own lint gate on a fixture copy
 	cmd.Dir = tree
-	out, _ := cmd.CombinedOutput() // exit code is not the assertion: Class A stamps are absent by design
-	return string(out)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func runDocsLint(t *testing.T, files map[string]string) string {
+	t.Helper()
+	out, _ := runDocsLintResult(t, files) // ADR tests assert findings, not the exit code
+	return out
 }
 
 func adrFindingCount(t *testing.T, out string) string {
