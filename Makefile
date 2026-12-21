@@ -40,14 +40,23 @@ endif
 GOLANGCILINT := $(LOCALBIN)/golangci-lint
 GOLANGCI_URL := https://golangci-lint.run/install.sh
 start_date := 1970-01-01
-GOLANGCI_VERSION := latest
+GOLANGCI_VERSION := v2.16.0
+GOLANGCI_VERSION_NUMBER := $(patsubst v%,%,$(GOLANGCI_VERSION))
 
 golangci-lint: $(LOCALBIN)
-ifeq (,$(wildcard $(GOLANGCILINT)))
-	@ echo "📥 Downloading golangci-lint"
-	curl -sSfL $(GOLANGCI_URL) | sh -s -- -b $(LOCALBIN) $(GOLANGCI_VERSION)
-	@ echo "✅ Done"
-endif
+	@set -e; \
+	expected='$(GOLANGCI_VERSION_NUMBER)'; \
+	current="$$($(GOLANGCILINT) --version 2>/dev/null | sed -n 's/.*version \([0-9][0-9.]*\).*/\1/p')"; \
+	if [ "$$current" != "$$expected" ]; then \
+		echo "📥 Downloading golangci-lint $(GOLANGCI_VERSION) (found $${current:-none})"; \
+		curl -sSfL $(GOLANGCI_URL) | sh -s -- -b $(LOCALBIN) $(GOLANGCI_VERSION); \
+	fi; \
+	installed="$$($(GOLANGCILINT) --version 2>/dev/null | sed -n 's/.*version \([0-9][0-9.]*\).*/\1/p')"; \
+	if [ "$$installed" != "$$expected" ]; then \
+		echo "❌ golangci-lint version mismatch: expected $$expected, got $${installed:-none}" >&2; \
+		exit 1; \
+	fi; \
+	echo "✅ Using golangci-lint $$installed"
 
 
 .PHONY: install-golang-migrate-cli-tool
