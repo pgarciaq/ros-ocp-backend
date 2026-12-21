@@ -1282,9 +1282,21 @@ duplicate schema change (#1060).
    the three structural signatures that break the rendered table, not general
    column-width validation; code-span pipes and escaped pipes stay cell
    content.
+7. **Unsafe Markdown inputs** (issue #1236) — every check uses the same bounded
+   snapshot reader. Inputs must be regular files no larger than 2 MiB. The
+   scanner opens each directory component relative to a trusted directory
+   descriptor without following symlinks, checks the opened file descriptor,
+   and stops reads at the byte bound even if `st_size` is false. Symbolic links
+   (including a symlinked `docs-site` root or an ancestor swapped during the
+   scan), FIFOs, sockets, directories named `*.md`, and files that disappear or
+   become unreadable fail with a normal lint diagnostic instead of blocking or
+   crashing the scanner. Decoded snapshots are released between passes rather
+   than retained for the whole corpus. The generated changelog and
+   contributing pages are regular files and remain valid.
 
 `make docs-lint` fails on escaped/broken relative links, dead anchors, dead ADR
-references, missing Class A stamps, or malformed table blocks.
+references, missing Class A stamps, malformed table blocks, or unsafe Markdown
+inputs.
 `make docs-lint-soft` is report-only. CI workflow `docs-lint.yml` runs the hard check.
 Does **not** replace `make docs-drift`. One-shot rewriter used for the backlog:
 [`scripts/fix-docs-site-links.py`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/scripts/fix-docs-site-links.py).

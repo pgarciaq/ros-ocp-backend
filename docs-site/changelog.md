@@ -235,6 +235,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Docs lint fails closed on hostile Markdown inputs instead of hanging or
+  crashing ([#1236](https://github.com/pgarciaq/ros-ocp-backend/issues/1236)):**
+  a pull request can carry a symlink such as `docs-site/zero.md -> /dev/zero`;
+  direct FIFOs, Unix sockets, oversized sparse files, and disappearing or
+  unreadable files reached the same unbounded read path. Every Markdown
+  consumer now uses the same bounded snapshot reader: Markdown inputs must be
+  regular files, every directory component is opened relative to a trusted
+  directory descriptor without following symlinks, descriptor metadata is
+  checked, and reads stop at 2 MiB rather than trusting `st_size`. Decoded
+  snapshots are not retained across passes, so the per-file
+  bound does not become an all-corpus allocation. Unsafe inputs produce a
+  normal lint finding and a failing exit status. The unmatched-backtick,
+  joined-delimiter, and unmatched-`[` scans no longer rescan suffixes
+  quadratically; EOF-sentinel fixtures cover the old paths under a
+  process-group-killing 5-second budget. Valid regular-file semantics are
+  unchanged. Cost: CI tooling only; only the current file's decoded text is
+  resident per read, while anchor-ID sets and findings scale with their own
+  output. The measured before/after CPU and peak-RSS table is on #1236.
 - **Every VM environment pin is validated, and legitimate zeros keep their
   meaning ([#1235](https://github.com/pgarciaq/ros-ocp-backend/issues/1235)):**
   all 61 `ROS_VM_*` variables now share one range contract with the tenant
