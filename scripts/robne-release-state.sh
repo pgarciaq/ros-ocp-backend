@@ -97,6 +97,12 @@ while read -r tag; do
 	run="$(gh api "repos/${repo}/actions/runs?head_sha=${sha}&per_page=100" \
 		--jq '[.workflow_runs[] | select(.path == ".github/workflows/release-robne.yml")] | sort_by(.created_at) | last // {} | ((.status // "") + "|" + (.conclusion // "") + "|" + (.html_url // ""))')"
 	if [[ -z "$run" ]]; then
+		# Accepted residual (#1238): `- -` here is ambiguous — the run never
+		# triggered, or it has not registered in the actions API yet (the lag
+		# robne-release-verify.sh waits out). Unreachable in the nightly flow
+		# — the guard runs before the new tag exists, so the newest existing
+		# tag is at least hours old — and it fails safe: the cut is refused
+		# and a re-run self-heals once the run registers.
 		echo "missing ${tag} - -"
 		continue
 	fi

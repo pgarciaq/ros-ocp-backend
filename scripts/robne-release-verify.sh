@@ -16,6 +16,7 @@
 #
 # Usage: robne-release-verify.sh <tag> [--repo owner/repo]
 #        ROBNE_VERIFY_TIMEOUT=120 robne-release-verify.sh <tag>
+#        ROBNE_VERIFY_APPEAR_TIMEOUT=120 robne-release-verify.sh <tag>
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -23,6 +24,12 @@ repo="${ROBNE_RELEASE_REPO:-}"
 release_remote="${ROBNE_RELEASE_REMOTE:-pgarciaq}"
 timeout="${ROBNE_VERIFY_TIMEOUT:-900}"
 interval="${ROBNE_VERIFY_INTERVAL:-20}"
+# #1238: a tag push registers its workflow run in the actions API a few
+# seconds after the push returns, and this script runs immediately after
+# `make robne-release` in the nightly flow. "No run found" inside this window
+# is registration lag, not a missing run; past it, the workflow truly did not
+# trigger.
+appear_timeout="${ROBNE_VERIFY_APPEAR_TIMEOUT:-120}"
 tag=""
 
 verdict() { printf '%s: %s\n' "$1" "$2"; }
@@ -84,6 +91,7 @@ fi
 
 run_jq='[.workflow_runs[] | select(.path == ".github/workflows/release-robne.yml")] | sort_by(.created_at) | last // {} | ((.status // "") + "|" + (.conclusion // "") + "|" + (.html_url // ""))'
 start="$(date +%s)"
+seen_run=""
 while :; do
 	if ! run="$(gh api "repos/${repo}/actions/runs?head_sha=${sha}&per_page=100" --jq "$run_jq" 2>&1)"; then
 		verdict "stop" "cannot query the workflow runs for ${tag}: ${run}"
@@ -94,8 +102,22 @@ while :; do
 	conclusion="${rest%%|*}"
 	run_url="${rest#*|}"
 	if [[ -z "$status" ]]; then
-		verdict "stop" "no release-robne run found for ${tag} (${sha:0:7})"
-		exit 2
+		# Not registered yet — or never triggered (#1238). Wait out the
+		# appear window before declaring the run missing; a broken trigger
+		# is diagnosed no later than the window.
+		if (( $(date +%s) - start >= appear_timeout )); then
+			verdict "stop" "no release-robne run found for ${tag} (${sha:0:7}) after ${appear_timeout}s — the workflow may not have triggered"
+			exit 2
+		fi
+		echo "robne-release-verify: waiting for the publish run to register" >&2
+		sleep "$interval"
+		continue
+	fi
+	if [[ -z "$seen_run" ]]; then
+		# The completion budget starts at first sighting, so a run that
+		# registers late still gets its full timeout.
+		seen_run=1
+		start="$(date +%s)"
 	fi
 	[[ "$status" == "completed" ]] && break
 	if (( $(date +%s) - start >= timeout )); then

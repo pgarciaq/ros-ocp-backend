@@ -235,6 +235,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`robne-release-verify` waits out the workflow-run registration lag
+  instead of stopping ([#1238](https://github.com/pgarciaq/ros-ocp-backend/issues/1238)):**
+  a tag push registers its `release-robne.yml` run in the actions API a few
+  seconds after the push returns, and the nightly flow runs the verifier
+  immediately after `make robne-release` — so the 2026-12-21 release ended
+  its unattended run with `stop: no release-robne run found` while the run
+  was already in flight (a re-run a minute later verified). "No run found"
+  inside a new `ROBNE_VERIFY_APPEAR_TIMEOUT` window (default 120s, ~10× the
+  observed lag) is now registration lag the script polls through; only past
+  the window does it stop, naming the window and warning that the workflow
+  may not have triggered. The completion timeout starts at first sighting,
+  so a run that registers late still gets its full `ROBNE_VERIFY_TIMEOUT`.
+  The fake-`gh` test harness gained a registration-lag mode whose regression
+  test fails pre-fix with the exact live stop reason. The same-class `- -`
+  ambiguity in `robne-release-state.sh` stays as a documented residual:
+  unreachable in the nightly flow (the guard inspects tags hours old) and
+  fails safe. Cost: release tooling only; the happy path is unchanged (zero
+  extra API calls once the run is visible), and a genuinely broken trigger
+  is diagnosed at most 120s later.
 - **Docs lint fails closed on hostile Markdown inputs instead of hanging or
   crashing ([#1236](https://github.com/pgarciaq/ros-ocp-backend/issues/1236)):**
   a pull request can carry a symlink such as `docs-site/zero.md -> /dev/zero`;

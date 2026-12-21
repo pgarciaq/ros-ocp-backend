@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,7 +16,10 @@ import (
 // silently — "tag pushed" is not "release published". These tests drive a fake
 // `gh` so each failure the verifier must catch is exercised without the network:
 // a failed run, a missing run, a draft release, and an asset that SHA256SUMS
-// promises but the release does not carry.
+// promises but the release does not carry. #1238 adds the race the nightly flow
+// hits: right after the tag push, the publish run is not yet in the actions
+// API, and the verifier must wait out that registration lag instead of
+// stopping.
 
 const fakeGH = `#!/usr/bin/env bash
 set -euo pipefail
@@ -30,7 +34,24 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 case "$cmd" in
-	api) jq -r "$expr" "${FAKE_GH_RUNS}" ;;
+	api)
+		# FAKE_GH_REGISTER_AFTER models the #1238 race: the first N api
+		# calls see no workflow run yet — what the actions API reports in
+		# the seconds after a tag push — and every call after them serves
+		# FAKE_GH_RUNS. The counter lives in a file because each poll is
+		# a fresh process.
+		if [[ -n "${FAKE_GH_REGISTER_AFTER:-}" ]]; then
+			calls="${FAKE_GH_CALLS_FILE:?FAKE_GH_CALLS_FILE is required with FAKE_GH_REGISTER_AFTER}"
+			n="$(cat "${calls}" 2>/dev/null || printf 0)"
+			printf '%s' "$((n + 1))" > "${calls}"
+			if (( n < FAKE_GH_REGISTER_AFTER )); then
+				printf '{"workflow_runs":[]}' | jq -r "$expr"
+			else
+				jq -r "$expr" "${FAKE_GH_RUNS}"
+			fi
+		else
+			jq -r "$expr" "${FAKE_GH_RUNS}"
+		fi ;;
 	release)
 		sub="${args[0]:-}"
 		case "$sub" in
@@ -53,6 +74,12 @@ type verifyFixture struct {
 	Runs    string
 	Release string
 	Sums    string
+	// RegisterAfter, when > 0, makes the fake gh serve no workflow run for
+	// the first N api calls — the registration lag after a tag push (#1238).
+	RegisterAfter int
+	// Env is appended to the harness environment, after its defaults, for
+	// per-test overrides.
+	Env []string
 }
 
 func newVerifyFixture(t *testing.T) verifyFixture {
@@ -106,6 +133,7 @@ func (f verifyFixture) run(t *testing.T, args ...string) (stdout, stderr string,
 	runsFile := filepath.Join(dir, "runs.json")
 	releaseFile := filepath.Join(dir, "release.json")
 	sumsFile := filepath.Join(dir, "sums.txt")
+	callsFile := filepath.Join(dir, "calls")
 	require.NoError(t, os.WriteFile(runsFile, []byte(f.Runs), 0o600))
 	require.NoError(t, os.WriteFile(releaseFile, []byte(f.Release), 0o600))
 	require.NoError(t, os.WriteFile(sumsFile, []byte(f.Sums), 0o600))
@@ -114,15 +142,20 @@ func (f verifyFixture) run(t *testing.T, args ...string) (stdout, stderr string,
 	require.NoError(t, err)
 	cmd := exec.Command(filepath.Join(root, "scripts", "robne-release-verify.sh"), args...) //nolint:gosec // G204: the repo's own script
 	cmd.Dir = f.Repo
-	cmd.Env = append(os.Environ(),
-		"PATH="+f.FakeDir+":"+os.Getenv("PATH"),
+	env := []string{
+		"PATH=" + f.FakeDir + ":" + os.Getenv("PATH"),
 		"ROBNE_RELEASE_REPO=pgarciaq/ros-ocp-backend",
 		"ROBNE_VERIFY_TIMEOUT=0",
 		"ROBNE_VERIFY_INTERVAL=0",
-		"FAKE_GH_RUNS="+runsFile,
-		"FAKE_GH_RELEASE="+releaseFile,
-		"FAKE_GH_SUMS="+sumsFile,
-	)
+		"FAKE_GH_RUNS=" + runsFile,
+		"FAKE_GH_RELEASE=" + releaseFile,
+		"FAKE_GH_SUMS=" + sumsFile,
+		"FAKE_GH_CALLS_FILE=" + callsFile,
+	}
+	if f.RegisterAfter > 0 {
+		env = append(env, "FAKE_GH_REGISTER_AFTER="+strconv.Itoa(f.RegisterAfter))
+	}
+	cmd.Env = append(append(os.Environ(), env...), f.Env...)
 	var out, errb strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
@@ -157,10 +190,45 @@ func TestRobneReleaseVerify_FailsOnNonSuccessRun(t *testing.T) {
 func TestRobneReleaseVerify_FailsWithoutAPublishRun(t *testing.T) {
 	f := newVerifyFixture(t)
 	f.Runs = `{"workflow_runs":[]}`
+	// The appear window is already spent, so the missing run is a real
+	// verdict, not registration lag the script would wait out (#1238).
+	f.Env = []string{"ROBNE_VERIFY_APPEAR_TIMEOUT=0"}
 
 	stdout, _, code := f.run(t, f.Tag)
 	require.Equal(t, 2, code, "a tag with no publish run must not verify")
 	require.Contains(t, stdout, "no release-robne run")
+	require.Contains(t, stdout, "may not have triggered",
+		"the verdict must say the workflow may never have fired, and name the window it waited")
+}
+
+func TestRobneReleaseVerify_WaitsForTheRunToRegister(t *testing.T) {
+	// #1238: the nightly flow runs verify seconds after `make robne-release`
+	// returns, while the tag's publish run is not yet in the actions API.
+	// The first poll must read as registration lag and be waited out, not as
+	// a missing run.
+	f := newVerifyFixture(t)
+	f.RegisterAfter = 1
+	f.Env = []string{"ROBNE_VERIFY_APPEAR_TIMEOUT=5"}
+
+	stdout, stderr, code := f.run(t, f.Tag)
+	require.Equal(t, 0, code, "a run that registers on a later poll must verify; stderr: %s", stderr)
+	require.Contains(t, stdout, "verified: "+f.Tag)
+	require.Contains(t, stderr, "waiting for the publish run to register",
+		"the first poll must report the registration wait, not stop")
+}
+
+func TestRobneReleaseVerify_CompletionTimeoutStartsWhenTheRunRegisters(t *testing.T) {
+	// The appear window must not eat the completion budget (#1238): a run
+	// that registers on a later poll and is still going must hit the
+	// completion timeout, not sail past it.
+	f := newVerifyFixture(t)
+	f.RegisterAfter = 1
+	f.Runs = `{"workflow_runs":[{"path":".github/workflows/release-robne.yml","status":"in_progress","conclusion":null,"html_url":"https://example.test/run/3","created_at":"2026-12-08T10:00:00Z"}]}`
+	f.Env = []string{"ROBNE_VERIFY_APPEAR_TIMEOUT=5"}
+
+	stdout, _, code := f.run(t, f.Tag)
+	require.Equal(t, 2, code, "a run that never finishes inside the completion timeout must not verify")
+	require.Contains(t, stdout, "still in_progress", "the verdict must name the state it gave up on")
 }
 
 func TestRobneReleaseVerify_FailsWhileTheRunIsStillGoing(t *testing.T) {
