@@ -250,7 +250,7 @@ central `Config` struct). See [Environment variables outside Config](#environmen
 | `ROS_ENABLED_PLUGINS` | (empty) | Comma-separated **allowlist**. When empty, all native plugins run. When non-empty, **only** listed plugins run. |
 | `ROS_DISABLED_PLUGINS` | (empty) | Comma-separated **denylist**. Applied only when the allowlist is **empty**: subtracts plugins from the default set. Ignored when `ROS_ENABLED_PLUGINS` is set. |
 
-**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `snapshot`, `kruize`
+**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`, `kruize`
 
 - **`kruize`** is mutually exclusive with native plugins. When enabled, only Kruize runs.
 - **`kruize` plus native plugins** in `ROS_ENABLED_PLUGINS` causes a **fatal startup error** (process exits).
@@ -263,7 +263,7 @@ central `Config` struct). See [Environment variables outside Config](#environmen
 ROS_DISABLED_PLUGINS=namespace
 
 # Allowlist (omit namespace)
-ROS_ENABLED_PLUGINS=container,gpu,node,pvc,snapshot
+ROS_ENABLED_PLUGINS=container,node,gpu,pvc,quota,cluster-quota,snapshot,vm,hcp,slo
 ```
 
 | Variable | Default | Purpose |
@@ -382,7 +382,7 @@ Optional per-org token bucket rate limiter. **Disabled by default.**
 |----------|---------|---------|
 | `ROS_API_RATE_LIMIT_ENABLED` | `false` | Enable the per-org rate limiter middleware. |
 | `ROS_API_RATE_LIMIT_RPM` | `60` | Requests per minute allowed per `org_id`. |
-| `ROS_API_RATE_LIMIT_BURST` | `30` | Burst capacity above the steady-state RPM for short traffic spikes. When unset or `≤ 0`, it falls back to `RPM / 2` (minimum 1). |
+| `ROS_API_RATE_LIMIT_BURST` | `30` | Burst capacity above the steady-state RPM for short traffic spikes. When unset, the registered default `30` applies; when set to `≤ 0`, it falls back to `RPM / 2` (minimum 1). |
 | `ROS_API_RATE_LIMIT_EXPIRES_MINUTES` | `5` | TTL for idle rate-limiter buckets. After this period of inactivity, the per-org bucket is reclaimed. |
 
 **Health endpoints excluded:** `/healthz`, `/readyz`, and `/status` are registered

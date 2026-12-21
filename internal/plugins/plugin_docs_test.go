@@ -20,17 +20,29 @@ var docsBackticked = regexp.MustCompile("`([a-z][a-z-]*)`")
 // docsAllowlistExample matches the documented ROS_ENABLED_PLUGINS assignment.
 var docsAllowlistExample = regexp.MustCompile(`ROS_ENABLED_PLUGINS=([a-z][a-z,-]*)`)
 
-// TestConfigurationPagePluginListsMatchRegistry is the #1051 guard. The page's
-// "Disable namespace recommendations" allowlist example listed five names, so
-// copying it also switched off quota, cluster-quota, vm, hcp and slo — an
-// allowlist is total (registry.EnabledFor returns allow[name]). The page's
-// "Available plugins" line was incomplete for the same reason. Both are checked
-// against the registry, which is the only source of truth.
-func TestConfigurationPagePluginListsMatchRegistry(t *testing.T) {
+// TestConfigurationPagesPluginListsMatchRegistry is the #1051/#1178 guard.
+// Each page's "Disable namespace recommendations" allowlist example listed
+// five names, so copying it also switched off quota, cluster-quota, vm, hcp and
+// slo — an allowlist is total (registry.EnabledFor returns allow[name]). The
+// "Available plugins" line was incomplete for the same reason. Check both the
+// public page and its internal parallel against the registry, which is the only
+// source of truth, so neither copy can silently fall behind again.
+func TestConfigurationPagesPluginListsMatchRegistry(t *testing.T) {
+	for _, path := range []string{
+		filepath.Join("..", "..", "docs-site", "operations", "configuration.md"),
+		filepath.Join("..", "..", "docs", "operations", "configuration.md"),
+	} {
+		t.Run(path, func(t *testing.T) {
+			assertConfigurationPagePluginLists(t, path)
+		})
+	}
+}
+
+func assertConfigurationPagePluginLists(t *testing.T, path string) {
+	t.Helper()
 	registered := registeredPluginNames(t)
 
-	path := filepath.Join("..", "..", "docs-site", "operations", "configuration.md")
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: fixed docs site inside the repo
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: fixed documentation page inside the repo
 	require.NoError(t, err, "read %s", path)
 	body := string(raw)
 
@@ -43,7 +55,7 @@ func TestConfigurationPagePluginListsMatchRegistry(t *testing.T) {
 		got = append(got, m[1])
 	}
 	assert.Equal(t, registered, sortedUnique(got),
-		"docs-site/operations/configuration.md 'Available plugins' must list the registry exactly")
+		"%s 'Available plugins' must list the registry exactly", path)
 
 	// 2. The allowlist example must be a namespace-only change: every registered
 	// plugin except namespace, and never kruize (allowlisting it beside natives is
@@ -68,8 +80,8 @@ func TestConfigurationPagePluginListsMatchRegistry(t *testing.T) {
 		want = append(want, name)
 	}
 	assert.Equal(t, want, example,
-		"the ROS_ENABLED_PLUGINS example must be the registry minus namespace (and kruize): "+
-			"an allowlist enables only what it lists")
+		"%s ROS_ENABLED_PLUGINS example must be the registry minus namespace (and kruize): "+
+			"an allowlist enables only what it lists", path)
 }
 
 // registeredPluginNames returns the sorted production plugin names.

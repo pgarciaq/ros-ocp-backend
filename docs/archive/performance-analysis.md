@@ -1322,7 +1322,7 @@ The upload topic consumer uses `enable.auto.commit=true` (default from config). 
 
 ### 15.14 Low: Unused Config Knobs — `Remote only`
 
-`KruizeWaitTime` and `CSV_STREAM_INTERVAL` are declared in `internal/config/config.go` but never referenced in any Go code.
+`KruizeWaitTime` and `CSV_STREAM_INTERVAL` are declared in `internal/config/config.go` but never referenced in any Go code. *Corrected 2026-12-21 (#1178): `CSV_STREAM_INTERVAL` is read at head — `CSVStreamInterval` flushes every N rows in `internal/api/utils.go`, as §15.1 records. `KruizeWaitTime` has a registered default of `30` but no consumer outside `internal/config`; the old sentence's blanket "never referenced" claim is not a substitute for checking each knob.*
 
 ### Summary: ros-ocp-backend Priority
 
