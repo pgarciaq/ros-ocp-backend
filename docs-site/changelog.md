@@ -708,6 +708,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   must describe the same body as its `GET`. Cost: document only; the served
   `openapi.json` grows 585,625 B → 592,378 B.
 
+- **The success-schema guard now follows `$ref`, so nested component fields
+  describe their bodies too
+  ([#1195](https://github.com/pgarciaq/ros-ocp-backend/issues/1195)):** #1190
+  closed the bare object at the operation boundary, but its walker stopped at
+  `$ref`, leaving 13 bare fields in eight shared components reached by 12
+  operations: node `metrics`, both daily-digest item shapes and seven
+  code-keyed `notifications` maps, the two quota explanation objects, and the
+  open `HCPAdvisory.details`. The 12 derivable fields now point at
+  `NodeUtilizationMetrics`, `NodeDailyDigestItem`, `QuotaExplanationAPI`,
+  `ClusterQuotaExplanationAPI` or the existing `NotificationEntry`; `details`
+  is explicitly free-form (`additionalProperties: true`) because the handler
+  carries per-verdict keys rather than one fixed struct. Required fields match
+  the Go `omitempty` tags, the two digest maxima are nullable, and the
+  explanations stay optional-by-field rather than acquiring a false `required`
+  list. The guard resolves local references with a cycle guard and reports a
+  bare field at its canonical `#/components/schemas/...` address; its
+  reachable-component floor is measured from the 165-component closure.
+  Mutation-checked by restoring the bare node `metrics` object, which fails
+  naming `#/components/schemas/NodeUtilizationDetailRec/properties/metrics`.
+  Cost: document and tests only; `openapi.json` grows 722,315 B → 727,967 B.
+
 - **The node card-inventory read costs one index probe per node, not the
   cluster's whole window
   ([#1189](https://github.com/pgarciaq/ros-ocp-backend/issues/1189)):** #1163

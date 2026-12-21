@@ -13913,7 +13913,8 @@
           },
           "details": {
             "type": "object",
-            "description": "Typed fields per verdict. review_unused_hosted_cluster: peak_user_cpu_mc, idle_floor_cpu_mc, control_plane_cpu_request_mc, api_max_daily_requests (omitted when unknown). do_not_add_workers_first: hosted_api_p99_seconds, hosted_api_threshold_seconds, control_plane_capacity_ratio. tune_noisy_webhook: webhook, webhook_p99_seconds, webhook_p99_threshold_seconds, webhook_rejected_rate. schedule_nonprod_sleep (future): declared_tier, bh_active_peak_cpu_mc, outside_bh_peak_cpu_mc, worker_node_count, reclaim_node_hours_per_week. CPU values are millicores (_mc, digest-derived convention)."
+            "additionalProperties": true,
+            "description": "Free-form object carrying typed fields per verdict. review_unused_hosted_cluster: peak_user_cpu_mc, idle_floor_cpu_mc, control_plane_cpu_request_mc, api_max_daily_requests (omitted when unknown). do_not_add_workers_first: hosted_api_p99_seconds, hosted_api_threshold_seconds, control_plane_capacity_ratio. tune_noisy_webhook: webhook, webhook_p99_seconds, webhook_p99_threshold_seconds, webhook_rejected_rate. schedule_nonprod_sleep (future): declared_tier, bh_active_peak_cpu_mc, outside_bh_peak_cpu_mc, worker_node_count, reclaim_node_hours_per_week. CPU values are millicores (_mc, digest-derived convention)."
           },
           "evidence": {
             "type": "array",
@@ -15682,7 +15683,10 @@
             }
           },
           "notifications": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            }
           }
         }
       },
@@ -15824,7 +15828,10 @@
             }
           },
           "notifications": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            }
           }
         }
       },
@@ -20992,6 +20999,80 @@
           "links"
         ]
       },
+      "QuotaExplanationAPI": {
+        "type": "object",
+        "description": "Per-term explanation of how a namespace quota recommendation was derived. Every field is omitted when the handler did not compute it.",
+        "properties": {
+          "headroom_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "container_cpu_sum_millicores": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "container_mem_sum_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "signal_c_cpu_used_millicores": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "max_utilization_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "risk_level": {
+            "type": "string",
+            "nullable": true
+          },
+          "recommendation_reason": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ClusterQuotaExplanationAPI": {
+        "type": "object",
+        "description": "Per-term explanation of how a cluster quota recommendation was derived. Every field is omitted when the handler did not compute it.",
+        "properties": {
+          "headroom_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "ns_quota_cpu_sum_millicores": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "ns_quota_mem_sum_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "base_cpu_millicores": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "max_utilization_basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "recommendation_reason": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "QuotaRecommendationDetail": {
         "type": "object",
         "description": "One namespace quota recommendation with its per-resource history.",
@@ -21043,7 +21124,10 @@
           },
           "notifications": {
             "type": "object",
-            "description": "Notification codes keyed by code, in the Kruize format."
+            "description": "Notification codes keyed by code, in the Kruize format.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            }
           },
           "last_observed_at": {
             "type": "string",
@@ -21056,8 +21140,7 @@
             }
           },
           "explanation": {
-            "type": "object",
-            "description": "Per-term explanation of how the recommendation was derived."
+            "$ref": "#/components/schemas/QuotaExplanationAPI"
           }
         },
         "required": [
@@ -21274,7 +21357,10 @@
           },
           "notifications": {
             "type": "object",
-            "description": "Notification codes keyed by code, in the Kruize format."
+            "description": "Notification codes keyed by code, in the Kruize format.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            }
           },
           "namespaces": {
             "type": "array",
@@ -21358,7 +21444,10 @@
           },
           "notifications": {
             "type": "object",
-            "description": "Notification codes keyed by code, in the Kruize format."
+            "description": "Notification codes keyed by code, in the Kruize format.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            }
           },
           "namespaces": {
             "type": "array",
@@ -21373,8 +21462,7 @@
             }
           },
           "explanation": {
-            "type": "object",
-            "description": "Per-term explanation of how the recommendation was derived."
+            "$ref": "#/components/schemas/ClusterQuotaExplanationAPI"
           }
         },
         "required": [
@@ -21440,7 +21528,10 @@
           },
           "notifications": {
             "type": "object",
-            "description": "Notification codes keyed by code, in the Kruize format."
+            "description": "Notification codes keyed by code, in the Kruize format.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            }
           }
         },
         "required": [
@@ -21704,6 +21795,97 @@
           }
         }
       },
+      "NodeUtilizationMetrics": {
+        "type": "object",
+        "description": "Shared utilization percentiles for a node.",
+        "properties": {
+          "cpu_util_p50": {
+            "type": "number",
+            "format": "float"
+          },
+          "cpu_util_p95": {
+            "type": "number",
+            "format": "float"
+          },
+          "mem_util_p50": {
+            "type": "number",
+            "format": "float"
+          },
+          "mem_util_p95": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "cpu_util_p50",
+          "cpu_util_p95",
+          "mem_util_p50",
+          "mem_util_p95"
+        ]
+      },
+      "NodeDailyDigestItem": {
+        "type": "object",
+        "description": "One day's utilization digest for a node. CPU values are millicores; memory values are KiB.",
+        "properties": {
+          "bucket_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "cpu_usage_p50_mc": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_usage_p95_mc": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cpu_usage_max_mc": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "mem_usage_p50_kib": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mem_usage_p95_kib": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mem_usage_max_kib": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "max_cpu_allocatable_mc": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_mem_allocatable_kib": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_cpu_requests_mc": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_mem_requests_kib": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "bucket_date",
+          "cpu_usage_p50_mc",
+          "cpu_usage_p95_mc",
+          "mem_usage_p50_kib",
+          "mem_usage_p95_kib",
+          "max_cpu_allocatable_mc",
+          "max_mem_allocatable_kib",
+          "max_cpu_requests_mc",
+          "max_mem_requests_kib"
+        ]
+      },
       "NodeUtilizationDetailRec": {
         "type": "object",
         "properties": {
@@ -21755,7 +21937,7 @@
             "type": "string"
           },
           "metrics": {
-            "type": "object"
+            "$ref": "#/components/schemas/NodeUtilizationMetrics"
           },
           "cpu_overcommit_ratio": {
             "type": "number"
@@ -21798,20 +21980,23 @@
             }
           },
           "notifications": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationEntry"
+            }
           },
           "daily_digests": {
             "type": "array",
             "description": "All-hours daily utilization rows for Visual Insights. Gated by ROS_VISUAL_INSIGHTS_ENABLED. Omitted when empty.",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/NodeDailyDigestItem"
             }
           },
           "daily_digests_business_hours": {
             "type": "array",
             "description": "Business-hours daily utilization rows (same shape as daily_digests). Sibling of daily_digests; never merged into that array. Gated by ROS_VISUAL_INSIGHTS_ENABLED. Omitted when empty.",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/NodeDailyDigestItem"
             }
           }
         }
