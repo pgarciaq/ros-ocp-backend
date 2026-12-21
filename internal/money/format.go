@@ -122,8 +122,10 @@ func SetAmountFromCents(m *MoneyAmount, cents int64) {
 // silent truncation or an undocumented rounding; non-numeric input is an error
 // instead of a zero produced by an ignored ParseInt result.
 //
-// A negative value carries its sign on dollars (dollars = -12, remainder = 50
-// for "-12.50"); the remainder is always non-negative.
+// An optional leading sign belongs to the whole-dollar portion only: "+12.50"
+// is (12, 50), and a negative value carries its sign on dollars (dollars = -12,
+// remainder = 50 for "-12.50"). The fraction is digits only and the remainder
+// is always non-negative, so a signed fraction such as "12.+5" is an error.
 func SplitDollarsAndCents(value string) (dollars int64, remainder int64, err error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -140,6 +142,9 @@ func SplitDollarsAndCents(value string) (dollars int64, remainder int64, err err
 	fraction := parts[1]
 	if fraction == "" {
 		return 0, 0, fmt.Errorf("invalid amount %q: empty fraction", value)
+	}
+	if strings.IndexFunc(fraction, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return 0, 0, fmt.Errorf("invalid amount %q: fraction must contain digits only", value)
 	}
 	if len(fraction) > 2 {
 		return 0, 0, fmt.Errorf(
