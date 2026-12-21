@@ -254,6 +254,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   fails safe. Cost: release tooling only; the happy path is unchanged (zero
   extra API calls once the run is visible), and a genuinely broken trigger
   is diagnosed at most 120s later.
+- **Markdown pages over 1 MiB stop before parsing or HTML/PDF rendering
+  ([#1237](https://github.com/pgarciaq/ros-ocp-backend/issues/1237)):** #1236
+  made Markdown reads bounded and no-follow; this tightens its original 2 MiB
+  accepted ceiling to **1 MiB (1,048,576 bytes), inclusive**. An over-limit
+  page is rejected before content parsing with its path, comma-formatted actual
+  size and limit, and the guidance `split this page into smaller pages`.
+  Inline-HTML stripping, renderer-equivalent slug protection, and dense-link
+  lexical/path handling are now linear without changing their match or link
+  semantics. A hard `make docs-page-budget` mode reuses the same bounded reader
+  without decoding or content lint parsing; `docs-build`, `docs-serve`, both
+  renderer workflows, and `docs-pdf.sh` (including `SKIP_GENERATE=1`) run it
+  before any renderer. A PDF matrix section intentionally checks twice (the
+  workflow gate and the script guard), a local section once, and
+  `docs-pdf.sh all` once total. Cost: CI/developer tooling only; the maximum
+  accepted page is half its previous size and each HTML/PDF entry point adds
+  the measured bounded metadata/read pass, with no production runtime path.
 - **Docs lint fails closed on hostile Markdown inputs instead of hanging or
   crashing ([#1236](https://github.com/pgarciaq/ros-ocp-backend/issues/1236)):**
   a pull request can carry a symlink such as `docs-site/zero.md -> /dev/zero`;

@@ -33,6 +33,10 @@
 # `make docs-lint-soft`, exits 0 after printing the same findings. CI runs the
 # hard mode, so a finding blocks the PR.
 #
+# Renderer gate: --page-budget-only runs only the bounded no-follow discovery
+# and snapshot reader over docs-site/. It performs no content lint and always
+# exits 1 on an unsafe/oversize page, even with DOCS_LINT_SOFT=1 or --soft.
+#
 # Keep scripts/check-docs-drift.sh for Class A footguns; this does not replace it.
 set -euo pipefail
 
@@ -40,11 +44,21 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 SOFT=0
-if [[ "${1:-}" == "--soft" ]] || [[ "${DOCS_LINT_SOFT:-}" == "1" ]]; then
+PAGE_BUDGET_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --soft) SOFT=1 ;;
+    --page-budget-only) PAGE_BUDGET_ONLY=1 ;;
+  esac
+done
+if [[ "${DOCS_LINT_SOFT:-}" == "1" ]]; then
   SOFT=1
 fi
+if [[ "$PAGE_BUDGET_ONLY" == "1" ]]; then
+  SOFT=0
+fi
 
-python3 - "$SOFT" <<'PY'
+python3 - "$SOFT" "$PAGE_BUDGET_ONLY" <<'PY'
 from __future__ import annotations
 
 import bisect
@@ -52,12 +66,17 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from array import array
 from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 soft = sys.argv[1] == "1"
+page_budget_only = len(sys.argv) > 2 and sys.argv[2] == "1"
+if page_budget_only:
+    soft = False
 REPO_ROOT = Path(os.getcwd())
 ROOT_FD = os.open(REPO_ROOT, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
 docs_site = Path("docs-site")
@@ -66,9 +85,9 @@ docs_site_root = REPO_ROOT / docs_site
 # A PR can add a directory entry that is not a regular file, or a regular file
 # whose size is only a hint (a sparse/growing file). Bound both the accepted
 # size and the bytes read, and open every path component without following a
-# symlink. 2 MiB leaves ample room for the generated changelog while keeping a
-# hostile input's allocation and scan work bounded.
-MAX_MARKDOWN_BYTES = 2 * 1024 * 1024
+# symlink. 1 MiB leaves over 2x headroom for the generated changelog while
+# keeping a hostile input's allocation and scan work within the CI budget.
+MAX_MARKDOWN_BYTES = 1024 * 1024
 READ_CHUNK_BYTES = 1024 * 1024
 DIR_OPEN_FLAGS = (
     os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
@@ -133,16 +152,61 @@ def _file_kind(mode: int) -> str:
 
 def _path_parts(path: Path) -> tuple[str, ...] | None:
     """Lexical path below REPO_ROOT, without resolving any symlinks."""
-    candidate = Path(os.fspath(path))
-    if candidate.is_absolute():
-        try:
-            candidate = candidate.relative_to(REPO_ROOT)
-        except ValueError:
+    return _path_parts_cached(os.fspath(path))
+
+
+@lru_cache(maxsize=65536)
+def _path_parts_cached(raw: str) -> tuple[str, ...] | None:
+    if os.path.isabs(raw):
+        root = os.fspath(REPO_ROOT)
+        if raw == root:
+            raw = ""
+        elif raw.startswith(root + os.sep):
+            raw = raw[len(root) + 1 :]
+        else:
             return None
-    parts = candidate.parts
-    if any(part == ".." for part in parts):
+    parts = tuple(part for part in raw.split(os.sep) if part not in ("", "."))
+    if ".." in parts:
         return None
     return parts
+
+
+def _stat_or_none(path) -> os.stat_result | None:
+    """Path.stat() semantics: any OSError means 'not stat-able'."""
+    try:
+        return os.stat(path)
+    except OSError:
+        return None
+
+
+def _is_dir_path(path) -> bool:
+    info = _stat_or_none(path)
+    return info is not None and stat.S_ISDIR(info.st_mode)
+
+
+def _is_file_path(path) -> bool:
+    info = _stat_or_none(path)
+    return info is not None and stat.S_ISREG(info.st_mode)
+
+
+def _has_suffix(path: str) -> bool:
+    """Exact bool(Path(path).suffix) without constructing a Path per link.
+
+    splitext() is fast but ignores a suffix made from the final dot of a
+    leading-dot run: Path("..md").suffix == ".md", while splitext reports
+    none. Handle that shape explicitly and retain pathlib for empty/trailing
+    lexical forms so the helper itself stays semantics-preserving.
+    """
+    ext = os.path.splitext(path)[1]
+    if ext not in ("", "."):
+        return True
+    name = os.path.basename(path)
+    if name.startswith(".."):
+        dot = name.rfind(".")
+        return 0 < dot < len(name) - 1
+    if name in ("", "."):
+        return bool(Path(path).suffix)
+    return False
 
 
 def _open_directory_parts(
@@ -368,7 +432,14 @@ def discover_markdown(root: Path, recursive: bool) -> list[Path]:
     return sorted(paths)
 
 
-def read_markdown_snapshot(path: Path) -> str | None:
+def _too_large_reason(actual: int) -> str:
+    return (
+        f"too large ({actual:,} bytes; limit {MAX_MARKDOWN_BYTES:,} bytes); "
+        "split this page into smaller pages"
+    )
+
+
+def read_markdown_snapshot(path: Path, decode_contents: bool = True) -> str | None:
     """The one bounded, race-safe reader used by every Markdown consumer.
 
     Discovery names a path, not a stable object. The walk and final-file open
@@ -377,7 +448,9 @@ def read_markdown_snapshot(path: Path) -> str | None:
     dev/inode comparison reject substitutions, and reads stop at
     MAX_MARKDOWN_BYTES + 1 rather than trusting st_size. Callers keep only the
     current file's snapshot: retaining every decoded page would turn the
-    per-file bound into a corpus-sized one.
+    per-file bound into a corpus-sized one. decode_contents=False is the
+    renderer gate: validate and drain the same bounded snapshot, but skip UTF-8
+    decoding and universal-newline allocation.
     """
     parts = _path_parts(path)
     if parts is None:
@@ -399,20 +472,14 @@ def read_markdown_snapshot(path: Path) -> str | None:
             _unsafe(path, f"not a regular file ({_file_kind(before.st_mode)})")
             return None
         if before.st_size > MAX_MARKDOWN_BYTES:
-            _unsafe(
-                path,
-                f"too large ({before.st_size} bytes; limit {MAX_MARKDOWN_BYTES})",
-            )
+            _unsafe(path, _too_large_reason(before.st_size))
             return None
         fd = os.open(name, FILE_OPEN_FLAGS, dir_fd=directory_fd)
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
             _unsafe(path, f"not a regular file ({_file_kind(opened.st_mode)})")
         elif opened.st_size > MAX_MARKDOWN_BYTES:
-            _unsafe(
-                path,
-                f"too large ({opened.st_size} bytes; limit {MAX_MARKDOWN_BYTES})",
-            )
+            _unsafe(path, _too_large_reason(opened.st_size))
         elif (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
             _unsafe(path, "file changed while being opened")
         else:
@@ -425,7 +492,14 @@ def read_markdown_snapshot(path: Path) -> str | None:
                     break
                 data.extend(chunk)
             if len(data) > MAX_MARKDOWN_BYTES:
-                _unsafe(path, f"exceeds the {MAX_MARKDOWN_BYTES}-byte read bound")
+                _unsafe(
+                    path,
+                    f"exceeds the {MAX_MARKDOWN_BYTES:,}-byte read bound "
+                    f"(actual size is greater than {MAX_MARKDOWN_BYTES:,} bytes); "
+                    "split this page into smaller pages",
+                )
+            elif not decode_contents:
+                text = ""
             else:
                 # Path.read_text() used universal-newline mode: CRLF and bare CR
                 # both became '\n'. Preserve that contract with the bounded read.
@@ -442,6 +516,25 @@ def read_markdown_snapshot(path: Path) -> str | None:
     return text
 
 
+def run_page_budget_only() -> None:
+    """Renderer gate: reject unsafe Markdown without parsing page contents."""
+    for page in discover_markdown(docs_site, recursive=True):
+        read_markdown_snapshot(page, decode_contents=False)
+    print("docs-lint: page budget (bounded metadata/read pass)")
+    print(f"  unsafe Markdown inputs:       {len(unsafe_markdown)}")
+    for finding in unsafe_markdown:
+        print(f"  {finding}")
+    if unsafe_markdown:
+        print("docs-lint: page budget failed", file=sys.stderr)
+        sys.exit(1)
+    print("docs-lint: page budget passed")
+    sys.exit(0)
+
+
+if page_budget_only:
+    run_page_budget_only()
+
+
 # Anchors are validated with the renderer's own slugger (#802 Option B, where
 # mkdocs.yml pins pymdownx.slugs.slugify so the site publishes GitHub ids).
 try:
@@ -452,7 +545,59 @@ except ImportError:  # docs-lint's CI job installs only Python — fall back bel
     _pymdownx_slugify = None
 
 INLINE_CODE_RE = re.compile(r"`([^`]*)`")
-INLINE_HTML_RE = re.compile(r"</?[^>]+>")
+
+
+def strip_inline_html(text: str) -> str:
+    """Linear equivalent of re.compile(r"</?[^>]+>").sub("", text)."""
+    out: list[str] = []
+    cursor = 0
+    search = 0
+    length = len(text)
+    while True:
+        start = text.find("<", search)
+        if start < 0:
+            break
+        if start + 1 < length and text[start + 1] == ">":
+            search = start + 2
+            continue
+        end = text.find(">", start + 1)
+        if end < 0:
+            break
+        out.append(text[cursor:start])
+        cursor = end + 1
+        search = end + 1
+    out.append(text[cursor:])
+    return "".join(out)
+
+
+def _renderer_slug_input(text: str) -> str:
+    """Prepare text for pymdownx without its quadratic RE_TAGS pass.
+
+    The input is NFC-normalized first, exactly where pymdownx strips tags.
+    A matched tag becomes a tab: it blocks cross-tag composition during
+    pymdownx's second normalization, is stripped at boundaries like the
+    removed tag's absence, and is deleted by RE_INVALID_SLUG_CHAR. An
+    unmatched '<' becomes '@', which likewise blocks composition and is
+    deleted later, but remains non-whitespace so strip() keeps the same
+    boundary as the original '<'. No '<' reaches pymdownx's RE_TAGS.
+    """
+    normalized = unicodedata.normalize("NFC", text)
+    out: list[str] = []
+    cursor = 0
+    search = 0
+    while True:
+        start = normalized.find("<", search)
+        if start < 0:
+            break
+        end = normalized.find(">", start + 1)
+        if end < 0:
+            break
+        out.append(normalized[cursor:start])
+        out.append("\t")
+        cursor = end + 1
+        search = end + 1
+    out.append(normalized[cursor:])
+    return "".join(out).replace("<", "@")
 
 
 def iter_text_links(text: str):
@@ -548,23 +693,34 @@ def rendered_heading(raw: str) -> str:
     """Text a renderer puts inside the heading: code spans and link labels only."""
     text = INLINE_CODE_RE.sub(r"\1", raw)
     text = strip_inline_links(text)
-    return INLINE_HTML_RE.sub("", text)
+    return strip_inline_html(text)
 
 
 def heading_slug(raw: str) -> str:
     text = rendered_heading(raw)
     if _pymdownx_slugify is not None:
-        return _pymdownx_slugify(text, "-")
+        # pymdownx 10.x strips tags with re.compile(r"</?[^>]*>"). On a run of
+        # unmatched '<' that regex rescans every suffix. Reproduce its NFC +
+        # tag-strip steps linearly, then replace remaining '<' with an invalid
+        # non-whitespace sentinel. The sentinel preserves strip() boundaries
+        # and is removed by the same RE_INVALID_SLUG_CHAR as '<', so pymdownx
+        # never sees the quadratic shape and the rest of its slugger stays
+        # authoritative.
+        return _pymdownx_slugify(_renderer_slug_input(text), "-")
     out = re.sub(r"[^\w\- ]", "", text.strip()).lower()
     return out.replace(" ", "-")
 
 
-def _lexical_docs_site_page(path: Path) -> Path | None:
+def _lexical_docs_site_page(path: Path) -> str | None:
     """Absolute lexical path confined to docs-site, without resolving symlinks."""
-    candidate = Path(os.path.abspath(os.fspath(path)))
-    try:
-        candidate.relative_to(docs_site_root)
-    except ValueError:
+    return _lexical_docs_site_page_cached(os.fspath(path))
+
+
+@lru_cache(maxsize=65536)
+def _lexical_docs_site_page_cached(raw: str) -> str | None:
+    candidate = os.path.abspath(raw)
+    root = os.fspath(docs_site_root)
+    if candidate != root and not candidate.startswith(root + os.sep):
         return None
     return candidate
 
@@ -678,7 +834,44 @@ def page_ids(md: Path) -> set[str]:
     return ids
 
 
-def fragment_page(src: Path, url: str) -> Path | None:
+def _resolve_link_path_uncached(url: str) -> str | None:
+    raw = url.strip().split()[0].strip("<>")
+    if '"' in raw:
+        raw = raw.split('"', 1)[0].strip()
+    path = unquote(urlparse(raw).path)
+    if not path or path.startswith("/"):
+        return None
+    return path
+
+
+@lru_cache(maxsize=8192)
+def _resolve_link_path_cached(url: str) -> str | None:
+    return _resolve_link_path_uncached(url)
+
+
+def _resolve_link_path(url: str) -> str | None:
+    if len(url) <= 512:
+        return _resolve_link_path_cached(url)
+    return _resolve_link_path_uncached(url)
+
+
+def _fragment_parts_uncached(url: str) -> tuple[str, str]:
+    parsed = urlparse(url)
+    return unquote(parsed.path), parsed.fragment
+
+
+@lru_cache(maxsize=8192)
+def _fragment_parts_cached(url: str) -> tuple[str, str]:
+    return _fragment_parts_uncached(url)
+
+
+def _fragment_parts(url: str) -> tuple[str, str]:
+    if len(url) <= 512:
+        return _fragment_parts_cached(url)
+    return _fragment_parts_uncached(url)
+
+
+def fragment_page(src: Path, url: str, src_dir: str | None = None) -> str | None:
     """Markdown page a fragment belongs to, or None when out of scope.
 
     Resolve lexically, never through a live symlink. The bounded snapshot reader
@@ -687,19 +880,22 @@ def fragment_page(src: Path, url: str) -> Path | None:
     """
     if url.startswith("#"):
         return _lexical_docs_site_page(src)
-    path = unquote(urlparse(url).path)
+    path, _ = _fragment_parts(url)
     if not path or path.startswith("/"):
         return None
-    target = _lexical_docs_site_page(src.parent / path)
+    if src_dir is None:
+        src_dir = os.path.dirname(os.fspath(src))
+    target = _lexical_docs_site_page(os.path.join(src_dir, path))
     if target is None:
         return None  # escaped the published tree
-    info = _stat_lexical_path(target)
+    target_text = target
+    info = _stat_lexical_path(target_text)
     if info is not None and stat.S_ISDIR(info.st_mode):
-        target = target / "index.md"
-    if not target.suffix:
-        target = Path(str(target) + ".md")
-    info = _stat_lexical_path(target)
-    return target if info is not None and stat.S_ISREG(info.st_mode) else None
+        target_text = os.path.join(target_text, "index.md")
+    if not _has_suffix(target_text):
+        target_text += ".md"
+    info = _stat_lexical_path(target_text)
+    return target_text if info is not None and stat.S_ISREG(info.st_mode) else None
 
 
 
@@ -729,21 +925,22 @@ def is_external(url: str) -> bool:
     return False
 
 
-def resolve_target(src: Path, url: str) -> Path | None:
-    raw = url.strip().split()[0].strip("<>")
-    if '"' in raw:
-        raw = raw.split('"', 1)[0].strip()
-    parsed = urlparse(raw)
-    path = unquote(parsed.path)
-    if not path:
-        return None
-    if path.startswith("/"):
+def resolve_target(src: Path, url: str, base: str | None = None) -> Path | None:
+    path = _resolve_link_path(url)
+    if path is None:
         return None
     # Symlinks (e.g. docs-site/changelog.md → ../CHANGELOG.md): resolve
     # relative links from the real file's directory so repo paths like
     # docs/adr/... are escapes, not false "broken in-site" hits.
-    base = src.resolve().parent if src.is_symlink() else src.parent
-    return (base / path).resolve()
+    if base is None:
+        src_text = os.fspath(src)
+        if os.path.islink(src_text):
+            base = os.path.dirname(os.path.realpath(src_text))
+        else:
+            base = os.path.dirname(src_text)
+    # Keep a per-occurrence Path.resolve(): the availability probes use it as
+    # the boundary between resolving a link and the stat checks that follow.
+    return Path(os.path.join(base, path)).resolve()
 
 
 # Discovery names candidates only. Every pass reads through the same bounded
@@ -762,17 +959,23 @@ for md in docs_paths:
         continue
     rel = str(md)
     skip_file = rel in SKIP_ESCAPE_FILES
+    src_text = os.fspath(md)
+    if os.path.islink(src_text):
+        link_base = os.path.dirname(os.path.realpath(src_text))
+    else:
+        link_base = os.path.dirname(src_text)
     text = strip_fenced_code(snapshot)
     for _, url in iter_text_links(text):
         if is_external(url):
             continue
-        target = resolve_target(md, url)
+        target = resolve_target(md, url, link_base)
         if target is None:
             continue
-        try:
-            target.relative_to(docs_site_root)
+        target_text = os.fspath(target)
+        root_text = os.fspath(docs_site_root)
+        if target_text == root_text or target_text.startswith(root_text + os.sep):
             in_site = True
-        except ValueError:
+        else:
             in_site = False
         if not in_site:
             line = f"{rel}: {url}"
@@ -781,22 +984,25 @@ for md in docs_paths:
             else:
                 escaped.append(line)
             continue
-        if target.is_dir():
-            if (target / "index.md").is_file():
+        if _is_dir_path(target_text):
+            if _is_file_path(os.path.join(target_text, "index.md")):
                 continue
             if skip_file:
                 escaped_skipped.append(f"{rel}: {url} (dir)")
             else:
                 broken.append(f"{rel}: {url} (dir without index.md)")
             continue
-        if target.is_file():
+        if _is_file_path(target_text):
             continue
-        if not target.suffix and Path(str(target) + ".md").is_file():
+        if not _has_suffix(target_text) and _is_file_path(target_text + ".md"):
             continue
-        try:
-            missing = target.relative_to(Path.cwd())
-        except ValueError:
-            missing = target
+        cwd_text = os.fspath(Path.cwd())
+        if target_text == cwd_text:
+            missing = "."
+        elif target_text.startswith(cwd_text + os.sep):
+            missing = target_text[len(cwd_text) + 1 :]
+        else:
+            missing = target_text
         if skip_file:
             escaped_skipped.append(f"{rel}: {url} (missing {missing})")
         else:
@@ -813,6 +1019,7 @@ for md in docs_paths:
     if snapshot is None:
         continue
     rel = str(md)
+    src_dir = os.path.dirname(os.fspath(md))
     text = strip_fenced_code(snapshot)
     for _, url in iter_text_links(text):
         if url.startswith("#"):
@@ -825,15 +1032,22 @@ for md in docs_paths:
         else:
             if is_external(url):
                 continue
-            page = fragment_page(md, url)
+            page = fragment_page(md, url, src_dir)
             if page is None:
                 continue
-            frag = urlparse(url).fragment
+            frag = _fragment_parts(url)[1]
         if not frag:
             continue
         if unquote(frag) not in page_ids(page):
+            root_text = os.fspath(docs_site_root)
+            if page == root_text:
+                page_display = "."
+            elif page.startswith(root_text + os.sep):
+                page_display = page[len(root_text) + 1 :]
+            else:
+                page_display = page
             anchors.append(
-                f"{rel}: {url} (no heading #{unquote(frag)} in {page.relative_to(docs_site_root)})"
+                f"{rel}: {url} (no heading #{unquote(frag)} in {page_display})"
             )
 
 # ADR file references (#1141). Scope: links in docs/adr/*.md whose target ends
@@ -960,7 +1174,8 @@ def table_unfenced(text: str) -> TableLines:
 
     A tuple of Python ints and strings per line costs roughly 100 bytes; two
     parallel compact containers keep the same index near 30 bytes and leave
-    multi-line 2 MiB documents inside the scanner's memory budget.
+    multi-line documents at the 1 MiB accepted ceiling inside the scanner's
+    memory budget.
     """
     numbers = array("i")
     lines: list[str] = []
@@ -1005,7 +1220,8 @@ def code_span_spans(text: str) -> Iterator[tuple[int, int]]:
     length.
 
     Runs live in compact integer arrays and spans are yielded, not retained:
-    a valid 2 MiB line can contain hundreds of thousands of them.
+    a valid line at the 1 MiB accepted ceiling can contain hundreds of
+    thousands of them.
     """
     if "`" not in text:
         return

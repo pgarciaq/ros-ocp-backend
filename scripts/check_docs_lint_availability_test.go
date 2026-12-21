@@ -25,21 +25,26 @@ import (
 
 const (
 	docsLintAvailabilityBudget = 5 * time.Second
-	docsLintMaxFixtureBytes    = 2 * 1024 * 1024
+	docsLintValidPageBudget    = 10 * time.Second
+	docsLintMaxFixtureBytes    = 1024 * 1024
 )
 
 type docsLintRunOptions struct {
 	addressSpaceKB int
 	pythonPath     string
 	timeout        time.Duration
+	args           []string
+	extraEnv       map[string]string
 }
 
 type docsLintRunResult struct {
-	output   string
-	err      error
-	timedOut bool
-	elapsed  time.Duration
-	budget   time.Duration
+	output     string
+	err        error
+	timedOut   bool
+	elapsed    time.Duration
+	budget     time.Duration
+	userTime   time.Duration
+	systemTime time.Duration
 }
 
 func writeDocsLintFixture(t *testing.T, tree string, files map[string]string) {
@@ -85,8 +90,38 @@ func docsLintPython312(t *testing.T, tree string) string {
 		require.NoError(t, err)
 		t.Logf("python3.12 unavailable; availability fixtures use %s", python)
 	}
-	require.NoError(t, os.Symlink(python, filepath.Join(bin, "python3")))
+	link := filepath.Join(bin, "python3")
+	if target, readErr := os.Readlink(link); readErr == nil {
+		if target == python {
+			return bin
+		}
+		require.NoError(t, os.Remove(link))
+	} else {
+		_, statErr := os.Lstat(link)
+		require.True(t, os.IsNotExist(statErr),
+			"test-bin/python3 must be absent or a symlink to the selected interpreter")
+	}
+	require.NoError(t, os.Symlink(python, link))
 	return bin
+}
+
+func docsLintPythonExecutable(t *testing.T, tree string) string {
+	t.Helper()
+	return filepath.Join(docsLintPython312(t, tree), "python3")
+}
+
+func docsLintRunEnv(t *testing.T, tree string, opts docsLintRunOptions) []string {
+	t.Helper()
+	env := os.Environ()
+	pythonBin := docsLintPython312(t, tree)
+	env = docsLintEnv(env, "PATH", pythonBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if opts.pythonPath != "" {
+		env = docsLintEnv(env, "PYTHONPATH", opts.pythonPath)
+	}
+	for key, value := range opts.extraEnv {
+		env = docsLintEnv(env, key, value)
+	}
+	return env
 }
 
 func runDocsLintFixture(t *testing.T, tree string, opts docsLintRunOptions) docsLintRunResult {
@@ -97,25 +132,18 @@ func runDocsLintFixture(t *testing.T, tree string, opts docsLintRunOptions) docs
 		timeout = docsLintAvailabilityBudget
 	}
 
-	env := os.Environ()
-	pythonBin := docsLintPython312(t, tree)
-	env = docsLintEnv(env, "PATH", pythonBin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if opts.pythonPath != "" {
-		env = docsLintEnv(env, "PYTHONPATH", opts.pythonPath)
-	}
-
 	command := treeScript
-	args := []string{}
+	args := append([]string(nil), opts.args...)
 	if opts.addressSpaceKB > 0 {
 		command = "/bin/bash"
-		args = []string{
-			"-c", `ulimit -v "$1"; exec "$2"`, "docs-lint-limit",
+		args = append([]string{
+			"-c", `ulimit -v "$1"; shift; exec "$@"`, "docs-lint-limit",
 			strconv.Itoa(opts.addressSpaceKB), treeScript,
-		}
+		}, opts.args...)
 	}
 	cmd := exec.Command(command, args...) //nolint:gosec // fixture copy of the repo's own gate
 	cmd.Dir = tree
-	cmd.Env = env
+	cmd.Env = docsLintRunEnv(t, tree, opts)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var output bytes.Buffer
 	cmd.Stdout = &output
@@ -128,19 +156,20 @@ func runDocsLintFixture(t *testing.T, tree string, opts docsLintRunOptions) docs
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
+	result := docsLintRunResult{budget: timeout}
 	select {
 	case err := <-done:
-		return docsLintRunResult{
-			output: output.String(), err: err, elapsed: time.Since(start), budget: timeout,
-		}
+		result.err = err
 	case <-timer.C:
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		err := <-done
-		return docsLintRunResult{
-			output: output.String(), err: err, timedOut: true,
-			elapsed: time.Since(start), budget: timeout,
-		}
+		result.err = <-done
+		result.timedOut = true
 	}
+	result.output = output.String()
+	result.elapsed = time.Since(start)
+	result.userTime = cmd.ProcessState.UserTime()
+	result.systemTime = cmd.ProcessState.SystemTime()
+	return result
 }
 
 func runDocsLintAvailability(t *testing.T, files map[string]string) docsLintRunResult {
@@ -160,6 +189,24 @@ func requireDocsLintCompleted(t *testing.T, result docsLintRunResult) {
 		"scanner exceeded the %s availability budget; output:\n%s", budget, result.output)
 	require.Less(t, result.elapsed, budget,
 		"scanner did not leave headroom under the budget; output:\n%s", result.output)
+}
+
+func requireDocsLintCPU(t *testing.T, result docsLintRunResult) {
+	t.Helper()
+	used := result.userTime + result.systemTime
+	require.Less(t, used, docsLintValidPageBudget,
+		"scanner CPU %s exceeded %s (wall %s); output:\n%s",
+		used, docsLintValidPageBudget, result.elapsed, result.output)
+}
+
+func runDocsLintResourceControl(t *testing.T, files map[string]string) docsLintRunResult {
+	t.Helper()
+	tree := t.TempDir()
+	writeDocsLintFixture(t, tree, files)
+	return runDocsLintFixture(t, tree, docsLintRunOptions{
+		addressSpaceKB: 100 * 1024,
+		timeout:        docsLintValidPageBudget,
+	})
 }
 
 func requireNoPythonTraceback(t *testing.T, output string) {
@@ -463,6 +510,15 @@ os.stat = _stat_short
 
 		result := runDocsLintFixture(t, tree, docsLintRunOptions{pythonPath: faults})
 		requireUnsafeFinding(t, result, "docs-site/liar.md", "read bound")
+
+		budget := runDocsLintFixture(t, tree, docsLintRunOptions{
+			addressSpaceKB: 100 * 1024,
+			pythonPath:     faults,
+			args:           []string{"--page-budget-only"},
+		})
+		requireUnsafeFinding(t, budget,
+			"docs-site/liar.md", "read bound",
+			"actual size is greater than 1,048,576 bytes")
 	})
 }
 
@@ -684,18 +740,19 @@ func TestCheckDocsLint_JoinedDelimiterCandidatesStayWithinBudget(t *testing.T) {
 }
 
 // Max-size resource controls: unlike the defect mutations above, the pinned
-// old scanner also passes these two cases. They guard the replacement's memory
-// behavior at the accepted size ceiling; they are not old-defect regressions.
+// old scanner also passes these table/code-span cases. They guard the
+// replacement's memory behavior at the accepted size ceiling; they are not
+// old-defect regressions. The separate dense-fragment-link control is a
+// measured pre-fix timeout and therefore does not belong in this group.
 func TestCheckDocsLint_MaxLengthJoinedDelimiterLineStaysWithinMemoryBudget(t *testing.T) {
 	files := docsLintCleanFiles()
 	body := "|" + strings.Repeat("a", docsLintMaxFixtureBytes-3) + "||"
 	require.Len(t, []byte(body), docsLintMaxFixtureBytes)
 	files["docs-site/large.md"] = body
 
-	tree := t.TempDir()
-	writeDocsLintFixture(t, tree, files)
-	result := runDocsLintFixture(t, tree, docsLintRunOptions{addressSpaceKB: 100 * 1024})
+	result := runDocsLintResourceControl(t, files)
 	requireDocsLintCompleted(t, result)
+	requireDocsLintCPU(t, result)
 	requireNoPythonTraceback(t, result.output)
 	require.Error(t, result.err, "the joined delimiter must remain a finding")
 	require.Contains(t, result.output,
@@ -709,10 +766,9 @@ func TestCheckDocsLint_MaxLengthDenseCodeSpansStayWithinMemoryBudget(t *testing.
 	units := (docsLintMaxFixtureBytes - len(prefix) - len(suffix)) / len("`a`")
 	files["docs-site/large.md"] = prefix + strings.Repeat("`a`", units) + suffix
 
-	tree := t.TempDir()
-	writeDocsLintFixture(t, tree, files)
-	result := runDocsLintFixture(t, tree, docsLintRunOptions{addressSpaceKB: 100 * 1024})
+	result := runDocsLintResourceControl(t, files)
 	requireDocsLintCompleted(t, result)
+	requireDocsLintCPU(t, result)
 	requireNoPythonTraceback(t, result.output)
 	require.NoError(t, result.err, "a max-size valid table must pass; output:\n%s", result.output)
 	require.Contains(t, result.output, "docs-lint: all checks passed")
@@ -724,10 +780,9 @@ func TestCheckDocsLint_MaxLengthManyColumnTableStaysWithinMemoryBudget(t *testin
 	files["docs-site/large.md"] = row + "\n" + row + "\n"
 	require.Len(t, []byte(files["docs-site/large.md"]), docsLintMaxFixtureBytes)
 
-	tree := t.TempDir()
-	writeDocsLintFixture(t, tree, files)
-	result := runDocsLintFixture(t, tree, docsLintRunOptions{addressSpaceKB: 100 * 1024})
+	result := runDocsLintResourceControl(t, files)
 	requireDocsLintCompleted(t, result)
+	requireDocsLintCPU(t, result)
 	requireNoPythonTraceback(t, result.output)
 	require.NoError(t, result.err, "a max-size valid table must pass; output:\n%s", result.output)
 	require.Contains(t, result.output, "docs-lint: all checks passed")
@@ -737,10 +792,9 @@ func TestCheckDocsLint_MaxLengthManyBlankLinesStayWithinMemoryBudget(t *testing.
 	files := docsLintCleanFiles()
 	files["docs-site/large.md"] = strings.Repeat("\n", docsLintMaxFixtureBytes)
 
-	tree := t.TempDir()
-	writeDocsLintFixture(t, tree, files)
-	result := runDocsLintFixture(t, tree, docsLintRunOptions{addressSpaceKB: 100 * 1024})
+	result := runDocsLintResourceControl(t, files)
 	requireDocsLintCompleted(t, result)
+	requireDocsLintCPU(t, result)
 	requireNoPythonTraceback(t, result.output)
 	require.NoError(t, result.err, "a max-size blank document must pass; output:\n%s", result.output)
 	require.Contains(t, result.output, "docs-lint: all checks passed")
@@ -753,10 +807,9 @@ func TestCheckDocsLint_MaxLengthManyRowTableStaysWithinMemoryBudget(t *testing.T
 	files["docs-site/large.md"] = prefix + strings.Repeat("|a|\n", rows)
 	require.Len(t, []byte(files["docs-site/large.md"]), docsLintMaxFixtureBytes)
 
-	tree := t.TempDir()
-	writeDocsLintFixture(t, tree, files)
-	result := runDocsLintFixture(t, tree, docsLintRunOptions{addressSpaceKB: 100 * 1024})
+	result := runDocsLintResourceControl(t, files)
 	requireDocsLintCompleted(t, result)
+	requireDocsLintCPU(t, result)
 	requireNoPythonTraceback(t, result.output)
 	require.NoError(t, result.err, "a max-size tall table must pass; output:\n%s", result.output)
 	require.Contains(t, result.output, "docs-lint: all checks passed")
@@ -766,7 +819,7 @@ func TestCheckDocsLint_MultipleMaxSizeFilesStayWithinMemoryBudget(t *testing.T) 
 	// Resource/implementation control: the pinned old scanner passes this valid
 	// corpus too. It fails an implementation that retains every decoded snapshot,
 	// which would turn the per-file bound into a corpus-sized allocation. The
-	// tighter 80 MiB budget keeps the control short while still exercising 64 MiB
+	// tighter 80 MiB budget keeps the control short while still exercising 32 MiB
 	// of valid input. This is a memory control, not a 5-second CPU regression:
 	// the larger timeout avoids load-dependent false failures.
 	files := docsLintCleanFiles()
@@ -878,6 +931,76 @@ func TestCheckDocsLint_UniversalNewlineSnapshotsMatchReadText(t *testing.T) {
 			require.NoError(t, result.err,
 				"universal-newline input must keep its headings; output:\n%s", result.output)
 			require.Contains(t, result.output, "docs-lint: all checks passed")
+		})
+	}
+}
+
+func TestCheckDocsLint_DotPrefixedLinkTargetsKeepPathlibSemantics(t *testing.T) {
+	// Path.suffix and os.path.splitext disagree for dot-leading names:
+	// Path("..md").suffix == ".md", while splitext("..md")[1] == "".
+	// Fragment lookup must therefore use pathlib's suffix decision, not a
+	// lexical helper that silently turns a real target into a missing .md page.
+	for _, tc := range []struct {
+		name string
+		link string
+		page string
+	}{
+		{name: "dot-dot-md", link: "..md", page: "..md"},
+		{name: "dot-dot-dot-md", link: "...md", page: "...md"},
+		{name: "multi-dot-x", link: "....x", page: "....x"},
+		{name: "hidden", link: ".hidden", page: ".hidden.md"},
+		{name: "trailing-dot", link: "x.", page: "x..md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := docsLintCleanFiles()
+			files["docs-site/"+tc.page] = "# Present\n"
+			files["docs-site/links.md"] = "[missing](" + tc.link + "#absent)\n"
+			result := runDocsLintAvailability(t, files)
+			requireDocsLintCompleted(t, result)
+			require.Error(t, result.err,
+				"the link must resolve to the fixture page and report its missing anchor; output:\n%s",
+				result.output)
+			require.Contains(t, result.output, "broken in-page anchors:       1")
+			require.Contains(t, result.output, "no heading #absent in "+tc.page)
+		})
+	}
+}
+
+func TestCheckDocsLint_ExtensionlessAliasUsesPathlibSuffix(t *testing.T) {
+	// A name with a real suffix is a concrete target, never an extensionless
+	// alias. A name without one still resolves through the historical
+	// "<target>.md" fallback.
+	for _, tc := range []struct {
+		name       string
+		alias      string
+		actualPage string
+		wantBroken bool
+	}{
+		{name: "dot-dot-md", alias: "..md", actualPage: "..md.md", wantBroken: true},
+		{name: "dot-dot-dot-md", alias: "...md", actualPage: "...md.md", wantBroken: true},
+		{name: "multi-dot-x", alias: "....x", actualPage: "....x.md", wantBroken: true},
+		{name: "hidden", alias: ".hidden", actualPage: ".hidden.md"},
+		{name: "trailing-dot", alias: "x.", actualPage: "x..md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := docsLintCleanFiles()
+			files["docs-site/"+tc.actualPage] = "# Present\n"
+			files["docs-site/links.md"] = "[target](" + tc.alias + ")\n"
+			result := runDocsLintAvailability(t, files)
+			requireDocsLintCompleted(t, result)
+			if !tc.wantBroken {
+				require.NoError(t, result.err,
+					"the historical extensionless fallback must stay valid; output:\n%s",
+					result.output)
+				require.Contains(t, result.output, "docs-lint: all checks passed")
+				return
+			}
+			require.Error(t, result.err,
+				"a real-suffix target must not be accepted through an alias; output:\n%s",
+				result.output)
+			require.Contains(t, result.output, "broken in-site targets:       1")
+			require.Contains(t, result.output,
+				"docs-site/links.md: "+tc.alias+" (missing docs-site/"+tc.alias+")")
 		})
 	}
 }

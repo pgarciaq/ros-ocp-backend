@@ -16,6 +16,7 @@ on:
       - '.github/workflows/docs.yml'
       - 'scripts/generate-docs.sh'
       - 'scripts/check-generated-docs.sh'
+      - 'scripts/check-docs-lint.sh'
       - 'scripts/generate-librobne-docs.sh'
       - 'scripts/check-docs-drift.sh'
       - '.github/workflows/docs-drift.yml'
@@ -55,6 +56,9 @@ jobs:
 
       - name: Check docs drift footguns
         run: ./scripts/check-docs-drift.sh
+
+      - name: Enforce Markdown page budget
+        run: make docs-page-budget
 
       - name: Build documentation site
         run: mkdocs build --config-file mkdocs.yml --site-dir _site

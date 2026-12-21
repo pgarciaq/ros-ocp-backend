@@ -21,6 +21,7 @@ on:
       - 'scripts/docs-pdf/**'
       - 'scripts/docs_pdf_nav.py'
       - 'scripts/generate-docs.sh'
+      - 'scripts/check-docs-lint.sh'
       - '.github/workflows/docs-pdf.yml'
 
 permissions:
@@ -134,6 +135,11 @@ jobs:
 
       - name: Refresh generated docs-site pages
         run: ./scripts/generate-docs.sh
+
+      # The script also checks direct/SKIP_GENERATE=1 invocations. The explicit
+      # gate here makes the CI contract visible before any renderer setup.
+      - name: Enforce Markdown page budget
+        run: make docs-page-budget
 
       - name: Build the ${{ matrix.section }} book
         run: SKIP_GENERATE=1 ./scripts/docs-pdf.sh "${{ matrix.section }}"

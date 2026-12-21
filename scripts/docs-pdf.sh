@@ -447,9 +447,14 @@ maybe_generate_docs() {
   fi
 }
 
+check_page_budget() {
+  "$ROOT_DIR/scripts/check-docs-lint.sh" --page-budget-only
+}
+
 build_section() {
   local section="$1"
   local skip_gen="${2:-0}"
+  local skip_budget="${3:-0}"
 
   require_cmd mmdc
   require_cmd python3
@@ -457,6 +462,9 @@ build_section() {
 
   if [[ "$skip_gen" != "1" ]]; then
     maybe_generate_docs
+  fi
+  if [[ "$skip_budget" != "1" ]]; then
+    check_page_budget
   fi
 
   init_work_dir "$section"
@@ -480,6 +488,7 @@ build_all() {
   require_cmd python3
   check_python_pkgs
   maybe_generate_docs
+  check_page_budget
 
   local section
   local failed=()
@@ -487,7 +496,8 @@ build_all() {
     echo ""
     echo "========== Building $section =========="
     # Subshell so die/exit in one section does not abort the whole all-run.
-    if ! ( build_section "$section" 1 ); then
+    # Generation and the one shared budget check already ran above.
+    if ! ( build_section "$section" 1 1 ); then
       failed+=("$section")
       echo "error: section $section failed" >&2
     fi

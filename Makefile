@@ -326,13 +326,17 @@ docs-lint-soft: ## Same as docs-lint but always exit 0 (report-only)
 docs-links: ## Internal docs link gate: relative links and GitHub anchors in docs/** and the root guides (#778)
 	./scripts/check-internal-links.sh
 
+.PHONY: docs-page-budget
+docs-page-budget: ## Reject Markdown pages over 1 MiB before a renderer starts (#1237)
+	./scripts/check-docs-lint.sh --page-budget-only
+
 .PHONY: docs-build
-docs-build: ## Build the static documentation site (→ _site/); includes librobne HTML under _site/pkg/
+docs-build: docs-page-budget ## Build the static documentation site (→ _site/); includes librobne HTML under _site/pkg/
 	mkdocs build --config-file mkdocs.yml --site-dir _site
 	./scripts/generate-librobne-docs.sh _site/pkg
 
 .PHONY: docs-serve
-docs-serve: ## Serve MkDocs with live reload (http://localhost:8000); does not include _site/pkg
+docs-serve: docs-page-budget ## Serve MkDocs with live reload (http://localhost:8000); does not include _site/pkg
 	mkdocs serve --config-file mkdocs.yml
 
 .PHONY: docs-pdf-features
