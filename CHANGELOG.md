@@ -729,6 +729,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   naming `#/components/schemas/NodeUtilizationDetailRec/properties/metrics`.
   Cost: document and tests only; `openapi.json` grows 722,315 B → 727,967 B.
 
+- **The published spec now advertises CSV on all 11 lists that serve it
+  ([#1223](https://github.com/pgarciaq/ros-ocp-backend/issues/1223)):** the
+  route vocabulary accepted `format` on 27 operations but the document carried
+  it on only 16. The eleven omissions were the legacy and singular namespace
+  lists, cluster quota, both GPU lists, MachineSets, PVCs, quota,
+  `savings-summary`, snapshots, and the VM-history export, so a spec-driven
+  client could not discover their CSV surface. Each now uses the established
+  `json`/`csv` parameter, naming the `RECORD_LIMIT_CSV` cap and the
+  `offset`-ignored rule, and the query-parameter golden records it. A new
+  reverse vocabulary→document census fails when any route that accepts
+  `format` omits it, while a focused shape test pins the eleven descriptions
+  and enums. Cost: document and tests only; `openapi.json` grows
+  727,967 B → 731,476 B.
+
 - **The node card-inventory read costs one index probe per node, not the
   cluster's whole window
   ([#1189](https://github.com/pgarciaq/ros-ocp-backend/issues/1189)):** #1163

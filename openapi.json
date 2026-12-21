@@ -3772,6 +3772,15 @@
         "x-plugin-required": "gpu",
         "parameters": [
           {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
+          {
             "name": "filter[node]",
             "in": "query",
             "description": "Node name — exact, case-sensitive (node/GPU endpoints)",
@@ -4025,6 +4034,15 @@
         "operationId": "getGpuMigRecommendations",
         "x-plugin-required": "gpu",
         "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
           {
             "name": "limit",
             "in": "query",
@@ -4785,6 +4803,15 @@
         ],
         "summary": "Get historical VM recommendations for a workload",
         "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
           {
             "name": "vm_name",
             "in": "path",
@@ -6119,6 +6146,15 @@
             }
           },
           {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
+          {
             "name": "filter[storageclass]",
             "in": "query",
             "description": "Filter by StorageClass name (exact match).",
@@ -6351,6 +6387,15 @@
         "description": "Returns VolumeSnapshot recommendations for the authenticated organization. Identifies orphaned snapshots (source PVC deleted), stale snapshots (age exceeds threshold), never-restored snapshots, redundant snapshots (newer exists for same PVC), and managed snapshots (backup tool detected). CSV export: `format=csv` (or `Accept: text/csv`) answers `text/csv`. With `group_by[...]` the body holds one row per group and the columns carry the group keys plus the group's `count` and money value/units pair; without it the body is the flat export. The export covers the whole result up to RECORD_LIMIT_CSV and ignores `offset`.",
         "operationId": "getSnapshotRecommendations",
         "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
           {
             "name": "filter[project]",
             "in": "query",
@@ -9089,6 +9134,15 @@
             "description": "ClusterResourceQuota name; alias for `filter[cluster_quota_name]`."
           },
           {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
+          {
             "name": "filter[crq]",
             "in": "query",
             "required": false,
@@ -9764,6 +9818,15 @@
         },
         "parameters": [
           {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
+          {
             "$ref": "#/components/parameters/filter[cluster]"
           },
           {
@@ -10243,6 +10306,15 @@
               "project",
               "namespace"
             ]
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
           },
           {
             "name": "filter[quota_name]",
@@ -11080,6 +11152,15 @@
             "description": "Filter by recommendation term (`short`, `medium`, `long` or `short_term`, `medium_term`, `long_term`)."
           },
           {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
+          {
             "name": "group_by[idle_state]",
             "in": "query",
             "required": false,
@@ -11388,6 +11469,15 @@
           }
         },
         "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
           {
             "name": "filter[tag:environment]",
             "in": "query",
@@ -13253,6 +13343,15 @@
           }
         },
         "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "csv"]
+            }
+          },
           {
             "name": "filter[tag:environment]",
             "in": "query",

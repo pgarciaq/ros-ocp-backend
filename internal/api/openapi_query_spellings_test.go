@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
+	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryvocab"
 )
 
 // The spelling rule (#1136).
@@ -28,26 +29,27 @@ import (
 // form. The rule and the pinned set below are what keep the two from drifting
 // apart again.
 
+// spellingParameter is the part of one documented parameter the guards read.
+type spellingParameter struct {
+	Name        string   `json:"name"`
+	In          string   `json:"in"`
+	Ref         string   `json:"$ref"`
+	Description string   `json:"description"`
+	FlatAliases []string `json:"x-flat-aliases"`
+	Schema      struct {
+		Enum []string `json:"enum"`
+	} `json:"schema"`
+}
+
 // spellingSpec is the part of openapi.json these tests read: every operation's
 // parameters (a parameter may be a $ref to components.parameters) and the shared
 // entries those refs point at.
 type spellingSpec struct {
 	Paths map[string]map[string]struct {
-		Parameters []struct {
-			Name        string   `json:"name"`
-			In          string   `json:"in"`
-			Ref         string   `json:"$ref"`
-			Description string   `json:"description"`
-			FlatAliases []string `json:"x-flat-aliases"`
-		} `json:"parameters"`
+		Parameters []spellingParameter `json:"parameters"`
 	} `json:"paths"`
 	Components struct {
-		Parameters map[string]struct {
-			Name        string   `json:"name"`
-			In          string   `json:"in"`
-			Description string   `json:"description"`
-			FlatAliases []string `json:"x-flat-aliases"`
-		} `json:"parameters"`
+		Parameters map[string]spellingParameter `json:"parameters"`
 	} `json:"components"`
 }
 
@@ -178,6 +180,120 @@ func TestOpenAPI_DocumentedSpellingsMatchVocabulary(t *testing.T) {
 			"discover a key the document omits. Teach the key in openapi.json and, if the handler "+
 			"does not read it, drop it from internal/api/queryvocab/vocab.go (#1193).",
 			len(violations), strings.Join(violations, "\n  "))
+	}
+}
+
+// TestOpenAPI_VocabularyFormatIsDocumented is the reverse of the
+// document-to-vocabulary joins above. The gate accepts `format` wherever the
+// route vocabulary lists it, so a route may not omit it from the published
+// contract: a spec-driven client cannot discover the CSV export.
+//
+// Mutation: remove the `format` parameter from any listed operation — the
+// failure names that operation.
+func TestOpenAPI_VocabularyFormatIsDocumented(t *testing.T) {
+	spec := loadSpellingSpec(t)
+
+	// Index documented operations by the same normalized route shape the
+	// vocabulary join uses. Iterating queryvocab.Keys() below is what makes the
+	// implication vocabulary => document rather than document => vocabulary.
+	specByShape := make(map[string]string, len(spec.Paths))
+	for specPath, item := range spec.Paths {
+		for method := range item {
+			switch method {
+			case "get", "put", "post", "delete":
+			default:
+				continue
+			}
+			key := methodUpper(method) + " " + routeShape("/api/cost-management/v1"+specPath)
+			if previous, exists := specByShape[key]; exists {
+				t.Fatalf("spec operations %s and %s %s share route shape %q",
+					previous, methodUpper(method), specPath, key)
+			}
+			specByShape[key] = specPath
+		}
+	}
+
+	accepting := 0
+	var violations []string
+	for _, key := range queryvocab.Keys() {
+		method, routePath := splitRouteKey(t, key)
+		rule := queryvocab.Routes[key]
+		if method != "GET" || !rule.AcceptsParam("format") {
+			continue
+		}
+		accepting++
+
+		specPath, ok := specByShape[method+" "+routeShape(routePath)]
+		if !ok {
+			violations = append(violations, fmt.Sprintf(
+				"%s %s accepts format in queryvocab but openapi.json has no such operation",
+				method, routePath))
+			continue
+		}
+		if !slices.Contains(spec.queryParameterNames(t, "get", specPath), "format") {
+			violations = append(violations, fmt.Sprintf(
+				"%s %s accepts format in queryvocab but openapi.json does not document the query parameter",
+				method, specPath))
+		}
+	}
+
+	// The 27 is the current vocabulary census. A floor keeps a route-shape or
+	// vocabulary regression from passing by inspecting almost nothing.
+	if accepting < 27 {
+		t.Fatalf("only %d vocabulary routes accept format; the reverse census collapsed", accepting)
+	}
+	sort.Strings(violations)
+	if len(violations) > 0 {
+		t.Fatalf("the vocabulary and document disagree on %d format parameter(s):\n  %s\n\n"+
+			"Every route whose vocabulary lists format must document json/csv so a spec-driven client can discover the export (#1223).",
+			len(violations), strings.Join(violations, "\n  "))
+	}
+}
+
+const csvWindowFormatDescription = "Response format. `csv` streams the whole filtered set up to RECORD_LIMIT_CSV and ignores `offset`."
+
+// TestOpenAPI_CSVFormatParametersCarryWindowContract pins the shared CSV
+// contract on the eleven operations whose format parameter was missing. The
+// generic census above deliberately checks presence only; this slice checks the
+// details acceptance requires without re-documenting older format parameters
+// whose prose predates the CSV window contract.
+func TestOpenAPI_CSVFormatParametersCarryWindowContract(t *testing.T) {
+	spec := loadSpellingSpec(t)
+
+	for _, specPath := range []string{
+		"/openshift/namespace/recommendations",
+		"/recommendations/openshift/cluster-quota",
+		"/recommendations/openshift/gpu/mig",
+		"/recommendations/openshift/gpu/timeslicing",
+		"/recommendations/openshift/machinesets",
+		"/recommendations/openshift/namespace",
+		"/recommendations/openshift/pvcs",
+		"/recommendations/openshift/quota",
+		"/recommendations/openshift/savings-summary",
+		"/recommendations/openshift/snapshots",
+		"/recommendations/openshift/vms/{vm_name}/history",
+	} {
+		t.Run(specPath, func(t *testing.T) {
+			matches := 0
+			for _, parameter := range spec.Paths[specPath]["get"].Parameters {
+				if parameter.Name != "format" {
+					continue
+				}
+				matches++
+				if parameter.In != "query" {
+					t.Errorf("format has in=%q; want query", parameter.In)
+				}
+				if !slices.Equal(parameter.Schema.Enum, []string{"json", "csv"}) {
+					t.Errorf("format enum = %v; want [json csv]", parameter.Schema.Enum)
+				}
+				if parameter.Description != csvWindowFormatDescription {
+					t.Errorf("format description = %q; want %q", parameter.Description, csvWindowFormatDescription)
+				}
+			}
+			if matches != 1 {
+				t.Errorf("GET %s documents %d format parameters; want exactly one", specPath, matches)
+			}
+		})
 	}
 }
 
@@ -439,13 +555,7 @@ func (spec spellingSpec) documentedQueryParameters(t *testing.T, method, specPat
 
 // parameterIn returns the `in` of a documented parameter after $ref
 // resolution.
-func (spec spellingSpec) parameterIn(p struct {
-	Name        string   `json:"name"`
-	In          string   `json:"in"`
-	Ref         string   `json:"$ref"`
-	Description string   `json:"description"`
-	FlatAliases []string `json:"x-flat-aliases"`
-}) string {
+func (spec spellingSpec) parameterIn(p spellingParameter) string {
 	if p.Ref == "" {
 		return p.In
 	}
