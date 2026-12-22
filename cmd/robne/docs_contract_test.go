@@ -28,9 +28,11 @@ func TestRobneCLIDocEnvelopeVersionMatchesCode(t *testing.T) {
 			want, recommendJSONVersionWithHCPAdvisories)
 	}
 	// The business-hours and hcp bumps are part of the same sentence; keep them
-	// anchored so a rewrite cannot silently drop a rung.
+	// anchored so a rewrite cannot silently drop a rung. #1177 added the 11
+	// node/gpu/vm rung, which the summaries had skipped.
 	for _, anchor := range []string{
 		fmt.Sprintf("%d when business hours is on", recommendJSONVersionWithBusinessHours),
+		fmt.Sprintf("%d when node, gpu, or vm is also on", recommendJSONVersionWithBusinessHoursPlugins),
 		fmt.Sprintf("%d when hcp is on", recommendJSONVersionWithHCPCapacity),
 	} {
 		if !strings.Contains(doc, anchor) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,37 @@ func setupVMSettingsCRUDHandler(t *testing.T, orgID string) *echo.Echo {
 	v1.GET("/recommendations/openshift/settings/vm/terms", GetVMTermSettings)
 	v1.DELETE("/recommendations/openshift/settings/vm/terms", DeleteVMTermSettings)
 	return e
+}
+
+func TestPutVMTermSettings_DecayHalfLifeRange(t *testing.T) {
+	tests := []struct {
+		name       string
+		decayHours int
+		wantStatus int
+	}{
+		{name: "negative", decayHours: -1, wantStatus: http.StatusBadRequest},
+		{name: "zero", decayHours: 0, wantStatus: http.StatusOK},
+		{name: "one year", decayHours: 8760, wantStatus: http.StatusOK},
+		{name: "above one year", decayHours: 8761, wantStatus: http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			orgID := "org-vm-decay-range-" + uuid.New().String()[:8]
+			e := setupVMSettingsCRUDHandler(t, orgID)
+			body := fmt.Sprintf(`{"terms":[{"name":"short_term","window_days":7,"decay_halflife_hours":%d}]}`, tt.decayHours)
+			req := httptest.NewRequest(http.MethodPut,
+				"/api/cost-management/v1/recommendations/openshift/settings/vm/terms",
+				bytes.NewBufferString(body))
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+
+			// Changing VM range validation to 422, or moving either inclusive
+			// boundary, must fail on this case with the handler's response body.
+			require.Equal(t, tt.wantStatus, rec.Code, "case %q: body: %s", tt.name, rec.Body.String())
+		})
+	}
 }
 
 func TestDeleteVMSettings_ResetsToDefaults(t *testing.T) {

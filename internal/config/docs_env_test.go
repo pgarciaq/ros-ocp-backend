@@ -73,6 +73,21 @@ func TestDocsPerfscaleManifestEnvNamesAreBound(t *testing.T) {
 	t.Logf("checked %d env entries in the scale-test manifests", len(seen))
 }
 
+// TestLegacyNamespaceRecommendationEnvHasNoConsumer pins #1177 C: the legacy
+// deployment name is not a supported switch. Making it functional must be a
+// deliberate contract change, not an unnoticed Viper default or direct read.
+func TestLegacyNamespaceRecommendationEnvHasNoConsumer(t *testing.T) {
+	const name = "DISABLE_NAMESPACE_RECOMMENDATION"
+	const revisit = "making it functional requires revisiting docs-site/known-issues.md and the phase-18 ClowdApp cleanup tracked in #944/#1118"
+
+	if boundEnvNamesForDocs(t)[name] {
+		t.Fatalf("%s is bound by internal/config; %s", name, revisit)
+	}
+	if directEnvReads(t)[name] {
+		t.Fatalf("%s is read directly by production Go; %s", name, revisit)
+	}
+}
+
 // boundEnvNamesForDocs returns the bound set after initializing viper, which is
 // where the BindEnv aliases (DB_HOST and friends) are recorded.
 func boundEnvNamesForDocs(t *testing.T) map[string]bool {

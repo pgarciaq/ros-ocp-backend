@@ -351,6 +351,157 @@ func TestDeleteTermSettings_RestoresDefaults(t *testing.T) {
 	assert.True(t, resp.Terms[0].IsDefault)
 }
 
+// setupSharedVMTermRoutes puts both settings vocabularies on one server. The
+// regression under test is storage identity: the dedicated VM route must not
+// be a separate table from the generic recommendation_type=vm route.
+func setupSharedVMTermRoutes(t *testing.T) (*echo.Echo, string) {
+	t.Helper()
+	app, identity := setupTermsApp(t)
+	v1 := app.Group("/api/cost-management/v1")
+	v1.Use(ros_middleware.Identity)
+	v1.GET("/recommendations/openshift/settings/vm/terms", api.GetVMTermSettings)
+	v1.PUT("/recommendations/openshift/settings/vm/terms", api.PutVMTermSettings)
+	v1.DELETE("/recommendations/openshift/settings/vm/terms", api.DeleteVMTermSettings)
+	return app, identity
+}
+
+func resetSharedTermRows(t *testing.T) {
+	t.Helper()
+	_, err := database.Pool.Exec(context.Background(),
+		`DELETE FROM org_recommendation_terms
+		 WHERE org_id = $1 AND recommendation_type IN ('vm', 'container')`,
+		testutil.TestOrgID)
+	require.NoError(t, err)
+	engine.InvalidateTermCache(testutil.TestOrgID, "vm")
+	engine.InvalidateTermCache(testutil.TestOrgID, "container")
+}
+
+func resetSharedTermRowsForTest(t *testing.T) {
+	t.Helper()
+	resetSharedTermRows(t)
+	t.Cleanup(func() { resetSharedTermRows(t) })
+}
+
+func putSharedTerm(t *testing.T, app *echo.Echo, identity, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+	req.Header.Set("X-Rh-Identity", identity)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	return rec
+}
+
+func deleteSharedTerm(t *testing.T, app *echo.Echo, identity, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodDelete, path, nil)
+	req.Header.Set("X-Rh-Identity", identity)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	return rec
+}
+
+func getSharedTerm(t *testing.T, app *echo.Echo, identity, path, termName string) termItem {
+	t.Helper()
+	// These tests assert persisted rows, not the 60s resolver cache. The delete
+	// under test invalidates only its own type; clearing both here keeps an
+	// over-broad DELETE from being masked by the other type's cached values.
+	engine.InvalidateTermCache(testutil.TestOrgID, "vm")
+	engine.InvalidateTermCache(testutil.TestOrgID, "container")
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("X-Rh-Identity", identity)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "GET %s: body: %s", path, rec.Body.String())
+
+	var resp termsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	for _, term := range resp.Terms {
+		if term.Name == termName {
+			return term
+		}
+	}
+	t.Fatalf("GET %s did not return term %q: body: %s", path, termName, rec.Body.String())
+	return termItem{}
+}
+
+const (
+	genericContainerTermsPath = "/api/cost-management/v1/recommendations/openshift/settings/terms?recommendation_type=container"
+	genericVMTermsPath        = "/api/cost-management/v1/recommendations/openshift/settings/terms?recommendation_type=vm"
+	dedicatedVMTermsPath      = "/api/cost-management/v1/recommendations/openshift/settings/vm/terms"
+)
+
+func TestDeleteTermSettings_VMRowsAreSharedWithDedicatedRoute(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	app, identity := setupSharedVMTermRoutes(t)
+	resetSharedTermRowsForTest(t)
+
+	rec := putSharedTerm(t, app, identity, genericContainerTermsPath,
+		`{"terms":[{"name":"short","window_days":5}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, "seed container: body: %s", rec.Body.String())
+	rec = putSharedTerm(t, app, identity, dedicatedVMTermsPath,
+		`{"terms":[{"name":"short_term","window_days":14}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, "seed VM: body: %s", rec.Body.String())
+
+	// Both non-default fixtures must exist before DELETE, or a reset could pass
+	// for the wrong reason (e.g. an insert that silently did nothing).
+	container := getSharedTerm(t, app, identity, genericContainerTermsPath, "short")
+	require.Equal(t, 5, container.WindowDays, "the container sentinel must start at its non-default value")
+	vm := getSharedTerm(t, app, identity, dedicatedVMTermsPath, "short_term")
+	require.Equal(t, 14, vm.WindowDays, "the dedicated VM route must read the seeded override")
+
+	rec = deleteSharedTerm(t, app, identity, genericVMTermsPath)
+	require.Equal(t, http.StatusNoContent, rec.Code, "generic VM DELETE: body: %s", rec.Body.String())
+
+	// Generic DELETE must remove the VM rows; the dedicated route reads the
+	// literal default afterward because it is the same storage.
+	vm = getSharedTerm(t, app, identity, dedicatedVMTermsPath, "short_term")
+	assert.Equal(t, 7, vm.WindowDays, "generic DELETE must reset the VM rows read by the dedicated route")
+	assert.True(t, vm.IsDefault, "the VM term must be back at its compiled default")
+	// A DELETE that drops recommendation_type = $2 would also erase this
+	// container sentinel, so the over-broad mutation cannot stay green here.
+	container = getSharedTerm(t, app, identity, genericContainerTermsPath, "short")
+	assert.Equal(t, 5, container.WindowDays, "generic VM DELETE must preserve container rows")
+	assert.False(t, container.IsDefault, "the container sentinel must remain a tenant override")
+}
+
+func TestDeleteVMTermSettings_VMRowsAreSharedWithGenericRoute(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	app, identity := setupSharedVMTermRoutes(t)
+	resetSharedTermRowsForTest(t)
+
+	rec := putSharedTerm(t, app, identity, genericVMTermsPath,
+		`{"terms":[{"name":"short_term","window_days":9}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, "seed VM through generic route: body: %s", rec.Body.String())
+	rec = putSharedTerm(t, app, identity, genericContainerTermsPath,
+		`{"terms":[{"name":"short","window_days":5}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, "seed container: body: %s", rec.Body.String())
+
+	// The dedicated route reads the generic route's VM row before DELETE, which
+	// fails if the two URLs stop sharing org_recommendation_terms.
+	vm := getSharedTerm(t, app, identity, dedicatedVMTermsPath, "short_term")
+	require.Equal(t, 9, vm.WindowDays, "the dedicated VM route must read the generic route's override")
+	container := getSharedTerm(t, app, identity, genericContainerTermsPath, "short")
+	require.Equal(t, 5, container.WindowDays, "the container sentinel must start at its non-default value")
+
+	rec = deleteSharedTerm(t, app, identity, dedicatedVMTermsPath)
+	require.Equal(t, http.StatusNoContent, rec.Code, "dedicated VM DELETE: body: %s", rec.Body.String())
+
+	// Dedicated DELETE must reset the same rows through the generic route.
+	vm = getSharedTerm(t, app, identity, genericVMTermsPath, "short_term")
+	assert.Equal(t, 7, vm.WindowDays, "dedicated DELETE must reset the VM rows read by the generic route")
+	assert.True(t, vm.IsDefault, "the VM term must be back at its compiled default")
+	// A VM-side delete that drops its recommendation_type predicate would erase
+	// this container sentinel, proving the test is sensitive to type scoping.
+	container = getSharedTerm(t, app, identity, genericContainerTermsPath, "short")
+	assert.Equal(t, 5, container.WindowDays, "dedicated VM DELETE must preserve container rows")
+	assert.False(t, container.IsDefault, "the container sentinel must remain a tenant override")
+}
+
 func TestPutTermSettings_ValidationErrors(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")

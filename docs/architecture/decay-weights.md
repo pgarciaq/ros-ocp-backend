@@ -189,7 +189,7 @@ PUT /api/cost-management/v1/recommendations/openshift/settings/terms?recommendat
 ```
 
 `decay_halflife_hours` accepts `0` (no decay) through `8760` (one year). Negative
-values and values above 8760 are rejected with `422 Unprocessable Entity`.
+values and values above 8760 are rejected with `400 Bad Request`.
 
 Handler: [`PutTermSettings()`](../../internal/api/handlers_terms.go).
 VM terms use [`PUT /settings/vm/terms`](../../internal/api/handlers_vm_settings.go)

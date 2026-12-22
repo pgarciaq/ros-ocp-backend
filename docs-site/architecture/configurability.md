@@ -1,6 +1,6 @@
 # Configurability Reference
 
-> **Last verified:** 2026-12-20
+> **Last verified:** 2026-12-22
 
 Complete environment variable reference for ROS-OCP Backend recommendation engines,
 classification thresholds, retention, and platform settings.
@@ -279,7 +279,7 @@ admin env-var locks on read. The in-process settings cache is invalidated for th
 | `/settings/snapshot` | Per-org snapshot staleness overrides |
 | `/settings/snapshot/cost-rate` | Only the per-org `cost_per_gib_month_usd` (thresholds stay) |
 | `/settings/vm` | VM threshold / disk / I/O / instance-type overrides |
-| `/settings/vm/terms` | VM term-window overrides (separate from generic terms table) |
+| `/settings/vm/terms` | VM term-window overrides in `org_recommendation_terms` with `recommendation_type='vm'` — the same rows as `/settings/terms?recommendation_type=vm`; DELETE on either route clears them |
 | `/settings/terms?recommendation_type=<plugin>` | Generic term rows for that plugin |
 | `/settings/container`, `/settings/namespace`, `/settings/node`, `/settings/gpu`, `/settings/pvc` | Threshold JSON for that plugin |
 | `/settings/thresholds?recommendation_type=<plugin>` | Same as dedicated path (deprecated alias) |
@@ -698,7 +698,7 @@ Fixed methodological floors (not tunable, no env var): 30m minimum data per wind
 
 ## OpenShift Virtualization (VM)
 
-OpenShift Virtualization rightsizing (`vm` plugin). Requires `vm` not in `ROS_DISABLED_PLUGINS` (enabled by default). Tenant thresholds via **`/settings/vm`**; term windows via **`/settings/vm/terms`** (separate from generic `/settings/terms`).
+OpenShift Virtualization rightsizing (`vm` plugin). Requires `vm` not in `ROS_DISABLED_PLUGINS` (enabled by default). Tenant thresholds via **`/settings/vm`**; term windows via **`/settings/vm/terms`**, a dedicated route and display vocabulary over the same `org_recommendation_terms` rows (`recommendation_type='vm'`) as generic **`/settings/terms?recommendation_type=vm`**. DELETE on either route clears those VM rows.
 
 Implementation: [`vm_settings.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/vm/vm_settings.go), [`vm_config.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/vm/config.go), [`handlers_vm_settings.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/api/handlers_vm_settings.go).
 

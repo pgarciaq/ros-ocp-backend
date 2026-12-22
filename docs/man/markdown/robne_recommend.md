@@ -6,9 +6,11 @@ Compute recommendations from ROS CSV or stored digests
 
 Compute recommendations from ROS CSV or stored digests.
 
-JSON envelope "version" is per-run (max plugin sibling this invocation, or 10
-when business hours is on). It does not identify this binary. Run robne version
-for binary identity and the plugin → envelope capability table.
+JSON envelope "version" is per-run (max plugin sibling this invocation:
+10 when business hours is on; 11 when node, gpu, or vm is also on;
+12 when hcp is on; 13 when hcp_advisories are emitted). It does not identify
+this binary. Run robne version for binary identity and the plugin → envelope
+capability table.
 
 ```
 robne recommend [flags]

@@ -72,6 +72,9 @@ func TestRecommendHelp_MentionsPerRunVersion(t *testing.T) {
 	out := buf.String()
 	assert.True(t, strings.Contains(out, "per-run"), out)
 	assert.True(t, strings.Contains(out, "robne version"), out)
+	envelope11 := fmt.Sprintf("%d when node, gpu, or vm is also on", recommendJSONVersionWithBusinessHoursPlugins)
+	assert.True(t, strings.Contains(out, envelope11),
+		"recommend --help must state the business-hours plugin envelope rung %q; help was:\n%s", envelope11, out)
 }
 
 func TestBinaryVersion_EmptyIsDevel(t *testing.T) {

@@ -235,6 +235,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Public docs now state the VM, legacy-flag, and robne envelope contracts
+  ([#1177](https://github.com/pgarciaq/ros-ocp-backend/issues/1177)):** VM
+  `decay_halflife_hours` range failures are `400 Bad Request` while the
+  administrator lock remains a distinct `422`; the dedicated
+  `/settings/vm/terms` route and generic
+  `/settings/terms?recommendation_type=vm` are documented as two vocabularies
+  over the same `org_recommendation_terms` rows, so DELETE on either clears
+  the same VM overrides; legacy `DISABLE_NAMESPACE_RECOMMENDATION` is no longer
+  read and setting it has no effect; and the public robne page, Cobra help,
+  and generated man output name envelope **11** when node, GPU, or VM is on
+  with business hours, between 10 and the 12/13 HCP rungs. Regression tests
+  pin the inclusive VM boundaries, cross-route deletion with a surviving
+  container sentinel, both legacy-env consumer paths, and the prose/Cobra
+  anchors. No runtime API behavior changed. Removing the legacy ClowdApp
+  deployment parameter is deferred to the transition tracked in
+  [#944](https://github.com/pgarciaq/ros-ocp-backend/issues/944#issuecomment-7931994836)
+  and [#1118](https://github.com/pgarciaq/ros-ocp-backend/issues/1118). Cost:
+  docs, tests, and CLI help only; no production runtime path.
 - **`robne-release-verify` waits out the workflow-run registration lag
   instead of stopping ([#1238](https://github.com/pgarciaq/ros-ocp-backend/issues/1238)):**
   a tag push registers its `release-robne.yml` run in the actions API a few
