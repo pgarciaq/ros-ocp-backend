@@ -6,6 +6,7 @@ on:
     paths:
       - 'docs-site/**'
       - 'docs/**'
+      - 'migrations/**'
       - 'CONTRIBUTING.md'
       - 'scripts/check-docs-drift.sh'
       - 'scripts/check-docs-sync.sh'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'docs-site/**'
       - 'docs/**'
+      - 'migrations/**'
       - 'CONTRIBUTING.md'
       - 'scripts/check-docs-drift.sh'
       - 'scripts/check-docs-sync.sh'

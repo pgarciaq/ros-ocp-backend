@@ -17,7 +17,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const adrReminderWorkflow = "../.github/workflows/adr-reminder.yml"
+const (
+	adrReminderWorkflow = "../.github/workflows/adr-reminder.yml"
+	docsDriftWorkflow   = "../.github/workflows/docs-drift.yml"
+)
 
 type workflowFile struct {
 	Jobs map[string]struct {
@@ -104,6 +107,20 @@ func TestADRReminderMatchesMigrations(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "a migrations-only PR must be classified architectural: %v", parsed.Architectural)
+}
+
+// #1182: check-docs-drift.sh reads migrations/ to reject a Draft/Planned
+// reservation whose number a migration has taken, but a migration-only change
+// could not start the workflow. Both the PR gate and the post-push/direct-push
+// gate must include the directory the check reads.
+func TestDocsDriftTriggersOnMigrationsOnly(t *testing.T) {
+	for _, event := range []string{"pull_request", "push"} {
+		t.Run(event, func(t *testing.T) {
+			paths := workflowTriggerPaths(t, docsDriftWorkflow, event)
+			assert.Contains(t, paths.positive, "migrations/**",
+				"a migration-only %s must run the docs drift check", event)
+		})
+	}
 }
 
 // The docs-lint header and its workflow must agree about which mode CI runs.

@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 
 	"github.com/golang-migrate/migrate/v4"
-	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/migratedb"
 	"github.com/redhatinsights/ros-ocp-backend/migrations"
 )
 
@@ -19,8 +20,14 @@ func newEmbeddedMigrate(dsn string) (*migrate.Migrate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("embedded migrations: %w", err)
 	}
-	m, err := migrate.NewWithSourceInstance("iofs", src, dsn)
+	drv, err := migratedb.NewPostgresDriver(dsn, migratedb.WarningNoticeHandler(os.Stderr))
 	if err != nil {
+		_ = src.Close()
+		return nil, fmt.Errorf("migration driver: %w", err)
+	}
+	m, err := migrate.NewWithInstance("iofs", src, "postgres", drv)
+	if err != nil {
+		_ = drv.Close()
 		_ = src.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}

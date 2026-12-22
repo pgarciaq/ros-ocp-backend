@@ -71,12 +71,44 @@ func TestLintMigrations_FlagsQuotedAndQualifiedLargeTables(t *testing.T) {
 			sql:  "CREATE INDEX idx_bad ON \"public\".\"node_recommendations\" (org_id);\n",
 		},
 		{
+			name: "unquoted schema and table with spaces around dot",
+			sql:  "CREATE INDEX idx_bad ON public . node_recommendations (org_id);\n",
+		},
+		{
+			name: "unquoted schema quoted table with spaces around dot",
+			sql:  "CREATE INDEX idx_bad ON public . \"node_recommendations\" (org_id);\n",
+		},
+		{
+			name: "quoted schema unquoted table with spaces around dot",
+			sql:  "CREATE INDEX idx_bad ON \"public\" . node_recommendations (org_id);\n",
+		},
+		{
+			name: "quoted schema and table with spaces around dot",
+			sql:  "CREATE INDEX idx_bad ON \"public\" . \"node_recommendations\" (org_id);\n",
+		},
+		{
+			name: "space after dot",
+			sql:  "CREATE INDEX idx_bad ON public. \"node_recommendations\" (org_id);\n",
+		},
+		{
+			name: "space before dot",
+			sql:  "CREATE INDEX idx_bad ON public .\"node_recommendations\" (org_id);\n",
+		},
+		{
 			name: "on only quoted",
 			sql:  "CREATE UNIQUE INDEX idx_bad ON ONLY \"node_recommendations\" (org_id);\n",
 		},
 		{
+			name: "on only schema-qualified with spaces around dot",
+			sql:  "CREATE UNIQUE INDEX idx_bad ON ONLY \"public\" . \"node_recommendations\" (org_id);\n",
+		},
+		{
 			name: "multiline quoted",
 			sql:  "CREATE INDEX idx_bad\n    ON\n    \"node_recommendations\"\n    (org_id, cluster_uuid);\n",
+		},
+		{
+			name: "multiline whitespace around schema dot",
+			sql:  "CREATE INDEX idx_bad ON \"public\"\n    .\n    \"node_recommendations\" (org_id);\n",
 		},
 	}
 
@@ -115,13 +147,29 @@ func TestLintMigrations_LargeTableNamePrefixDoesNotMatch(t *testing.T) {
 	require.NoError(t, err)
 	script := filepath.Join(root, "scripts", "lint-migrations.sh")
 
-	fixture := filepath.Join(t.TempDir(), "prefix.up.sql")
-	sql := "CREATE INDEX idx_ok ON \"node_recommendations_archive\" (org_id);\n"
-	require.NoError(t, os.WriteFile(fixture, []byte(sql), 0o644)) //nolint:gosec // G306: test fixture file mode
+	cases := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "quoted suffix",
+			sql:  "CREATE INDEX idx_ok ON \"node_recommendations_archive\" (org_id);\n",
+		},
+		{
+			name: "schema-qualified suffix with spaces around dot",
+			sql:  "CREATE INDEX idx_ok ON public . \"node_recommendations_archive\" (org_id);\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := filepath.Join(t.TempDir(), "prefix.up.sql")
+			require.NoError(t, os.WriteFile(fixture, []byte(tc.sql), 0o644)) //nolint:gosec // G306: test fixture file mode
 
-	cmd := exec.Command(script, fixture) //nolint:gosec // G204: test harness runs the repo lint script on fixtures
-	cmd.Dir = root
-	out, runErr := cmd.CombinedOutput()
-	require.NoError(t, runErr,
-		"node_recommendations_archive is a different table and must not be flagged, output: %s", out)
+			cmd := exec.Command(script, fixture) //nolint:gosec // G204: test harness runs the repo lint script on fixtures
+			cmd.Dir = root
+			out, runErr := cmd.CombinedOutput()
+			require.NoError(t, runErr,
+				"node_recommendations_archive is a different table and must not be flagged, output: %s", out)
+		})
+	}
 }

@@ -255,6 +255,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   against `blockRegistry`. Cost: documentation tooling and tests only; no
   served-runtime path changes.
 
+- **Migration guardrails now cover the change shapes they exist for
+  ([#1182](https://github.com/pgarciaq/ros-ocp-backend/issues/1182)):** the
+  large-table index lint accepts legal whitespace around a schema qualifier's
+  dot (`public . "node_recommendations"`) without widening the table-name
+  suffix boundary; migration-only PRs and pushes run the docs drift gate, so a
+  reserved Draft/Planned migration number cannot land unobserved; `rosocp db
+  migrate up` forwards PostgreSQL warnings to stderr, making `000152`'s
+  large-rewrite advisory and its batched pre-step visible while preserving the
+  golang-migrate advisory-lock identity; and the narrowing-down index names
+  `000235` as an indeterminate-survivor CHECK narrowing with its engine and
+  API coverage. Regression tests cover all four shapes. Cost: shell/CI/docs
+  and one lib/pq notice callback while migrations run; no steady-state API or
+  processor path.
+
 - **Public docs now state the VM, legacy-flag, and robne envelope contracts
   ([#1177](https://github.com/pgarciaq/ros-ocp-backend/issues/1177)):** VM
   `decay_halflife_hours` range failures are `400 Bad Request` while the

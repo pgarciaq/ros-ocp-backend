@@ -302,17 +302,17 @@ deleted BH rows.
 
 ## Narrowing down-migrations (#846)
 
-A down-migration that re-creates a **narrower** unique constraint (or
-drops a column whose values distinguish rows) cannot run over data the
-up-migration made legal — PostgreSQL refuses to build the constraint,
-and a rollback fails mid-chain with the database left dirty. The
+A down-migration that re-creates a **narrower** unique constraint, narrows a
+CHECK constraint, or drops a column whose values distinguish rows cannot run
+over data the up-migration made legal — PostgreSQL refuses to build the
+constraint, and a rollback fails mid-chain with the database left dirty. The
 empty-schema roundtrip test cannot catch this: it seeds nothing.
 
 **Policy (owner decisions 2026-11-12/13): fail loud, never delete
-silently.** Every narrowing down-migration begins with a guard — a
-`DO` block counting the collision groups and raising an exception that
-names the migration, the count, and the remediation. The operator
-decides deliberately what survives, deduplicates, and re-runs. NULLs
+silently.** Every narrowing down-migration begins with a guard — a `DO`
+block counting the collision groups or out-of-range rows and raising an
+exception that names the migration, the count, and the remediation. The
+operator decides deliberately what survives, deduplicates, and re-runs. NULLs
 never collide (Postgres UNIQUE treats NULLs as distinct); guards count
 non-null keys only.
 
@@ -325,9 +325,11 @@ Two shapes exist:
   container sample workload type, `000071` node engines, `000110`
   namespace schedule streams, `000125` quota names, `000129` quality
   engine, `000189` cross-org GPU rows, `000200` history hosted cluster,
-  `000202` rollup source, `000218` multi-farm advisories): which row
-  should survive is a data decision no migration may make — the guard
-  refuses with the count.
+  `000202` rollup source, `000218` multi-farm advisories, `000235`
+  term-window days): which data should survive is a data decision no
+  migration may make — the guard refuses with the count. For `000235`,
+  that means tenant term settings above the restored 90-day CHECK: the
+  migration must not clamp or delete them.
 - **Deterministic migration-born data** (`000067` container/namespace
   digests, `000182` node digests, `000183` GPU digests, `000185` VM
   digests — the business-hours streams): the data the predecessor
@@ -355,5 +357,18 @@ migrate -path migrations -database "postgres://..." force <source-version>
 term key `000064`-up established) and is populated-safe by
 construction; the four-column contract belongs to `000064`-down.
 
-Populated downgrade coverage: `internal/engine/migration_down_populated_test.go`
-seeds the collision shapes and asserts each guard's message.
+Populated downgrade coverage:
+
+- `internal/engine/migration_down_populated_test.go` seeds the collision
+  shapes and asserts each guard's message for every listed migration except
+  `000235`.
+- `internal/engine/migration_business_hours_test.go` and
+  `internal/engine/migration_roundtrip_test.go` cover `000067`'s refusal,
+  cleanup and recovery path.
+- `internal/engine/migration_advisories_pk_test.go` covers `000218`'s
+  multi-farm refusal, deliberate dedupe and restored key.
+- `internal/engine/migration_term_window_days_1146_test.go` covers
+  `000235`'s widened bounds, down-guard refusal and count, cleanup/recovery,
+  and restored 90-day bound.
+- `internal/api/handlers_terms_integration_test.go` covers `000235`'s
+  widened API contract (PVC `window_days` through 365, still bounded above).

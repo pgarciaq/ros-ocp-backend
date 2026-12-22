@@ -135,10 +135,18 @@ func runDocsLintFixture(t *testing.T, tree string, opts docsLintRunOptions) docs
 	command := treeScript
 	args := append([]string(nil), opts.args...)
 	if opts.addressSpaceKB > 0 {
-		command = "/bin/bash"
+		// Apply the ceiling to the scanner itself. A bash launcher that runs
+		// `ulimit -v` first can already exceed the new ceiling because its
+		// locale-archive mapping is larger than the test budget; its next
+		// allocation then fails before exec. prlimit execs the scanner directly.
+		prlimit, err := exec.LookPath("prlimit")
+		require.NoError(t, err, "prlimit is required for address-space-limited fixtures")
+		limitBytes := strconv.FormatInt(int64(opts.addressSpaceKB)*1024, 10)
+		command = prlimit
 		args = append([]string{
-			"-c", `ulimit -v "$1"; shift; exec "$@"`, "docs-lint-limit",
-			strconv.Itoa(opts.addressSpaceKB), treeScript,
+			"--as=" + limitBytes + ":" + limitBytes,
+			"--",
+			treeScript,
 		}, opts.args...)
 	}
 	cmd := exec.Command(command, args...) //nolint:gosec // fixture copy of the repo's own gate

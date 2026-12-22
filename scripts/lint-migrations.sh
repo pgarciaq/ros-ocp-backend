@@ -41,13 +41,14 @@ lint_file() {
       first="$(echo "$stmt" | grep -m1 -io 'CREATE[^;]*' | head -c 120)"
       for table in ${LARGE_TABLES//,/ }; do
         # Match the index target in every shape a migration uses: unquoted,
-        # quoted, schema-qualified (public."x", "public"."x") and ON ONLY.
-        # The statement was uppercased into $upper, so the compared name must
-        # be uppercased too — interpolating the lowercase name into the quoted
-        # branch made that branch dead and shipped locking indexes unflagged
-        # (#1033). The trailing class keeps node_recommendations_archive from
-        # matching node_recommendations.
-        pattern="ON[[:space:]]+(ONLY[[:space:]]+)?(\"?[A-Z_][A-Z0-9_]*\"?\.)?\"?${table^^}\"?([^A-Z0-9_]|$)"
+        # quoted, schema-qualified (public."x", "public" . "x" — whitespace
+        # around the dot is legal SQL) and ON ONLY. The statement was
+        # uppercased into $upper, so the compared name must be uppercased too —
+        # interpolating the lowercase name into the quoted branch made that
+        # branch dead and shipped locking indexes unflagged (#1033). The
+        # trailing class keeps node_recommendations_archive from matching
+        # node_recommendations.
+        pattern="ON[[:space:]]+(ONLY[[:space:]]+)?(\"?[A-Z_][A-Z0-9_]*\"?[[:space:]]*\.[[:space:]]*)?\"?${table^^}\"?([^A-Z0-9_]|$)"
         if [[ "$upper" =~ $pattern ]]; then
           echo "ERROR: $base creates a non-CONCURRENT index on large table '$table'"
           echo "       $first"

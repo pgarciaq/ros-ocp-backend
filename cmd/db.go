@@ -18,6 +18,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/migratedb"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/types/workload"
 )
@@ -56,10 +57,14 @@ func getMigrateInstance() *migrate.Migrate {
 		fmt.Printf("Unable to build migration DSN: %v\n", err)
 		os.Exit(1)
 	}
-	m, err := migrate.New(
-		"file://./migrations",
-		dsn)
+	drv, err := migratedb.NewPostgresDriver(dsn, migratedb.WarningNoticeHandler(os.Stderr))
 	if err != nil {
+		fmt.Printf("Unable to get migration driver: %v\n", err)
+		os.Exit(1)
+	}
+	m, err := migrate.NewWithDatabaseInstance("file://./migrations", "postgres", drv)
+	if err != nil {
+		_ = drv.Close()
 		fmt.Printf("Unable to get migration instance: %v\n", err)
 		os.Exit(1)
 	}

@@ -58,10 +58,11 @@ is doing it in one transaction, so the pre-step moves it out of band and in comm
    Each batch commits (`ROS_NORMALIZE_BATCH_SIZE`, default 10000 rows), so locks are short-lived and
    the script is re-runnable. It skips tables an install does not have.
 
-2. **Watch for the migration's warning** — `000152` raises a `WARNING` naming any participating table
+2. **Watch stderr for the migration's warning** — `rosocp db migrate up` forwards PostgreSQL
+   `WARNING`-and-above notices to stderr. `000152` raises a `WARNING` naming any participating table
    whose planner estimate is >= 100000 rows. Reaching the migration with that warning means the
    pre-step was skipped on a populated install; the upgrade still completes, but it is the expensive
-   path, and the warning is the record of it.
+   path, and the warning is the record of it. stdout remains the migration command's normal output.
 
 3. **Run migrate** — the `UPDATE`s then touch zero rows and the upgrade is a fast no-op pass.
 
