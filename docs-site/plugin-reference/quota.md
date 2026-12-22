@@ -1,6 +1,6 @@
 # quota
 
-> **Last verified:** 2026-12-01
+> **Last verified:** 2026-12-22
 
 Package: [`internal/plugins/quota`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/quota)
 
@@ -24,6 +24,7 @@ from namespace ROS CSVs against aggregated container recommendation totals.
 | CSVIngestor | No — recommendations run in `processContainerCSVNative` after container `recommendation_sets` are written |
 | IngestHook | No |
 | APIProvider | Yes — `GET /recommendations/openshift/quota` |
+| TermProvider | No — threshold-based headroom and risk settings, not short/medium/long windows |
 | Settings | Yes — `GET/PUT/DELETE /recommendations/openshift/settings/quota` (registered in server when plugin enabled) |
 
 ## Endpoints

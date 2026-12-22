@@ -1,6 +1,6 @@
 # ResourceQuota Recommendations
 
-> **Last verified:** 2026-12-05
+> **Last verified:** 2026-12-22
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/quota/`  
@@ -122,9 +122,9 @@ vs hard limits.
 
 | Code | Name | When emitted |
 |------|------|--------------|
-| **70** | `NotifQuotaNearCapacity` | `risk_level` is `high` (utilization near hard limit) |
-| **71** | `NotifQuotaOversized` | `recommendation_type` is `tighten` (quota hard exceeds rightsized need) |
-| **72** | `NotifQuotaBlocking` | Any resource at or above hard limit (`used >= hard`) |
+| **70** | `QUOTA_NEAR_CAPACITY` | `risk_level` is `high` (utilization near hard limit) |
+| **71** | `QUOTA_OVERSIZED` | `recommendation_type` is `tighten` (quota hard exceeds rightsized need) |
+| **72** | `QUOTA_BLOCKING` | Any resource at or above hard limit (`used >= hard`) |
 
 Code **73** (`NotifClusterQuotaAtCapacity`) applies to **ClusterResourceQuota** rows only.
 See [Notification codes](../architecture/notification-codes.md).

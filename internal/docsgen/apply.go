@@ -2,6 +2,7 @@ package docsgen
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -329,17 +330,174 @@ type Change struct {
 
 var beginRe = regexp.MustCompile(`<!-- docsgen:begin ([a-z0-9:-]+) -->`)
 
+// markerPage is one source page carrying at least one live docsgen marker.
+type markerPage struct {
+	path  string
+	slugs []string
+}
+
+// discoverMarkerPages walks the documentation source trees independently of
+// blockRegistry. The registry says which markers are managed; this walk finds
+// out which markers actually exist, so a page nobody registered cannot escape
+// the check. Fenced and inline code is stripped first: those are examples, not
+// live regions. The returned count is the number of Markdown pages read.
+func discoverMarkerPages(root string) ([]markerPage, int, error) {
+	var pages []markerPage
+	scanned := 0
+	for _, dir := range []string{"docs", "docs-site"} {
+		base := filepath.Join(root, dir)
+		if _, err := os.Stat(base); os.IsNotExist(err) {
+			continue
+		}
+		err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				switch entry.Name() {
+				case "_site", "node_modules", ".git":
+					if path != base {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			}
+			if !strings.HasSuffix(entry.Name(), ".md") {
+				return nil
+			}
+			raw, err := os.ReadFile(path) //nolint:gosec // G304: documentation page below root
+			if err != nil {
+				return err
+			}
+			scanned++
+
+			matches := beginRe.FindAllStringSubmatch(stripMarkdownCode(string(raw)), -1)
+			if len(matches) == 0 {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			slugs := make([]string, 0, len(matches))
+			for _, match := range matches {
+				slugs = append(slugs, match[1])
+			}
+			pages = append(pages, markerPage{path: filepath.ToSlash(rel), slugs: slugs})
+			return nil
+		})
+		if err != nil {
+			return nil, scanned, fmt.Errorf("scan %s for docsgen markers: %w", dir, err)
+		}
+	}
+	sort.Slice(pages, func(i, j int) bool { return pages[i].path < pages[j].path })
+	return pages, scanned, nil
+}
+
+// checkUnregisteredMarkers rejects a live marker on a page for which that slug
+// has no renderer. The check is per page, not merely per slug: a registered
+// slug copied to another page is still an unmanaged region there.
+func checkUnregisteredMarkers(root string, registered map[string]map[string]bool) error {
+	pages, _, err := discoverMarkerPages(root)
+	if err != nil {
+		return err
+	}
+	for _, page := range pages {
+		for _, slug := range page.slugs {
+			if !registered[page.path][slug] {
+				return fmt.Errorf("%s: marker %q has no renderer registered for this page — add it to internal/docsgen blocks or remove the marker", page.path, slug)
+			}
+		}
+	}
+	return nil
+}
+
+// stripMarkdownCode removes fenced code blocks and inline code spans so a
+// documentation example cannot masquerade as a live marker. Newlines are kept
+// so line-oriented callers stay aligned with the source.
+func stripMarkdownCode(text string) string {
+	var out strings.Builder
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimLeft(line, " \t")
+		if inFence {
+			if char, n, ok := fenceRun(trimmed); ok && char == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				inFence = false
+			}
+			out.WriteByte('\n')
+			continue
+		}
+		if char, n, ok := fenceRun(trimmed); ok {
+			inFence = true
+			fenceChar = char
+			fenceLen = n
+			out.WriteByte('\n')
+			continue
+		}
+		out.WriteString(stripInlineCode(line))
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+func fenceRun(s string) (byte, int, bool) {
+	if s == "" || (s[0] != '`' && s[0] != '~') {
+		return 0, 0, false
+	}
+	i := 0
+	for i < len(s) && s[i] == s[0] {
+		i++
+	}
+	if i < 3 {
+		return 0, 0, false
+	}
+	return s[0], i, true
+}
+
+func stripInlineCode(line string) string {
+	var out strings.Builder
+	for i := 0; i < len(line); {
+		if line[i] != '`' {
+			out.WriteByte(line[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(line) && line[j] == '`' {
+			j++
+		}
+		run := j - i
+		closeEnd := -1
+		for k := j; k < len(line); {
+			if line[k] != '`' {
+				k++
+				continue
+			}
+			m := k
+			for m < len(line) && line[m] == '`' {
+				m++
+			}
+			if m-k == run {
+				closeEnd = m
+				break
+			}
+			k = m
+		}
+		if closeEnd < 0 {
+			out.WriteString(line[i:j])
+			i = j
+			continue
+		}
+		i = closeEnd
+	}
+	return out.String()
+}
+
 // Generate renders every block and returns the pages whose text changed. With
 // write set it rewrites them; otherwise it reports only.
 func Generate(root string, write bool) ([]Change, error) {
-	cat, err := LoadCatalog(root)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := PluginRows()
-	if err != nil {
-		return nil, err
-	}
 	blocks := blockRegistry(root)
 
 	byPath := map[string][]block{}
@@ -354,6 +512,19 @@ func Generate(root string, write bool) ([]Change, error) {
 		registered[b.path][b.slug] = true
 	}
 	sort.Strings(paths)
+
+	if err := checkUnregisteredMarkers(root, registered); err != nil {
+		return nil, err
+	}
+
+	cat, err := LoadCatalog(root)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := PluginRows()
+	if err != nil {
+		return nil, err
+	}
 
 	changes := make([]Change, 0, len(paths))
 	for _, path := range paths {
@@ -427,9 +598,15 @@ func applyBlock(path, text, slug, rendered string) (string, error) {
 	}
 	stop := start + rel
 
+	// Multi-line output always takes block form, so a newline-free region
+	// holding a table cannot alternate between inline and block on successive
+	// passes. A single-line renderer keeps the region's existing style: both
+	// forms are stable, and existing block-form cells (for example adr-count)
+	// must not collapse onto one line.
+	rendered = strings.Trim(rendered, "\n")
 	between := text[start:stop]
-	if !strings.Contains(between, "\n") {
+	if !strings.Contains(rendered, "\n") && !strings.Contains(between, "\n") {
 		return text[:start] + rendered + text[stop:], nil
 	}
-	return text[:start] + "\n" + strings.TrimRight(rendered, "\n") + "\n" + text[stop:], nil
+	return text[:start] + "\n" + rendered + "\n" + text[stop:], nil
 }

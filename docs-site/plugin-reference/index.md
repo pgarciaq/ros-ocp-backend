@@ -1,6 +1,6 @@
 # Plugin Reference
 
-> **Last verified:** 2026-12-19
+> **Last verified:** 2026-12-22
 
 This section documents each recommendation plugin: endpoints, settings, savings behavior,
 and links to feature docs.
@@ -36,7 +36,7 @@ signatures and design notes: [Plugin Architecture §4](../architecture/plugin-ar
 | Edit a plugin page | Change `docs-site/plugin-reference/<name>.md` and commit |
 | Preview the site | `make docs-serve` (does **not** overwrite plugin-ref) |
 | Assemble `contributing.md` / `changelog.md` copies | `make docs-generate` (CI runs this before Pages build) |
-| Regenerate the marked reference blocks (trait matrix, catalog tables, ADR count) | `make docs-generate` (runs `cmd/docsgen`) |
+| Regenerate every marker-delimited `docsgen` block (all families listed in `CONTRIBUTING.md`) | `make docs-generate` (runs `cmd/docsgen`) |
 | Verify the committed copies were not overwritten | `make docs-check-generated` (CI runs this before Pages build) |
 | Optional gomarkdoc dump (maintainers only) | `DOC_GENERATE_GOMARKDOC=1 make docs-generate` — **overwrites** curated `plugin.md`, `kruize.md`, and `example.md`; review the diff carefully |
 

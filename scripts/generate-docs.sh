@@ -13,10 +13,10 @@ set -euo pipefail
 #       CHANGELOG.md          → docs-site/changelog.md     (repo links → GitHub blob)
 #       docs-site/development.md stub when missing
 #   - cmd/docsgen rewrites only the text between <!-- docsgen:begin <slug> -->
-#     and <!-- docsgen:end <slug> --> markers inside the curated pages (the
-#     public, internal and per-plugin notification catalog tables, the internal
-#     reserved-code table, the plugin trait matrix, the ADR count). It never
-#     touches a page without a marker (#1116).
+#     and <!-- docsgen:end <slug> --> markers inside the curated pages. The
+#     complete authoring-facing family list lives in CONTRIBUTING.md ("How it
+#     works") and is guarded against blockRegistry. It never touches a page
+#     without a marker (#1116).
 #
 # docs/known-issues.md is an internal stub; docs-site/known-issues.md is the
 # canonical page and is hand-maintained. Never copy one over the other (#777).

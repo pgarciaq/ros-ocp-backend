@@ -235,6 +235,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Docsgen guards now inspect the pages and families they claim to cover
+  ([#1181](https://github.com/pgarciaq/ros-ocp-backend/issues/1181)):** marker
+  discovery now walks every Markdown page under `docs/` and `docs-site/`, so an
+  unregistered page or slug fails `cmd/docsgen -check` by name instead of
+  escaping the registry-driven read list; fenced and inline-code examples stay
+  prose, and the scan count is asserted so an unread probe cannot pass. A
+  multi-line renderer now always selects block form, making a first write and
+  the following check byte-identical even when the old region was one line.
+  Plugin-page coverage is derived from the registry (with legacy `kruize` as
+  the explicit exception), adding the missing `quota` and `cluster-quota`
+  `TermProvider` rows. A feature-page table guard now validates every code,
+  `CodeNames` name and displayed severity/type against `Definitions` across all
+  nine tables on seven pages, including the four VM tables; it exposed the
+  retired quota constant names and VM codes **37**/**51** as `info` instead of
+  `warning`. Overlay `area` values are checked against the code's emitting
+  plugin set while parenthetical response-location prose remains valid, and
+  `CONTRIBUTING.md` now carries one complete generated-family list checked
+  against `blockRegistry`. Cost: documentation tooling and tests only; no
+  served-runtime path changes.
+
 - **Public docs now state the VM, legacy-flag, and robne envelope contracts
   ([#1177](https://github.com/pgarciaq/ros-ocp-backend/issues/1177)):** VM
   `decay_halflife_hours` range failures are `400 Bad Request` while the

@@ -220,9 +220,9 @@ snapshots.
 
 | Code | Name | When |
 |------|------|------|
-| **70** | `NotifQuotaNearCapacity` | `risk_level` is `high` |
-| **71** | `NotifQuotaOversized` | `recommendation_type` is `tighten` |
-| **72** | `NotifQuotaBlocking` | Any resource at or above hard limit |
+| **70** | `QUOTA_NEAR_CAPACITY` | `risk_level` is `high` |
+| **71** | `QUOTA_OVERSIZED` | `recommendation_type` is `tighten` |
+| **72** | `QUOTA_BLOCKING` | Any resource at or above hard limit |
 
 Filter the catalog:
 `GET /api/cost-management/v1/recommendations/openshift/notification-codes?filter[plugin]=quota`.

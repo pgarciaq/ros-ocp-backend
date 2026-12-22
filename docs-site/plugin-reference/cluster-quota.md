@@ -1,6 +1,6 @@
 # cluster-quota
 
-> **Last verified:** 2026-12-15
+> **Last verified:** 2026-12-22
 
 Package: [`internal/plugins/cluster-quota`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/cluster-quota)
 
@@ -26,6 +26,7 @@ recommendation totals.
 | CSVIngestor | Yes — `IngestCSV` → `ProcessClusterQuotaCSV` |
 | IngestHook | No |
 | APIProvider | Yes — `GET /recommendations/openshift/cluster-quota` |
+| TermProvider | No — aggregates namespace quota recommendations; no independent short/medium/long windows |
 | Settings | Yes — `GET/PUT/DELETE /recommendations/openshift/settings/cluster-quota` (registered in server when plugin enabled) |
 
 ## Endpoints

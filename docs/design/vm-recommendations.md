@@ -1,7 +1,7 @@
 # OpenShift Virtualization Recommendations
 
 **Status:** Implemented (phase11) — backend plugin, engine, API, and settings  
-**Last updated:** 2026-08-22  
+**Last updated:** 2026-12-22
 **Public overview:** [Virtual Machine Recommendations (docs-site)](../../docs-site/features/virtual-machines.md)
 
 **Related requirements:** [requirements.md §12b (Phase 8b)](../archive/requirements.md#12b-phase-8b-vm-recommendations-weeks-1218)  
@@ -355,7 +355,7 @@ All notifications are JSON objects in the `notifications` array:
 |------|------|------|---------|
 | **18** | `NotifVMIdle` | `warning` | `metadata.is_idle` |
 | **19** | `NotifVMOversized` | `warning` | `metadata.is_oversized` (meaningful downsize) |
-| **37** | `NotifVMDiskGrowingNoCapacity` | `info` | Hypervisor allocation growth ≥ min threshold; no guest agent |
+| **37** | `NotifVMDiskGrowingNoCapacity` | `warning` | Hypervisor allocation growth ≥ min threshold; no guest agent |
 | **38** | `NotifVMNoGuestAgent` | `info` | Never had stable guest agent (no notification **44**) |
 | **44** | `NotifVMGuestAgentInterrupted` | `info` | Agent data in window but latest day &lt; 80% stable |
 | **45** | `NotifVMInsufficientData` | `info` | `confidence == low` (&lt; one full day of samples) |
@@ -369,7 +369,7 @@ All notifications are JSON objects in the `notifications` array:
 | **48** | `NotifVMCrashLoop` | `warning` | `restart_count_sum` ≥ threshold in window |
 | **49** | `NotifVMDownsizeHeld` | `info` | Performance engine: unstable downsize (N-day P95 check) |
 | **50** | `NotifVMGPUIdle` | `warning` | GPU idle — remove GPU assignment |
-| **51** | `NotifVMGPUUnderutilized` | `info` | GPU underutilized — smaller MIG or vGPU/MIG |
+| **51** | `NotifVMGPUUnderutilized` | `warning` | GPU underutilized — smaller MIG or vGPU/MIG |
 | **52** | `NotifVMGPUMemorySaturated` | `warning` | GPU memory saturated — larger GPU |
 | **53** | `NotifVMGPUComputeSaturated` | `warning` | GPU compute saturated — more powerful GPU |
 | **54** | `NotifVMGPUMixedIdle` | `warning` | Some GPUs idle while others are active — reduce GPU count |

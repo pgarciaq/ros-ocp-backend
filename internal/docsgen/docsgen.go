@@ -100,6 +100,38 @@ var pluginDisplayName = map[string]string{
 	"vm":            "VM",
 }
 
+// areaPluginKeys reads the leading display-name list of an overlay area.
+// Only that prefix is a plugin claim; parenthetical prose such as
+// "GPU (container detail ...)" describes a response location and must not
+// make container a second emitter. Multiple leading names are accepted in
+// the same comma/slash form areaFor renders.
+func areaPluginKeys(area string) ([]string, error) {
+	head := strings.TrimSpace(area)
+	if i := strings.Index(head, " ("); i >= 0 {
+		head = strings.TrimSpace(head[:i])
+	}
+	if head == "" {
+		return nil, fmt.Errorf("area is empty")
+	}
+	parts := strings.FieldsFunc(head, func(r rune) bool { return r == ',' || r == '/' })
+	keys := make([]string, 0, len(parts))
+	for _, part := range parts {
+		display := strings.TrimSpace(part)
+		key := ""
+		for candidate, name := range pluginDisplayName {
+			if name == display {
+				key = candidate
+				break
+			}
+		}
+		if key == "" {
+			return nil, fmt.Errorf("leading plugin name %q is not a known plugin display name", display)
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
 // LoadCatalog builds the catalog from internal/notifications and applies the
 // curated guidance overlay at root/docs/docsgen/notification-guidance.yaml.
 func LoadCatalog(root string) (*Catalog, error) {
@@ -207,6 +239,41 @@ func validateGuidance(defs map[int16]struct{}, pluginCodes map[string][]int16, p
 		sort.Strings(unknown)
 		return fmt.Errorf("internal/notifications pluginCatalogCodes lists code(s) %s that Definitions does not define — the filter would serve a row without a name",
 			strings.Join(unknown, ", "))
+	}
+
+	// area names the emitting surface. A leading display name outside the
+	// code's plugin set is a stale hand-written claim, even when the rest of
+	// the row still renders. Parenthetical response-location prose is ignored
+	// by areaPluginKeys (for example GPU's container-detail nest).
+	var areaProblems []string
+	for num, g := range ov.Codes {
+		if strings.TrimSpace(g.Area) == "" {
+			continue
+		}
+		keys, err := areaPluginKeys(g.Area)
+		if err != nil {
+			areaProblems = append(areaProblems, fmt.Sprintf("code %d area %q: %v", num, g.Area, err))
+			continue
+		}
+		allowed := make(map[string]bool, len(pluginsOf[num]))
+		for _, plugin := range pluginsOf[num] {
+			allowed[plugin] = true
+		}
+		for _, key := range keys {
+			if allowed[key] {
+				continue
+			}
+			actual := append([]string(nil), pluginsOf[num]...)
+			sort.Strings(actual)
+			areaProblems = append(areaProblems, fmt.Sprintf(
+				"code %d area %q names plugin %q, but its filter[plugin] set is [%s]",
+				num, g.Area, key, strings.Join(actual, ", ")))
+		}
+	}
+	if len(areaProblems) > 0 {
+		sort.Strings(areaProblems)
+		return fmt.Errorf("%s: area names a plugin outside the code's emitting set: %s",
+			GuidancePath, strings.Join(areaProblems, "; "))
 	}
 
 	pluginNames := make([]string, 0, len(ov.Plugins))

@@ -1,6 +1,6 @@
 # Virtual Machine Recommendations
 
-2026-12-20
+2026-12-22
 
 !!! info "Quick Facts"
     **Status:** Complete — enabled by default; disable with `ROS_DISABLED_PLUGINS=vm`  
@@ -375,7 +375,7 @@ All VM codes below appear in the `notifications` array on list and detail respon
 |------|------|------|
 | **18** | warning | VM is idle (CPU and memory P95 below OS thresholds) |
 | **19** | warning | VM is oversized (meaningful downsize vs current) |
-| **37** | info | Hypervisor disk allocation growing; no guest capacity metric |
+| **37** | warning | Hypervisor disk allocation growing; no guest capacity metric |
 | **38** | info | QEMU guest agent never installed (hypervisor-only sizing) |
 | **39** | warning | High disk I/O (total P95 IOPS above threshold) |
 | **40** | warning | Guest filesystem filling (`days_until_full` &lt; 90) |
@@ -389,7 +389,7 @@ All VM codes below appear in the `notifications` array on list and detail respon
 | **48** | warning | Crash loop (`restart_count` sum ≥ threshold in term window) |
 | **49** | info | Performance engine: downsize held (unstable N-day P95 pattern) |
 | **50** | warning | GPU idle — remove GPU assignment |
-| **51** | info | GPU underutilized — smaller MIG profile or consider vGPU/MIG |
+| **51** | warning | GPU underutilized — smaller MIG profile or consider vGPU/MIG |
 | **52** | warning | GPU memory saturated — larger GPU / more frame buffer |
 | **53** | warning | GPU compute saturated — more powerful GPU |
 | **54** | warning | Mixed idle/active GPUs — reduce GPU count |

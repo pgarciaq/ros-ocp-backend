@@ -1,6 +1,6 @@
 # Validating the Native Engine
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-22
 
 This guide is for senior QE engineers (and developers) validating the **entire ROS-OCP native recommendation engine** (Go) on **x86-64 or aarch64** hardware (check your cluster's node architecture before building images — SNO does not imply either; the reference lab cluster is aarch64). The native engine is a **complete rewrite** of recommendation logic previously handled by **Kruize** (Java / Autotune). Validation must cover **all plugins**, **cross-cutting platform features**, **legacy-compatible API shapes** (99% — plot endpoints return percentile bands instead of boxplots per [ADR-0292](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/adr/0292-digest-based-plot-percentile-bands.md); all other shapes unchanged, so **koku-ui** needs no other changes), **performance**, and **regression vs legacy**—not only OpenShift Virtualization (VM) recommendations.
 
@@ -1972,7 +1972,7 @@ From a test run with 5 containers and 21 days of 15-minute data (10,080 rows):
 | Detail shape | Nested JSON in `recommendation_sets` | `DetailResponse` builder | Byte-compare key paths, not full blob |
 | Usage plots | Pre-computed | Digest percentiles at query time | Visual compare in UI |
 | GPU / node / PVC / quota / VM | Not available | Full plugins | New coverage only on native |
-| Notification codes | Smaller set | 77 codes | Expect new codes; UI must tolerate unknown codes |
+| Notification codes | Smaller set | 89 codes | Expect new codes; UI must tolerate unknown codes |
 | Savings | Limited | Masu `effective_rates` | Enable `KOKU_MASU_URL` for parity tests |
 | `monitoring_start_time` | In Kruize JSON | Derived from digests | May differ by hours; document delta |
 
@@ -2300,7 +2300,7 @@ Bruno: `PUT Settings VM.bru`, `DELETE Settings VM.bru`, `GET Settings Thresholds
 
 ## Notification codes
 
-ROS attaches integer **notification codes** to recommendations. The catalog defines **77 codes** across all plugins (containers through VM placement and quota; some reserved codes are not emitted yet).
+ROS attaches integer **notification codes** to recommendations. The catalog defines **89 codes** across all plugins (containers through VM placement and quota; some reserved codes are not emitted yet).
 
 - **Full catalog (all codes, severity, UI hints):** [Notification Codes](../architecture/notification-codes.md) (`docs-site/architecture/notification-codes.md`)
 - **Maintainer emitters:** `docs/architecture/notification-codes.md` in the repository
@@ -2311,7 +2311,7 @@ ROS attaches integer **notification codes** to recommendations. The catalog defi
 |------|----------|---------|----------------------------------------|
 | 18 | WARNING | VM idle | `idle-vm-linux-01`, `idle-windows-legacy-01` |
 | 19 | WARNING | VM oversized | large VM with sustained low usage |
-| 37 | INFO | Disk growing (no guest capacity) | missing guest-agent disk metrics |
+| 37 | WARNING | Disk growing (no guest capacity) | missing guest-agent disk metrics |
 | 38 | INFO | No guest agent | `legacy-app-01`, VMs with `guest_agent: false` |
 | 39 | WARNING | High disk I/O | `high-io-vm-01` |
 | 40 | WARNING | Filesystem filling (&lt; 90 days) | growing filesystem metrics |
