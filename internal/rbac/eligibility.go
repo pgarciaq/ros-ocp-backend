@@ -49,6 +49,23 @@ func OpenShiftContainerNamespaceEligible(userPerms map[string][]string) bool {
 	return openShiftGrantEligible(userPerms, "openshift.cluster", "openshift.project")
 }
 
+// OpenShiftNodeEligible reports whether the user holds a grant that authorizes
+// node-grain reads. It follows ResolveScope's Nodes decision rather than the
+// broader OpenShiftDataAccessEligible:
+//
+//   - a non-empty openshift.node grant authorizes nodes directly;
+//   - an absent openshift.node child inherits an affirmative cluster grant;
+//   - openshift.project names namespaces only, so a project-only identity is
+//     NOT node-eligible — the node query builder previously fell through to an
+//     unfiltered read for that caller;
+//   - an explicitly empty node grant narrows cluster inheritance to nothing.
+//
+// RBAC disabled and the global wildcard are unrestricted; an empty cluster
+// grant, settings-only roles, and no permissions are not eligible.
+func OpenShiftNodeEligible(userPerms map[string][]string) bool {
+	return ResolveScope(userPerms).Nodes.Mode != ModeNone
+}
+
 // openShiftGrantEligible is the shared lattice predicate: RBAC disabled and the
 // global wildcard pass through, and any listed resource key with a NON-EMPTY
 // value list is affirmative (an empty grant is no access, #753).
