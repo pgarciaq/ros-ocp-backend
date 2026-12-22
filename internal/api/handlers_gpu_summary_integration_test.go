@@ -42,7 +42,7 @@ func TestGetGPUSummary_UnauthorizedWithoutIdentity(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-func TestGetGPUSummary_OK_JSONStructureAndNonNegativeCounts(t *testing.T) {
+func TestGetGPUSummary_OK_JSONStructureAndExactCounts(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
 
@@ -72,13 +72,49 @@ func TestGetGPUSummary_OK_JSONStructureAndNonNegativeCounts(t *testing.T) {
 	assert.Equal(t, "/api/cost-management/v1/recommendations/openshift/gpu/mig", resp.MIG.Link)
 	assert.Equal(t, "/api/cost-management/v1/recommendations/openshift/gpu/timeslicing", resp.Timeslicing.Link)
 
-	assert.GreaterOrEqual(t, resp.MIG.Count, 0)
-	assert.GreaterOrEqual(t, resp.Timeslicing.Count, 0)
-	assert.GreaterOrEqual(t, resp.TotalGPUsAnalyzed, 0)
-	assert.GreaterOrEqual(t, resp.ClustersWithGPUData, 0)
+	// The T4 digest fixture has no MIG recommendation; a hard-coded zero is ruled out by the MIG-positive sibling.
+	assert.Equal(t, 0, resp.MIG.Count,
+		"the T4 digest fixture has no MIG recommendation")
+	// Three containers share one (cluster, node, NVIDIA T4) triple; container fan-out must not make this 3.
+	assert.Equal(t, 1, resp.Timeslicing.Count,
+		"three containers on one node must count as one (cluster, node, GPU model) triple")
+	// The inventory is one distinct GPU device triple, not three container rows.
+	assert.Equal(t, 1, resp.TotalGPUsAnalyzed,
+		"total_gpus_analyzed must count distinct GPU device triples, not container rows")
+	// All rows belong to the one seeded cluster.
+	assert.Equal(t, 1, resp.ClustersWithGPUData,
+		"the seeded GPU rows belong to one cluster")
+}
 
-	assert.Greater(t, resp.ClustersWithGPUData, 0, "seeded cluster should have GPU rows")
-	assert.Greater(t, resp.TotalGPUsAnalyzed, 0, "seeded triples should be counted")
+// TestGetGPUSummary_MIGPositiveExactCounts proves the summary reports a
+// persisted MIG recommendation alongside the digest timeslicing fixture. The
+// two device triples are the T4 digest node and the A100 persisted-MIG node;
+// zeroing MIG or counting only digests makes this test fail.
+func TestGetGPUSummary_MIGPositiveExactCounts(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	seedGPUSummaryOrgAndClusters(t, pool, testutil.TestOrgID, 1, testutil.TestClusterUUID)
+	seedGPUNodesForTimeslicing(t, pool, testutil.RecentStart(), "gpu-t4-worker-summary")
+	seedPersistedMIGRows(t, pool, testutil.TestOrgID, []string{"gpu-mig-node-a"}, []string{"short"})
+
+	app := setupGPUSummaryEcho()
+	req := httptest.NewRequest(http.MethodGet, "/api/cost-management/v1/recommendations/openshift/gpu", nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+	var resp model.GPUSummaryResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+
+	assert.Equal(t, 1, resp.MIG.Count, "one persisted MIG recommendation must be served")
+	assert.Equal(t, 1, resp.Timeslicing.Count, "the three digest containers share one device triple")
+	assert.Equal(t, 2, resp.TotalGPUsAnalyzed, "the T4 digest node and A100 persisted-MIG node are distinct triples")
+	assert.Equal(t, 1, resp.ClustersWithGPUData)
 }
 
 // TestGetGPUSummary_TimeslicingCountUsesPersistedTable verifies that when
