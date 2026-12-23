@@ -480,6 +480,10 @@ func BuildNamespaceDetailResponse(
 	var metStr string
 	if !monitoringEndTime.IsZero() && monitoringEndTime.Year() > 1 {
 		metStr = monitoringEndTime.UTC().Format(time.RFC3339)
+	} else {
+		// Full-list callers pass zero; the native result already carries the
+		// stored timestamp that the slim list exposes through the same helper.
+		metStr = namespaceMonitoringEndTime(native)
 	}
 
 	recs := DetailRecommendations{

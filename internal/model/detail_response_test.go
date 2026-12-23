@@ -622,6 +622,21 @@ func TestBuildNamespaceDetailResponse_NoCurrent(t *testing.T) {
 	assert.Equal(t, "", detail.Recommendations.MonitoringEndTime)
 }
 
+func TestBuildNamespaceDetailResponse_UsesNativeMonitoringEndTimeWhenExplicitZero(t *testing.T) {
+	native := &NativeNamespaceResult{
+		ID: "ns-uuid",
+		Recommendations: map[string]any{
+			"short_term":          TermRecommendation{},
+			"monitoring_end_time": "2026-04-09T23:00:00Z",
+		},
+	}
+
+	detail := BuildNamespaceDetailResponse(native, nil, nil, time.Time{}, ListResponseOptions{})
+
+	assert.Equal(t, "2026-04-09T23:00:00Z", detail.Recommendations.MonitoringEndTime,
+		"a full list row must expose the timestamp already carried by the native result (#1241)")
+}
+
 func TestBuildNamespaceDetailResponse_SkipsMonitoringEndTimeKey(t *testing.T) {
 	cpuReq := int64(100)
 	native := &NativeNamespaceResult{

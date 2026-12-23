@@ -120,6 +120,7 @@ func TestNamespaceSavingsSortMatchesDisplayedValues(t *testing.T) {
 						EstimatedMonthlySavings *struct {
 							Value string `json:"value"`
 						} `json:"estimated_monthly_savings"`
+						MonitoringEndTime string `json:"monitoring_end_time"`
 					} `json:"recommendations"`
 				} `json:"data"`
 				Meta struct {
@@ -133,6 +134,11 @@ func TestNamespaceSavingsSortMatchesDisplayedValues(t *testing.T) {
 			for _, row := range resp.Data {
 				require.NotNil(t, row.Recommendations.EstimatedMonthlySavings,
 					"row %s carries no estimated_monthly_savings", row.Project)
+				require.NotEmpty(t, row.Recommendations.MonitoringEndTime,
+					"row %s must expose the stored monitoring_end_time in both full and projected lists (#1241)", row.Project)
+				_, metErr := time.Parse(time.RFC3339, row.Recommendations.MonitoringEndTime)
+				require.NoError(t, metErr,
+					"row %s monitoring_end_time must be RFC3339, got %q", row.Project, row.Recommendations.MonitoringEndTime)
 				v, parseErr := strconv.ParseFloat(row.Recommendations.EstimatedMonthlySavings.Value, 64)
 				require.NoError(t, parseErr, "savings value is not numeric: %q", row.Recommendations.EstimatedMonthlySavings.Value)
 				vals = append(vals, v)

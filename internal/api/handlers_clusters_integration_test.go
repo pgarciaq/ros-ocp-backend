@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -438,6 +439,10 @@ func TestClusterDetail_Integration(t *testing.T) {
 		assert.Equal(t, 2, detail.NamespacesTotal)
 		require.Len(t, detail.Namespaces, 1, "namespaces_limit=1")
 		assert.Equal(t, "ns-high", detail.Namespaces[0].Project)
+		met := detail.Namespaces[0].Recommendations.MonitoringEndTime
+		require.NotEmpty(t, met, "C2's embedded full namespace list must not emit an empty timestamp (#1241)")
+		_, metErr := time.Parse(time.RFC3339, met)
+		require.NoError(t, metErr, "C2 monitoring_end_time must be RFC3339, got %q", met)
 	})
 
 	t.Run("a UUID with no clusters row still resolves", func(t *testing.T) {

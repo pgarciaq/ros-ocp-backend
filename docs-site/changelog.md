@@ -235,6 +235,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Namespace full-list responses now carry the stored monitoring timestamp
+  ([#1241](https://github.com/pgarciaq/ros-ocp-backend/issues/1241)):** the full
+  namespace list passed a zero time to the shared detail builder, which emitted
+  `recommendations.monitoring_end_time: ""` even though the native row already
+  carried the RFC3339 value; generated typed clients reject that empty value.
+  The builder now falls back to the same native timestamp helper the slim list
+  uses, while an explicit detail timestamp remains authoritative. This covers
+  the full namespace list on both its keys and `DISTINCT` query paths and the
+  C2 cluster-detail namespace list, with no schema or response-shape change.
+
 - **Namespace recommendations now consume container OOM evidence
   ([#1234](https://github.com/pgarciaq/ros-ocp-backend/issues/1234)):** for each
   tenant, cluster, namespace, UTC day, and schedule, the server and CLI
