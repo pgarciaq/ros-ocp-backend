@@ -235,6 +235,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Hourly `days` rejects malformed values instead of changing the window
+  ([#1220](https://github.com/pgarciaq/ros-ocp-backend/issues/1220)):** the VM
+  hourly-activity and node hourly-utilization routes treated a present
+  non-numeric, zero, negative, fractional, empty or whitespace-only `days` /
+  `filter[days]` as absent, answering `200` with the default or term-derived
+  window. Both spellings are now validated as positive integers before
+  precedence is applied; any invalid supplied spelling returns `400` naming the
+  parameter and accepted range. Valid values retain the effective flat-first
+  precedence, absent values retain default/term behavior, and values above 90
+  remain capped at the hourly retention rather than rejected. Repeated
+  instances of one spelling keep the existing first-value behavior.
+
 - **Namespace full-list responses now carry the stored monitoring timestamp
   ([#1241](https://github.com/pgarciaq/ros-ocp-backend/issues/1241)):** the full
   namespace list passed a zero time to the shared detail builder, which emitted

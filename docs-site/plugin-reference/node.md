@@ -1,6 +1,6 @@
 # node
 
-> **Last verified:** 2026-12-19
+> **Last verified:** 2026-12-23
 
 Package: [`internal/plugins/node`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/node)
 
@@ -83,11 +83,15 @@ Returns hourly CPU/memory utilization data for a specific node, used by visual-i
 |-----------|-------|---------|
 | `cluster_uuid` (or `cluster`) | required | Cluster the node belongs to |
 | `term` | optional | `short_term` / `medium_term` / `long_term` — widens the window to the term's lookback |
-| `days` | optional | Explicit window width; wins over `term` when both are sent |
+| `days` / `filter[days]` | optional | Positive integer window width; wins over `term` when both are sent. Invalid or empty values are `400`; values above 90 are capped at 90 |
 
-**Window.** The window is `[today - days, today]`, and `days` is capped at 90
-(the `hourly_node_digests` retention). Without `days`, the term's lookback sets
-it from the container family's
+**Window.** The window is `[today - days, today]`. `days` must be a **positive
+integer**; an empty, whitespace-only, non-numeric, fractional, zero or negative value is a
+`400` naming the offending spelling and accepted range, never a silent fallback
+to the term or default window (#1220). Values above 90 are **capped at 90** (the
+`hourly_node_digests` retention), not rejected. When both `days` and
+`filter[days]` are present, both are validated and the flat value wins. Without
+`days`, the term's lookback sets the window from the container family's
 [term table](../architecture/recommendation-engines.md#default-terms-container-namespace-node-gpu)
 — floored at one week so the day-of-week grid always holds a full week, and 14
 days when no term is named (#1150). `days` sent explicitly beats `term`. An

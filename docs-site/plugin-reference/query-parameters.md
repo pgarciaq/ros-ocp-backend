@@ -1,6 +1,6 @@
 # Query Parameters
 
-> **Last verified:** 2026-12-17
+> **Last verified:** 2026-12-23
 
 ROS-OCP API query parameters support **two equivalent syntaxes** used across the Cost
 Management ecosystem:
@@ -293,7 +293,11 @@ The two hourly heatmap routes — `GET .../vm/hourly-activity` and
 order:
 
 1. **`days`** (flat or `filter[days]`) sets the width outright,
-   `[today - days, today]`, capped at 90 (the `hourly_*_digests` retention).
+   `[today - days, today]`. It must be a **positive integer**; empty,
+   whitespace-only, non-numeric, fractional, zero and negative values are a
+   `400` naming the offending spelling and the accepted range. Values above 90 are **capped at 90** (the
+   `hourly_*_digests` retention), not rejected. When both spellings are present,
+   both are validated and the flat value wins.
 2. **`term`** (flat or `filter[term]`; `short_term` / `medium_term` /
    `long_term`) sets the width from that term's lookback — the VM plugin's
    <!-- docsgen:begin term-window-days:vm -->7 / 15 / 30<!-- docsgen:end term-window-days:vm --> days,
@@ -305,8 +309,9 @@ order:
 
 An explicit `days` beats `term`. A term whose lookback is shorter than one week
 (`short_term` on nodes, containers, namespaces and GPUs) resolves to 7 days;
-`short_term` on a VM is already at the floor. An unknown `term` is a `400` naming the valid
-values.
+`short_term` on a VM is already at the floor. An unknown `term` is a `400` naming
+the valid values. An invalid `days` never silently falls back to the term or
+default window (#1220).
 
 When the window holds no rows and the entity has older hourly rows, the series
 is re-anchored to the entity's newest `report_date` at the same width rather

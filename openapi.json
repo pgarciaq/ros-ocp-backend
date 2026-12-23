@@ -5015,11 +5015,10 @@
           {
             "name": "days",
             "in": "query",
-            "description": "Explicit window width: the series covers [today - days, today], capped at 90 (the hourly retention). Wins over term.",
+            "description": "Explicit window width: the series covers [today - days, today]. Must be a positive integer; a present empty, whitespace-only, non-numeric, fractional, zero, or negative value is a 400 naming the parameter and accepted range. Values above 90 are capped at 90 (the hourly retention). Takes precedence over term. When both days spellings are supplied, both are validated and the flat value wins.",
             "schema": {
               "type": "integer",
-              "minimum": 1,
-              "maximum": 90
+              "minimum": 1
             }
           },
           {
@@ -5062,9 +5061,10 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1
             },
-            "description": "Explicit window width in days: the series covers [today - days, today], capped at 90 by the hourly retention. Wins over `filter[term]`."
+            "description": "Explicit window width in days: the series covers [today - days, today]. Must be a positive integer; a present empty, whitespace-only, non-numeric, fractional, zero, or negative value is a 400 naming the parameter and accepted range. Values above 90 are capped at 90 (the hourly retention). Used when flat days is absent and takes precedence over term / filter[term]. When both days spellings are supplied, both are validated and the flat value wins."
           },
           {
             "name": "filter[project]",
@@ -9979,11 +9979,10 @@
           {
             "name": "days",
             "in": "query",
-            "description": "Explicit window width: the series covers [today - days, today], capped at 90 (the hourly retention). Wins over term.",
+            "description": "Explicit window width: the series covers [today - days, today]. Must be a positive integer; a present empty, whitespace-only, non-numeric, fractional, zero, or negative value is a 400 naming the parameter and accepted range. Values above 90 are capped at 90 (the hourly retention). Takes precedence over term. When both days spellings are supplied, both are validated and the flat value wins.",
             "schema": {
               "type": "integer",
-              "minimum": 1,
-              "maximum": 90
+              "minimum": 1
             }
           },
           {
@@ -10025,9 +10024,10 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1
             },
-            "description": "Explicit window width in days: the series covers [today - days, today], capped at 90 by the hourly retention. Wins over `filter[term]`."
+            "description": "Explicit window width in days: the series covers [today - days, today]. Must be a positive integer; a present empty, whitespace-only, non-numeric, fractional, zero, or negative value is a 400 naming the parameter and accepted range. Values above 90 are capped at 90 (the hourly retention). Used when flat days is absent and takes precedence over term / filter[term]. When both days spellings are supplied, both are validated and the flat value wins."
           },
                     {
             "name": "filter[term]",

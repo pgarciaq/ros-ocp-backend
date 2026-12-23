@@ -43,6 +43,28 @@ Repeated values and comma-separated lists work in both forms:
 
 Implementation: [`internal/api/queryparams/queryparams.go`](../../internal/api/queryparams/queryparams.go).
 
+## Hourly series windows
+
+`GET .../vm/hourly-activity` and `GET .../node/{node-id}/hourly-utilization`
+share one window resolver, [`internal/api/hourly_window.go`](../../internal/api/hourly_window.go).
+The contract is:
+
+- `days` / `filter[days]` must be a **positive integer**. A present but empty,
+  whitespace-only, non-numeric, fractional, zero or negative value is a `400`
+  naming that spelling and the accepted range; it never falls through to a term or the
+  14-day default (#1220).
+- Values above 90 are **capped at 90**, not rejected. The cap is the hourly
+  digest retention.
+- Both spellings are validated when both are present, then the effective
+  **flat value wins**. This matches the `queryparams.FirstFilter` behavior the
+  resolver replaced; the old comment claiming filter precedence was stale.
+- Without `days`, `term` / `filter[term]` sets the width with a one-week floor;
+  with neither, the default is 14 days. An explicit valid `days` beats `term`.
+- Parser/resolver and VM/node route regressions are in
+  `internal/api/hourly_window_test.go` and
+  `internal/api/hourly_days_contract_test.go`. The cross-repo contract is in
+  `docs-site/plugin-reference/query-parameters.md`, `vm.md` and `node.md`.
+
 **Backward compatibility:** `filter[namespace]` and flat `namespace` remain accepted on all list
 endpoints that filter by OpenShift namespace. They are aliases for `filter[project]` and are not
 documented in OpenAPI; prefer `filter[project]` in new clients.

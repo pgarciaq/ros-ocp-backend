@@ -1,6 +1,6 @@
 # VM (OpenShift Virtualization)
 
-> **Last verified:** 2026-12-11
+> **Last verified:** 2026-12-23
 
 Package: [`internal/plugins/vm`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/vm)
 
@@ -111,17 +111,21 @@ Returns hourly CPU/memory activity data for one VM, used by visual-insights dash
 | `namespace` (or `filter[project]`) | required | VM's namespace |
 | `vm_name` | required | VM name |
 | `term` | optional | `short_term` / `medium_term` / `long_term` — widens the window to the term's lookback |
-| `days` | optional | Explicit window width; wins over `term` when both are sent |
+| `days` / `filter[days]` | optional | Positive integer window width; wins over `term` when both are sent. Invalid or empty values are `400`; values above 90 are capped at 90 |
 
-**Window.** The window is `[today - days, today]`, and `days` is capped at 90
-(the `hourly_vm_digests` retention). Without `days`, the VM plugin's term
-lookback sets it — <!-- docsgen:begin term:vm:window:short -->7<!-- docsgen:end term:vm:window:short --> days for `short_term`, <!-- docsgen:begin term:vm:window:medium -->15<!-- docsgen:end term:vm:window:medium --> for `medium_term`, <!-- docsgen:begin term:vm:window:long -->30<!-- docsgen:end term:vm:window:long --> for `long_term` — longer than the
+**Window.** The window is `[today - days, today]`. `days` must be a **positive
+integer**; an empty, whitespace-only, non-numeric, fractional, zero or negative value is a
+`400` naming the offending spelling and accepted range, never a silent fallback
+to the term or default window (#1220). Values above 90 are **capped at 90** (the
+`hourly_vm_digests` retention), not rejected. When both `days` and
+`filter[days]` are present, both are validated and the flat value wins. Without
+`days`, the VM plugin's term lookback sets the window —
+<!-- docsgen:begin term:vm:window:short -->7<!-- docsgen:end term:vm:window:short --> days for `short_term`, <!-- docsgen:begin term:vm:window:medium -->15<!-- docsgen:end term:vm:window:medium --> for `medium_term`, <!-- docsgen:begin term:vm:window:long -->30<!-- docsgen:end term:vm:window:long --> for `long_term` — longer than the
 [container family's](../architecture/recommendation-engines.md#default-terms-container-namespace-node-gpu)
 (see [why](../features/virtual-machines.md#why-the-vm-windows-are-longer-than-the-container-familys))
-— with a one-week floor so the day-of-week grid always holds a full
-week (a request without a term keeps the 14-day default; #1150). `days` sent
-explicitly beats `term`. An unknown `term` is a
-`400`, never a silent default.
+— with a one-week floor so the day-of-week grid always holds a full week (a
+request without a term keeps the 14-day default; #1150). `days` sent explicitly
+beats `term`. An unknown `term` is a `400`, never a silent default.
 
 **Stale windows.** If the anchored window holds no rows and the VM has older
 hourly rows, the same-width window is re-anchored to the VM's newest

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -115,7 +116,10 @@ func readHourlySeries[T any](
 // defaultHourlyDays. The result is capped at maxHourlyDays, which is also the
 // hourly retention.
 func resolveHourlyDays(c echo.Context, ctx context.Context, pool *pgxpool.Pool, orgID, recommendationType string) (int, error) {
-	days := hourlyRequestedDays(c)
+	days, err := hourlyRequestedDays(c)
+	if err != nil {
+		return 0, err
+	}
 	term, err := hourlyRequestedTerm(c)
 	if err != nil {
 		return 0, err
@@ -137,22 +141,58 @@ func resolveHourlyDays(c echo.Context, ctx context.Context, pool *pgxpool.Pool, 
 	return days, nil
 }
 
-// hourlyRequestedDays reads the explicit days parameter, or 0 when the caller
-// did not set one. The filter form keeps its historical precedence over the
-// flat one.
-func hourlyRequestedDays(c echo.Context) int {
+// hourlyRequestedDays validates every supplied spelling of the explicit days
+// parameter and returns the effective one, or 0 when the caller set neither.
+// The flat spelling wins when both are valid; that is the effective behavior of
+// the queryparams readers, not the historical filter-first comment this
+// replaces. A present but unusable value is an error rather than an absent one:
+// silently falling back would answer 200 with a different window (#1220).
+func hourlyRequestedDays(c echo.Context) (int, error) {
+	params := c.QueryParams()
 	days := 0
-	if v := strings.TrimSpace(c.QueryParam("days")); v != "" {
-		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
+
+	_, flatSet := params["days"]
+	if flatSet {
+		parsed, err := parseHourlyDays("days", c.QueryParam("days"))
+		if err != nil {
+			return 0, err
+		}
+		days = parsed
+	}
+
+	_, filterSet := params[queryparams.BracketKey("days")]
+	if filterSet {
+		// QueryParam is url.Values.Get, so repeated keys keep first-value
+		// behavior; the map lookup above is what distinguishes a present empty
+		// value from an absent parameter. The literal call also lets the OpenAPI
+		// source join see that this handler reads filter[days].
+		parsed, err := parseHourlyDays("filter[days]", c.QueryParam("filter[days]"))
+		if err != nil {
+			return 0, err
+		}
+		if !flatSet {
 			days = parsed
 		}
 	}
-	if v := strings.TrimSpace(queryparams.FirstFilter(c, "days")); v != "" {
-		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
-			days = parsed
-		}
+
+	return days, nil
+}
+
+func parseHourlyDays(spelling, raw string) (int, error) {
+	parsed, err := strconv.Atoi(strings.TrimSpace(raw))
+	// A positive integer too large for the platform int is still above the
+	// 90-day cap, so report the cap rather than misclassifying it as malformed.
+	// A negative overflow remains an error below.
+	if errors.Is(err, strconv.ErrRange) && parsed > 0 {
+		return maxHourlyDays, nil
 	}
-	return days
+	if err != nil || parsed < 1 {
+		return 0, fmt.Errorf(
+			"invalid %s value: %q (valid: positive integer >= 1; values above %d are capped at %d)",
+			spelling, raw, maxHourlyDays, maxHourlyDays,
+		)
+	}
+	return parsed, nil
 }
 
 // hourlyRequestedTerm normalizes the request's term (flat or filter form) to
