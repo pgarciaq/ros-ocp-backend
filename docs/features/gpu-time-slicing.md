@@ -34,6 +34,13 @@ engine) until the backfill endpoint or next ingest cycle runs.
 
 **Backfill:** `POST /api/cost-management/v1/internal/backfill-gpu-timeslicing?org_id=…&cluster_uuid=…`
 (service-account auth, same as tag sync). Re-runs classification + persist for matching orgs/clusters.
+Org/cluster discovery failures are classified: a retryable dependency failure
+answers **503** with `{"status":"error","message":"database connection unavailable"}`;
+any other discovery failure answers **500** with the underlying error in
+`message`. The existing nil-pool guard also answers **503**. A failure inside
+one cluster is logged and processing continues, so a **200** can report fewer
+`clusters_processed` than requested. See
+[API Specification — Internal error contract](../../docs-site/openapi.md#internal-error-contract).
 
 GPU time-slicing savings remain **excluded from** `GET .../savings-summary` (`by_plugin.gpu` is 0).
 Query the time-slicing list or container `gpu` block for dollar fields.

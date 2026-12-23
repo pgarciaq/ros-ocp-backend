@@ -54,7 +54,11 @@ func PostTagsSync(c echo.Context) error {
 	if err != nil {
 		hlog := requestLogger(c, req.OrgID)
 		hlog.Errorf("tag sync failed: %v", err)
-		return c.JSON(http.StatusInternalServerError, echo.Map{
+		status := http.StatusInternalServerError
+		if dependencyUnavailable(err) {
+			status = http.StatusServiceUnavailable
+		}
+		return c.JSON(status, echo.Map{
 			"status":  "error",
 			"message": "failed to sync tags",
 		})

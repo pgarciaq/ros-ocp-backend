@@ -1,6 +1,6 @@
 # API Specification
 
-> **Last verified:** 2026-12-20
+> **Last verified:** 2026-12-23
 
 The ROS-OCP Backend API is documented using the OpenAPI 3.0 specification.
 
@@ -28,7 +28,7 @@ and the code names the layer that refused:
 | `422` | handler | A settings term named in the body is locked by an environment variable |
 | `429` | rate limiter | Too many requests |
 | `500` | handler | A defect or internal invariant — not a dependency |
-| `503` | handler | The database behind the read is unavailable; retryable |
+| `503` | handler | The database behind the operation is unavailable; retryable |
 
 A failed read answers `503`, never a bare `500`: an unreachable store is a
 dependency failure, and Cost Management upstream names it the same way (`424`
@@ -110,6 +110,34 @@ These endpoints are served by the ROS API and processor binaries but are deliber
 | `/internal/cost-groups/sync` | POST | Koku cost-group push sync (full-replace per org) |
 | `/internal/recalculate-savings` | POST | Trigger savings recalculation after cost model updates |
 | `/internal/backfill-gpu-timeslicing` | POST | Backfill GPU time-slicing recommendations from existing digest data |
+
+### Internal error contract
+
+Five internal handler paths across four operations classify failures from
+their PostgreSQL-backed work after authentication and request validation. A
+retryable
+dependency failure answers `503`; every other failure answers `500`. The
+classifier walks wrapped causes (network/connection failures, timeouts, and
+selected PostgreSQL availability errors) rather than matching error text, so a
+validation, configuration, invariant, mapping, or unknown defect is not
+mislabeled as retryable. Authentication, request validation, feature-gate, and
+org-allowlist responses keep their existing `400`/`401`/`403`/`404` semantics.
+
+Every classified error body below has exactly the `status` and `message` fields:
+
+| Operation | `503` dependency failure | `500` non-dependency failure |
+|-----------|--------------------------|------------------------------|
+| `GET /internal/tags/status` — catalog read | `failed to read tag status` | Same message |
+| `GET /internal/tags/status` — sync-metadata read | `failed to read tag sync status` | Same message |
+| `POST /internal/tags/sync` | `failed to sync tags` | Same message |
+| `POST /internal/cost-groups/sync` | `failed to sync cost groups` | Same message |
+| `POST /internal/backfill-gpu-timeslicing` | `database connection unavailable` | `err.Error()` from the failed discovery operation |
+
+A nil provider or sync service is a configuration failure and remains `500`;
+the GPU handler's existing nil-pool guard remains `503` with
+`{"status":"error","message":"database connection unavailable"}`. GPU
+per-cluster failures keep their existing log-and-continue behavior and are not
+part of this handler-visible classification.
 
 The served spec does not describe its own endpoint: a generated client would gain a spec-fetch
 method nothing calls, and because the copy is filtered per deployment, a client bootstrapped from

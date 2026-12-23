@@ -235,6 +235,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Internal sync/status routes distinguish dependency failures from handler
+  defects ([#1197](https://github.com/pgarciaq/ros-ocp-backend/issues/1197)):**
+  the two `GET /internal/tags/status` reads, `POST /internal/tags/sync`,
+  `POST /internal/cost-groups/sync`, and handler-visible org/cluster discovery
+  in `POST /internal/backfill-gpu-timeslicing` now answer `503` when the
+  wrapped error is a retryable dependency failure (network/connection failure,
+  timeout, selected PostgreSQL availability SQLSTATEs). Validation,
+  configuration, invariant, mapping, cancellation, generic SQL, and unknown
+  errors remain `500`; the GPU backfill's dependency body stays
+  `{"status":"error","message":"database connection unavailable"}` and its
+  non-dependency body keeps the underlying error. The affected internal
+  operations remain outside public `openapi.json`; their internal contract is
+  documented in `docs-site/openapi.md` and the API cheatsheet. Per-cluster GPU
+  log-and-continue behavior is unchanged.
+
 - **Cluster detail keeps nested namespace errors in their own class
   ([#1225](https://github.com/pgarciaq/ros-ocp-backend/issues/1225)):**
   `GET /clusters/{cluster}` flattened every namespace-read failure to `503

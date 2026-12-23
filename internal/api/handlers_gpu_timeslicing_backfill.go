@@ -60,6 +60,13 @@ func PostBackfillGPUTimeslicing(c echo.Context) error {
 	ctx := c.Request().Context()
 	orgsProcessed, clustersProcessed, err := engine.BackfillNodeGPUTimeslicingRecs(ctx, pool, orgID, clusterUUID)
 	if err != nil {
+		if dependencyUnavailable(err) {
+			requestLogger(c, orgID).WithError(err).Error("GPU time-slicing backfill dependency failure")
+			return c.JSON(http.StatusServiceUnavailable, echo.Map{
+				"status":  "error",
+				"message": "database connection unavailable",
+			})
+		}
 		return c.JSON(http.StatusInternalServerError, echo.Map{
 			"status":  "error",
 			"message": err.Error(),

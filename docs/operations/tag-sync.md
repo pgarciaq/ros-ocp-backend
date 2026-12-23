@@ -25,6 +25,23 @@ there is nothing to receive. `GET /internal/tags/status` stays available and rep
 `source: "db"` with a note instead of `synced_at`, because there is no push metadata to
 report ([`internal/api/handlers_tags_status.go`](../../internal/api/handlers_tags_status.go)).
 
+### Failure responses
+
+After authentication and request validation, the tag-sync write and each of the
+status reads classifies its own underlying failure. A retryable dependency
+failure answers **503**; every other failure answers **500**. Each body has
+exactly `status` and `message`:
+
+| Path | `503` message | `500` message |
+|------|---------------|---------------|
+| `POST /internal/tags/sync` | `failed to sync tags` | same |
+| `GET /internal/tags/status` — catalog read | `failed to read tag status` | same |
+| `GET /internal/tags/status` — sync-metadata read | `failed to read tag sync status` | same |
+
+The classifier inspects wrapped causes, not error text. A nil tag provider or
+sync service remains a **500** configuration failure. The public contract is
+[API Specification — Internal error contract](../../docs-site/openapi.md#internal-error-contract).
+
 ---
 
 ## Sync triggers (Koku Celery)

@@ -26,6 +26,12 @@ exclusion list does not know about. Transport mirrors tag sync
   compiled defaults, logged at warn; evaluation never errors on sync.
   No receiver-side TTL — the koku 6h beat safety net bounds staleness on
   the sender side.
+- **HTTP failure contract**: after authentication and request validation, a
+  retryable dependency failure answers **503** with
+  `{"status":"error","message":"failed to sync cost groups"}`; every other
+  failure answers **500** with the same body. A nil sync service remains
+  **500**. The classifier inspects wrapped causes, not error text. See
+  [API Specification — Internal error contract](../../docs-site/openapi.md#internal-error-contract).
 
 ## Ops
 

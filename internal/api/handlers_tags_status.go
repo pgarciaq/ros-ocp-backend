@@ -44,7 +44,11 @@ func GetTagsStatus(c echo.Context) error {
 	if err != nil {
 		hlog := requestLogger(c, orgID)
 		hlog.Errorf("tag status failed: %v", err)
-		return c.JSON(http.StatusInternalServerError, echo.Map{
+		status := http.StatusInternalServerError
+		if dependencyUnavailable(err) {
+			status = http.StatusServiceUnavailable
+		}
+		return c.JSON(status, echo.Map{
 			"status":  "error",
 			"message": "failed to read tag status",
 		})
@@ -61,7 +65,11 @@ func GetTagsStatus(c echo.Context) error {
 		if err != nil {
 			hlog := requestLogger(c, orgID)
 			hlog.Errorf("tag sync status failed: %v", err)
-			return c.JSON(http.StatusInternalServerError, echo.Map{
+			status := http.StatusInternalServerError
+			if dependencyUnavailable(err) {
+				status = http.StatusServiceUnavailable
+			}
+			return c.JSON(status, echo.Map{
 				"status":  "error",
 				"message": "failed to read tag sync status",
 			})
