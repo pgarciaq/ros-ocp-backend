@@ -235,6 +235,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Cluster detail keeps nested namespace errors in their own class
+  ([#1225](https://github.com/pgarciaq/ros-ocp-backend/issues/1225)):**
+  `GET /clusters/{cluster}` flattened every namespace-read failure to `503
+  unable to fetch cluster`. A malformed namespace value such as
+  `start_date=abc` now returns the same `400` body as `GET /namespaces`; an
+  actual namespace-row read failure remains `503` with the distinct message
+  `unable to fetch cluster namespaces`, so a client can tell a bad filter from
+  an unavailable store. `clusterNamespaces`, its return contract,
+  `namespaces_limit`, and every other route's error mapping are unchanged.
+
 - **Hourly `days` rejects malformed values instead of changing the window
   ([#1220](https://github.com/pgarciaq/ros-ocp-backend/issues/1220)):** the VM
   hourly-activity and node hourly-utilization routes treated a present

@@ -1,6 +1,6 @@
 # Savings estimations
 
-2026-12-17
+> **Last verified:** 2026-12-23
 
 !!! info "Quick Facts"
     **Fleet savings API:** `GET /api/cost-management/v1/recommendations/openshift/savings-summary`  
@@ -273,7 +273,11 @@ single-valued and either spelling selects it: `filter[term]=short` and
 `filter[exact:term]=short` are the same request, while two disagreeing values
 (or a repeated `filter[term]`) answer `400`. Excluding the projected term leaves
 an empty `namespaces[]` — the projection and the subtraction cannot both hold. An unknown coordinate is `404`; an alias
-matching more than one cluster is a `400` naming the count.
+matching more than one cluster is a `400` naming the count. Namespace-read
+failures keep their own classes: a malformed namespace parameter such as
+`start_date=abc` answers the namespace list's `400` (`invalid start_date format,
+use YYYY-MM-DD`), while a failed namespace-row read answers `503` with
+`unable to fetch cluster namespaces`.
 
 ## RBAC grain
 

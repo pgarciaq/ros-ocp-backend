@@ -242,6 +242,11 @@ Container and namespace lists still use flat date params (not Koku time-scope fi
 
 Defaults to the current calendar month when omitted.
 
+The cluster detail's nested `namespaces[]` read uses the same date mapping. A malformed
+value such as `start_date=abc` returns the namespace list's `400` body, not the cluster
+lookup's `503`. A genuine namespace-row read failure remains `503` with message
+`unable to fetch cluster namespaces` (#1225).
+
 ## Response format
 
 ```

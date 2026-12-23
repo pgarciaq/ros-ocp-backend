@@ -297,8 +297,7 @@ func GetClusterDetail(c echo.Context) error {
 	namespacesLimit := clusterNamespacesLimit(c)
 	namespaces, namespacesTotal, nsErr := clusterNamespaces(ctx, c, orgID, userPerms, clusterUUID, engineProfile, termProfile, namespacesLimit)
 	if nsErr != nil {
-		hlog.Errorf("cluster detail namespaces failed: %v", nsErr)
-		return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to fetch cluster"})
+		return respondClusterFilterScopeError(c, nsErr, "unable to fetch cluster namespaces")
 	}
 
 	resp := ClusterDetailResponse{

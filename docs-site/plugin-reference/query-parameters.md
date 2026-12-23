@@ -194,7 +194,11 @@ coordinate and a filter must name the same one cluster; naming a second one is
 the shared ambiguous `400`. Namespace-scoped filters on the detail route
 (`filter[project]`, `filter[idle_state]`, `filter[category]`, tag filters)
 narrow `namespaces[]` and `namespaces_total` only — the cluster scalars stay the
-`engine`/`term`/`filter[stale]` projection.
+`engine`/`term`/`filter[stale]` projection. The nested namespace read also uses
+the namespace list's date validation: `start_date=abc` answers the same `400`
+body (`invalid start_date format, use YYYY-MM-DD`) rather than a server error.
+A genuine failure to read the namespace rows remains a `503` with message
+`unable to fetch cluster namespaces`.
 
 The **single-object and per-cluster history** routes read the same three modes
 and compose them identically:
