@@ -11,6 +11,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	libtypes "github.com/redhatinsights/ros-ocp-backend/librobne/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -870,4 +871,225 @@ func recMap(recs []ContainerRec) map[string]ContainerRec {
 		m[r.Term+"/"+r.Engine] = r
 	}
 	return m
+}
+
+// #1234: BH namespace detail enrichment must use one page-scoped aggregate
+// keyed by (cluster_uuid, namespace), and only business_hours OOM evidence.
+func TestEnrichNativeNamespaceResultsWithBusinessHours_OOMPageScopedKeying(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	enableBusinessHoursForTest(t)
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	// Counts 1, 3, and 5 must stay distinct: a max of 2.0 would clamp the
+	// count-3 and count-5 bumps to the same 2.0x value.
+	t.Setenv("ROS_OOM_MAX_BUMP", "5.0")
+	config.ResetForTest()
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-bh-ns-oom-page-" + t.Name()
+	seedWeekdayBHSchedule(t, pool, orgID)
+	end := testutil.BaseDate.AddDate(0, 0, 6)
+	clusterA := testutil.TestClusterUUID
+	clusterB := "22222222-2222-2222-2222-222222222222"
+	const sharedNamespace = "shared-ns"
+
+	seedNamespaceDigestSeriesForOOMKey(t, pool, orgID, clusterA, sharedNamespace, 500, 20, 400000, 1024, digestScheduleBusinessHours)
+	seedNamespaceDigestSeriesForOOMKey(t, pool, orgID, clusterB, sharedNamespace, 500, 20, 800000, 2048, digestScheduleBusinessHours)
+
+	// Cluster A: business-hours OOM count 1. Cluster B: distinct BH OOM
+	// count 3, plus an all-hours-only count 5 that the BH aggregate must not
+	// read. Both BH bumps must be observable and distinguishable.
+	testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+		BucketDate: end, OrgID: orgID, ClusterUUID: clusterA,
+		Namespace: sharedNamespace, Workload: testutil.TestWorkload,
+		WorkloadType: testutil.TestWorkloadType, ContainerName: testutil.TestContainer,
+		OOMCountSum: 1, ScheduleType: digestScheduleBusinessHours,
+	})
+	testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+		BucketDate: end, OrgID: orgID, ClusterUUID: clusterB,
+		Namespace: sharedNamespace, Workload: testutil.TestWorkload,
+		WorkloadType: testutil.TestWorkloadType, ContainerName: testutil.TestContainer,
+		OOMCountSum: 3, ScheduleType: digestScheduleBusinessHours,
+	})
+	testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+		BucketDate: end, OrgID: orgID, ClusterUUID: clusterB,
+		Namespace: sharedNamespace, Workload: testutil.TestWorkload,
+		WorkloadType: testutil.TestWorkloadType, ContainerName: testutil.TestContainer,
+		OOMCountSum: 5, ScheduleType: digestScheduleAllHours,
+	})
+
+	terms, err := LoadTermConfigCached(ctx, pool, orgID, "namespace")
+	require.NoError(t, err)
+	sizing, err := ResolveNamespaceSizingThresholds(ctx, pool, orgID)
+	require.NoError(t, err)
+
+	pageKeys := []PageNamespaceDigestKey{
+		{ClusterUUID: clusterA, Namespace: sharedNamespace},
+		{ClusterUUID: clusterB, Namespace: sharedNamespace},
+	}
+	raw, err := queryNamespaceDigestsByScheduleForNamespaces(ctx, pool, orgID, pageKeys, testutil.BaseDate, end, digestScheduleBusinessHours)
+	require.NoError(t, err)
+	nsKey := namespaceKey{Namespace: sharedNamespace}
+	baselineA := recommendNamespaceStream(raw[clusterA][nsKey], terms, sizing, OOMConfig{})
+	baselineB := recommendNamespaceStream(raw[clusterB][nsKey], terms, sizing, OOMConfig{})
+	baseAMem := bhNamespaceStreamMem(t, baselineA)
+	baseBMem := bhNamespaceStreamMem(t, baselineB)
+	expectedA := libtypes.ApplyOOMBumpScaled(baseAMem, 1, 0.50, 5.0)
+	expectedB := libtypes.ApplyOOMBumpScaled(baseBMem, 3, 0.50, 5.0)
+	require.Greater(t, expectedA, baseAMem, "fixture must make cluster A's OOM bump observable")
+	require.Greater(t, expectedB, baseBMem, "fixture must make cluster B's OOM bump observable")
+	require.NotEqual(t, expectedA, expectedB, "fixture must make the two cluster bumps distinguishable")
+
+	native := []model.NativeNamespaceResult{
+		nativeNamespaceForBHOOM(clusterA, sharedNamespace),
+		nativeNamespaceForBHOOM(clusterB, sharedNamespace),
+	}
+	require.NoError(t, EnrichNativeNamespaceResultsWithBusinessHours(ctx, pool, orgID, native))
+
+	gotA := nativeNamespaceBHMem(t, native[0], "short_term", "cost")
+	gotB := nativeNamespaceBHMem(t, native[1], "short_term", "cost")
+	assert.Equal(t, expectedA, gotA, "cluster A must receive its business_hours OOM aggregate")
+	assert.Equal(t, expectedB, gotB,
+		"cluster B must receive its own BH OOM count, not cluster A's and not its all-hours count")
+	assert.NotEqual(t, libtypes.ApplyOOMBumpScaled(baseBMem, 1, 0.50, 5.0), gotB,
+		"same namespace name in cluster B must not inherit cluster A's OOM evidence")
+	assert.NotEqual(t, libtypes.ApplyOOMBumpScaled(baseBMem, 5, 0.50, 5.0), gotB,
+		"business_hours enrichment must not read cluster B's all-hours OOM evidence")
+}
+
+func TestRecommendNamespaceStream_OOMBumpAndClamp(t *testing.T) {
+	day := testutil.BaseDate
+	mkRows := func(oom int64) []DigestRow {
+		return []DigestRow{{
+			BucketDate:       day,
+			CPURequestP50MC:  1000,
+			CPURequestP95MC:  1000,
+			CPUUsageP50MC:    500,
+			CPUUsageP95MC:    500,
+			CPUUsageMeanMC:   500,
+			MemRequestP50KiB: 100000,
+			MemRequestP95KiB: 100000,
+			MemRequestP98KiB: 100000,
+			MemRequestP99KiB: 100000,
+			MemUsageP50KiB:   100000,
+			MemUsageP95KiB:   100000,
+			MemUsageP98KiB:   100000,
+			MemUsageP99KiB:   100000,
+			MemUsageMaxKiB:   100000,
+			MemUsageMeanKiB:  100000,
+			SampleCount:      96,
+			OOMCountSum:      oom,
+		}}
+	}
+	terms := []TermConfig{{Name: "short", WindowDays: 1, MinDataDays: 1}}
+	th := DefaultNamespaceSizingThresholds()
+	th.MinMargin = 1.0
+	th.MaxMargin = 1.0
+	th.LimitMultiplier = 1.0
+	th.MemFloorKiB = 0
+
+	baseline := recommendNamespaceStream(mkRows(0), terms, th, OOMConfig{BaseBump: 0.50, MaxBump: 2.0})
+	bumped := recommendNamespaceStream(mkRows(1), terms, th, OOMConfig{BaseBump: 0.50, MaxBump: 2.0})
+	clamped := recommendNamespaceStream(mkRows(1), terms, th, OOMConfig{BaseBump: 0.50, MaxBump: 0.5})
+
+	assert.Equal(t, int64(100000), bhNamespaceStreamMem(t, baseline))
+	assert.Equal(t, int64(150000), bhNamespaceStreamMem(t, bumped),
+		"base 0.50/max 2.0 with count 1 must apply 1.5x")
+	assert.Equal(t, int64(100000), bhNamespaceStreamMem(t, clamped),
+		"max below 1.0 must clamp to 1.0 instead of shrinking memory")
+}
+
+func seedNamespaceDigestSeriesForOOMKey(
+	t *testing.T,
+	pool *pgxpool.Pool,
+	orgID, clusterUUID, namespaceName string,
+	baseCPU, cpuStep, baseMem, memStep int64,
+	scheduleType string,
+) {
+	t.Helper()
+	ctx := context.Background()
+	for i := 0; i < 7; i++ {
+		bucketDate := testutil.BaseDate.AddDate(0, 0, i)
+		testutil.EnsureMonthlyPartition(t, pool, "daily_namespace_digests", bucketDate)
+		cpuVal := baseCPU + int64(i)*cpuStep
+		memVal := baseMem + int64(i)*memStep
+		_, err := pool.Exec(ctx, `
+			INSERT INTO daily_namespace_digests (
+				bucket_date, org_id, cluster_uuid, namespace, schedule_type,
+				cpu_request_p50_mc, cpu_request_p60_mc, cpu_request_p95_mc, cpu_request_p99_mc,
+				cpu_usage_p50_mc, cpu_usage_p60_mc, cpu_usage_p95_mc, cpu_usage_p98_mc, cpu_usage_p99_mc, cpu_usage_max_mc,
+				memory_request_p50_kib, memory_request_p60_kib, memory_request_p95_kib,
+				memory_usage_p50_kib, memory_usage_p60_kib, memory_usage_p95_kib, memory_usage_p98_kib, memory_usage_p99_kib, memory_usage_max_kib,
+				cpu_usage_mean_mc, memory_usage_mean_kib, sample_count
+			) VALUES (
+				$1, $2, $3, $4, $5::digest_schedule_type,
+				$6, $7, $8, $9,
+				$10, $11, $12, $13, $14, $15,
+				$16, $17, $18,
+				$19, $20, $21, $22, $23, $24,
+				$25, $26, $27
+			)
+			ON CONFLICT (org_id, cluster_uuid, namespace, bucket_date, schedule_type)
+			DO UPDATE SET cpu_usage_p95_mc = EXCLUDED.cpu_usage_p95_mc`,
+			bucketDate, orgID, clusterUUID, namespaceName, scheduleType,
+			cpuVal-20, cpuVal-10, cpuVal+10, cpuVal+20,
+			cpuVal-10, cpuVal, cpuVal+10, cpuVal+15, cpuVal+18, cpuVal+25,
+			memVal-1024, memVal-512, memVal+512,
+			memVal-512, memVal, memVal+512, memVal+768, memVal+900, memVal+1024,
+			cpuVal-5, memVal-256, int64(96),
+		)
+		require.NoError(t, err)
+	}
+}
+
+func nativeNamespaceForBHOOM(clusterUUID, namespaceName string) model.NativeNamespaceResult {
+	return model.NativeNamespaceResult{
+		ID:          model.NativeNamespaceID(clusterUUID, namespaceName),
+		ClusterUUID: clusterUUID,
+		Project:     namespaceName,
+		Recommendations: map[string]any{
+			"short_term": model.TermRecommendation{
+				Cost:        &model.EngineRecommendation{},
+				Performance: &model.EngineRecommendation{},
+			},
+		},
+	}
+}
+
+func bhNamespaceStreamMem(t *testing.T, byTerm map[string]map[string]BusinessHoursEngineResult) int64 {
+	t.Helper()
+	const (
+		termKey = "short_term"
+		profile = "cost"
+	)
+	engines, ok := byTerm[termKey]
+	require.True(t, ok, "missing term %s", termKey)
+	bh, ok := engines[profile]
+	require.True(t, ok, "missing profile %s", profile)
+	require.Empty(t, bh.Reason)
+	require.NotNil(t, bh.MemRequestKiB)
+	return *bh.MemRequestKiB
+}
+
+func nativeNamespaceBHMem(t *testing.T, result model.NativeNamespaceResult, termKey, profile string) int64 {
+	t.Helper()
+	raw, ok := result.Recommendations[termKey]
+	require.True(t, ok, "missing term %s", termKey)
+	term, ok := raw.(model.TermRecommendation)
+	require.True(t, ok)
+	var eng *model.EngineRecommendation
+	switch profile {
+	case "cost":
+		eng = term.Cost
+	case "performance":
+		eng = term.Performance
+	default:
+		t.Fatalf("unknown profile %s", profile)
+	}
+	require.NotNil(t, eng)
+	require.NotNil(t, eng.BusinessHours)
+	require.NotNil(t, eng.BusinessHours.MemRequestKiB)
+	return *eng.BusinessHours.MemRequestKiB
 }

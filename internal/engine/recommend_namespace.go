@@ -12,6 +12,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	libns "github.com/redhatinsights/ros-ocp-backend/librobne/namespace"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
 )
 
@@ -103,6 +104,18 @@ func recommendNamespaces(
 		return nil, err
 	}
 
+	// Namespace OOM evidence lives in the container digest stream. Read the
+	// same schedule only; an empty aggregate is valid zero evidence, while
+	// query/scan/iteration failures must not become a silent no-OOM result.
+	oomCounts, err := pgdigest.ReadNamespaceOOMCountsBySchedule(
+		ctx, pool, orgID, clusterUUID, start, end, scheduleType,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load namespace OOM counts schedule_type=%s: %w", scheduleType, err)
+	}
+	libns.MergeOOMCounts(grouped, oomCounts)
+
+	oomCfg := OOMBumpParams()
 	now := time.Now().UTC()
 	return RecommendNamespaces(ctx, grouped, NamespaceEngineConfig{
 		OrgID:               orgID,
@@ -111,6 +124,8 @@ func recommendNamespaces(
 		ScheduleType:        scheduleType,
 		Terms:               terms,
 		Sizing:              sizingThresholds,
+		OOMBaseBump:         oomCfg.BaseBump,
+		OOMMaxBump:          oomCfg.MaxBump,
 		Now:                 now,
 		StalenessThreshold:  StalenessThreshold(),
 		ClusterLastReported: loadClusterLastReportedAt(ctx, pool, orgID, clusterUUID),

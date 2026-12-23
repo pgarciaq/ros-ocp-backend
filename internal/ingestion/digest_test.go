@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
+	libcsv "github.com/redhatinsights/ros-ocp-backend/librobne/csv"
 )
 
 func TestComputeDigest(t *testing.T) {
@@ -545,6 +546,130 @@ func TestGroupCSVRows_BusinessHours_ParallelGroups(t *testing.T) {
 		assert.Equal(t, ScheduleTypeBusinessHours, k.ScheduleType)
 		assert.Len(t, bhGroups[k], 1, "off-hours row skipped when off_hours_weight=0")
 	}
+}
+
+func TestGroupCSVRowsForStream_NonFiniteWeightExcluded(t *testing.T) {
+	day := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
+	rows := []MetricRow{
+		{IntervalStart: day.Add(15 * time.Hour), Namespace: "ns1", WorkloadName: "wl", WorkloadType: "deployment", ContainerName: "c1"},
+	}
+	groups := GroupCSVRowsForStream(
+		rows, "org1", "cluster-1", ScheduleTypeBusinessHours,
+		func(MetricRow) float64 { return math.NaN() },
+	)
+	assert.Empty(t, groups, "a NaN weight is not positive and must not retain the row")
+}
+
+func TestGroupNamespaceCSVRowsForStream_NonFiniteWeightExcluded(t *testing.T) {
+	day := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
+	rows := []NamespaceMetricRow{
+		{IntervalStart: day.Add(15 * time.Hour), Namespace: "ns1"},
+	}
+	groups := GroupNamespaceCSVRowsForStream(
+		rows, "org1", "cluster-1", ScheduleTypeBusinessHours,
+		func(NamespaceMetricRow) float64 { return math.NaN() },
+	)
+	assert.Empty(t, groups, "a NaN weight is not positive and must not retain the row")
+}
+
+// TestBusinessHoursOOM_ServerCLIParity pins the production contract that
+// exposed the final-review divergence: server BH grouping drops weight<=0
+// rows before digest construction, so a zero-weight off-hours OOM on a
+// retained container/day must be absent from both the server digest and the
+// CLI's persisted BH container digest.
+func TestBusinessHoursOOM_ServerCLIParity(t *testing.T) {
+	day := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC) // Tuesday
+	inHours := day.Add(15 * time.Hour)                 // 10:00 America/New_York
+	zeroWeightOOM := day.Add(23 * time.Hour)           // 18:00 America/New_York
+	rows := []MetricRow{
+		{
+			IntervalStart: inHours, IntervalEnd: inHours.Add(time.Hour),
+			Namespace: "ns1", WorkloadName: "api", WorkloadType: "deployment",
+			ContainerName: "app", OOMCount: 0,
+		},
+		{
+			IntervalStart: zeroWeightOOM, IntervalEnd: zeroWeightOOM.Add(time.Hour),
+			Namespace: "ns1", WorkloadName: "api", WorkloadType: "deployment",
+			ContainerName: "app", OOMCount: 5,
+		},
+	}
+	sched := weekdaySchedule() // 08:00-17:00 America/New_York, off_hours_weight=0
+
+	serverGroups := GroupCSVRowsForStream(
+		rows, "org1", "cluster-1", ScheduleTypeBusinessHours,
+		BusinessHoursRowWeightFn(sched),
+	)
+	require.Len(t, serverGroups, 1, "the in-hours sample retains the container/day")
+	var serverOOM int64
+	for key, samples := range serverGroups {
+		require.Len(t, samples, 1, "the zero-weight off-hours row is dropped before digest construction")
+		serverOOM = ComputeContainerDigestWeighted(
+			key, samples, BusinessHoursSampleWeightFn(sched),
+		).OOMCountSum
+	}
+	assert.Equal(t, int64(0), serverOOM,
+		"server BH digest must exclude the zero-weight off-hours OOM")
+
+	cliDigests, _, err := libcsv.DailyDigestsWeighted(rows, func(t time.Time) float64 {
+		return bhschedule.ScheduleWeight(t, sched)
+	})
+	require.NoError(t, err)
+	require.Len(t, cliDigests, 1, "the in-hours sample retains the CLI container/day")
+	assert.Equal(t, int64(0), cliDigests[0].Row.OOMCountSum,
+		"CLI persisted BH digest must exclude the zero-weight off-hours OOM")
+	assert.Equal(t, serverOOM, cliDigests[0].Row.OOMCountSum,
+		"server and CLI BH OOM evidence must match for the same rows and schedule")
+}
+
+// TestBusinessHoursOOM_ServerCLIParity_NonFiniteWeight pins the same
+// positive-weight contract for a non-finite off-hours weight: NaN must not be
+// retained by the server's grouping while the CLI's `w > 0` retention drops
+// it. The direct expected values are one retained server sample and zero OOM
+// on both paths; the old `w <= 0` server guard retained the NaN row and
+// produced server OOM 5 versus CLI 0.
+func TestBusinessHoursOOM_ServerCLIParity_NonFiniteWeight(t *testing.T) {
+	day := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC) // Tuesday
+	inHours := day.Add(15 * time.Hour)                 // 10:00 America/New_York
+	nanWeightOOM := day.Add(23 * time.Hour)            // 18:00 America/New_York
+	rows := []MetricRow{
+		{
+			IntervalStart: inHours, IntervalEnd: inHours.Add(time.Hour),
+			Namespace: "ns1", WorkloadName: "api", WorkloadType: "deployment",
+			ContainerName: "app", OOMCount: 0,
+		},
+		{
+			IntervalStart: nanWeightOOM, IntervalEnd: nanWeightOOM.Add(time.Hour),
+			Namespace: "ns1", WorkloadName: "api", WorkloadType: "deployment",
+			ContainerName: "app", OOMCount: 5,
+		},
+	}
+	sched := weekdaySchedule() // 08:00-17:00 America/New_York
+	sched.OffHoursWeight = math.NaN()
+
+	serverGroups := GroupCSVRowsForStream(
+		rows, "org1", "cluster-1", ScheduleTypeBusinessHours,
+		BusinessHoursRowWeightFn(sched),
+	)
+	require.Len(t, serverGroups, 1, "the in-hours sample retains the container/day")
+	var serverOOM int64
+	for key, samples := range serverGroups {
+		require.Len(t, samples, 1, "the NaN-weight off-hours row is dropped before digest construction")
+		serverOOM = ComputeContainerDigestWeighted(
+			key, samples, BusinessHoursSampleWeightFn(sched),
+		).OOMCountSum
+	}
+	assert.Equal(t, int64(0), serverOOM,
+		"server BH digest must exclude the NaN-weight off-hours OOM")
+
+	cliDigests, _, err := libcsv.DailyDigestsWeighted(rows, func(t time.Time) float64 {
+		return bhschedule.ScheduleWeight(t, sched)
+	})
+	require.NoError(t, err)
+	require.Len(t, cliDigests, 1, "the in-hours sample retains the CLI container/day")
+	assert.Equal(t, int64(0), cliDigests[0].Row.OOMCountSum,
+		"CLI persisted BH digest must exclude the NaN-weight off-hours OOM")
+	assert.Equal(t, serverOOM, cliDigests[0].Row.OOMCountSum,
+		"server and CLI BH OOM evidence must match for the same rows and schedule")
 }
 
 func TestGroupCSVRows_ScheduleDisabled_OnlyAllHours(t *testing.T) {

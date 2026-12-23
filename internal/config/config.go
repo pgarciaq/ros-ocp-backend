@@ -608,12 +608,25 @@ func migrateLegacyStaleCleanupDaysEnv() {
 	}
 }
 
+// LoadDotenv loads .env from the current working directory into the process
+// environment when present. Existing environment variables are not overridden.
+// Server startup and CLI preflight both call this so they validate the same
+// values before Viper coercion.
+func LoadDotenv() {
+	_ = godotenv.Load()
+}
+
 func initConfig() {
-	_ = godotenv.Load() // loads .env into process environment if present; no-op otherwise
+	LoadDotenv()
 	// #1235: validate raw VM pins before Viper coerces them. A malformed value
 	// must name the variable and its accepted range, not disappear into the
 	// generic "cannot unmarshal configuration" failure below.
 	if err := vmsettings.ValidateEnvValues(os.LookupEnv); err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	// #1234: validate raw OOM pins before Viper coerces them. This is the
+	// single validation path for server startup and the CLI.
+	if err := ValidateOOMBumpEnv(); err != nil {
 		log.Fatalf("config: %v", err)
 	}
 	migrateLegacyStaleCleanupDaysEnv()

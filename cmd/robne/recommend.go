@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/container"
@@ -369,6 +370,16 @@ func loadPathADigests(ctx context.Context, q pgdigest.Querier, fl *fileLoad, sta
 			return fmt.Errorf("no namespace digest rows for org_id=%s cluster_uuid=%s", orgID, cluster)
 		}
 		fl.namespaceGrouped = grouped
+		// #1234: namespace OOM evidence lives in the container digest
+		// stream; read it whenever namespace output is selected, even when
+		// the container/quota plugins are not.
+		oomCounts, err := pgdigest.ReadNamespaceOOMCountsBySchedule(
+			ctx, q, orgID, cluster, start, end, pgdigest.ScheduleAllHours,
+		)
+		if err != nil {
+			return fmt.Errorf("load namespace OOM counts schedule_type=%s: %w", pgdigest.ScheduleAllHours, err)
+		}
+		namespace.MergeOOMCounts(fl.namespaceGrouped, oomCounts)
 	}
 	if businessHoursEnabled(fl.cfg) {
 		fl.bhEnabled = true
@@ -390,6 +401,15 @@ func loadPathADigests(ctx context.Context, q pgdigest.Querier, fl *fileLoad, sta
 				return err
 			}
 			fl.namespaceBHGrouped = bhNS
+			// BH namespace OOM comes only from the BH container stream;
+			// the all-hours aggregate must not leak in.
+			oomCounts, err := pgdigest.ReadNamespaceOOMCountsBySchedule(
+				ctx, q, orgID, cluster, start, end, pgdigest.ScheduleBusinessHours,
+			)
+			if err != nil {
+				return fmt.Errorf("load namespace OOM counts schedule_type=%s: %w", pgdigest.ScheduleBusinessHours, err)
+			}
+			namespace.MergeOOMCounts(fl.namespaceBHGrouped, oomCounts)
 		}
 	}
 	// Node digests are also the GPU card inventory (#1167 S15-01): a
@@ -668,6 +688,16 @@ type loadedConfig struct {
 
 func loadRecommendConfig(f commonFlags) (loadedConfig, error) {
 	var out loadedConfig
+	// #1234: GetConfig() loads .env in initConfig, so the CLI preflight must
+	// observe the same values before validation. Otherwise a .env-only invalid
+	// pin bypasses this returned-error path and exits through log.Fatalf when
+	// the CLI later builds an engine config.
+	config.LoadDotenv()
+	// Surface raw OOM env validation as a normal CLI error before any
+	// config.GetConfig() call can exit the process via log.Fatalf.
+	if err := config.ValidateOOMBumpEnv(); err != nil {
+		return out, err
+	}
 	env, err := overlayEnvFromOS(f.noUserConfig)
 	if err != nil {
 		return out, err
@@ -754,6 +784,28 @@ func loadFiles(f commonFlags) (fileLoad, error) {
 		if ds.MaxEnd.After(maxEnd) {
 			maxEnd = ds.MaxEnd
 		}
+	}
+	if wantNS {
+		// Namespace-only runs do not build container digests, but their default
+		// clock must still see the raw container rows' newest interval end.
+		// Otherwise adding the container plugin changes now and every
+		// time-dependent namespace result even though the OOM evidence matches.
+		if !needContainerDigests {
+			for _, r := range csvLoaded.Rows {
+				end := r.IntervalEnd
+				if end.IsZero() {
+					end = r.IntervalStart
+				}
+				if maxEnd.IsZero() || end.After(maxEnd) {
+					maxEnd = end
+				}
+			}
+		}
+		// #1234: raw container rows are the OOM evidence source. Aggregate
+		// independently of container-plugin selection so namespace-only runs
+		// match container-plus-namespace runs.
+		namespace.MergeOOMCounts(out.namespaceGrouped,
+			csv.NamespaceOOMCountsByDay(csvLoaded.Rows, nil))
 	}
 	if err := loadBusinessHoursDigests(&out, csvLoaded); err != nil {
 		return out, err
@@ -1114,9 +1166,9 @@ func recommendNamespaces(fl fileLoad) ([]namespace.NamespaceRec, error) {
 	return recommendNamespacesWithSchedule(fl, fl.namespaceGrouped, namespace.ScheduleAllHours)
 }
 
-func recommendNamespacesWithSchedule(fl fileLoad, grouped map[namespace.NamespaceKey][]types.DigestRow, scheduleType string) ([]namespace.NamespaceRec, error) {
+func (fl fileLoad) namespaceEngineConfig(scheduleType string) namespace.NamespaceEngineConfig {
 	ec := engineConfigFromFile(fl.cfg, fl.orgID, fl.clusterID, fl.now)
-	cfg := namespace.NamespaceEngineConfig{
+	return namespace.NamespaceEngineConfig{
 		OrgID:              fl.orgID,
 		ClusterUUID:        fl.clusterID,
 		End:                fl.now,
@@ -1125,7 +1177,13 @@ func recommendNamespacesWithSchedule(fl fileLoad, grouped map[namespace.Namespac
 		Sizing:             ec.Sizing,
 		Now:                fl.now,
 		StalenessThreshold: ec.StalenessThreshold,
+		OOMBaseBump:        ec.OOMBaseBump,
+		OOMMaxBump:         ec.OOMMaxBump,
 	}
+}
+
+func recommendNamespacesWithSchedule(fl fileLoad, grouped map[namespace.NamespaceKey][]types.DigestRow, scheduleType string) ([]namespace.NamespaceRec, error) {
+	cfg := fl.namespaceEngineConfig(scheduleType)
 	for _, rows := range grouped {
 		for _, row := range rows {
 			if cfg.ClusterLastReported.IsZero() || row.BucketDate.After(cfg.ClusterLastReported) {
@@ -1199,6 +1257,12 @@ func loadBusinessHoursDigests(fl *fileLoad, csvLoaded csv.LoadResult) error {
 			return err
 		}
 		fl.namespaceBHGrouped = toNamespaceKeys(grouped)
+		// #1234: retain container/days by BH weight, but only positive-weight
+		// samples contribute OOM evidence, matching server BH ingestion. Raw
+		// container rows are independent of whether the container plugin is
+		// selected.
+		namespace.MergeOOMCounts(fl.namespaceBHGrouped,
+			csv.NamespaceOOMCountsByDay(csvLoaded.Rows, weightFn))
 	}
 	if pluginEnabled(fl.plugins, "node") {
 		th := node.DefaultThresholdSettings()

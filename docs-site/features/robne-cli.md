@@ -1,6 +1,6 @@
 # robne CLI — Standalone Offline/Batch Recommendations
 
-> **Last verified:** 2026-12-22
+> **Last verified:** 2026-12-23
 
 !!! success "Status: Phase 1, 2a, container pgdigest INSERT/SELECT, 2b stdout, 2c other-entity rec upsert, other-entity digest INSERT, other-entity Path A SELECT, snapshot stdout, business hours, Phase 3 `diff` / container `explain`, other-entity `explain`, `robne version`, and HCP fleet-capacity ([#700](https://github.com/pgarciaq/ros-ocp-backend/issues/700)) shipped"
     Parent issue: [#99](https://github.com/pgarciaq/ros-ocp-backend/issues/99).
@@ -270,7 +270,7 @@ Unknown keys are errors. Omitted keys use librobne compiled defaults. **Default 
 
 Every `terms:` / `plugin_terms.container` entry must name `replica_target_utilization_pct` in **10..95**; an omitted field decodes to `0` and is a validation error naming the field and range. Non-container `plugin_terms` entries (VM, PVC, …) do not compute replicas and may omit it.
 
-**Business hours** (`business_hours:`) is cluster-wide YAML, not a `--plugins` name and not Settings JSON nesting. Omit the key for compiled default off. When `enabled: true`, robne always keeps an unweighted `all_hours` stream and adds a second `business_hours` stream (sample `interval_start` vs the YAML window in the YAML IANA zone; `--now` does not classify hours). JSON `version` is **10** for container/namespace BH siblings (`business_hours_recommendations`, `business_hours_namespace_recommendations`) and **11** when node, gpu, or vm is also on ([#487](https://github.com/pgarciaq/ros-ocp-backend/issues/487)). Node/GPU/timeslicing/VM keys (`business_hours_node_recommendations`, `business_hours_gpu_recommendations`, `business_hours_gpu_timeslicing_recommendations`, `business_hours_vm_recommendations`) are **full CLI DTOs** — not the product thin nest. Arrays, never `null`; omit a key when that plugin is off; empty after weighting is still `[]` (never copy all-hours into a BH key). BH rows with sizing set `notification_codes` to **79** / **80** / **81** / **82** only ([#492](https://github.com/pgarciaq/ros-ocp-backend/issues/492)); all-hours siblings omit the key. `container_recommendations` / `namespace_recommendations` stay all_hours. `--format csv` / `table` is a hard error (one entity and one schedule stream — use JSON). Overnight (`end_time < start_time`) is allowed; the window is local wall clock in the YAML IANA zone (not elapsed duration; DST may skip or repeat an hour). Equal start/end is not. Invalid IANA timezone is an error. Overlay replaces the whole `business_hours:` key. YAML `business_hours` with explicit `--plugins node` / `gpu` / `vm` is **allowed**. Remaining entity YAML blocks (`node:`, `gpu:`, `pvc:`, `vm:`, `quota:`, `cluster-quota:`, `snapshot:`) stay errors until
+**Business hours** (`business_hours:`) is cluster-wide YAML, not a `--plugins` name and not Settings JSON nesting. Omit the key for compiled default off. When `enabled: true`, robne always keeps an unweighted `all_hours` stream and adds a second `business_hours` stream (sample `interval_start` vs the YAML window in the YAML IANA zone; `--now` does not classify hours). For OOM evidence, `all_hours` includes every sample; `business_hours` retains a container/day when any sample has positive schedule weight but only positive-weight samples contribute OOM. Zero-weight off-hours samples contribute no OOM, while positive `off_hours_weight` samples still contribute — the same rule as server BH ingestion, including CLI-persisted BH container digests. JSON `version` is **10** for container/namespace BH siblings (`business_hours_recommendations`, `business_hours_namespace_recommendations`) and **11** when node, gpu, or vm is also on ([#487](https://github.com/pgarciaq/ros-ocp-backend/issues/487)). Node/GPU/timeslicing/VM keys (`business_hours_node_recommendations`, `business_hours_gpu_recommendations`, `business_hours_gpu_timeslicing_recommendations`, `business_hours_vm_recommendations`) are **full CLI DTOs** — not the product thin nest. Arrays, never `null`; omit a key when that plugin is off; empty after weighting is still `[]` (never copy all-hours into a BH key). BH rows with sizing set `notification_codes` to **79** / **80** / **81** / **82** only ([#492](https://github.com/pgarciaq/ros-ocp-backend/issues/492)); all-hours siblings omit the key. `container_recommendations` / `namespace_recommendations` stay all_hours. `--format csv` / `table` is a hard error (one entity and one schedule stream — use JSON). Overnight (`end_time < start_time`) is allowed; the window is local wall clock in the YAML IANA zone (not elapsed duration; DST may skip or repeat an hour). Equal start/end is not. Invalid IANA timezone is an error. Overlay replaces the whole `business_hours:` key. YAML `business_hours` with explicit `--plugins node` / `gpu` / `vm` is **allowed**. Remaining entity YAML blocks (`node:`, `gpu:`, `pvc:`, `vm:`, `quota:`, `cluster-quota:`, `snapshot:`) stay errors until
 that entity’s settings schema unlocks — with one deliberate exception
 (#705, ADR-0346): `plugin_terms:` exposes **term windows per plugin** ahead of
 the full settings schemas. Each term-bearing plugin resolves independently —
@@ -287,6 +287,35 @@ documented term tables — VM short widened from 1 to 7 days, PVC medium from 7
 to 30 (clamped to available), and VM long-term withholds below its 15-day
 minimum. `--plugins node` / `gpu` / `pvc` / `vm` / `quota` / `cluster-quota` / `snapshot` / `hcp` use compiled defaults
 without unlocking those YAML blocks. Namespace has no reserved `namespace:` block — it reuses container `sizing` / `terms`. Pre-release rename (#700): the plugin spelling is `cluster-quota` (flag and YAML key); an old `cluster_quota:` YAML block now hard-errors on the unknown key — rename it. The JSON sibling key `cluster_quota_recommendations` keeps its stable snake_case spelling.
+
+### OOM feedback environment
+
+`robne` and the server resolve the same two environment variables through the
+same `internal/config` validator:
+
+| Variable | Default | Accepted range | Purpose |
+|----------|---------|----------------|---------|
+| `ROS_OOM_BASE_BUMP` | `0.15` | `(0, 1.0]` | Log-scaling factor for the post-OOM memory bump. |
+| `ROS_OOM_MAX_BUMP` | `1.60` | `[1.0, 5.0]` | Maximum memory bump multiplier after OOM kills. |
+
+They are environment settings, not `sizing:` or namespace-specific YAML keys.
+The CLI loads `.env` from the current directory without overriding an existing
+environment value, then validates the raw values before recommendation work. An
+invalid value fails the command with the variable name and accepted range
+instead of being silently replaced.
+
+Both container and namespace paths use these values:
+
+- Container sizing applies the logarithmic bump from the container's OOM count
+  in the term window.
+- Namespace sizing aggregates the **same schedule's** container OOM counts by
+  namespace and UTC day, sums them once per term, and applies one logarithmic
+  bump per term × cost/performance profile. `all_hours` and `business_hours`
+  evidence never mix, and BH does not fall back to all-hours.
+
+`librobne` itself is env-free: the CLI copies the resolved shared values into
+every engine config it builds. Library callers must pass the values explicitly;
+they are not read implicitly by `librobne`.
 
 How files stack (replace vs merge): [Config overlay](#config-overlay-yaml-and-rate-card).
 

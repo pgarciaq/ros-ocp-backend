@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/engine"
@@ -551,6 +553,12 @@ func engineConfigFromFile(cfg fileConfig, orgID, clusterUUID string, now time.Ti
 	}
 	ec.Sizing = sizingToEngine(cfg.Sizing)
 	ec.Idle = idleToEngine(cfg.Idle)
+	// #1234: env-pinned OOM multipliers are resolved by internal/config for
+	// both the server and the CLI. librobne stays env-free, so the CLI must
+	// copy the shared values into every engine config it builds.
+	shared := config.GetConfig()
+	ec.OOMBaseBump = shared.OOMBaseBump
+	ec.OOMMaxBump = shared.OOMMaxBump
 	if cfg.StalenessHours != nil {
 		ec.StalenessThreshold = time.Duration(*cfg.StalenessHours * float64(time.Hour))
 	}
@@ -688,8 +696,8 @@ func validateBusinessHours(cfg fileConfig) error {
 	}
 	if bh.OffHoursWeight != nil {
 		w := *bh.OffHoursWeight
-		if w < 0 || w > 1 {
-			return fmt.Errorf("business_hours.off_hours_weight must be in [0, 1], got %v", w)
+		if math.IsNaN(w) || math.IsInf(w, 0) || w < 0 || w > 1 {
+			return fmt.Errorf("business_hours.off_hours_weight must be a finite number in [0, 1], got %v", w)
 		}
 	}
 	if !*bh.Enabled {

@@ -4,8 +4,12 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	libtypes "github.com/redhatinsights/ros-ocp-backend/librobne/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -607,4 +611,210 @@ func TestApplyNamespaceSavingsEstimates_ClearsNoCostDataWhenPriced(t *testing.T)
 	}}
 	ApplyNamespaceSavingsEstimates(missing, cd, 730)
 	assert.Contains(t, missing[0].NotificationCodes, NotifNoCostData)
+}
+
+// #1234: namespace OOM evidence is aggregated from daily_container_digests
+// for the active schedule and applied once per namespace/term/profile.
+func TestRecommendAllNamespaces_OOMBumpFromContainerAggregate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+	config.ResetForTest()
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-ns-oom-all-" + t.Name()
+	end := testutil.BaseDate.AddDate(0, 0, 6)
+	seedNamespaceDigestSeriesForBH(t, pool, orgID, 500, 20, 400000, 1024, digestScheduleAllHours)
+
+	baseline, err := RecommendAllNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+	require.NoError(t, err)
+	baseRec := findNamespaceRec(baseline)
+	require.NotNil(t, baseRec)
+	require.Zero(t, baseRec.Expl.OOMCountSum)
+	require.False(t, baseRec.Expl.OOMBumpApplied)
+
+	// One late container OOM on the short-window day. The namespace digest
+	// rows are deliberately not touched.
+	testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+		BucketDate:    end,
+		OrgID:         orgID,
+		ClusterUUID:   testutil.TestClusterUUID,
+		Namespace:     testutil.TestNamespace,
+		Workload:      testutil.TestWorkload,
+		WorkloadType:  testutil.TestWorkloadType,
+		ContainerName: testutil.TestContainer,
+		OOMCountSum:   1,
+		ScheduleType:  digestScheduleAllHours,
+	})
+
+	after, err := RecommendAllNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+	require.NoError(t, err)
+	rec := findNamespaceRec(after)
+	require.NotNil(t, rec)
+	assert.Equal(t, int64(1), rec.Expl.OOMCountSum)
+	assert.True(t, rec.Expl.OOMBumpApplied)
+	expected := libtypes.ApplyOOMBumpScaled(baseRec.RecMemRequestKiB, 1, 0.50, 2.0)
+	assert.Equal(t, expected, rec.RecMemRequestKiB,
+		"base 0.50/max 2.0 with count 1 must apply the 1.5x bump, not compiled defaults")
+	assert.Greater(t, rec.RecMemRequestKiB, baseRec.RecMemRequestKiB)
+}
+
+func TestRecommendAllNamespaces_NoContainerRowsIsSuccess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+	config.ResetForTest()
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-ns-oom-empty-" + t.Name()
+	end := testutil.BaseDate.AddDate(0, 0, 6)
+	seedNamespaceDigestSeriesForBH(t, pool, orgID, 500, 20, 400000, 1024, digestScheduleAllHours)
+
+	recs, err := RecommendAllNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+	require.NoError(t, err, "missing container rows are zero OOM evidence, not an error")
+	require.NotEmpty(t, recs)
+	for _, rec := range recs {
+		assert.Zero(t, rec.Expl.OOMCountSum)
+		assert.False(t, rec.Expl.OOMBumpApplied)
+	}
+}
+
+func TestRecommendAllNamespaces_LateContainerOOMConverges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+	config.ResetForTest()
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-ns-oom-late-" + t.Name()
+	end := testutil.BaseDate.AddDate(0, 0, 6)
+	seedNamespaceDigestSeriesForBH(t, pool, orgID, 500, 20, 400000, 1024, digestScheduleAllHours)
+
+	before, err := RecommendAllNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+	require.NoError(t, err)
+	beforeRec := findNamespaceRec(before)
+	require.NotNil(t, beforeRec)
+	beforeDigestCount, beforeDigestMem := namespaceDigestFingerprint(ctx, t, pool, orgID)
+
+	// Late container-only arrival: the namespace digest table is unchanged.
+	testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+		BucketDate:    end,
+		OrgID:         orgID,
+		ClusterUUID:   testutil.TestClusterUUID,
+		Namespace:     testutil.TestNamespace,
+		Workload:      testutil.TestWorkload,
+		WorkloadType:  testutil.TestWorkloadType,
+		ContainerName: testutil.TestContainer,
+		OOMCountSum:   1,
+		ScheduleType:  digestScheduleAllHours,
+	})
+
+	after, err := RecommendAllNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+	require.NoError(t, err)
+	afterRec := findNamespaceRec(after)
+	require.NotNil(t, afterRec)
+	afterDigestCount, afterDigestMem := namespaceDigestFingerprint(ctx, t, pool, orgID)
+
+	assert.Equal(t, beforeDigestCount, afterDigestCount, "namespace digest row count must not change")
+	assert.Equal(t, beforeDigestMem, afterDigestMem, "namespace digest values must not change")
+	assert.Equal(t, int64(1), afterRec.Expl.OOMCountSum)
+	assert.Equal(t, libtypes.ApplyOOMBumpScaled(beforeRec.RecMemRequestKiB, 1, 0.50, 2.0), afterRec.RecMemRequestKiB,
+		"next namespace run must pick up late container OOM evidence")
+}
+
+func TestRecommendNamespaces_ScheduleIsolation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	enableBusinessHoursForTest(t)
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+	config.ResetForTest()
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	end := testutil.BaseDate.AddDate(0, 0, 6)
+
+	t.Run("all_hours ignores business_hours evidence", func(t *testing.T) {
+		orgID := "org-ns-oom-iso-bh-" + t.Name()
+		seedWeekdayBHSchedule(t, pool, orgID)
+		seedNamespaceDigestSeriesForBH(t, pool, orgID, 500, 20, 400000, 1024, digestScheduleAllHours)
+		seedNamespaceDigestSeriesForBH(t, pool, orgID, 100, 5, 80000, 256, digestScheduleBusinessHours)
+		testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+			BucketDate: end, OrgID: orgID, ClusterUUID: testutil.TestClusterUUID,
+			Namespace: testutil.TestNamespace, Workload: testutil.TestWorkload,
+			WorkloadType: testutil.TestWorkloadType, ContainerName: testutil.TestContainer,
+			OOMCountSum: 1, ScheduleType: digestScheduleBusinessHours,
+		})
+
+		allRecs, err := RecommendAllNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+		require.NoError(t, err)
+		allRec := findNamespaceRec(allRecs)
+		require.NotNil(t, allRec)
+		assert.Zero(t, allRec.Expl.OOMCountSum, "all-hours must not fall back to business_hours evidence")
+		assert.False(t, allRec.Expl.OOMBumpApplied)
+
+		bhRecs, err := RecommendBusinessHoursNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+		require.NoError(t, err)
+		bhRec := findNamespaceRec(bhRecs)
+		require.NotNil(t, bhRec)
+		assert.Equal(t, int64(1), bhRec.Expl.OOMCountSum)
+		assert.True(t, bhRec.Expl.OOMBumpApplied)
+	})
+
+	t.Run("business_hours ignores all_hours evidence", func(t *testing.T) {
+		orgID := "org-ns-oom-iso-all-" + t.Name()
+		seedWeekdayBHSchedule(t, pool, orgID)
+		seedNamespaceDigestSeriesForBH(t, pool, orgID, 500, 20, 400000, 1024, digestScheduleAllHours)
+		seedNamespaceDigestSeriesForBH(t, pool, orgID, 100, 5, 80000, 256, digestScheduleBusinessHours)
+		testutil.SeedContainerDigest(t, pool, testutil.ContainerDigestRow{
+			BucketDate: end, OrgID: orgID, ClusterUUID: testutil.TestClusterUUID,
+			Namespace: testutil.TestNamespace, Workload: testutil.TestWorkload,
+			WorkloadType: testutil.TestWorkloadType, ContainerName: testutil.TestContainer,
+			OOMCountSum: 1, ScheduleType: digestScheduleAllHours,
+		})
+
+		allRecs, err := RecommendAllNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+		require.NoError(t, err)
+		allRec := findNamespaceRec(allRecs)
+		require.NotNil(t, allRec)
+		assert.Equal(t, int64(1), allRec.Expl.OOMCountSum)
+		assert.True(t, allRec.Expl.OOMBumpApplied)
+
+		bhRecs, err := RecommendBusinessHoursNamespaces(ctx, pool, orgID, testutil.TestClusterUUID, testutil.BaseDate, end)
+		require.NoError(t, err)
+		bhRec := findNamespaceRec(bhRecs)
+		require.NotNil(t, bhRec)
+		assert.Zero(t, bhRec.Expl.OOMCountSum, "business_hours must not fall back to all_hours evidence")
+		assert.False(t, bhRec.Expl.OOMBumpApplied)
+	})
+}
+
+func findNamespaceRec(recs []NamespaceRec) *NamespaceRec {
+	for i := range recs {
+		if recs[i].Namespace == testutil.TestNamespace && recs[i].Term == "short" && recs[i].Engine == "cost" {
+			return &recs[i]
+		}
+	}
+	return nil
+}
+
+func namespaceDigestFingerprint(ctx context.Context, t *testing.T, pool *pgxpool.Pool, orgID string) (int64, int64) {
+	t.Helper()
+	var count, mem int64
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT count(*), COALESCE(SUM(memory_usage_p95_kib), 0)
+		FROM daily_namespace_digests
+		WHERE org_id = $1 AND cluster_uuid = $2 AND schedule_type = 'all_hours'`,
+		orgID, testutil.TestClusterUUID).Scan(&count, &mem))
+	return count, mem
 }

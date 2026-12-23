@@ -1,6 +1,6 @@
 # Recommendation Math
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2026-12-23
 
 This document describes the mathematical algorithms used in the ROS-OCP-Backend native recommendation engine.
 
@@ -135,12 +135,57 @@ A container is **abandoned** when ALL usage metrics are exactly zero across all 
 
 ## Namespace Recommendations
 
-Namespace recommendations aggregate container recommendations within a namespace:
+Namespace recommendations use namespace-level digest percentiles and aggregate
+usage, then run the same shared finalization stages as container sizing:
+adaptive margin → OOM feedback → floor → limit multiplier. They are not sums of
+per-container recommendations.
 
-- CPU/memory recommendations summed across containers
-- P60/P98/P99 percentiles computed from namespace-level digests
-- Trend slope computed from namespace aggregate usage
-- Uses the same sizing parameters as container (see [Recommendation Engine Reference](recommendation-engines.md#container--namespace-recommendations))
+On the server and CLI PostgreSQL input paths, OOM evidence is a separate
+aggregate over `daily_container_digests`; the PostgreSQL form is:
+
+```text
+daily_oom(tenant, cluster, namespace, UTC day, schedule)
+  = SUM(daily_container_digests.oom_count_sum)
+    scoped to org_id + cluster_uuid + schedule_type
+    grouped by namespace, bucket_date (UTC day)
+
+oom_count(namespace, term, schedule)
+  = SUM(daily_oom over the namespace digest rows in the term window)
+```
+
+CLI CSV input does not query this table: it aggregates raw container CSV
+`OOMCount` values with equivalent namespace/UTC-day and schedule-retention
+semantics. For `all_hours`, every sample contributes. For weighted/BH input, a
+container/day is retained when any sample has positive schedule weight, but only
+positive-weight samples contribute OOM; zero-weight off-hours samples contribute
+none. Positive `off_hours_weight` samples still contribute. This matches server
+BH ingestion, which drops weight-`<= 0` rows before digest construction; the
+CLI-persisted BH container digests follow the same rule.
+
+For each term, the same `oom_count` feeds the cost and performance memory
+profiles, and each profile applies the existing formula once after aggregation:
+
+```text
+bumped_memory_request
+  = adaptive_margin_request
+    × min(ROS_OOM_MAX_BUMP,
+          1.0 + ROS_OOM_BASE_BUMP × log₂(1 + oom_count))
+```
+
+With zero OOM evidence there is no bump. This is **not equivalent to summing
+per-container bumped memory values**: every container's evidence is included in
+the namespace total before the single logarithm for that profile.
+
+The `all_hours` and `business_hours` streams are independent: each uses only its
+own `schedule_type`, with no BH fallback to all-hours. BH evidence describes the
+digest stream, not proof of the OOM kill's wall-clock time. Counts merge only
+onto existing namespace digest rows. No container rows means zero evidence with
+successful namespace computation; query, scan, or iteration failures propagate.
+Late container-only OOM data is picked up by the next namespace recommendation
+run or threshold recalculation, without a new trigger.
+
+See [Namespace Recommendations — OOM evidence and feedback](../features/namespace-recommendations.md#oom-evidence-and-feedback)
+for the operational semantics and the unchanged explanation/API shape.
 
 ## Node Recommendations
 

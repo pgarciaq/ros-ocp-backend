@@ -235,6 +235,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Namespace recommendations now consume container OOM evidence
+  ([#1234](https://github.com/pgarciaq/ros-ocp-backend/issues/1234)):** for each
+  tenant, cluster, namespace, UTC day, and schedule, the server and CLI
+  PostgreSQL paths aggregate `SUM(daily_container_digests.oom_count_sum)`, merge
+  it onto existing namespace digest rows, sum the daily evidence once per term,
+  and apply the existing logarithmic memory bump once per namespace × term ×
+  cost/performance profile. For CLI CSV input, `robne` instead aggregates raw
+  container CSV `OOMCount` values with equivalent namespace/day and
+  schedule-retention semantics; that path does not query
+  `daily_container_digests`. `all_hours` includes every sample. Weighted/BH
+  aggregation retains a container/day when any sample has positive schedule
+  weight, but only positive-weight samples contribute OOM: zero-weight
+  off-hours samples contribute none, while positive `off_hours_weight` samples
+  still contribute. CLI-persisted BH container digests follow the same rule,
+  matching server BH ingestion. This is not a sum of per-container bumps.
+  `all_hours` and `business_hours`
+  evidence never mix or fall back; BH remains a GET-time detail nest, not a
+  persisted recommendation stream. Missing container rows are successful zero
+  evidence, query/scan/iteration failures propagate, and late container-only
+  OOM data converges on the next namespace recommendation run or threshold
+  recalculation without a new trigger. Existing `expl_oom_count_sum` /
+  `expl_oom_bump_applied` fields may now populate for namespaces, with no
+  response-shape or namespace-schema change. `robne` also resolves
+  `ROS_OOM_BASE_BUMP` / `ROS_OOM_MAX_BUMP` through the server's shared validator
+  and bounds for both container and namespace paths; there are no
+  namespace-specific OOM YAML keys, and `librobne` stays env-free.
+
 - **Docsgen guards now inspect the pages and families they claim to cover
   ([#1181](https://github.com/pgarciaq/ros-ocp-backend/issues/1181)):** marker
   discovery now walks every Markdown page under `docs/` and `docs-site/`, so an

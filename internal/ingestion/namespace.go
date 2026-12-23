@@ -154,6 +154,8 @@ func GroupNamespaceCSVRows(rows []NamespaceMetricRow, orgID, clusterUUID string)
 type NamespaceRowWeightFunc func(NamespaceMetricRow) float64
 
 // GroupNamespaceCSVRowsForStream groups rows by namespace-day and schedule_type.
+// When weightFn is non-nil, rows whose weight is not positive (weight <= 0 or
+// NaN) are omitted.
 func GroupNamespaceCSVRowsForStream(
 	rows []NamespaceMetricRow,
 	orgID, clusterUUID string,
@@ -163,7 +165,7 @@ func GroupNamespaceCSVRowsForStream(
 	groups := make(map[NamespaceDigestKey][]NamespaceMetricRow)
 	for _, row := range rows {
 		if weightFn != nil {
-			if w := weightFn(row); w <= 0 {
+			if w := weightFn(row); !(w > 0) {
 				continue
 			}
 		}

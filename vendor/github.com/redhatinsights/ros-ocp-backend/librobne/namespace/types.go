@@ -26,12 +26,17 @@ type NamespaceKey struct {
 // then call RecommendNamespaces. ScheduleType is copied onto every rec
 // (all_hours and business_hours are two product entry points, one runner).
 type NamespaceEngineConfig struct {
-	OrgID               string
-	ClusterUUID         string
-	End                 time.Time
-	ScheduleType        string
-	Terms               []types.TermConfig
-	Sizing              types.SizingThresholdSettings
+	OrgID        string
+	ClusterUUID  string
+	End          time.Time
+	ScheduleType string
+	Terms        []types.TermConfig
+	Sizing       types.SizingThresholdSettings
+	// OOMBaseBump/OOMMaxBump are the resolved OOM feedback parameters.
+	// Zero values fall through to the compiled defaults in
+	// types.MemoryConfigFromSizing; librobne never reads them from env.
+	OOMBaseBump         float64
+	OOMMaxBump          float64
 	Now                 time.Time
 	StalenessThreshold  time.Duration
 	ClusterLastReported time.Time

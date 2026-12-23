@@ -10,6 +10,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
+	libns "github.com/redhatinsights/ros-ocp-backend/librobne/namespace"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest"
 )
 
@@ -55,11 +56,10 @@ func QueryContainerDigestsByScheduleType(
 // PageContainerDigestKey identifies a container on a page for scoped digest lookups.
 type PageContainerDigestKey = pgdigest.ContainerPageKey
 
-// PageNamespaceDigestKey identifies a namespace on a page for scoped digest lookups.
-type PageNamespaceDigestKey struct {
-	ClusterUUID string
-	Namespace   string
-}
+// PageNamespaceDigestKey identifies a namespace on a page for scoped digest
+// lookups. It aliases the pgdigest key so the digest and OOM page queries share
+// one (cluster_uuid, namespace) identity without a conversion copy.
+type PageNamespaceDigestKey = pgdigest.NamespacePageKey
 
 func groupClusterKeyedDigest(grouped map[string]map[containerKey][]DigestRow, clusterUUID string, d KeyedDigest) {
 	key := containerKey(d.Key)
@@ -580,6 +580,7 @@ func recommendNamespaceStream(digests []DigestRow, terms []TermConfig, sizingThr
 		windowRows := digests[winLo:winHi]
 		termKey := tc.Name + "_term"
 
+		oomTotal := sumOOMCounts(windowRows)
 		cpuCfgCost := CPUConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, "cost")
 		cpuCfgPerf := CPUConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, "performance")
 		memCfgCost := MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, oomCfg, "cost")
@@ -607,6 +608,10 @@ func recommendNamespaceStream(digests []DigestRow, terms []TermConfig, sizingThr
 			} else {
 				cpuCfg = cpuCfgCost
 				memCfg = memCfgCost
+			}
+			memCfg.OOMCountSum = oomTotal
+			if memCfg.OOMMaxBump < 1.0 {
+				memCfg.OOMMaxBump = 1.0
 			}
 			cpuRec, memRec, _ := RecommendCPUAndMemory(windowRows, cpuCfg, memCfg)
 
@@ -702,12 +707,23 @@ func EnrichNativeNamespaceResultsWithBusinessHours(
 		return err
 	}
 
+	// One page-scoped set-based aggregate for BH OOM evidence. The key is
+	// (cluster_uuid, namespace): namespace names are not unique across
+	// clusters, and BH reads must never fall back to all-hours evidence.
+	bhOOMByCluster, err := pgdigest.ReadNamespaceOOMCountsByScheduleForNamespaces(
+		ctx, pool, orgID, pageKeys, queryStart, queryEnd, digestScheduleBusinessHours,
+	)
+	if err != nil {
+		return fmt.Errorf("load namespace OOM counts for business hours: %w", err)
+	}
+
 	for clusterUUID, indices := range byCluster {
 		cache := scheduleCaches[clusterUUID]
 		if cache == nil || !cache.HasAnyEnabled() {
 			continue
 		}
 		bhDigests := bhDigestsByCluster[clusterUUID]
+		libns.MergeOOMCounts(bhDigests, bhOOMByCluster[clusterUUID])
 
 		for _, idx := range indices {
 			r := &results[idx]

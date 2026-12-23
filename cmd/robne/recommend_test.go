@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/csv"
@@ -1862,4 +1863,232 @@ func TestCoverageFromHoursRows(t *testing.T) {
 	got = coverageFromHoursRows(zeroRows)
 	assert.Equal(t, advisory.LegCoverage{BHHours: 0, OffHours: 16}, got[d1s][advisory.DayKey{NS: "demo-app", WL: "web"}],
 		"a container with no BH samples reads 0 observed BH hours — never masked by its sibling")
+}
+
+// oomContainerCSV writes one container's 24 hourly rows for day, with an
+// optional OOM count on one hour. The caller can add other workloads' rows to
+// exercise container/day retention independently of namespace/day retention.
+func oomContainerCSV(ns, wl, cluster string, day time.Time, oomHour int, oomCount int64) string {
+	var b strings.Builder
+	b.WriteString("interval_start,interval_end,namespace,workload,workload_type,container_name,pod,cluster_id,cpu_request_container_avg,cpu_usage_container_avg,memory_request_container_avg,memory_usage_container_avg,oom_count\n")
+	day = day.UTC()
+	for h := 0; h < 24; h++ {
+		start := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, time.UTC)
+		end := start.Add(time.Hour)
+		oom := int64(0)
+		if h == oomHour {
+			oom = oomCount
+		}
+		fmt.Fprintf(&b, "%s,%s,%s,%s,deployment,%s,%s-0,%s,0.2,0.05,104857600,52428800,%d\n",
+			start.Format("2006-01-02 15:04:05 +0000 UTC"),
+			end.Format("2006-01-02 15:04:05 +0000 UTC"),
+			ns, wl, wl, wl, cluster, oom)
+	}
+	return b.String()
+}
+
+// oomSingleHourContainerCSV writes one sample for a container/day. With an
+// all-hours run it is retained; under a business-hours schedule outside that
+// hour the whole container/day has no positive weight and must be omitted.
+func oomSingleHourContainerCSV(ns, wl, cluster string, day time.Time, hour int, oomCount int64) string {
+	var b strings.Builder
+	b.WriteString("interval_start,interval_end,namespace,workload,workload_type,container_name,pod,cluster_id,cpu_request_container_avg,cpu_usage_container_avg,memory_request_container_avg,memory_usage_container_avg,oom_count\n")
+	day = day.UTC()
+	start := time.Date(day.Year(), day.Month(), day.Day(), hour, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	fmt.Fprintf(&b, "%s,%s,%s,%s,deployment,%s,%s-0,%s,0.2,0.05,104857600,52428800,%d\n",
+		start.Format("2006-01-02 15:04:05 +0000 UTC"),
+		end.Format("2006-01-02 15:04:05 +0000 UTC"),
+		ns, wl, wl, wl, cluster, oomCount)
+	return b.String()
+}
+
+func namespaceCSVForDay(ns string, day time.Time) string {
+	var b strings.Builder
+	b.WriteString("interval_start,interval_end,namespace,cpu_request_namespace_sum,cpu_usage_namespace_avg,memory_request_namespace_sum,memory_usage_namespace_avg\n")
+	day = day.UTC()
+	for h := 0; h < 24; h++ {
+		start := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, time.UTC)
+		end := start.Add(time.Hour)
+		fmt.Fprintf(&b, "%s,%s,%s,0.500,0.250,1073741824,536870912\n",
+			start.Format("2006-01-02 15:04:05 +0000 UTC"),
+			end.Format("2006-01-02 15:04:05 +0000 UTC"), ns)
+	}
+	return b.String()
+}
+
+func TestRecommend_NamespaceOnlyMatchesContainerPlusNamespace_OOM(t *testing.T) {
+	cwd := t.TempDir()
+	const ns = "kube-system"
+	day := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC) // Monday
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"),
+		[]byte(oomContainerCSV(ns, "api", "cluster-a", day, 10, 1)), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"),
+		[]byte(namespaceCSVForDay(ns, day)), 0o600))
+
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()+"/xdg-missing")
+	t.Setenv("ROBNE_NO_USER_CONFIG", "1")
+	t.Chdir(cwd)
+
+	base := commonFlags{
+		inputs:       []string{cwd},
+		noUserConfig: true,
+		now:          "2026-08-04T02:00:00Z",
+		format:       "json",
+	}
+	nsOnlyFlags := base
+	nsOnlyFlags.plugins = "namespace"
+	bothFlags := base
+	bothFlags.plugins = "container,namespace"
+
+	nsOnly, err := computeRecommendations(nsOnlyFlags)
+	require.NoError(t, err)
+	both, err := computeRecommendations(bothFlags)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, nsOnly.NamespaceRecs)
+	assert.Equal(t, both.NamespaceRecs, nsOnly.NamespaceRecs,
+		"namespace-only must see the same OOM evidence as container-plus-namespace")
+	for _, rec := range nsOnly.NamespaceRecs {
+		assert.Equal(t, int64(1), rec.Expl.OOMCountSum)
+		assert.True(t, rec.Expl.OOMBumpApplied,
+			"0.50 base with one OOM must bump the namespace memory recommendation")
+	}
+}
+
+// TestRecommend_NamespaceOnlyMatchesContainerPlusNamespace_DefaultClockOOM
+// pins the no --now/YAML-now path. The container payload ends later than the
+// namespace payload; plugin selection must not change the resolved clock.
+func TestRecommend_NamespaceOnlyMatchesContainerPlusNamespace_DefaultClockOOM(t *testing.T) {
+	cwd := t.TempDir()
+	const ns = "kube-system"
+	day := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC) // Monday
+	laterDay := day.AddDate(0, 0, 1)
+
+	// The OOM-bearing container/day is covered by the namespace digest row.
+	// A later container sample has no matching namespace/day, so it must move
+	// only the clock and must not create namespace OOM evidence.
+	laterCSV := oomSingleHourContainerCSV(ns, "api", "cluster-a", laterDay, 12, 0)
+	containerCSV := oomContainerCSV(ns, "api", "cluster-a", day, 10, 1) +
+		strings.SplitN(laterCSV, "\n", 2)[1]
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(containerCSV), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"),
+		[]byte(namespaceCSVForDay(ns, day)), 0o600))
+
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()+"/xdg-missing")
+	t.Setenv("ROBNE_NO_USER_CONFIG", "1")
+	t.Chdir(cwd)
+
+	base := commonFlags{
+		inputs:       []string{cwd},
+		noUserConfig: true,
+		format:       "json",
+	}
+	nsOnlyFlags := base
+	nsOnlyFlags.plugins = "namespace"
+	bothFlags := base
+	bothFlags.plugins = "container,namespace"
+
+	nsOnly, err := computeRecommendations(nsOnlyFlags)
+	require.NoError(t, err)
+	both, err := computeRecommendations(bothFlags)
+	require.NoError(t, err)
+	require.NotEmpty(t, nsOnly.NamespaceRecs)
+	require.NotEmpty(t, both.NamespaceRecs)
+
+	// 12:00-13:00 on the later container day is the newest interval_end in
+	// either payload and must become the default engine clock in both runs.
+	wantNow := time.Date(2026, 8, 4, 13, 0, 0, 0, time.UTC)
+	assert.Equal(t, wantNow, nsOnly.Now, "namespace-only default clock")
+	assert.Equal(t, wantNow, both.Now, "container-plus-namespace default clock")
+	for _, rec := range nsOnly.NamespaceRecs {
+		assert.Equal(t, wantNow, rec.MonitoringEndTime,
+			"MonitoringEndTime must not depend on container plugin selection")
+		assert.Equal(t, int64(1), rec.Expl.OOMCountSum)
+		assert.True(t, rec.Expl.OOMBumpApplied)
+	}
+	assert.Equal(t, both.NamespaceRecs, nsOnly.NamespaceRecs,
+		"namespace-only must equal container-plus-namespace output with default clock resolution")
+}
+
+func TestRecommend_NamespaceOnlyBusinessHoursOOM(t *testing.T) {
+	cwd := t.TempDir()
+	const ns = "kube-system"
+	day := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC) // Monday
+	// api is present all day, so its container/day is retained under the
+	// 09:00-17:00 schedule, but its OOM sample is at 20:00 with weight zero
+	// and must not contribute. worker has only a zero-weight 20:00 sample, so
+	// its whole container/day (including its OOM) must drop from BH.
+	// Both helpers emit a header; keep only the first so the worker rows do
+	// not surface as an unparseable mid-file header line.
+	workerCSV := oomSingleHourContainerCSV(ns, "worker", "cluster-a", day, 20, 10)
+	containerCSV := oomContainerCSV(ns, "api", "cluster-a", day, 20, 1) +
+		strings.SplitN(workerCSV, "\n", 2)[1]
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(containerCSV), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"),
+		[]byte(namespaceCSVForDay(ns, day)), 0o600))
+	writeBusinessHoursYAML(t, cwd)
+
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()+"/xdg-missing")
+	t.Setenv("ROBNE_NO_USER_CONFIG", "1")
+	t.Chdir(cwd)
+
+	base := commonFlags{
+		inputs:       []string{cwd},
+		noUserConfig: true,
+		now:          "2026-08-04T02:00:00Z",
+		format:       "json",
+	}
+	nsOnlyFlags := base
+	nsOnlyFlags.plugins = "namespace"
+	bothFlags := base
+	bothFlags.plugins = "container,namespace"
+
+	nsOnly, err := computeRecommendations(nsOnlyFlags)
+	require.NoError(t, err)
+	both, err := computeRecommendations(bothFlags)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, nsOnly.NamespaceRecs)
+	require.NotEmpty(t, nsOnly.BHNamespaceRecs)
+	assert.Equal(t, both.NamespaceRecs, nsOnly.NamespaceRecs)
+	assert.Equal(t, both.BHNamespaceRecs, nsOnly.BHNamespaceRecs,
+		"BH namespace-only must see the same OOM evidence as container-plus-namespace")
+
+	allOOM := make(map[string]int64, len(both.Digests))
+	for _, kd := range both.Digests {
+		allOOM[kd.Key.Workload] = kd.Row.OOMCountSum
+	}
+	assert.Equal(t, map[string]int64{"api": 1, "worker": 10}, allOOM,
+		"all-hours keeps both container/days and all their OOM samples")
+	for _, rec := range nsOnly.NamespaceRecs {
+		assert.Equal(t, int64(11), rec.Expl.OOMCountSum, "all-hours keeps both container/days")
+	}
+
+	// The container-plus-namespace run persists BH container digests. api is
+	// retained by its in-hours samples but its 20:00 OOM has weight zero.
+	require.Len(t, both.BHDigests, 1)
+	assert.Equal(t, "api", both.BHDigests[0].Key.Workload)
+	assert.Equal(t, int64(0), both.BHDigests[0].Row.OOMCountSum,
+		"zero-weight off-hours OOM must be absent from the persisted BH digest")
+	for _, rec := range nsOnly.BHNamespaceRecs {
+		assert.Equal(t, int64(0), rec.Expl.OOMCountSum,
+			"BH drops worker and excludes api's zero-weight off-hours OOM")
+		assert.False(t, rec.Expl.OOMBumpApplied)
+	}
 }

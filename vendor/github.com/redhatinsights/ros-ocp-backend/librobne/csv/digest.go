@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/redhatinsights/ros-ocp-backend/librobne/digest"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/namespace"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
 
@@ -162,6 +163,63 @@ func anyRowWeight(samples []Row, weightFn SampleWeightFunc) bool {
 	return false
 }
 
+// NamespaceOOMCountsByDay aggregates container OOM evidence to
+// namespace/day using the same container/day grouping and positive-weight
+// retention as DailyDigestsWeighted. A container/day is retained when any
+// sample has positive schedule weight, but only positive-weight samples
+// contribute OOM. This matches server BH ingestion, which drops weight<=0
+// rows before digest construction. Nil weight retains the all-hours,
+// all-sample behavior. Container/days with no positive weight are omitted.
+//
+// Precondition: rows must come from a single cluster. The CLI caller enforces
+// this (resolveClusterIDFromLoad/resolveClusterIDs reject multi-cluster
+// inputs); the namespace/day key intentionally carries no cluster ID, so
+// passing rows from more than one cluster would merge their OOM evidence.
+func NamespaceOOMCountsByDay(rows []Row, weightFn SampleWeightFunc) map[namespace.NamespaceKey]map[time.Time]int64 {
+	type groupState struct {
+		oom      int64
+		retained bool
+	}
+	groups := make(map[digestGroupKey]groupState, len(rows)/24+1)
+	for _, row := range rows {
+		bucket := time.Date(
+			row.IntervalStart.Year(), row.IntervalStart.Month(), row.IntervalStart.Day(),
+			0, 0, 0, 0, time.UTC,
+		)
+		gk := digestGroupKey{
+			Namespace:     row.Namespace,
+			Workload:      row.WorkloadName,
+			WorkloadType:  row.WorkloadType,
+			ContainerName: row.ContainerName,
+			BucketDate:    bucket,
+		}
+		state := groups[gk]
+		if weightFn == nil {
+			state.oom += row.OOMCount
+			state.retained = true
+		} else if weight := weightFn(row.IntervalStart); weight > 0 {
+			state.oom += row.OOMCount
+			state.retained = true
+		}
+		groups[gk] = state
+	}
+
+	out := make(map[namespace.NamespaceKey]map[time.Time]int64)
+	for gk, state := range groups {
+		if !state.retained {
+			continue
+		}
+		key := namespace.NamespaceKey{Namespace: gk.Namespace}
+		daily := out[key]
+		if daily == nil {
+			daily = make(map[time.Time]int64)
+			out[key] = daily
+		}
+		daily[gk.BucketDate] += state.oom
+	}
+	return out
+}
+
 func computeDay(bucket time.Time, samples []Row) types.DigestRow {
 	return computeDayWeighted(bucket, samples, nil)
 }
@@ -184,10 +242,15 @@ func computeDayWeighted(bucket time.Time, samples []Row, weightFn SampleWeightFu
 		memReq[i] = s.MemRequestKiB
 		memUse[i] = s.MemUsageKiB
 		memRss[i] = s.MemRSSKiB
-		oom += s.OOMCount
 		restart += s.RestartCount
 		if weightFn != nil {
 			weights[i] = weightFn(s.IntervalStart)
+		}
+		// Server BH ingestion drops weight<=0 rows before digest
+		// construction. Keep CLI OOM evidence on the same contract while
+		// leaving all other weighted digest fields unchanged.
+		if weightFn == nil || weights[i] > 0 {
+			oom += s.OOMCount
 		}
 	}
 	var cpuReqD, cpuUseD, cpuThrD, memReqD, memUseD, memRssD digest.Digest

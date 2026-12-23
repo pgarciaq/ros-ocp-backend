@@ -1,4 +1,4 @@
-package engine
+package engine_test
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/librobne/csv"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/engine"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
 
@@ -39,16 +40,16 @@ func TestCrashLoopFixtureEndToEnd(t *testing.T) {
 	}
 	require.False(t, now.IsZero())
 
-	var recs []ContainerRec
-	err = RecommendWorkloads(context.Background(), digests, DefaultEngineConfig("org", "cluster", now),
-		func(batch []ContainerRec) error {
+	var recs []engine.ContainerRec
+	err = engine.RecommendWorkloads(context.Background(), digests, engine.DefaultEngineConfig("org", "cluster", now),
+		func(batch []engine.ContainerRec) error {
 			recs = append(recs, batch...)
 			return nil
 		})
 	require.NoError(t, err)
 	require.Len(t, recs, 18, "3 workloads × 3 terms × 2 engines")
 
-	byKey := make(map[string]ContainerRec, len(recs))
+	byKey := make(map[string]engine.ContainerRec, len(recs))
 	for _, r := range recs {
 		byKey[r.Workload+"/"+r.Term+"/"+r.Engine] = r
 	}

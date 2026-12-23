@@ -1,6 +1,6 @@
 # Namespace Recommendations
 
-> **Last verified:** 2026-12-14
+> **Last verified:** 2026-12-23
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/namespaces` (list),
@@ -34,15 +34,19 @@ flowchart TD
   Op[Metrics operator] --> CSV[Namespace ROS CSV]
   Cont[Container plugin] --> Digests[daily_container_digests]
   CSV --> ND[daily_namespace_digests]
-  ND --> Eng[RecommendAllNamespaces]
+  Digests -->|same-schedule OOM evidence| Eng[RecommendAllNamespaces]
+  ND --> Eng
   Eng --> API[GET .../namespaces/]
 ```
 
 1. The operator emits `ocp_ros_namespace_usage` (or `ros-openshift-namespace-*.csv`)
    for namespaces labeled for optimization (see [Enablement](#enablement)).
-2. ROS ingests namespace digests; the container plugin runs first (lower priority).
-3. `RecommendAllNamespaces` sizes each namespace × term × engine using percentile
-   profiles, adaptive margin, limit multiplier, and optional OOM bump.
+2. ROS ingests namespace digests; the container plugin runs first (lower priority)
+   and stores the container digest stream that supplies namespace OOM evidence.
+3. `RecommendAllNamespaces` sizes each namespace × term × engine using namespace
+   percentile profiles and adaptive margin, then applies one memory OOM bump from
+   the aggregated container evidence for that term and profile, followed by the
+   limit multiplier.
 4. After container (and GPU) recommendations exist, `AggregateNamespaceIdleState` sets
    namespace `idle_state` from child workloads.
 5. Snapshots are written to `historical_namespace_recommendation_sets` for the
@@ -73,6 +77,80 @@ Every list and detail row also carries the unified classification:
 values are omitted when unset).
 
 See [Dual engine (cost vs performance)](dual-engine.md).
+
+---
+
+## OOM evidence and feedback
+
+On the server and CLI PostgreSQL input paths, namespace memory sizing takes OOM
+evidence from `daily_container_digests.oom_count_sum`. CLI CSV input instead
+sums raw container CSV `OOMCount` values with equivalent namespace/UTC-day and
+schedule-retention semantics. Neither path uses a separate namespace-CSV OOM
+counter. For each tenant (`org_id`), cluster (`cluster_uuid`), and
+`schedule_type`, the PostgreSQL aggregate is:
+
+```text
+SUM(daily_container_digests.oom_count_sum)
+  WHERE org_id = :tenant
+    AND cluster_uuid = :cluster
+    AND schedule_type = :schedule
+  GROUP BY namespace, bucket_date  -- UTC day
+```
+
+For CLI CSV input, OOM sample selection follows the same rule as server BH
+ingestion:
+
+- `all_hours` includes every sample, including zero-weight off-hours samples.
+- Weighted/`business_hours` aggregation retains a container/day when **any**
+  sample has positive schedule weight, but only samples with weight `> 0`
+  contribute `OOMCount`. Zero-weight off-hours samples contribute no OOM.
+  Positive `off_hours_weight` samples still contribute; this is not an
+  in-window-only rule.
+- The same positive-weight rule applies to CLI-persisted BH container digests,
+  so CLI output and server ingestion do not diverge on zero-weight OOM.
+
+Only an existing namespace digest row for the same namespace, UTC day, and
+schedule receives the merged count. Container OOM evidence never creates a
+namespace digest row, a namespace/day, or a recommendation.
+
+Within each term window, ROS sums those daily counts once, then applies the
+existing memory feedback formula once per namespace × term × profile (`cost`
+and `performance`):
+
+```text
+oom_count   = SUM(daily OOM evidence in the term window)
+memory_bump = min(ROS_OOM_MAX_BUMP,
+                  1.0 + ROS_OOM_BASE_BUMP × log₂(1 + oom_count))
+```
+
+The bump applies to the adaptive-margin memory request; CPU sizing is unchanged,
+and zero OOM evidence applies no bump. This is **not equivalent to summing
+per-container bumps**: namespace evidence is aggregated first, so the logarithm
+runs once on the namespace total for each profile rather than once per container.
+The [recommendation math](../architecture/recommendation-math.md#namespace-recommendations)
+shows the same sequence beside the container formulas.
+
+### Schedule, missing-data, and late-data semantics
+
+- `all_hours` reads only `schedule_type = 'all_hours'` container evidence, and
+  `business_hours` reads only `schedule_type = 'business_hours'`. The streams
+  never mix and BH never falls back to all-hours evidence. A BH count is a
+  property of that digest stream; it is not independent proof that the OOM kill
+  happened during wall-clock business hours.
+- No matching container rows means **zero OOM evidence and successful namespace
+  computation**. Database query, row-scan, or row-iteration failures propagate
+  as namespace computation errors instead of silently becoming "no OOM".
+- Container-only OOM data that arrives after a namespace payload is merged at
+  read time on the next namespace recommendation run or namespace threshold
+  recalculation. It does not update stored namespace digests and adds no new
+  trigger. A late count can affect an existing namespace/day; it cannot create a
+  missing namespace/day.
+
+On namespace detail with `?include=explanation`, the existing `oom_count_sum`
+and `oom_bump_applied` fields can now report this aggregate evidence and whether
+the bump fired. The backing `expl_oom_count_sum` / `expl_oom_bump_applied`
+columns may therefore be populated for namespace rows too. This does not change
+the response shape or the namespace persistence schema.
 
 ---
 

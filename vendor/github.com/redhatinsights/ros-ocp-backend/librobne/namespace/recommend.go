@@ -50,10 +50,18 @@ func RecommendNamespaces(ctx context.Context, grouped map[NamespaceKey][]types.D
 			dataDays := len(windowRows)
 			confidence := types.ComputeConfidence(dataDays, tc.MinDataDays, tc.WindowDays)
 			monStart := latest.BucketDate.AddDate(0, 0, -tc.WindowDays)
+			// Namespace OOM evidence is the namespace/day aggregate merged into
+			// the digest rows. Sum it once per term window, then apply the
+			// existing logarithmic bump once per profile — not per container.
+			oomTotal := engine.SumOOMCounts(windowRows)
 
 			for _, profile := range []string{"cost", "performance"} {
 				cpuCfg := types.CPUConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, profile)
-				memCfg := types.MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, 0, 0, profile)
+				memCfg := types.MemoryConfigFromSizing(sizingThresholds, now, tc.DecayHalfLifeHours, cfg.OOMBaseBump, cfg.OOMMaxBump, profile)
+				memCfg.OOMCountSum = oomTotal
+				if memCfg.OOMMaxBump < 1.0 {
+					memCfg.OOMMaxBump = 1.0
+				}
 
 				cpuRec, memRec, expl := container.RecommendCPUAndMemory(windowRows, cpuCfg, memCfg)
 				expl.DataDays = dataDays

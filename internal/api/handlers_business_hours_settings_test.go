@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -279,6 +280,35 @@ func TestValidateBusinessHoursPut_OvernightAndZeroWidth(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must differ")
 	assert.NotContains(t, err.Error(), "overnight windows are not supported")
+}
+
+func TestValidateBusinessHoursPut_NonFiniteOffHoursWeight(t *testing.T) {
+	enabled := true
+	for _, tc := range []struct {
+		name   string
+		weight float64
+	}{
+		{name: "nan", weight: math.NaN()},
+		{name: "positive_infinity", weight: math.Inf(1)},
+		{name: "negative_infinity", weight: math.Inf(-1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			weight := tc.weight
+			req := businessHoursPutRequest{
+				Timezone: "America/New_York",
+				Schedule: businessHoursScheduleBody{
+					Days:      []string{"monday", "tuesday", "wednesday", "thursday", "friday"},
+					StartTime: "08:00",
+					EndTime:   "17:00",
+				},
+				OffHoursWeight: &weight,
+				Enabled:        json.RawMessage("true"),
+			}
+			_, err := validateBusinessHoursPut(req, &enabled)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "off_hours_weight")
+		})
+	}
 }
 
 func TestSettingsAPI_PUT_OvernightAccepted(t *testing.T) {

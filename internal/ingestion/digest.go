@@ -83,7 +83,8 @@ func GroupCSVRows(rows []MetricRow, orgID, clusterUUID string) map[DigestKey][]m
 }
 
 // GroupCSVRowsForStream groups rows by container-day and schedule_type.
-// When weightFn is non-nil, rows with weight <= 0 are omitted (off_hours_weight=0 fast path).
+// When weightFn is non-nil, rows whose weight is not positive (weight <= 0 or
+// NaN) are omitted (off_hours_weight=0 fast path).
 func GroupCSVRowsForStream(
 	rows []MetricRow,
 	orgID, clusterUUID string,
@@ -93,7 +94,7 @@ func GroupCSVRowsForStream(
 	groups := make(map[DigestKey][]metricSample, len(rows)/24+1)
 	for _, row := range rows {
 		if weightFn != nil {
-			if w := weightFn(row); w <= 0 {
+			if w := weightFn(row); !(w > 0) {
 				continue
 			}
 		}

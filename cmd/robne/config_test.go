@@ -5,10 +5,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/namespace"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
 
@@ -130,6 +133,26 @@ func TestYAMLOverlay_BusinessHoursValid(t *testing.T) {
 	assert.Equal(t, "Europe/Madrid", cfg.BusinessHours.Timezone)
 	assert.Equal(t, "09:00", cfg.BusinessHours.StartTime)
 	assert.Equal(t, "20:00", cfg.BusinessHours.EndTime)
+}
+
+func TestYAMLOverlay_BusinessHoursNonFiniteOffHoursWeight(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		weight string
+	}{
+		{name: "nan", weight: ".nan"},
+		{name: "positive_infinity", weight: ".inf"},
+		{name: "negative_infinity", weight: "-.inf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cwd := t.TempDir()
+			body := validBusinessHoursYAML() + "  off_hours_weight: " + tc.weight + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(cwd, "robne.yaml"), []byte(body), 0o600))
+			_, err := loadFileConfig(overlayEnv{Home: t.TempDir(), Cwd: cwd, NoUser: true}, "")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "off_hours_weight")
+		})
+	}
 }
 
 func TestYAMLOverlay_BusinessHoursOvernightOK(t *testing.T) {
@@ -341,4 +364,82 @@ func TestValidatePlugins_VMAllowed(t *testing.T) {
 func TestValidatePlugins_QuotaAllowed(t *testing.T) {
 	require.NoError(t, validatePlugins(fileConfig{Plugins: []string{"quota"}}, ""))
 	require.NoError(t, validatePlugins(fileConfig{}, "container,quota"))
+}
+
+// TestEngineConfigFromFile_OOMEnvReachesContainerAndNamespace pins #1234: the
+// CLI must resolve OOM multipliers through the same internal/config source as
+// the server and pass them to both the container engine config and the
+// namespace engine config. Non-default values make a dropped overlay visible.
+func TestEngineConfigFromFile_OOMEnvReachesContainerAndNamespace(t *testing.T) {
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+
+	now := time.Date(2026, 8, 1, 2, 0, 0, 0, time.UTC)
+	ec := engineConfigFromFile(fileConfig{}, "org", "cluster", now)
+	assert.Equal(t, 0.50, ec.OOMBaseBump)
+	assert.Equal(t, 2.0, ec.OOMMaxBump)
+
+	fl := fileLoad{cfg: fileConfig{}, orgID: "org", clusterID: "cluster", now: now}
+	nsCfg := fl.namespaceEngineConfig(namespace.ScheduleAllHours)
+	assert.Equal(t, 0.50, nsCfg.OOMBaseBump)
+	assert.Equal(t, 2.0, nsCfg.OOMMaxBump)
+}
+
+// TestLoadRecommendConfig_RejectsInvalidOOMEnv pins that CLI startup surfaces
+// the shared OOM validation error instead of silently accepting a value the
+// resolver would clamp or replace.
+func TestLoadRecommendConfig_RejectsInvalidOOMEnv(t *testing.T) {
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ROS_OOM_MAX_BUMP", "16")
+	t.Chdir(t.TempDir())
+
+	_, err := loadRecommendConfig(commonFlags{noUserConfig: true})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ROS_OOM_MAX_BUMP")
+	assert.Contains(t, err.Error(), "invalid OOM bump configuration:")
+}
+
+// preserveUnsetEnv removes key for the test and restores its exact prior state
+// afterward. t.Setenv(key, "") cannot be used here: dotenv must see the key as
+// absent before it can populate it from .env.
+func preserveUnsetEnv(t *testing.T, key string) {
+	t.Helper()
+	old, existed := os.LookupEnv(key)
+	require.NoError(t, os.Unsetenv(key))
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv(key, old)
+			return
+		}
+		_ = os.Unsetenv(key)
+	})
+}
+
+// TestLoadRecommendConfig_DotenvInvalidOOMEnvReturnsError proves the CLI
+// preflight sees the same .env-loaded values as config.GetConfig(). Without
+// this, a .env-only invalid pin bypasses the returned-error path and reaches
+// initConfig's log.Fatalf when the CLI later builds an engine config.
+func TestLoadRecommendConfig_DotenvInvalidOOMEnvReturnsError(t *testing.T) {
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	preserveUnsetEnv(t, "ROS_OOM_BASE_BUMP")
+	preserveUnsetEnv(t, "ROS_OOM_MAX_BUMP")
+
+	cwd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, ".env"),
+		[]byte("ROS_OOM_BASE_BUMP=not-a-number\n"), 0o600))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()+"/xdg-missing")
+	t.Chdir(cwd)
+
+	_, err := loadRecommendConfig(commonFlags{noUserConfig: true})
+	require.Error(t, err, ".env-only invalid OOM pin must be returned, not deferred to GetConfig")
+	assert.Contains(t, err.Error(), `ROS_OOM_BASE_BUMP="not-a-number"`)
+	assert.Contains(t, err.Error(), "invalid OOM bump configuration:")
+	assert.Contains(t, err.Error(), "accepted range (0, 1]")
+	assert.NotContains(t, err.Error(), "cannot unmarshal configuration")
 }

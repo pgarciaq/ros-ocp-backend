@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	modeltypes "github.com/redhatinsights/ros-ocp-backend/internal/model/types"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
@@ -84,7 +85,7 @@ func TestExecuteRecommend_PathBUsesStoredHistory(t *testing.T) {
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 
 	var hist []types.KeyedDigest
 	for i := 1; i <= 6; i++ {
@@ -136,7 +137,7 @@ func TestExecuteRecommend_PathARecompute(t *testing.T) {
 	require.NoError(t, pgrec.EnsureAccountCluster(ctx, pool, orgID, cluster, time.Date(2026, 8, 7, 2, 0, 0, 0, time.UTC)))
 
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()+"/xdg-missing")
 	t.Setenv("ROBNE_NO_USER_CONFIG", "1")
@@ -162,10 +163,10 @@ func TestExecuteRecommend_PathARecompute(t *testing.T) {
 	assert.GreaterOrEqual(t, medium.DataDays, 7)
 }
 
-func pathAEnv(t *testing.T, orgID, cluster string) {
+func pathAEnv(t *testing.T) {
 	t.Helper()
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()+"/xdg-missing")
 	t.Setenv("ROBNE_NO_USER_CONFIG", "1")
@@ -174,10 +175,8 @@ func pathAEnv(t *testing.T, orgID, cluster string) {
 
 func TestExecuteRecommend_PathANamespaceRecompute(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
-	orgID := "1234567"
-	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	csvPath := filepath.Join(cwd, "ocp_ros_namespace_usage.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte(namespaceQuotaTwoDayCSV("app", "compute")), 0o600))
 	t.Setenv("HOME", t.TempDir())
@@ -209,7 +208,7 @@ func TestExecuteRecommend_PathANamespaceRecompute(t *testing.T) {
 
 func TestExecuteRecommend_PathANamespaceEmptySelectErrors(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
-	pathAEnv(t, "1234567", testutil.TestClusterUUID)
+	pathAEnv(t)
 	_, err := executeRecommend(commonFlags{
 		inputs:       []string{poolDSN(t, pool, "")},
 		plugins:      "namespace",
@@ -222,10 +221,9 @@ func TestExecuteRecommend_PathANamespaceEmptySelectErrors(t *testing.T) {
 
 func TestExecuteRecommend_PathAMixedContainerNamespace(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
-	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(oneDayCSV("app", "api", cluster)), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"), []byte(namespaceQuotaOneDayCSV("compute")), 0o600))
 	t.Setenv("HOME", t.TempDir())
@@ -260,7 +258,7 @@ func TestExecuteRecommend_PathAQuotaNestedNoContainerPlugin(t *testing.T) {
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(oneDayCSV("app", "api", cluster)), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"), []byte(namespaceQuotaOneDayCSV("compute")), 0o600))
 	t.Setenv("HOME", t.TempDir())
@@ -311,7 +309,7 @@ func TestExecuteRecommend_PathAClusterQuotaWithoutQuotaDays(t *testing.T) {
 			ClusterQuotaName: "team-a", CPURequestHardMC: 10000, CPURequestUsedMC: 1000, LastObservedAt: day,
 		}},
 	}))
-	pathAEnv(t, orgID, cluster)
+	pathAEnv(t)
 
 	result, err := executeRecommend(commonFlags{
 		inputs:       []string{poolDSN(t, pool, "")},
@@ -374,7 +372,7 @@ func TestExecuteRecommend_PathANodeGPUPVCVM(t *testing.T) {
 			return out
 		}(),
 	}))
-	pathAEnv(t, orgID, cluster)
+	pathAEnv(t)
 
 	nodeOut, err := executeRecommend(commonFlags{
 		inputs: []string{poolDSN(t, pool, "")}, plugins: "node", noUserConfig: true, now: "2026-08-01T02:00:00Z", format: "json",
@@ -405,7 +403,7 @@ func TestExecuteRecommend_PathANodeGPUPVCVM(t *testing.T) {
 func TestExecuteRecommend_EmptySelectErrors(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, "1234567", testutil.TestClusterUUID)
+	writeRobneYAML(t, cwd)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("ROBNE_NO_USER_CONFIG", "1")
 	t.Chdir(cwd)
@@ -489,7 +487,7 @@ func TestExecuteRecommend_PathBPersistsNamespaceRecs(t *testing.T) {
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	csvPath := filepath.Join(cwd, "ocp_ros_namespace_usage.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte(namespaceOneDayCSV()), 0o600))
 
@@ -664,7 +662,7 @@ func TestExecuteRecommend_PathBQuotaPersistsAllQuotaDays(t *testing.T) {
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	csvPath := filepath.Join(cwd, "ocp_ros_namespace_usage.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte(namespaceQuotaTwoDayCSV("app", "compute")), 0o600))
 
@@ -703,7 +701,7 @@ func TestExecuteRecommend_PathBQuotaWithContainerCSVPersistsContainerDays(t *tes
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(oneDayCSV("app", "api", cluster)), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"), []byte(namespaceQuotaOneDayCSV("compute")), 0o600))
 
@@ -740,7 +738,7 @@ func TestExecuteRecommend_PathBGPUPersistsGPUDigests(t *testing.T) {
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
-	writeRobneYAML(t, cwd, orgID, cluster)
+	writeRobneYAML(t, cwd)
 	csvPath := filepath.Join(cwd, "ocp_ros_usage.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte(oneDayGPUCSV("ml", "train", cluster)), 0o600))
 
@@ -1251,9 +1249,9 @@ func sampleDigest() types.KeyedDigest {
 	}
 }
 
-func writeRobneYAML(t *testing.T, dir, orgID, clusterUUID string) {
+func writeRobneYAML(t *testing.T, dir string) {
 	t.Helper()
-	body := fmt.Sprintf("org_id: %q\ncluster_uuid: %q\n", orgID, clusterUUID)
+	body := fmt.Sprintf("org_id: %q\ncluster_uuid: %q\n", "1234567", testutil.TestClusterUUID)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "robne.yaml"), []byte(body), 0o600))
 }
 
@@ -1831,4 +1829,119 @@ func TestLoadPathADigests_GPUOnlyLoadsNodeInventory(t *testing.T) {
 	require.NoError(t, loadPathADigests(ctx, pool, &fl, day, day))
 	require.NotEmpty(t, fl.nodeDigests)
 	assert.Equal(t, 2, fl.gpuNodeCards["gpu-1"])
+}
+
+// TestExecuteRecommend_PathANamespaceOOMParity pins #1234 Path A: namespace
+// recommendations read OOM evidence from the container digest stream even
+// when the container plugin is not selected, and namespace-only output must
+// equal container-plus-namespace output.
+func TestExecuteRecommend_PathANamespaceOOMParity(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "1234567"
+	cluster := testutil.TestClusterUUID
+	const ns = "app"
+	start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+
+	nsKey := namespace.NamespaceKey{Namespace: ns}
+	grouped := map[namespace.NamespaceKey][]types.DigestRow{}
+	var containerDigests []types.KeyedDigest
+	for i := 0; i < 3; i++ {
+		day := start.AddDate(0, 0, i)
+		grouped[nsKey] = append(grouped[nsKey], types.DigestRow{
+			BucketDate:       day,
+			CPURequestP50MC:  500,
+			CPURequestP95MC:  500,
+			CPUUsageP50MC:    250,
+			CPUUsageP95MC:    250,
+			CPUUsageMeanMC:   250,
+			MemRequestP50KiB: 100000,
+			MemRequestP95KiB: 100000,
+			MemUsageP50KiB:   100000,
+			MemUsageP95KiB:   100000,
+			MemUsageP98KiB:   100000,
+			MemUsageP99KiB:   100000,
+			MemUsageMaxKiB:   100000,
+			MemUsageMeanKiB:  100000,
+			SampleCount:      24,
+		})
+		containerDigests = append(containerDigests, types.KeyedDigest{
+			Key: types.ContainerKey{
+				Namespace: ns, Workload: "api", WorkloadType: "deployment", ContainerName: "api",
+			},
+			Row: types.DigestRow{BucketDate: day, OOMCountSum: 2, SampleCount: 24},
+		})
+	}
+	require.NoError(t, pgrec.EnsureAccountCluster(ctx, pool, orgID, cluster, start))
+	require.NoError(t, pgdigest.WriteNamespaceDigests(ctx, pool, orgID, cluster, grouped))
+	require.NoError(t, pgdigest.WriteContainerDigests(ctx, pool, orgID, cluster, containerDigests))
+
+	// BH is a separate stored stream: give it a different per-day OOM count
+	// so a namespace BH read that accidentally uses all-hours evidence, or
+	// skips the BH container aggregate, fails here.
+	var bhContainerDigests []types.KeyedDigest
+	for i := 0; i < 3; i++ {
+		day := start.AddDate(0, 0, i)
+		bhContainerDigests = append(bhContainerDigests, types.KeyedDigest{
+			Key: types.ContainerKey{
+				Namespace: ns, Workload: "api", WorkloadType: "deployment", ContainerName: "api",
+			},
+			Row: types.DigestRow{BucketDate: day, OOMCountSum: 1, SampleCount: 9},
+		})
+	}
+	require.NoError(t, pgdigest.WriteNamespaceDigestsWithSchedule(
+		ctx, pool, orgID, cluster, pgdigest.ScheduleBusinessHours, grouped))
+	require.NoError(t, pgdigest.WriteContainerDigestsWithSchedule(
+		ctx, pool, orgID, cluster, pgdigest.ScheduleBusinessHours, bhContainerDigests))
+
+	pathAEnv(t)
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	bhYAML := fmt.Sprintf(`org_id: %q
+cluster_uuid: %q
+business_hours:
+  enabled: true
+  timezone: UTC
+  days: [monday, tuesday, wednesday, thursday, friday]
+  start_time: "09:00"
+  end_time: "17:00"
+`, orgID, cluster)
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "robne.yaml"), []byte(bhYAML), 0o600))
+	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
+	t.Setenv("ROS_OOM_BASE_BUMP", "0.50")
+	t.Setenv("ROS_OOM_MAX_BUMP", "2.0")
+
+	dsn := poolDSN(t, pool, "")
+	base := commonFlags{
+		inputs:       []string{dsn},
+		noUserConfig: true,
+		now:          "2026-08-04T02:00:00Z",
+		format:       "json",
+	}
+	nsOnlyFlags := base
+	nsOnlyFlags.plugins = "namespace"
+	bothFlags := base
+	bothFlags.plugins = "container,namespace"
+
+	nsOnly, err := executeRecommend(nsOnlyFlags)
+	require.NoError(t, err)
+	both, err := executeRecommend(bothFlags)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, nsOnly.NamespaceRecs)
+	require.NotEmpty(t, nsOnly.BHNamespaceRecs)
+	assert.Equal(t, both.NamespaceRecs, nsOnly.NamespaceRecs)
+	assert.Equal(t, both.BHNamespaceRecs, nsOnly.BHNamespaceRecs,
+		"BH namespace-only must read the BH container OOM aggregate without the container plugin")
+	wantOOM := map[string]int64{"short": 2, "medium": 6, "long": 6}
+	for _, rec := range nsOnly.NamespaceRecs {
+		assert.Equal(t, wantOOM[rec.Term], rec.Expl.OOMCountSum, "term=%s", rec.Term)
+		assert.True(t, rec.Expl.OOMBumpApplied, "term=%s engine=%s", rec.Term, rec.Engine)
+	}
+	wantBHOOM := map[string]int64{"short": 1, "medium": 3, "long": 3}
+	for _, rec := range nsOnly.BHNamespaceRecs {
+		assert.Equal(t, wantBHOOM[rec.Term], rec.Expl.OOMCountSum, "BH term=%s", rec.Term)
+		assert.True(t, rec.Expl.OOMBumpApplied, "BH term=%s engine=%s", rec.Term, rec.Engine)
+	}
 }

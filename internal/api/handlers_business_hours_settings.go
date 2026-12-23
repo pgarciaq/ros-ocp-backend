@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -571,8 +572,8 @@ func validateBusinessHoursPut(req businessHoursPutRequest, requestedEnabled *boo
 	if req.OffHoursWeight != nil {
 		weight = *req.OffHoursWeight
 	}
-	if weight < 0.0 || weight > 1.0 {
-		return sched, fmt.Errorf("off_hours_weight must be between 0.0 and 1.0")
+	if math.IsNaN(weight) || math.IsInf(weight, 0) || weight < 0.0 || weight > 1.0 {
+		return sched, fmt.Errorf("off_hours_weight must be a finite number between 0.0 and 1.0")
 	}
 	sched.OffHoursWeight = weight
 
