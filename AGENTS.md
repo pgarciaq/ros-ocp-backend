@@ -97,6 +97,33 @@ there, do not invest further in the chart.
   error surface within one cycle — a mismatch announces itself there before
   data loss compounds.
 
+## Convergence budget (anti-rabbit-hole)
+
+Applies to planning, research, review, and documentation work. The goal is a
+decision-ready artifact, not an exhaustive one.
+
+- **One draft, one review.** Produce one complete draft and at most one
+  self-review. Further audit or review passes require explicit user approval.
+- **Size budget.** The default plan budget is 150–250 lines. A plan spanning
+  multiple subsystems or repositories may use up to ~500 lines when that
+  larger budget is stated before drafting. Over ~500 lines: stop and ask
+  whether to split the plan or move detail into execution. Never transcribe
+  full function bodies, SQL bodies, or command-by-command runbooks into a
+  plan.
+- **Findings are not scope.** Classify review and subagent findings as
+  blocker, decision-needed, execution-detail, or optional. Only blocker and
+  decision-needed findings may change the current artifact. Park the rest in
+  a named deferred file and report it.
+- **Scope-expansion stop.** Stop and ask before adding a subsystem,
+  repository, migration, deployment step, or generated artifact that was not
+  in the approved outline.
+- **Checkpoint.** After roughly 25 substantive tool calls, or when the
+  artifact doubles in size, stop and report progress, remaining value, and
+  the smallest shippable result. Do not run multi-hour autonomous polish
+  loops.
+- **Done means** enough to decide or implement. Remaining mechanism detail
+  is execution work, not a reason to keep expanding the artifact.
+
 ## Commands
 
 Versions: see `go.mod` and the Dockerfile. Do not pin copies here.
