@@ -42,8 +42,8 @@ GET /api/cost-management/v1/recommendations/openshift/quota/
 | `filter[cluster]` | Cluster UUID |
 | `filter[project]` | Namespace |
 | `filter[quota_name]` | ResourceQuota object name (exact match). Alias: `filter[resource_quota_name]` |
-| `filter[recommendation_type]` | `tighten`, `raise`, `optimal`, `none` |
-| `filter[risk_level]` | `high`, `medium`, `low`, `none` |
+| `filter[recommendation_type]` | `tighten`, `raise`, `optimal`, `none`, `unknown` |
+| `filter[risk_level]` | `high`, `medium`, `low`, `none`, `unknown` |
 | `group_by[cluster]` | Aggregate per cluster (`*`) |
 | `group_by[project]` | Aggregate per namespace (`*`) |
 | `order_by` | `namespace`, `quota_name`, `utilization`, `estimated_monthly_savings`, `risk_level` |
@@ -67,7 +67,24 @@ Returns `text/csv` with 37 columns including `cluster_uuid`, `namespace`, `quota
 bytes, storage request bytes, pods), `utilization_*_percent` columns,
 `capacity_freed_*` columns, `estimated_savings_value`, `estimated_savings_units`,
 `last_observed_at`, `notification_codes`, `count`. Same filters, sort, and pagination as
-the JSON list.
+the JSON list. Used-value cells are `0` for an observed zero and empty for unknown or
+not-applicable values.
+
+#### Used-value presence
+
+`quota_used` is omitted when no public resource is applicable. When present, it emits
+each applicable public field and omits non-applicable fields: `null` means
+applicable-but-unknown, while `0` is an observed zero. The possible fields are
+`cpu_request_millicores`, `cpu_limit_millicores`, `memory_request_bytes`,
+`memory_limit_bytes`, `storage_request_bytes`, and `pods`. Unknown values never become
+zero headroom, capacity, savings, notifications, grouped totals, history, or trends.
+A participating unknown fails closed to `recommendation_type: unknown` and
+`risk_level: unknown` unless an independent known-high signal yields `raise`/`high`.
+Detail `explanation.recommendation_reason` is `used_unknown` or
+`object_count_used_unknown`; the latter preserves independently complete public
+capacity/savings. Unknown utilization/savings/risk sort last in both directions.
+Presence-aware backends always emit `history[].current_used` as a value or `null`;
+pre-#1233 backends may omit it, which also means unknown.
 
 #### RBAC
 
@@ -95,8 +112,11 @@ GET /api/cost-management/v1/recommendations/openshift/quota/detail
 
 Returns one recommendation object (not wrapped in `data`) with `headroom_basis_points`,
 `notifications` (codes **70–72**), and `history[]` per-resource snapshots (`recorded_at`,
-`resource`, `recommendation_type`, `risk_level`, and optional hard/used/utilization fields).
-`quota_name` is optional when only one ResourceQuota exists for the namespace.
+`resource`, `recommendation_type`, `risk_level`, and optional
+`recommended_hard`/`current_hard`/`utilization_percent`). Presence-aware backends
+always emit `current_used`: `null` is unknown, `0` is observed zero. Pre-#1233
+backends may omit it, which also means unknown. `quota_name` is optional when only
+one ResourceQuota exists for the namespace.
 
 Handler: [`GetQuotaRecommendationDetail`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/api/handlers_quota_detail.go).
 

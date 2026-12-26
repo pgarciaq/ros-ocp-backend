@@ -1,6 +1,6 @@
 # ROS UI Integration Guide
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-26
 
 Practical API reference for **koku-ui** developers building OpenShift Resource Optimization
 (ROS) pages against the native Go engine in `ros-ocp-backend`.
@@ -883,13 +883,25 @@ GET /recommendations/openshift/quota
 GET /recommendations/openshift/quota/detail?cluster_uuid=...&namespace=...
 ```
 
-List rows include `id`, `recommendation_type` (`tighten`, `raise`, `optimal`), `risk_level`,
+List rows include `id`, `recommendation_type` (`tighten`, `raise`, `optimal`, `none`,
+`unknown`), `risk_level` (`high`, `medium`, `low`, `none`, `unknown`), nullable
 `utilization`, `quota_hard` / `quota_used` / `quota_recommended`, `capacity_freed`, and
-`estimated_savings` on **tighten** rows only. Use `order_by`, `order_how`, and `group_by[cluster]` /
-`group_by[project]` per OpenAPI.
+`estimated_savings`. Savings belong to independently complete public tightening formulas,
+not to the final `tighten` verdict alone. Use `order_by`, `order_how`, and
+`group_by[cluster]` / `group_by[project]` per OpenAPI; unknown sort keys go last in both
+directions.
 
-Detail adds notification codes **70–72**, `history[]` for trend charts, and the same `id` as the list
-(`quota/{cluster}/{namespace}/{quota_name}`).
+`quota_used` is omitted when no public resource is applicable. When present, applicable
+fields are emitted and non-applicable fields are omitted: `null` means
+applicable-but-unknown and `0` means observed zero. Internal object-count usage is not
+exposed in that object. Detail adds notification codes
+**70–72**, `history[]` for trend charts, and the same `id` as the list
+(`quota/{cluster}/{namespace}/{quota_name}`). Detail `explanation.recommendation_reason`
+is `used_unknown` or `object_count_used_unknown` when the final verdict is unknown. The
+object-count-only exception keeps complete public capacity/savings while the final
+verdict/risk remain `unknown`/`unknown`. Presence-aware backends always emit history
+`current_used`; `null` is unknown and must not be plotted as zero. Pre-#1233 backends may
+omit `current_used`, which is also unknown—not an observed zero.
 
 ### ClusterResourceQuota
 
@@ -905,9 +917,13 @@ Same classification pattern at CRQ scope; notification code **73** for cluster-q
 ### UI integration (shipped list tabs)
 
 - Sortable quota lists: utilization, risk, recommendation type, last reported; grouped-by-cluster/project views supported.
-- **Estimated monthly savings column omitted in UI:** API returns `estimated_savings` only for
-  `tighten` recommendations with cost data; most list rows are `raise`/`mutate`/`optimal` with null
-  savings, so the column was all dashes. API consumers and detail views may still use `estimated_savings`.
+- **Estimated monthly savings column omitted in UI:** the API emits `estimated_savings` only for
+  independently complete public tightening formulas with cost data, so most other rows have null
+  savings and the column was all dashes. Do not infer savings eligibility from the final
+  recommendation type: the object-count-only `unknown` exception can retain public savings.
+- Treat `unknown` as distinct from both `none` and observed zero. Unknown history points are
+  omitted rather than plotted at `y=0`; an unknown gauge shows `—`/unknown rather than `0%`.
+  Independently known utilization may still render while its used value is labeled unknown.
 - Inline badges for notification codes **70–73** on detail when implemented.
 - Future: detail drawer/page with hard/used/recommended breakdown and history sparkline; CRQ drill-down.
 

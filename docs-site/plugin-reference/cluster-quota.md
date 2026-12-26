@@ -44,8 +44,8 @@ GET /api/cost-management/v1/recommendations/openshift/cluster-quota/
 | `filter[cluster]` | Cluster UUID |
 | `filter[cluster_quota_name]` | CRQ name (aliases: `filter[cluster_resource_quota]`, `filter[crq]`) |
 | `filter[project]` | CRQs whose `namespaces` membership includes the value (`filter[namespace]` alias) |
-| `filter[recommendation_type]` | `tighten`, `raise`, `optimal`, `none` |
-| `filter[risk_level]` | `high`, `medium`, `low`, `none` |
+| `filter[recommendation_type]` | `tighten`, `raise`, `optimal`, `none`, `unknown` |
+| `filter[risk_level]` | `high`, `medium`, `low`, `none`, `unknown` |
 | `filter[tag:<key>]` | Namespace tag filter when `ROS_TAGS_ENABLED=true` (CRQs whose selector includes a matching namespace) |
 | `group_by[cluster]` | Aggregate per cluster (`count`, summed savings and capacity_freed) |
 | `order_by` | `cluster_quota_name`, `utilization`, `risk_level`, `estimated_monthly_savings` |
@@ -64,7 +64,22 @@ GET /api/cost-management/v1/recommendations/openshift/cluster-quota/?format=csv&
 
 Returns `text/csv` with columns: `cluster_uuid`, `cluster_quota_name`,
 `recommendation_type`, `risk_level`, `estimated_savings_value`, `estimated_savings_units`,
-`namespaces`, `count`. Same filters, sort, and pagination as the JSON list.
+`namespaces`, `count`. Same filters, sort, and pagination as the JSON list. Used-value
+cells are empty for unknown/not-applicable and `0` for observed zero.
+
+#### Used-value presence
+
+`quota_used` is omitted when no public resource is applicable. When present it emits
+each applicable public field and omits non-applicable fields. The possible fields are
+`cpu_request_millicores`, `cpu_limit_millicores`, `memory_request_bytes`,
+`memory_limit_bytes`, `storage_request_bytes`, and `pods`: `null` is
+applicable-but-unknown, while `0` is an observed zero. Missing CSV values and legacy ambiguous
+zeroes remain unknown. Unknown `max` operands are suppressed; affected
+utilization/capacity/savings/grouped totals are not fabricated, and unknown
+utilization/savings/risk sorts last in both directions. An independently observed
+high signal still yields `raise`/`high`. If only object-count usage is unknown, the
+final verdict/reason remain `unknown`/`object_count_used_unknown` while complete public
+capacity/savings survive.
 
 ### Detail
 
@@ -82,8 +97,8 @@ per resource. See [feature documentation](../features/cluster-resource-quota.md#
 - `recommendation_type`, `risk_level`
 - `quota_hard`, `quota_used`, `quota_recommended` — CPU/memory request and limit, storage request, pods
 - `utilization` — `cpu_request_percent`, `memory_request_percent`, `storage_request_percent`, `pods_percent`
-- `capacity_freed` — `cpu_millicores`, `memory_bytes`, `storage_request_bytes`, `pods_freed` (on tighten)
-- `estimated_savings` — `value` (string, two decimal places, e.g. `"420.00"`), `units` (CPU/memory/storage when cost data exists; pods not monetized)
+- `capacity_freed` — `cpu_millicores`, `memory_bytes`, `storage_request_bytes`, `pods_freed` (for complete public tightening formulas)
+- `estimated_savings` — `value` (string, two decimal places, e.g. `"420.00"`), `units` (CPU/memory/storage when cost data exists; pods not monetized). The object-count-only `unknown` exception can retain these public fields.
 
 ClusterResourceQuota savings are **excluded from fleet `savings-summary` totals** to avoid
 double-counting container-level savings that quota recommendations encompass.
@@ -187,7 +202,8 @@ Object-count resources (`count/deployments.apps`, `count/secrets`, etc.) contrib
 When Koku cost model rates change, masu triggers
 `POST /api/cost-management/v1/internal/recalculate-savings` with
 `recommendation_types` including `cluster-quota`. ROS recomputes `estimated_savings` on
-existing tighten rows without re-ingestion. Requires `ROS_SAVINGS_RECALCULATION_ENABLED=true`.
+savings-eligible rows, including the object-count-only `unknown` exception, without
+re-ingestion. Requires `ROS_SAVINGS_RECALCULATION_ENABLED=true`.
 
 ## Engine
 

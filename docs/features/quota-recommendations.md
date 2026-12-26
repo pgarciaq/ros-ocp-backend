@@ -85,14 +85,26 @@ container recommendations exist; the authoritative run is the explicit call in
    - `tighten` — recommended CPU or memory request hard &lt; current hard (capacity freed)
    - `optimal` — hard limits present but neither raise nor tighten applies
    - `none` — no hard limits on the namespace snapshot
+   - `unknown` — a participating used input is unknown and no independent known-high
+     signal establishes `raise`
 5. **Classify risk** — Based on the same max utilization vs hard:
    - `high` — utilization ≥ `ROS_QUOTA_HIGH_RISK_THRESHOLD_PERCENT` (default 90)
    - `medium` — utilization ≥ `ROS_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT` (default 70)
    - `low` — utilization &gt; 0 but below medium threshold
    - `none` — no utilization signal
-6. **Savings** — `tighten` rows estimate monthly savings from freed CPU/memory/storage
-   request capacity via Koku `configured_rates` when `ROS_SAVINGS_ESTIMATES_ENABLED=true`
-   (`estimated_savings` in API). Savings refresh on ingestion and when Koku triggers
+   - `unknown` — a participating used input is unknown; sorts after `none` in both
+     directions
+
+   An independently observed high signal survives another unknown dimension and still
+   yields `raise`/`high`. An unknown object-count-only verdict stays `unknown` with
+   detail reason `object_count_used_unknown`, while independently complete public
+   capacity and monetary savings are preserved.
+6. **Savings** — a complete public tightening formula estimates monthly savings from
+   freed CPU/memory/storage request capacity via Koku `configured_rates` when
+   `ROS_SAVINGS_ESTIMATES_ENABLED=true` (`estimated_savings` in API). This is formula
+   provenance, not a requirement that the final verdict still be `tighten`: the
+   object-count-only `unknown` exception preserves complete public capacity/savings.
+   Savings refresh on ingestion and when Koku triggers
    `POST /internal/recalculate-savings` after cost model updates (same path as
    container/node/PVC). Freed **pods** are reported in `capacity_freed.pods_freed`
    only — there is no cost-model metric for pod slots (see [Pod capacity freed](#pod-capacity-freed)).
@@ -120,6 +132,36 @@ admission pressure on object totals, not FinOps dollar impact from quota tighten
 
 Implementation: [`quota_notifications.go`](../../librobne/quota/notifications.go),
 [`recommend_quota.go`](../../librobne/quota/recommend.go) (`ObjectCountBP` only).
+
+### Used-value presence (`omitted` / `null` / `0`)
+
+The public `quota_used` object exists only when at least one public resource is
+applicable (`hard > 0`, its input bit is present, or used is known). Object-count state
+alone cannot create it. When present, each applicable public field is emitted and
+non-applicable fields are omitted:
+
+- `null` means the field is applicable but unknown;
+- `0` means an observed zero;
+- missing CSV columns/empty cells and legacy marker-0 zero/NULL remain unknown.
+
+This distinction is preserved through list, detail, reprojection, CSV, history, trends,
+savings, and ordering. `quota_used` is omitted when no public resource is applicable. API CSV emits an
+empty cell for unknown/not-applicable and `0` for observed zero. Presence-aware
+backends always emit history `current_used`, using JSON `null` where the value is unknown
+(including legacy ambiguity). Pre-#1233 backends may omit `current_used`; consumers must
+treat that legacy omission as unknown too.
+
+Per-formula presence prevents fabrication: an affected utilization is null/empty, while
+independently complete namespace CPU/memory container aggregates survive. Namespace
+storage/pods formulas do not. Cluster `max`-base formulas suppress the unknown operand.
+Partial `capacity_freed` and `estimated_savings` are omitted, and grouped totals never
+present a partial SUM as complete. `order_by=utilization`, `risk_level`, and
+`estimated_monthly_savings` put unknown/non-computable values last in both directions.
+
+Detail `explanation.recommendation_reason` is `used_unknown` for a public used-input
+gap and `object_count_used_unknown` when only internal object-count usage is unknown.
+The latter keeps independently complete public capacity and savings under the
+object-count-only D7 exception; it is not a new public object-count field or notification.
 
 ### Pod capacity freed
 
@@ -191,9 +233,8 @@ or use `ROS_DISABLED_PLUGINS=quota` to disable — API returns 404).
 
 - **Filters:** `filter[cluster]`, `filter[project]`, `filter[quota_name]` (alias
   `filter[resource_quota_name]`), `filter[recommendation_type]`, `filter[risk_level]`
-  - `filter[recommendation_type]` — `tighten`, `raise`, `optimal`, or `none` (no hard
-    limits on the namespace snapshot)
-  - `filter[risk_level]` — `high`, `medium`, `low`, or `none` (no utilization signal)
+  - `filter[recommendation_type]` — `tighten`, `raise`, `optimal`, `none`, or `unknown`
+  - `filter[risk_level]` — `high`, `medium`, `low`, `none`, or `unknown`
 - **Group by:** `group_by[cluster]` or `group_by[project]` (mutually exclusive;
   aggregated counts and summed savings)
 - **Sort:** `order_by` with `order_how` (`asc` / `desc`; default `desc` when

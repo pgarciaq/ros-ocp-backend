@@ -6,7 +6,7 @@
     **API:** `GET /api/cost-management/v1/recommendations/openshift/quota/`  
     **Plugin:** `quota` (priority 35, on by default in the native engine)  
     **Configurable:** Per-org Settings API + admin env vars  
-    **Savings:** Yes on `tighten` rows when cost integration is enabled
+    **Savings:** Yes for complete public tightening formulas when cost integration is enabled
 
 Right-size Kubernetes **ResourceQuota** hard limits per namespace by comparing
 configured limits and observed usage against aggregated container recommendation totals.
@@ -64,7 +64,10 @@ flowchart TD
 3. After container `recommendation_sets` are written, `RunQuotaRecommendations` compares
    hard/used limits to aggregated container `term=medium` / `engine=cost` sums.
 4. Each namespace with hard limits gets a recommendation type, risk level, and optional
-   estimated savings on **tighten** (CPU, memory, and storage request capacity only).
+   estimated savings for an independently complete public **tightening formula**
+   (CPU, memory, and storage request capacity only). The object-count-only `unknown`
+   exception can preserve that public capacity/savings even when the final verdict is
+   `unknown`.
 
 Quota does **not** use an ingest hook: namespace CSV hooks run before container
 recommendations exist, so the authoritative run is the explicit call at the end of
@@ -94,8 +97,9 @@ Operators should treat object-count signals as admission-risk indicators, not Fi
 ## Pod capacity freed
 
 When pod quota can be tightened, the API reports **`capacity_freed.pods_freed`** (count only).
-Monthly **`estimated_savings`** on tighten rows includes CPU, memory, and storage request
-capacity — not pod slots. There is no `pod_cost_per_month` metric in the cost model.
+Monthly **`estimated_savings`** for savings-eligible public tightening formulas includes
+CPU, memory, and storage request capacity — not pod slots. There is no
+`pod_cost_per_month` metric in the cost model.
 
 ---
 
@@ -107,6 +111,7 @@ capacity — not pod slots. There is no `pod_cost_per_month` metric in the cost 
 | `raise` | Usage or recommendation totals are near the hard limit — admission risk |
 | `optimal` | Quota is reasonably aligned with workload needs |
 | `none` | No hard limits on the namespace snapshot |
+| `unknown` | A participating used value is unknown; ROS does not fabricate a verdict |
 
 | `risk_level` | Typical utilization (max across CPU/memory request/limit) |
 |--------------|-----------------------------------------------------------|
@@ -114,9 +119,38 @@ capacity — not pod slots. There is no `pod_cost_per_month` metric in the cost 
 | `medium` | ≥ medium threshold (default 70%) |
 | `low` | Below medium but non-zero |
 | `none` | No utilization signal |
+| `unknown` | A participating used value is unknown; sorts after `none` |
 
 Utilization uses the **greater** of quota **used** metrics and container recommendation sums
-vs hard limits.
+vs hard limits. An independently observed high signal can still produce `raise`/`high` when
+another dimension is unknown.
+
+### Used-value presence: omitted, `null`, and `0`
+
+`quota_used` preserves the difference between a missing observation and an observed zero:
+
+- **Object omitted:** no public resource is applicable. Internal object-count state alone
+  cannot create the object.
+- **Object present with per-field presence:** the possible fields are
+  `cpu_request_millicores`, `cpu_limit_millicores`, `memory_request_bytes`,
+  `memory_limit_bytes`, `storage_request_bytes`, and `pods`. Applicable fields are
+  emitted and non-applicable fields are omitted. A `null` field is
+  applicable-but-unknown; a field with `0` is an observed zero.
+- **Unknown is not zero:** a missing/empty CSV used value and a legacy row with an ambiguous
+  zero stay unknown. They cannot create headroom, capacity freed, savings, blocking
+  notifications, grouped totals, or an `optimal` verdict.
+- **Per-formula survival:** namespace CPU/memory formulas can still use independently complete
+  container aggregates. An independent high signal can still yield `raise`/`high`; otherwise
+  an unknown participating value yields `unknown`/`unknown`. When only object-count usage is
+  unknown, the verdict remains `unknown` with reason `object_count_used_unknown`, but complete
+  public capacity and monetary savings are preserved.
+
+Detail `explanation.recommendation_reason` distinguishes `used_unknown` from
+`object_count_used_unknown`. Utilization, savings, and risk ordering place unknown values last
+in both directions. CSV export uses an empty cell for unknown/not-applicable used values and
+`0` for an observed zero. On presence-aware backends, detail `history[]` always emits
+`current_used`, with `null` for unknown rather than omitting it. Pre-#1233 backends may
+omit `current_used`; consumers must treat that legacy omission as unknown too.
 
 ### Notification codes
 
@@ -210,7 +244,8 @@ GET /api/cost-management/v1/recommendations/openshift/quota/detail
 Append `format=csv` (or send `Accept: text/csv`) on the list endpoint to download a flattened
 CSV with the same filters, sort, and pagination as JSON. Columns include `cluster_uuid`,
 `namespace`, `quota_name`, `recommendation_type`, `risk_level`, savings fields,
-`last_observed_at`, and `count` (for `group_by` rows).
+`last_observed_at`, and `count` (for `group_by` rows). Used-value columns contain `0` for an
+observed zero and an empty cell for unknown or not-applicable values.
 
 ### RBAC
 
@@ -247,8 +282,8 @@ alias). See [cluster filter](../plugin-reference/query-parameters.md#cluster-fil
 | `filter[project]` | `production` | Limit to one namespace |
 | `filter[quota_name]` | `team-alpha-budget` | ResourceQuota object name (exact match) |
 | `filter[resource_quota_name]` | `team-alpha-budget` | Alias for `filter[quota_name]` |
-| `filter[recommendation_type]` | `tighten,raise` | Filter by type |
-| `filter[risk_level]` | `high,medium` | Filter by risk |
+| `filter[recommendation_type]` | `tighten,raise` | `tighten`, `raise`, `optimal`, `none`, or `unknown` |
+| `filter[risk_level]` | `high,medium` | `high`, `medium`, `low`, `none`, or `unknown` |
 | `filter[tag:<key>]` | `production` | Namespace tag filter (requires `ROS_TAGS_ENABLED=true`) |
 | `format` | `csv` | Flattened CSV export (`Accept: text/csv` also supported) |
 | `order_by` | `utilization` | Sort key: `namespace`, `quota_name`, `utilization`, `estimated_monthly_savings`, `risk_level` |
@@ -258,6 +293,11 @@ alias). See [cluster filter](../plugin-reference/query-parameters.md#cluster-fil
 | `limit` / `offset` | `20` / `0` | Pagination (default limit 20, max 100) |
 
 Do not combine `group_by[cluster]` and `group_by[project]` in one request.
+
+For `order_by=utilization`, `order_by=risk_level`, and
+`order_by=estimated_monthly_savings`, unknown/non-computable values sort after all known
+values in both `asc` and `desc` directions. Grouped responses omit incomplete member
+aggregates rather than exposing a partial sum as complete.
 
 ### Detail endpoint
 
@@ -300,6 +340,9 @@ drawn from 90-day retention). `quota_name` is optional when only one quota exist
       },
       "quota_used": {
         "cpu_request_millicores": 25000,
+        "cpu_limit_millicores": null,
+        "memory_request_bytes": null,
+        "memory_limit_bytes": null,
         "storage_request_bytes": 107374182400,
         "pods": 42
       },
@@ -353,8 +396,10 @@ Full schema: [OpenAPI specification](../openapi.md) and [`openapi.json`](../open
 **Extended resources (optional, current operator builds):** storage request hard/used,
 `pods_*`, `object_count_*`, and per-quota `quota_name`.
 
-Older operators without `*_namespace_used` columns still work; utilization falls back to
-container recommendation sums where used metrics are absent.
+Older operators without `*_namespace_used` columns still work. Missing used values stay
+unknown; namespace CPU/memory formulas may still use independently complete container
+recommendation sums, while storage/pods formulas without a known used input do not emit a
+fabricated value.
 
 ---
 
@@ -380,10 +425,11 @@ and [Deferred: Quota UI](../historical/feature-status-archive.md#deferred-quota-
 
 ### Savings and fleet rollup
 
-Each quota list or detail row may include **`estimated_savings`** on `tighten` recommendations
-(CPU, memory, and storage request capacity). Those values are persisted per row and refresh on
-ingestion and when Koku calls `POST /api/cost-management/v1/internal/recalculate-savings` with
-`recommendation_types` including `quota`.
+Each quota list or detail row may include **`estimated_savings`** when its public
+CPU/memory/storage tightening formula is complete, including the object-count-only `unknown`
+exception. Those values are persisted per row and refresh on ingestion and when Koku calls
+`POST /api/cost-management/v1/internal/recalculate-savings` with `recommendation_types`
+including `quota`.
 
 **`GET /api/cost-management/v1/recommendations/openshift/savings-summary` does not include
 quota or cluster-quota savings** in its fleet `total` or `by_plugin` rollup. Use per-row

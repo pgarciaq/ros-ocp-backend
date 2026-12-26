@@ -1,6 +1,6 @@
 # Recommendation Engine Reference
 
-> **Last verified:** 2026-12-09
+> **Last verified:** 2026-12-26
 
 Complete reference for recommendation thresholds, percentiles, term windows, and
 configuration parameters across all native-engine plugins.
@@ -37,8 +37,8 @@ In-tree map: [`librobne/README.md`](https://github.com/pgarciaq/ros-ocp-backend/
 | **node** | Yes (`cost` 80%, `performance` 55%) | 1d / 7d / 15d | Yes (ingestion) | [`recommend_nodes.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/node/recommend.go) |
 | **gpu** | No (single classification per term) | 1d / 7d / 15d | Yes (API read) | [`gpu_recommender.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/gpu/recommend.go) |
 | **pvc** | No | 7d / 30d / 90d | Yes (ingestion) | [`pvc_recommend.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/pvc/recommend.go) |
-| **quota** | No (threshold-based) | None | Yes (ingestion, `tighten` only) | [`recommend_quota.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/quota/recommend.go) |
-| **cluster-quota** | No (threshold-based) | None | Yes (ingestion, `tighten` only) | [`recommend_cluster_quota.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/quota/cluster.go) |
+| **quota** | No (threshold-based) | None | Yes (public tightening formulas) | [`recommend_quota.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/quota/recommend.go) |
+| **cluster-quota** | No (threshold-based) | None | Yes (public tightening formulas) | [`recommend_cluster_quota.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/quota/cluster.go) |
 | **snapshot** | No | None | Yes (recoverable cost) | [`snapshot_classify.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/snapshot/classify.go) |
 | **vm** | Yes (`cost`, `performance`) | 7d / 15d / 30d (min 3 / 7 / 15 days) | Yes (ingestion); API field `savings` | [`vm_recommender.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/vm/vm_recommender.go) |
 | **hcp** | Yes (container engines under CP guardrail floors); capacity advisory is threshold/model-based, not percentile | 1d / 7d / 15d | Yes (grouped per hosted cluster) | container engines + [`librobne/hcp`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/hcp/capacity.go) (W4 published-sizing model) |
@@ -287,6 +287,7 @@ recommended totals against hard limits (basis points).
 | **tighten** | Recommended hard limits below current hard on CPU, memory, storage, or pods | same |
 | **optimal** | Hard limits present, no raise/tighten signal | same |
 | **none** | No actionable quota hard limits | same |
+| **unknown** | A participating used value is unknown; no safe verdict can be derived | same |
 
 | Risk level | Condition | Default threshold |
 |------------|-----------|-------------------|
@@ -294,6 +295,15 @@ recommended totals against hard limits (basis points).
 | **medium** | Max utilization ≥ medium-risk | 70% (`ROS_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT`) |
 | **low** | Utilization > 0 below medium-risk | — |
 | **none** | No utilization signal | — |
+| **unknown** | A participating used value is unknown; sorts after `none` | — |
+
+An independently observed high signal can still produce `raise`/`high` when another
+resource is unknown. Otherwise a participating unknown produces `unknown`/`unknown`.
+`quota_used` is omitted when no public resource is applicable. When present,
+applicable public fields are emitted and non-applicable fields are omitted;
+`null` means applicable-but-unknown and `0` means observed zero. Object count
+participates internally but is not part of `quota_used` and cannot create that
+object.
 
 ### Settings and API
 
@@ -305,9 +315,14 @@ List API: `GET /recommendations/openshift/quota`. Detail:
 
 ### Savings
 
-`estimated_savings_cents` is computed at ingestion for **`tighten`** recommendations
-only, from freed CPU/memory/storage capacity and Koku `effective_rates`. Fleet rollup:
-`GET .../savings-summary` → `by_plugin.quota`.
+`estimated_savings_cents` is computed at ingestion for each independently complete
+public **tightening formula** (CPU, memory, and storage request capacity) using Koku
+`effective_rates`; it is not inferred from the final `recommendation_type` alone. A
+public participating unknown suppresses the affected capacity/savings claim. When only
+internal object-count usage is unknown, the final verdict/risk remain
+`unknown`/`unknown` with reason `object_count_used_unknown`, while independently complete
+public `capacity_freed` and monetary savings survive. Object count itself has no dollar
+rate. Fleet rollup: `GET .../savings-summary` → `by_plugin.quota`.
 
 Plugin: [`internal/plugins/quota/plugin.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/quota/plugin.go).
 
@@ -338,6 +353,21 @@ greater of CRQ **used** and aggregated namespace recommendations.
 | **tighten** | Recommended limits below current hard on CPU, memory, storage, or pods |
 | **optimal** | Hard limits present, no raise/tighten signal |
 | **none** | No actionable hard limits |
+| **unknown** | A participating used value is unknown; no safe verdict can be derived |
+
+| Risk level | Condition | Default threshold |
+|------------|-----------|-------------------|
+| **high** | Max utilization ≥ high-risk | 90% (`ROS_CLUSTER_QUOTA_HIGH_RISK_THRESHOLD_PERCENT`) |
+| **medium** | Max utilization ≥ medium-risk | 70% (`ROS_CLUSTER_QUOTA_MEDIUM_RISK_THRESHOLD_PERCENT`) |
+| **low** | Utilization > 0 below medium-risk | — |
+| **none** | No utilization signal | — |
+| **unknown** | A participating used value is unknown; sorts after `none` | — |
+
+An independently observed high signal can still produce `raise`/`high`; otherwise a
+participating unknown produces `unknown`/`unknown`. `quota_used` follows the same
+per-field omitted/`null`/`0` contract as namespace quota. Internal object-count
+usage participates in verdicts and risk but is not publicly exposed and cannot
+create the `quota_used` object.
 
 Env overrides: `ROS_CLUSTER_QUOTA_HEADROOM_PERCENT`,
 `ROS_CLUSTER_QUOTA_HIGH_RISK_THRESHOLD_PERCENT`,
@@ -352,8 +382,13 @@ List API: `GET /recommendations/openshift/cluster-quota`. Detail:
 
 ### Savings
 
-`estimated_savings_cents` at ingestion for **`tighten`** only (same rate model as
-namespace quota). Fleet rollup: `by_plugin.cluster-quota`.
+`estimated_savings_cents` is computed at ingestion for each independently complete
+public **tightening formula**, using the same rate model as namespace quota; it is not
+inferred from the final verdict alone. A public participating unknown suppresses the
+affected capacity/savings claim. When only internal object-count usage is unknown, the
+final verdict/risk remain `unknown`/`unknown` with reason `object_count_used_unknown`,
+while independently complete public `capacity_freed` and monetary savings survive.
+Fleet rollup: `by_plugin.cluster-quota`.
 
 Source: [`recommend_cluster_quota.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/quota/cluster.go).
 Plugin: [`internal/plugins/cluster-quota/plugin.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/cluster-quota/plugin.go).

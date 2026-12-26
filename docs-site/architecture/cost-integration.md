@@ -1,6 +1,6 @@
 # Koku Integration Contract
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2026-12-26
 
 This document describes integration between ROS-OCP-Backend and Koku: **data ingestion**,
 **tag filtering**, **cost/savings estimation** (`effective_rates`), **savings recalculation**,
@@ -525,7 +525,7 @@ The `effective_rates` endpoint is an **internal masu API** endpoint — it does 
 | Container (`estimated_savings_cents`) | Ingestion per cluster; also on Koku cost model update when savings recalculation is enabled |
 | Node CPU/memory (`estimated_savings_cents`) | Ingestion per cluster; also on Koku cost model update when savings recalculation is enabled |
 | PVC (`estimated_savings_cents`) | Storage ingestion per cluster; also on Koku cost model update when savings recalculation is enabled |
-| Quota / cluster-quota (`estimated_savings` / `estimated_savings_cents`) | Ingestion per cluster; also on Koku cost model update when savings recalculation is enabled (tighten rows only) |
+| Quota / cluster-quota (`estimated_savings` / `estimated_savings_cents`) | Ingestion per cluster; also on Koku cost model update when savings recalculation is enabled (complete public tightening formulas, including the object-count-only `unknown` exception) |
 | GPU MIG/idle (`estimated_gpu_savings_cents`) | Ingestion per cluster; also when `container` is included in savings recalculation |
 | GPU node time-slicing | On each API request that enriches GPU data |
 | Snapshot recoverable cost | On each snapshot ingestion cycle (resolved rate from settings / env / effective-rates / default) |

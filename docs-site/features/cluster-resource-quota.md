@@ -6,7 +6,7 @@
     **API:** `GET /api/cost-management/v1/recommendations/openshift/cluster-quota/`  
     **Plugin:** `cluster-quota` (priority 36, OpenShift only)  
     **Configurable:** Per-org Settings API + admin env vars  
-    **Savings:** Yes on `tighten` rows when cost integration is enabled (CPU, memory, storage request)
+    **Savings:** Yes for complete public tightening formulas when cost integration is enabled (CPU, memory, storage request)
 
 Right-size OpenShift **ClusterResourceQuota** hard limits by comparing CRQ hard/used metrics
 against aggregated namespace ResourceQuota recommendations for the namespaces selected by
@@ -63,13 +63,39 @@ flowchart TD
 2. ROS ingests cluster-quota CSV into `daily_cluster_quota_digests`.
 3. `RunClusterQuotaRecommendations` sums namespace `quota_recommendation_sets` for namespaces
    in the operator `namespaces` column (cluster-wide when empty).
-4. Each CRQ gets a recommendation type, risk level, optional estimated savings on **tighten**,
-   and notification codes **70–73** when applicable.
+4. Each CRQ gets a recommendation type, risk level, optional estimated savings for an
+   independently complete public **tightening formula**, and notification codes
+   **70–73** when applicable. The object-count-only `unknown` exception can preserve
+   that public capacity/savings even when the final verdict is `unknown`.
 
 **Enablement:** Include `cluster-quota` in `ROS_ENABLED_PLUGINS`. When disabled, list and
 settings routes return **404**. Clusters without CRQ objects return an empty `data` array (not an error).
 
 Internal design: [`docs/features/cluster-resource-quota.md`](cluster-resource-quota.md).
+
+---
+
+## Used-value presence: omitted, `null`, and `0`
+
+`quota_used` uses the same tri-state contract as namespace ResourceQuota:
+
+- the whole object is **omitted** when no public resource is applicable;
+- applicable public fields are emitted and non-applicable fields are **omitted**;
+  **null** is applicable-but-unknown, while **0** is an observed zero;
+- missing CSV used values and legacy ambiguous zeroes remain unknown. They cannot fabricate
+  headroom, capacity, savings, notifications, grouped totals, history, or a trend point.
+
+CRQ recommendations based on a `max` operand suppress that operand when it is unknown, and
+otherwise fail closed to `recommendation_type: unknown` / `risk_level: unknown`. An
+independently observed high signal still yields `raise`/`high`. When only internal
+object-count usage is unknown, the verdict/reason stay `unknown` /
+`object_count_used_unknown`, while independently complete public capacity and monetary
+savings are preserved. Detail `explanation.recommendation_reason` exposes that distinction.
+
+CSV export writes `0` for observed zero and an empty cell for unknown/not-applicable used
+values. On presence-aware backends, detail `history[]` always emits `current_used`;
+`null` means unknown. Pre-#1233 backends may omit it, which also means unknown. Unknown
+utilization, savings, and risk values sort last in both directions.
 
 ---
 
@@ -148,8 +174,11 @@ when that flag says so — verify it before debugging missing CRQ data.
 ## Savings recalculation
 
 Cluster-quota `estimated_savings` values are computed at ingestion time from Koku cost rates
-when `ROS_SAVINGS_ESTIMATES_ENABLED=true` (tighten rows only). When cost model rates change,
-persisted savings can become stale until refreshed.
+when `ROS_SAVINGS_ESTIMATES_ENABLED=true`. The savings population is the independently
+complete public tightening formula, not the final verdict alone: an object-count-only
+unknown may keep `recommendation_type: unknown` while preserving that public capacity and
+its monetary savings. When cost model rates change, persisted savings can become stale
+until refreshed.
 
 **Automatic refresh:** After Koku applies updated cost model rates, masu calls:
 
@@ -158,8 +187,9 @@ POST /api/cost-management/v1/internal/recalculate-savings
 ```
 
 Include `"cluster-quota"` in `recommendation_types`. ROS recomputes `estimated_savings` on
-existing `tighten` rows without re-ingesting CSV. Requires `ROS_SAVINGS_RECALCULATION_ENABLED=true`
-(default) and Koku→ROS connectivity.
+savings-eligible rows (including the object-count-only `unknown` exception) without
+re-ingesting CSV. Requires `ROS_SAVINGS_RECALCULATION_ENABLED=true` (default) and
+Koku→ROS connectivity.
 
 **What changes:** Dollar savings only — `recommendation_type`, `risk_level`, hard/used values,
 and notification codes are unchanged by savings recalc.
@@ -189,8 +219,8 @@ alias). See [cluster filter](../plugin-reference/query-parameters.md#cluster-fil
 | `filter[crq]` | `team-payments-quota` | Alias for `filter[cluster_quota_name]` |
 | `filter[namespace]` | `team-a` | CRQs whose `namespaces[]` includes the value |
 | `filter[project]` | `team-a` | Alias for `filter[namespace]` |
-| `filter[recommendation_type]` | `tighten,raise` | `tighten`, `raise`, `optimal`, or `none` |
-| `filter[risk_level]` | `high,medium` | `high`, `medium`, `low`, or `none` |
+| `filter[recommendation_type]` | `tighten,raise` | `tighten`, `raise`, `optimal`, `none`, or `unknown` |
+| `filter[risk_level]` | `high,medium` | `high`, `medium`, `low`, `none`, or `unknown` |
 | `order_by` | `utilization` | Sort key — see [order_by values](#order_by-values) |
 | `order_how` | `desc` | `asc` or `desc` (default `desc` when `order_by` is set) |
 | `group_by[cluster]` | `*` | Aggregate rows per cluster (sums `capacity_freed`, `estimated_savings`; includes `count`) |
@@ -202,8 +232,8 @@ alias). See [cluster filter](../plugin-reference/query-parameters.md#cluster-fil
 |------------|----------|
 | `cluster_quota_name` | CRQ object name (default) |
 | `utilization` | Max of CPU/memory/storage/pods utilization percents (object-count excluded) |
-| `risk_level` | `high` → `medium` → `low` → `none` |
-| `estimated_monthly_savings` | `savings_dollars_monthly` (tighten rows only) |
+| `risk_level` | `high` → `medium` → `low` → `none` → `unknown`; unknown sorts last in both directions |
+| `estimated_monthly_savings` | Savings-eligible public tightening formulas, including the object-count-only `unknown` exception; non-computable savings sort last in both directions |
 
 ### Notification codes
 
@@ -266,6 +296,9 @@ per resource (CPU request, memory request, storage request, pods, etc.).
       },
       "quota_used": {
         "cpu_request_millicores": 175000,
+        "cpu_limit_millicores": null,
+        "memory_request_bytes": null,
+        "memory_limit_bytes": null,
         "storage_request_bytes": 53687091200,
         "pods": 120
       },
@@ -326,7 +359,8 @@ per resource (CPU request, memory request, storage request, pods, etc.).
 
 ### `capacity_freed` keys
 
-On **tighten** rows (and summed in `group_by[cluster]`), `capacity_freed` includes:
+On rows with a complete public tightening formula (and summed in `group_by[cluster]`),
+including the object-count-only `unknown` exception, `capacity_freed` includes:
 
 | Key | Description |
 |-----|-------------|

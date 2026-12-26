@@ -30,7 +30,7 @@ CRQ objects are **per cluster** — each recommendation row is `(org_id, cluster
 | **Operator** | koku-metrics-operator | PromQL on `openshift_clusterresourcequota_usage` (`type=hard` / `used`) for CPU/memory request and limit resources; emits `ros-openshift-cluster-quota-YYYYMMDD-YYYYMMDD.csv` when series exist |
 | **Listener** | Koku masu | No changes — `ros-openshift` files route to `resource_optimization_files` via existing packaging |
 | **Ingest** | [`internal/ingestion/cluster_quota.go`](../../internal/ingestion/cluster_quota.go) | `PayloadTypeClusterQuota`; `librobne/csv.ForEachClusterQuota` stream; upserts `daily_cluster_quota_digests` |
-| **Engine** | [`internal/engine/quota/recommend_cluster_quota.go`](../../internal/engine/quota/recommend_cluster_quota.go) | Classification reuse from namespace quota (`tighten` / `raise` / `optimal` / `none`) |
+| **Engine** | [`internal/engine/quota/recommend_cluster_quota.go`](../../internal/engine/quota/recommend_cluster_quota.go) | Classification reuse from namespace quota (`tighten` / `raise` / `optimal` / `none` / `unknown`) |
 | **Persistence** | [`migrations/000087_cluster_quota_recommendations.up.sql`](../../migrations/000087_cluster_quota_recommendations.up.sql) | `cluster_quota_recommendation_sets` |
 | **API** | [`internal/api/handlers_cluster_quota_recs.go`](../../internal/api/handlers_cluster_quota_recs.go) | `GET .../cluster-quota/` |
 | **Settings** | [`internal/engine/cluster_quota_settings.go`](../../internal/engine/cluster_quota_settings.go) | `GET/PUT/DELETE .../settings/cluster-quota` |
@@ -70,9 +70,29 @@ sequenceDiagram
 2. Sum namespace quota recommendations from `quota_recommendation_sets` for namespaces in the
    operator `namespaces` column (cluster-wide when empty).
 3. Apply headroom and utilization thresholds from [Configuration](#configuration) (same semantics as namespace `quota`).
-4. Classify `recommendation_type` and `risk_level`; on `tighten`, estimate monthly savings when
-   `ROS_SAVINGS_ESTIMATES_ENABLED=true` (CPU, memory, and storage when cost rates exist; pods
-   report `capacity_freed` only).
+4. Classify `recommendation_type` and `risk_level`; a complete public tightening formula
+   estimates monthly savings when `ROS_SAVINGS_ESTIMATES_ENABLED=true` (CPU, memory, and
+   storage when cost rates exist; pods report `capacity_freed` only). A participating unknown
+   used input fails closed to
+   `unknown`/`unknown` unless an independent known-high signal establishes `raise`/`high`.
+   Unknown object-count-only verdicts preserve independently complete public
+   capacity/savings and carry detail reason `object_count_used_unknown`.
+
+### Used-value presence
+
+`quota_used` follows the namespace contract: the object is omitted without an
+applicable public resource; when present, applicable fields are emitted and
+non-applicable fields are omitted; `null` is applicable-but-unknown; `0` is
+observed zero. Missing CSV values and legacy marker-0 zero/NULL remain unknown.
+Object-count state alone cannot create the object.
+
+Unknown operands are removed from CRQ `max` formulas, and affected utilization,
+capacity, savings, and grouped aggregates are suppressed rather than partially
+presented as complete. The object-count-only exception preserves public capacity and
+money. Presence-aware backends always emit history `current_used`; pre-#1233
+backends may omit it, which also means unknown. Unknown utilization/savings/risk sorts
+last in both directions. Detail `explanation.recommendation_reason` carries
+`used_unknown` or `object_count_used_unknown`.
 
 **Namespace membership:** The operator exports a comma-separated `namespaces` column on
 `ros-openshift-cluster-quota-*.csv`. The engine sums namespace `quota_recommendation_sets`
@@ -115,8 +135,8 @@ GET /api/cost-management/v1/recommendations/openshift/cluster-quota/
 |-------------|---------|
 | `filter[cluster]` | `cluster_uuid` |
 | `filter[cluster_quota_name]`, `filter[cluster_resource_quota]`, or `filter[crq]` | `cluster_quota_name` |
-| `filter[recommendation_type]` | `tighten` \| `raise` \| `optimal` \| `none` |
-| `filter[risk_level]` | `high` \| `medium` \| `low` \| `none` |
+| `filter[recommendation_type]` | `tighten` \| `raise` \| `optimal` \| `none` \| `unknown` |
+| `filter[risk_level]` | `high` \| `medium` \| `low` \| `none` \| `unknown` |
 | `filter[project]` | CRQs whose namespace membership includes the value (`filter[namespace]` accepted as alias) |
 | `group_by[cluster]` | Aggregate per cluster (sum `capacity_freed` and `estimated_savings`; row includes `count`) |
 | `order_by`, `order_how` | Sort — see [order_by values](#order_by-values) |
@@ -134,8 +154,8 @@ and pagination as the JSON list.
 |------------|----------|
 | `cluster_quota_name` | CRQ object name (default) |
 | `utilization` | Max of CPU/memory/storage/pods utilization percents (object-count excluded) |
-| `risk_level` | `high` → `medium` → `low` → `none` |
-| `estimated_monthly_savings` | `estimated_savings_cents` (tighten rows only) |
+| `risk_level` | `high` → `medium` → `low` → `none` → `unknown`; unknown sorts last in both directions |
+| `estimated_monthly_savings` | `estimated_savings_cents` for savings-eligible public tightening formulas; non-computable savings sort last in both directions |
 
 ### Notification codes
 
@@ -173,8 +193,11 @@ OpenAPI: [`openapi.json`](../../openapi.json). Public docs: [docs-site feature p
 ## Savings recalculation
 
 Cluster-quota `estimated_savings` values are computed at ingestion time from Koku
-`configured_rates` when `ROS_SAVINGS_ESTIMATES_ENABLED=true` (tighten rows only).
-When cost model rates change, persisted savings can become stale until refreshed.
+`configured_rates` when `ROS_SAVINGS_ESTIMATES_ENABLED=true`. The savings population
+is the independently complete public tightening formula, not the final verdict alone:
+an object-count-only unknown may keep `recommendation_type: unknown` while preserving
+that public capacity and its monetary savings. When cost model rates change, persisted
+savings can become stale until refreshed.
 
 **Automatic refresh:** After Koku applies updated cost model rates
 (`update_summary_cost_model_costs`), masu calls ROS:
@@ -185,7 +208,8 @@ POST /api/cost-management/v1/internal/recalculate-savings
 
 Include `"cluster-quota"` in `recommendation_types` (along with `container`, `node`,
 `pvc`, and/or `quota` as needed). ROS recomputes `estimated_savings_cents` on existing
-`tighten` rows without re-ingesting CSV data. Requires `ROS_SAVINGS_RECALCULATION_ENABLED=true`
+savings-eligible rows (including the object-count-only `unknown` exception) without
+re-ingesting CSV data. Requires `ROS_SAVINGS_RECALCULATION_ENABLED=true`
 (default) and Koku→ROS connectivity (`KOKU_MASU_URL` / `ROS_API_HOST`).
 
 **What changes:** Dollar savings only — `recommendation_type`, `risk_level`, hard/used
@@ -277,7 +301,7 @@ in risk classification only; no tighten/raise path for object counts).
 |----------|-----------------|----------------|
 | CPU / memory request | Yes (hourly rates × 730 h/month) | `cpu_millicores`, `memory_bytes` |
 | Storage request | Yes when `storage_gb_request_per_month` (or usage fallback) is in effective rates | `storage_request_bytes` |
-| Pods | No monetary estimate | `pods_freed` on tighten only |
+| Pods | No monetary estimate | `pods_freed` on complete public tightening formulas |
 
 ---
 

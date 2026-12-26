@@ -4,7 +4,9 @@
 
 Returns per-day quota hard limit vs actual used values for CPU request and memory
 request, enabling a headroom trend chart. The gap between hard and used represents
-how much capacity remains before the namespace hits its quota ceiling.
+how much capacity remains before the namespace hits its quota ceiling. Used fields are
+always emitted: `null` means unknown (including a legacy ambiguous zero), while `0` is an
+observed zero; an unknown used value must not be plotted as zero headroom.
 
 ---
 
@@ -106,11 +108,13 @@ the default range returned 28 points, `2026-08-15` to `2026-09-14`):
 | `meta.end_date`                      | string  | End of queried range (ISO 8601 date)                |
 | `data[].date`                        | string  | Report date (ISO 8601 date)                         |
 | `data[].cpu_request_hard_millicores` | integer | CPU request quota hard limit in millicores          |
-| `data[].cpu_request_used_millicores` | integer | CPU request actual usage in millicores              |
-| `data[].memory_request_hard_bytes`   | integer | Memory request quota hard limit in bytes            |
-| `data[].memory_request_used_bytes`   | integer | Memory request actual usage in bytes                |
+| `data[].cpu_request_used_millicores` | integer or null | CPU request usage; `null` unknown, `0` observed zero |
+| `data[].memory_request_hard_bytes`   | integer or null | Memory request quota hard limit; `null` not collected |
+| `data[].memory_request_used_bytes`   | integer or null | Memory request usage; `null` unknown, `0` observed zero |
 
-Values are nullable — `null` means the metric was not collected on that date.
+Hard and used values are nullable. For used values, `null` means the observation is
+unknown or ambiguous under the legacy marker; it does not mean zero. Daily points come
+from the marker-aware namespace quota digest read path.
 
 ### Empty Response
 
