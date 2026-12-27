@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -22,12 +23,12 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-const latestMigrationVersion uint = 242
+const latestMigrationVersion uint = 243
 
-// openDedicatedTestGORM gives migration tests a GORM handle bound to their
-// private container pool. OpenTestGORM is intentionally process-singleton and
-// may already point at a different database (or be closed by another test).
-func openDedicatedTestGORM(t *testing.T, pool *pgxpool.Pool) {
+// openDedicatedTestGORMHandle opens a GORM handle bound to a private pool
+// without touching process-global database state. Callers own the returned
+// SQL handle and must close it.
+func openDedicatedTestGORMHandle(t *testing.T, pool *pgxpool.Pool) (*gorm.DB, *sql.DB) {
 	t.Helper()
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	db, err := gorm.Open(gormPostgres.New(gormPostgres.Config{Conn: sqlDB}), &gorm.Config{
@@ -36,6 +37,18 @@ func openDedicatedTestGORM(t *testing.T, pool *pgxpool.Pool) {
 	if err != nil {
 		_ = sqlDB.Close()
 		require.NoError(t, err)
+		return nil, nil
+	}
+	return db, sqlDB
+}
+
+// openDedicatedTestGORM gives migration tests a GORM handle bound to their
+// private container pool. OpenTestGORM is intentionally process-singleton and
+// may already point at a different database (or be closed by another test).
+func openDedicatedTestGORM(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	db, sqlDB := openDedicatedTestGORMHandle(t, pool)
+	if db == nil {
 		return
 	}
 	previousDB := database.DB
@@ -46,9 +59,33 @@ func openDedicatedTestGORM(t *testing.T, pool *pgxpool.Pool) {
 	})
 }
 
-// setupMigratePostgres starts PostgreSQL and returns a connection string. Migrations are not applied.
-func setupMigratePostgres(t *testing.T) string {
+// bindPrivateMigrationDB routes the process-global production GetPool/GetDB
+// handles to a migration test's private container. A private DSN alone is not
+// enough: database.GetPool() honors the force-test override, and GetDB() may
+// already have consumed its sync.Once. The single cleanup restores the prior
+// override, database.Pool, and database.DB exactly. Never use with SetupTestDB,
+// OpenTestGORM, or t.Parallel().
+func bindPrivateMigrationDB(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
+	restorePool := database.SuspendForceTestPool()
+	database.SetForceTestPool(pool)
+	db, sqlDB := openDedicatedTestGORMHandle(t, pool)
+	if db == nil {
+		database.SetForceTestPool(nil)
+		restorePool()
+		return
+	}
+	database.DB = db
+	t.Cleanup(func() {
+		database.SetForceTestPool(nil)
+		restorePool()
+		require.NoError(t, sqlDB.Close())
+	})
+}
+
+// setupMigratePostgres starts PostgreSQL and returns a connection string. Migrations are not applied.
+func setupMigratePostgres(tb testing.TB) string {
+	tb.Helper()
 	ctx := context.Background()
 
 	pgContainer, err := postgres.Run(ctx,
@@ -62,27 +99,27 @@ func setupMigratePostgres(t *testing.T) string {
 				WithStartupTimeout(60*time.Second),
 		),
 	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = pgContainer.Terminate(ctx) })
+	require.NoError(tb, err)
+	tb.Cleanup(func() { _ = pgContainer.Terminate(ctx) })
 
 	connStr, err := pgContainer.ConnectionString(ctx, "sslmode=disable")
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return connStr
 }
 
-func runMigrationsTo(t *testing.T, connStr string, version uint) {
-	t.Helper()
-	require.NoError(t, migrateTo(t, connStr, version))
+func runMigrationsTo(tb testing.TB, connStr string, version uint) {
+	tb.Helper()
+	require.NoError(tb, migrateTo(tb, connStr, version))
 }
 
-func migrateTo(t *testing.T, connStr string, version uint) error {
-	t.Helper()
+func migrateTo(tb testing.TB, connStr string, version uint) error {
+	tb.Helper()
 	m, err := migrate.New("file://"+testutil.MigrationsPath(), connStr)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	migErr := m.Migrate(version)
 	srcErr, dbErr := m.Close()
-	require.NoError(t, srcErr)
-	require.NoError(t, dbErr)
+	require.NoError(tb, srcErr)
+	require.NoError(tb, dbErr)
 	return migErr
 }
 

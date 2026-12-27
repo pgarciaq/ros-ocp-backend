@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 var (
@@ -404,6 +406,21 @@ func cell(record []string, i int) string {
 		return ""
 	}
 	return strings.TrimSpace(record[i])
+}
+
+// parseUsedCell converts one optional used cell. Empty (including a missing
+// column, whose cell reads as "") is unknown; an explicit zero is a known
+// observation. Malformed non-empty input returns the same error as the
+// underlying hard/value parser so the caller skips the whole row.
+func parseUsedCell(raw string, parse func(string) (int64, error)) (quota.UsedValue, error) {
+	if raw == "" {
+		return quota.UnknownUsed(), nil
+	}
+	v, err := parse(raw)
+	if err != nil {
+		return quota.UnknownUsed(), err
+	}
+	return quota.KnownUsed(v), nil
 }
 
 func optionalFloat(record []string, i int) float64 {

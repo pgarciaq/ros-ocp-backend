@@ -14,6 +14,7 @@ import (
 
 	rosapi "github.com/redhatinsights/ros-ocp-backend/internal/api"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgfence"
 )
 
 // QuotaPlugin produces namespace-level quota recommendations.
@@ -52,15 +53,29 @@ func (p *QuotaPlugin) RetentionTables() []string {
 }
 
 func (p *QuotaPlugin) SweepRetention(ctx context.Context, pool *pgxpool.Pool, olderThan time.Time) error {
-	if _, err := pool.Exec(ctx,
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Retention is a post-activation writer too. One transaction proves the
+	// fence, attests it transaction-locally, and deletes both tables atomically;
+	// there is deliberately no pool-level/session attestation fallback.
+	if err := pgfence.RequireActiveTx(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
 		`DELETE FROM quota_recommendation_sets WHERE last_observed_at < $1`,
 		olderThan,
 	); err != nil {
 		return err
 	}
-	_, err := pool.Exec(ctx,
+	if _, err := tx.Exec(ctx,
 		`DELETE FROM quota_recommendation_history WHERE recorded_at < $1`,
 		olderThan,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

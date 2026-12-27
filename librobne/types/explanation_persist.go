@@ -123,6 +123,24 @@ func NullInt32Expl(v int32) any {
 	return v
 }
 
+// NullInt64Ptr preserves the distinction between unknown (nil -> SQL NULL)
+// and observed zero (non-nil pointer to 0).
+func NullInt64Ptr(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+// NullInt32Ptr preserves the distinction between unknown (nil -> SQL NULL)
+// and observed zero (non-nil pointer to 0).
+func NullInt32Ptr(v *int32) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func NullFloatExpl(v float64) any {
 	if v == 0 {
 		return nil
@@ -165,10 +183,10 @@ const GPUExplUpdateSet = `
 func AppendQuotaExplArgs(args []any, e QuotaExplanationFactors) []any {
 	return append(args,
 		NullInt32Expl(e.HeadroomBP),
-		NullInt64Expl(e.ContainerCPUSumMC),
-		NullInt64Expl(e.ContainerMemSumBytes),
-		NullInt64Expl(e.SignalCCPUUsedMC),
-		NullInt32Expl(e.MaxUtilizationBP),
+		NullInt64Ptr(e.ContainerCPUSumMC),
+		NullInt64Ptr(e.ContainerMemSumBytes),
+		NullInt64Ptr(e.SignalCCPUUsedMC),
+		NullInt32Ptr(e.MaxUtilizationBP),
 		NullStringExpl(e.RiskLevel),
 		NullStringExpl(e.RecommendationReason),
 	)
@@ -177,13 +195,47 @@ func AppendQuotaExplArgs(args []any, e QuotaExplanationFactors) []any {
 func AppendClusterQuotaExplArgs(args []any, e ClusterQuotaExplanationFactors) []any {
 	return append(args,
 		NullInt32Expl(e.HeadroomBP),
-		NullInt64Expl(e.NSQuotaCPUSumMC),
-		NullInt64Expl(e.NSQuotaMemSumBytes),
-		NullInt64Expl(e.BaseCPUMC),
-		NullInt32Expl(e.MaxUtilizationBP),
+		NullInt64Ptr(e.NSQuotaCPUSumMC),
+		NullInt64Ptr(e.NSQuotaMemSumBytes),
+		NullInt64Ptr(e.BaseCPUMC),
+		NullInt32Ptr(e.MaxUtilizationBP),
 		NullStringExpl(e.RecommendationReason),
 	)
 }
+
+// QuotaExplNamedArgs is the named-argument equivalent of AppendQuotaExplArgs.
+// It keeps the shared recommendation upsert readable without duplicating
+// placeholder positions.
+func QuotaExplNamedArgs(e QuotaExplanationFactors) map[string]any {
+	return map[string]any{
+		"expl_headroom_bp":             NullInt32Expl(e.HeadroomBP),
+		"expl_container_cpu_sum_mc":    NullInt64Ptr(e.ContainerCPUSumMC),
+		"expl_container_mem_sum_bytes": NullInt64Ptr(e.ContainerMemSumBytes),
+		"expl_signal_c_cpu_used_mc":    NullInt64Ptr(e.SignalCCPUUsedMC),
+		"expl_max_utilization_bp":      NullInt32Ptr(e.MaxUtilizationBP),
+		"expl_risk_level":              NullStringExpl(e.RiskLevel),
+		"expl_recommendation_reason":   NullStringExpl(e.RecommendationReason),
+	}
+}
+
+// ClusterQuotaExplNamedArgs is the named-argument equivalent of
+// AppendClusterQuotaExplArgs.
+func ClusterQuotaExplNamedArgs(e ClusterQuotaExplanationFactors) map[string]any {
+	return map[string]any{
+		"expl_headroom_bp":            NullInt32Expl(e.HeadroomBP),
+		"expl_ns_quota_cpu_sum_mc":    NullInt64Ptr(e.NSQuotaCPUSumMC),
+		"expl_ns_quota_mem_sum_bytes": NullInt64Ptr(e.NSQuotaMemSumBytes),
+		"expl_base_cpu_mc":            NullInt64Ptr(e.BaseCPUMC),
+		"expl_max_utilization_bp":     NullInt32Ptr(e.MaxUtilizationBP),
+		"expl_recommendation_reason":  NullStringExpl(e.RecommendationReason),
+	}
+}
+
+const QuotaExplNamedPlaceholders = `@expl_headroom_bp, @expl_container_cpu_sum_mc, @expl_container_mem_sum_bytes,
+	@expl_signal_c_cpu_used_mc, @expl_max_utilization_bp, @expl_risk_level, @expl_recommendation_reason`
+
+const ClusterQuotaExplNamedPlaceholders = `@expl_headroom_bp, @expl_ns_quota_cpu_sum_mc, @expl_ns_quota_mem_sum_bytes,
+	@expl_base_cpu_mc, @expl_max_utilization_bp, @expl_recommendation_reason`
 
 const QuotaExplSQLColumns = `
 				expl_headroom_bp, expl_container_cpu_sum_mc, expl_container_mem_sum_bytes,

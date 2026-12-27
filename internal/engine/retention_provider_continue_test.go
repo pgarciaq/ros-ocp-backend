@@ -58,6 +58,9 @@ func TestRunRetentionSweep_ContinuesAfterProviderFailure(t *testing.T) {
 	var ran atomic.Bool
 	plugintest.Register(t, &recordingSweepProvider{ran: &ran})
 
+	// Keep this test focused on the injected provider failure; production
+	// quota retention failures have their own continuation coverage.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	err := RunRetentionSweep(ctx, pool, 3)
 
 	require.Error(t, err, "the failed provider must still be reported to the caller")

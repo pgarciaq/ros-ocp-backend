@@ -1,6 +1,10 @@
 package csv
 
-import "time"
+import (
+	"time"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
+)
 
 // Row is one parsed ROS container CSV line (integer millicores / KiB).
 type Row struct {
@@ -102,14 +106,21 @@ type NamespaceRow struct {
 	CPULimitHardMC          int64
 	MemoryRequestHardBytes  int64
 	MemoryLimitHardBytes    int64
-	CPURequestUsedMC        int64
-	CPULimitUsedMC          int64
-	MemoryRequestUsedBytes  int64
-	MemoryLimitUsedBytes    int64
+	CPURequestUsedMC        quota.UsedValue
+	CPULimitUsedMC          quota.UsedValue
+	MemoryRequestUsedBytes  quota.UsedValue
+	MemoryLimitUsedBytes    quota.UsedValue
 	StorageRequestHardBytes int64
-	StorageRequestUsedBytes int64
+	StorageRequestUsedBytes quota.UsedValue
 	PodsHard                int64
-	PodsUsed                int64
+	PodsUsed                quota.UsedValue
 	ObjectCountHard         int64
-	ObjectCountUsed         int64
+	ObjectCountUsed         quota.UsedValue
+	UsedInput               quota.UsedInputMask
+}
+
+// HasQuotaUsedInput reports whether any used column was present in the source
+// CSV, independently of whether any particular value was observed.
+func (r NamespaceRow) HasQuotaUsedInput() bool {
+	return r.UsedInput.Any()
 }

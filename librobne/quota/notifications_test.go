@@ -9,7 +9,7 @@ import (
 func TestQuotaNotificationCodes_BlockingAndNearCapacity(t *testing.T) {
 	snap := NamespaceQuotaSnapshot{
 		CPURequestHardMC: 1000,
-		CPURequestUsedMC: 1000,
+		CPURequestUsedMC: KnownUsed(1000),
 	}
 	rec := QuotaRec{
 		RiskLevel:          QuotaRiskHigh,
@@ -21,7 +21,7 @@ func TestQuotaNotificationCodes_BlockingAndNearCapacity(t *testing.T) {
 }
 
 func TestQuotaNotificationCodes_Oversized(t *testing.T) {
-	snap := NamespaceQuotaSnapshot{CPURequestHardMC: 10000, CPURequestUsedMC: 1000}
+	snap := NamespaceQuotaSnapshot{CPURequestHardMC: 10000, CPURequestUsedMC: KnownUsed(1000)}
 	rec := QuotaRec{RecommendationType: QuotaRecTypeTighten, RiskLevel: QuotaRiskLow}
 	codes := QuotaNotificationCodes(snap, rec)
 	assert.Contains(t, codes, NotifQuotaOversized)
@@ -34,7 +34,7 @@ func TestClusterQuotaNotificationCodes_AtCapacity(t *testing.T) {
 		RecommendationType: QuotaRecTypeRaise,
 		Snapshot: ClusterQuotaSnapshot{
 			CPURequestHardMC: 1000,
-			CPURequestUsedMC: 950,
+			CPURequestUsedMC: KnownUsed(950),
 		},
 	}
 	codes := ClusterQuotaNotificationCodes(rec)
@@ -45,7 +45,7 @@ func TestClusterQuotaNotificationCodes_AtCapacity(t *testing.T) {
 func TestQuotaNotificationCodes_StorageBlocking(t *testing.T) {
 	snap := NamespaceQuotaSnapshot{
 		StorageRequestHardBytes: 1000,
-		StorageRequestUsedBytes: 1000,
+		StorageRequestUsedBytes: KnownUsed(1000),
 	}
 	rec := QuotaRec{RiskLevel: QuotaRiskLow, RecommendationType: QuotaRecTypeOptimal}
 	codes := QuotaNotificationCodes(snap, rec)
@@ -56,7 +56,7 @@ func TestClusterQuotaNotificationCodes_BlockingAndOversized(t *testing.T) {
 	rec := ClusterQuotaRec{
 		Snapshot: ClusterQuotaSnapshot{
 			PodsHard: 10,
-			PodsUsed: 10,
+			PodsUsed: KnownUsed(10),
 		},
 		RecommendationType: QuotaRecTypeTighten,
 		RiskLevel:          QuotaRiskLow,
@@ -64,4 +64,22 @@ func TestClusterQuotaNotificationCodes_BlockingAndOversized(t *testing.T) {
 	codes := ClusterQuotaNotificationCodes(rec)
 	assert.Contains(t, codes, NotifQuotaBlocking)
 	assert.Contains(t, codes, NotifQuotaOversized)
+}
+
+func TestQuotaNotificationCodes_UnknownUsedDoesNotFabricateBlocking(t *testing.T) {
+	snap := NamespaceQuotaSnapshot{
+		CPURequestHardMC: 1000,
+		CPURequestUsedMC: UnknownUsed(),
+	}
+	rec := QuotaRec{RiskLevel: QuotaRiskLow, RecommendationType: QuotaRecTypeOptimal}
+	codes := QuotaNotificationCodes(snap, rec)
+	assert.NotContains(t, codes, NotifQuotaBlocking, "unknown used must not fabricate blocking")
+
+	snap.CPURequestUsedMC = KnownUsed(0)
+	codes = QuotaNotificationCodes(snap, rec)
+	assert.NotContains(t, codes, NotifQuotaBlocking, "observed zero is not at hard")
+
+	snap.CPURequestUsedMC = KnownUsed(1000)
+	codes = QuotaNotificationCodes(snap, rec)
+	assert.Contains(t, codes, NotifQuotaBlocking, "observed at-hard usage must still notify")
 }

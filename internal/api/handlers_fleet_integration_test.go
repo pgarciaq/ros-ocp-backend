@@ -144,6 +144,9 @@ func TestRunRetentionSweep_MarksAndHidesAbandonedCluster(t *testing.T) {
 	require.Equal(t, 2, before.TotalContainers, "fixture precondition: both clusters counted")
 	require.Equal(t, 2, before.ActiveContainers, "fixture precondition: both rows active")
 
+	// This test exercises ordinary retention, not the inactive-fence failure
+	// path owned by the quota retention tests.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, engine.RunRetentionSweep(ctx, pool, 6))
 
 	// #874 decision (2026-11-18, revised): the whole card describes the live

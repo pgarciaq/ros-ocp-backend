@@ -9178,7 +9178,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "tighten",
+                "raise",
+                "optimal",
+                "none",
+                "unknown"
+              ]
             },
             "description": "Filter by recommendation type (exact match)."
           },
@@ -9187,7 +9194,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "high",
+                "medium",
+                "low",
+                "none",
+                "unknown"
+              ]
             },
             "description": "Filter by risk level (exact match)."
           },
@@ -10330,7 +10344,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "tighten",
+                "raise",
+                "optimal",
+                "none",
+                "unknown"
+              ]
             },
             "description": "Filter by recommendation type (exact match)."
           },
@@ -10348,7 +10369,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "high",
+                "medium",
+                "low",
+                "none",
+                "unknown"
+              ]
             },
             "description": "Filter by risk level (exact match)."
           },
@@ -20988,6 +21016,48 @@
           }
         }
       },
+      "QuotaUsed": {
+        "type": "object",
+        "description": "Observed used values for one quota. The whole object is omitted when no public resource is applicable. Each member is independently omitted when its resource is not applicable, null when applicable but unknown, and 0 when observed as zero. Unknown must not be interpreted as zero headroom or savings.",
+        "properties": {
+          "cpu_request_millicores": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Observed CPU request usage; omitted when not applicable, null when applicable but unknown, 0 when observed as zero."
+          },
+          "cpu_limit_millicores": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Observed CPU limit usage; omitted when not applicable, null when applicable but unknown, 0 when observed as zero."
+          },
+          "memory_request_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Observed memory request usage in bytes; omitted when not applicable, null when applicable but unknown, 0 when observed as zero."
+          },
+          "memory_limit_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Observed memory limit usage in bytes; omitted when not applicable, null when applicable but unknown, 0 when observed as zero."
+          },
+          "storage_request_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Observed storage request usage in bytes; omitted when not applicable, null when applicable but unknown, 0 when observed as zero."
+          },
+          "pods": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Observed pod count; omitted when not applicable, null when applicable but unknown, 0 when observed as zero."
+          }
+        }
+      },
       "QuotaUtilizationPercents": {
         "type": "object",
         "description": "Per-dimension utilization percentages. Only the dimensions the quota sets are present.",
@@ -21129,11 +21199,27 @@
           },
           "risk_level": {
             "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none",
+              "unknown"
+            ],
             "nullable": true
           },
           "recommendation_reason": {
             "type": "string",
-            "nullable": true
+            "enum": [
+              "tighten",
+              "raise",
+              "optimal",
+              "none",
+              "used_unknown",
+              "object_count_used_unknown"
+            ],
+            "nullable": true,
+            "description": "Formula provenance. used_unknown means a participating public used value is unknown; object_count_used_unknown means only internal object-count usage is unknown."
           }
         }
       },
@@ -21168,7 +21254,16 @@
           },
           "recommendation_reason": {
             "type": "string",
-            "nullable": true
+            "enum": [
+              "tighten",
+              "raise",
+              "optimal",
+              "none",
+              "used_unknown",
+              "object_count_used_unknown"
+            ],
+            "nullable": true,
+            "description": "Formula provenance. used_unknown means a participating public used value is unknown; object_count_used_unknown means only internal object-count usage is unknown."
           }
         }
       },
@@ -21189,10 +21284,24 @@
             "type": "string"
           },
           "recommendation_type": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "tighten",
+              "raise",
+              "optimal",
+              "none",
+              "unknown"
+            ]
           },
           "risk_level": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none",
+              "unknown"
+            ]
           },
           "headroom_basis_points": {
             "type": "integer",
@@ -21202,7 +21311,7 @@
             "$ref": "#/components/schemas/QuotaResourceValues"
           },
           "quota_used": {
-            "$ref": "#/components/schemas/QuotaResourceValues"
+            "$ref": "#/components/schemas/QuotaUsed"
           },
           "quota_recommended": {
             "$ref": "#/components/schemas/QuotaResourceValues"
@@ -21426,16 +21535,30 @@
             "type": "string"
           },
           "recommendation_type": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "tighten",
+              "raise",
+              "optimal",
+              "none",
+              "unknown"
+            ]
           },
           "risk_level": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none",
+              "unknown"
+            ]
           },
           "quota_hard": {
             "$ref": "#/components/schemas/ClusterQuotaResourceValues"
           },
           "quota_used": {
-            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
+            "$ref": "#/components/schemas/QuotaUsed"
           },
           "quota_recommended": {
             "$ref": "#/components/schemas/ClusterQuotaResourceValues"
@@ -21513,16 +21636,30 @@
             "type": "string"
           },
           "recommendation_type": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "tighten",
+              "raise",
+              "optimal",
+              "none",
+              "unknown"
+            ]
           },
           "risk_level": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none",
+              "unknown"
+            ]
           },
           "quota_hard": {
             "$ref": "#/components/schemas/ClusterQuotaResourceValues"
           },
           "quota_used": {
-            "$ref": "#/components/schemas/ClusterQuotaResourceValues"
+            "$ref": "#/components/schemas/QuotaUsed"
           },
           "quota_recommended": {
             "$ref": "#/components/schemas/ClusterQuotaResourceValues"
@@ -21589,6 +21726,13 @@
           },
           "recommendation_type": {
             "type": "string",
+            "enum": [
+              "tighten",
+              "raise",
+              "optimal",
+              "none",
+              "unknown"
+            ],
             "description": "The action the engine recommends, for example tighten."
           },
           "category": {
@@ -21596,13 +21740,20 @@
             "description": "Sizing class derived from recommendation_type: oversized, undersized or optimized. Omitted for recommendation types that map to none of them (for example tighten)."
           },
           "risk_level": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none",
+              "unknown"
+            ]
           },
           "quota_hard": {
             "$ref": "#/components/schemas/QuotaResourceValues"
           },
           "quota_used": {
-            "$ref": "#/components/schemas/QuotaResourceValues"
+            "$ref": "#/components/schemas/QuotaUsed"
           },
           "quota_recommended": {
             "$ref": "#/components/schemas/QuotaResourceValues"
@@ -22102,19 +22253,40 @@
       },
       "QuotaRecommendationHistoryEntry": {
         "type": "object",
+        "description": "One resource's historical quota snapshot. current_used is always emitted: null means unknown (including a legacy ambiguous zero), while 0 is an observed zero.",
         "properties": {
           "recorded_at": {
             "type": "string",
             "format": "date-time"
           },
           "resource": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "cpu_request",
+              "memory_request",
+              "storage_request",
+              "pods"
+            ]
           },
           "recommendation_type": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "tighten",
+              "raise",
+              "optimal",
+              "none",
+              "unknown"
+            ]
           },
           "risk_level": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "none",
+              "unknown"
+            ]
           },
           "recommended_hard": {
             "type": "integer",
@@ -22126,13 +22298,23 @@
           },
           "current_used": {
             "type": "integer",
-            "nullable": true
+            "format": "int64",
+            "nullable": true,
+            "description": "Observed used value; null is unknown, 0 is observed zero."
           },
           "utilization_percent": {
             "type": "integer",
-            "nullable": true
+            "nullable": true,
+            "description": "Observed utilization percentage; null when the used operand is unknown."
           }
-        }
+        },
+        "required": [
+          "recorded_at",
+          "resource",
+          "recommendation_type",
+          "risk_level",
+          "current_used"
+        ]
       },
       "MoneyAmount": {
         "type": "object",

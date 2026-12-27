@@ -108,12 +108,12 @@ func generateQuotaRecCSV(_ context.Context, w io.Writer, data []QuotaRecommendat
 			quotaResourceCSV(r.QuotaHard, quotaFieldMemLim),
 			quotaResourceCSV(r.QuotaHard, quotaFieldStorage),
 			quotaResourceCSV(r.QuotaHard, quotaFieldPods),
-			quotaResourceCSV(r.QuotaUsed, quotaFieldCPUReq),
-			quotaResourceCSV(r.QuotaUsed, quotaFieldCPULim),
-			quotaResourceCSV(r.QuotaUsed, quotaFieldMemReq),
-			quotaResourceCSV(r.QuotaUsed, quotaFieldMemLim),
-			quotaResourceCSV(r.QuotaUsed, quotaFieldStorage),
-			quotaResourceCSV(r.QuotaUsed, quotaFieldPods),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldCPUReq),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldCPULim),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldMemReq),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldMemLim),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldStorage),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldPods),
 			quotaResourceCSV(r.QuotaRecommended, quotaFieldCPUReq),
 			quotaResourceCSV(r.QuotaRecommended, quotaFieldCPULim),
 			quotaResourceCSV(r.QuotaRecommended, quotaFieldMemReq),
@@ -152,6 +152,28 @@ const (
 )
 
 func quotaResourceCSV(v *QuotaResourceValues, field quotaCSVField) string {
+	if v == nil {
+		return ""
+	}
+	switch field {
+	case quotaFieldCPUReq:
+		return optionalInt64CSV(v.CPURequestMillicores)
+	case quotaFieldCPULim:
+		return optionalInt64CSV(v.CPULimitMillicores)
+	case quotaFieldMemReq:
+		return optionalInt64CSV(v.MemoryRequestBytes)
+	case quotaFieldMemLim:
+		return optionalInt64CSV(v.MemoryLimitBytes)
+	case quotaFieldStorage:
+		return optionalInt64CSV(v.StorageRequestBytes)
+	case quotaFieldPods:
+		return optionalInt64CSV(v.Pods)
+	default:
+		return ""
+	}
+}
+
+func quotaUsedCSV(v *QuotaUsed, field quotaCSVField) string {
 	if v == nil {
 		return ""
 	}
@@ -221,12 +243,24 @@ func quotaCapacityFreedCSV(v *QuotaCapacityFreedResponse, field quotaFreedField)
 	}
 	switch field {
 	case quotaFreedCPU:
+		if !v.cpuFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.CPUMillicores, 10)
 	case quotaFreedMem:
+		if !v.memoryFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.MemoryBytes, 10)
 	case quotaFreedStorage:
+		if !v.storageFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.StorageRequestBytes, 10)
 	case quotaFreedPods:
+		if !v.podsFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.PodsFreed, 10)
 	default:
 		return ""
@@ -271,12 +305,12 @@ func generateClusterQuotaRecCSV(_ context.Context, w io.Writer, data []ClusterQu
 			clusterQuotaResourceCSV(r.QuotaHard, quotaFieldMemLim),
 			clusterQuotaResourceCSV(r.QuotaHard, quotaFieldStorage),
 			clusterQuotaResourceCSV(r.QuotaHard, quotaFieldPods),
-			clusterQuotaResourceCSV(r.QuotaUsed, quotaFieldCPUReq),
-			clusterQuotaResourceCSV(r.QuotaUsed, quotaFieldCPULim),
-			clusterQuotaResourceCSV(r.QuotaUsed, quotaFieldMemReq),
-			clusterQuotaResourceCSV(r.QuotaUsed, quotaFieldMemLim),
-			clusterQuotaResourceCSV(r.QuotaUsed, quotaFieldStorage),
-			clusterQuotaResourceCSV(r.QuotaUsed, quotaFieldPods),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldCPUReq),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldCPULim),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldMemReq),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldMemLim),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldStorage),
+			quotaUsedCSV(r.QuotaUsed, quotaFieldPods),
 			clusterQuotaResourceCSV(r.QuotaRecommended, quotaFieldCPUReq),
 			clusterQuotaResourceCSV(r.QuotaRecommended, quotaFieldCPULim),
 			clusterQuotaResourceCSV(r.QuotaRecommended, quotaFieldMemReq),
@@ -365,12 +399,24 @@ func clusterQuotaCapacityFreedCSV(v *QuotaCapacityFreedResponse, field clusterQu
 	}
 	switch field {
 	case clusterQuotaFreedCPU:
+		if !v.cpuFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.CPUMillicores, 10)
 	case clusterQuotaFreedMem:
+		if !v.memoryFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.MemoryBytes, 10)
 	case clusterQuotaFreedStorage:
+		if !v.storageFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.StorageRequestBytes, 10)
 	case clusterQuotaFreedPods:
+		if !v.podsFreedPresent() {
+			return ""
+		}
 		return strconv.FormatInt(v.PodsFreed, 10)
 	default:
 		return ""

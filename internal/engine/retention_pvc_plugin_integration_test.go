@@ -62,6 +62,9 @@ func TestRunRetentionSweep_DropsOldPVCDigestPartitions_WithRetentionPluginsLoade
 	}
 	require.True(t, found, "old PVC digest partition should exist before sweep")
 
+	// #1233 Task 6: production quota retention is fenced; activate it so the
+	// pre-existing PVC retention assertion does not fail on an unrelated plugin.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, engine.RunRetentionSweep(ctx, pool, 6))
 
 	partitions = listChildPartitions(t, ctx, pool, "daily_pvc_digests")

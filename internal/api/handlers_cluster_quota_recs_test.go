@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -21,7 +22,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
 )
 
-func setupClusterQuotaRecommendationsHandler(t *testing.T, orgID string) *echo.Echo {
+func setupClusterQuotaRecommendationsHandler(t testing.TB, orgID string) *echo.Echo {
 	t.Helper()
 	pool := testutil.SetupTestDB(t)
 	database.Pool = pool
@@ -670,50 +671,74 @@ func seedClusterQuotaReprojectionData(t *testing.T, orgID string) (clusterA, clu
 	)
 	require.NoError(t, err)
 
-	// Namespace quota snapshots — QueryNamespaceQuotaSnapshotsForNamespaces
-	// reads hard/used from quota_recommendation_sets.
-	_, err = database.Pool.Exec(ctx, `
-		INSERT INTO quota_recommendation_sets (
-			org_id, cluster_uuid, namespace,
-			cpu_request_hard_millicores, cpu_limit_hard_millicores,
-			memory_request_hard_bytes, memory_limit_hard_bytes,
-			cpu_request_used_millicores, cpu_limit_used_millicores,
-			memory_request_used_bytes, memory_limit_used_bytes,
-			storage_request_hard_bytes, storage_request_used_bytes,
-			pods_hard, pods_used,
-			recommendation_type, risk_level, last_observed_at
-		) VALUES
-			($1, $2::uuid, 'ns-alpha', 50000, 60000, 536870912, 1073741824,
-			 10000, 12000, 107374182, 214748365,
-			 10737418240, 1073741824, 20, 5,
-			 'tighten', 'low', now()),
-			($1, $2::uuid, 'ns-beta',  40000, 50000, 268435456, 536870912,
-			 8000,  10000, 53687091,  107374182,
-			 5368709120, 536870912, 10, 3,
-			 'tighten', 'low', now())
-		ON CONFLICT (org_id, cluster_uuid, namespace, quota_name) DO NOTHING`,
-		orgID, clusterA,
-	)
-	require.NoError(t, err)
-	_, err = database.Pool.Exec(ctx, `
-		INSERT INTO quota_recommendation_sets (
-			org_id, cluster_uuid, namespace,
-			cpu_request_hard_millicores, cpu_limit_hard_millicores,
-			memory_request_hard_bytes, memory_limit_hard_bytes,
-			cpu_request_used_millicores, cpu_limit_used_millicores,
-			memory_request_used_bytes, memory_limit_used_bytes,
-			storage_request_hard_bytes, storage_request_used_bytes,
-			pods_hard, pods_used,
-			recommendation_type, risk_level, last_observed_at
-		) VALUES
-			($1, $2::uuid, 'ns-gamma', 30000, 35000, 134217728, 268435456,
-			 5000,  6000,  26843546,  53687091,
-			 2147483648, 214748365, 8, 2,
-			 'tighten', 'low', now())
-		ON CONFLICT (org_id, cluster_uuid, namespace, quota_name) DO NOTHING`,
-		orgID, clusterB,
-	)
-	require.NoError(t, err)
+	// Authoritative cluster-quota digests supply the roster and the
+	// reprojection operands. The list rows above are derived state only.
+	seedCluster := func(clusterUUID, crqName, namespaces string) {
+		t.Helper()
+		_, err := database.Pool.Exec(ctx, `
+			INSERT INTO daily_cluster_quota_digests (
+				org_id, cluster_uuid, cluster_quota_name, report_date, namespaces,
+				cpu_request_hard, cpu_request_used,
+				memory_request_hard, memory_request_used,
+				storage_request_hard, storage_request_used,
+				pods_hard, pods_used
+			) VALUES (
+				$1, $2::uuid, $3, CURRENT_DATE, $4,
+				100000, 25000,
+				1073741824, 268435456,
+				10737418240, 1073741824,
+				100, 10
+			)
+			ON CONFLICT (org_id, cluster_uuid, cluster_quota_name, report_date) DO UPDATE SET
+				namespaces = EXCLUDED.namespaces,
+				cpu_request_hard = EXCLUDED.cpu_request_hard,
+				cpu_request_used = EXCLUDED.cpu_request_used,
+				memory_request_hard = EXCLUDED.memory_request_hard,
+				memory_request_used = EXCLUDED.memory_request_used,
+				storage_request_hard = EXCLUDED.storage_request_hard,
+				storage_request_used = EXCLUDED.storage_request_used,
+				pods_hard = EXCLUDED.pods_hard,
+				pods_used = EXCLUDED.pods_used`,
+			orgID, clusterUUID, crqName, namespaces,
+		)
+		require.NoError(t, err)
+	}
+	seedCluster(clusterA, "team-crq", "ns-alpha, ns-beta")
+	seedCluster(clusterA, "dev-crq", "ns-alpha")
+	seedCluster(clusterB, "ops-crq", "ns-gamma")
+
+	// Namespace quota snapshots for reprojection. The authoritative source is
+	// daily_namespace_quota_digests, not the derived recommendation table.
+	// Marker-0 positive used values are known under the legacy read rules;
+	// these fixtures intentionally stay pre-activation compatible.
+	seed := func(clusterUUID, namespace string, cpuReqHard, cpuLimHard, memReqHard, memLimHard, cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageHard, storageUsed, podsHard, podsUsed int64) {
+		t.Helper()
+		testutil.SeedNamespaceQuotaDigest(t, database.Pool, testutil.NamespaceQuotaDigestRow{
+			ReportDate:         time.Now().UTC(),
+			OrgID:              orgID,
+			ClusterUUID:        clusterUUID,
+			Namespace:          namespace,
+			QuotaName:          "",
+			CPURequestHard:     ptr64(cpuReqHard),
+			CPULimitHard:       ptr64(cpuLimHard),
+			MemoryRequestHard:  ptr64(memReqHard),
+			MemoryLimitHard:    ptr64(memLimHard),
+			CPURequestUsed:     ptr64(cpuReqUsed),
+			CPULimitUsed:       ptr64(cpuLimUsed),
+			MemoryRequestUsed:  ptr64(memReqUsed),
+			MemoryLimitUsed:    ptr64(memLimUsed),
+			StorageRequestHard: ptr64(storageHard),
+			StorageRequestUsed: ptr64(storageUsed),
+			PodsHard:           ptr64(podsHard),
+			PodsUsed:           ptr64(podsUsed),
+		})
+	}
+	seed(clusterA, "ns-alpha", 50000, 60000, 536870912, 1073741824,
+		10000, 12000, 107374182, 214748365, 10737418240, 1073741824, 20, 5)
+	seed(clusterA, "ns-beta", 40000, 50000, 268435456, 536870912,
+		8000, 10000, 53687091, 107374182, 5368709120, 536870912, 10, 3)
+	seed(clusterB, "ns-gamma", 30000, 35000, 134217728, 268435456,
+		5000, 6000, 26843546, 53687091, 2147483648, 214748365, 8, 2)
 
 	return clusterA, clusterB
 }
@@ -802,7 +827,7 @@ func TestGetClusterQuotaRecommendations_ReprojectionShortTerm(t *testing.T) {
 }
 
 // A namespace that declares no storage or pod quota leaves those columns NULL
-// in quota_recommendation_sets (#1089). Reprojecting one such row used to abort
+// in daily_namespace_quota_digests (#1089). Reprojecting one such row used to abort
 // the whole list with "cannot scan NULL into *int64" and answer 503, which is
 // what the lab dataset did and what the Optimizations summary strip calls on
 // every page load.
@@ -815,12 +840,12 @@ func TestGetClusterQuotaRecommendations_ReprojectionWithNullNamespaceColumns(t *
 	// goes through the reprojection read.
 	ctx := context.Background()
 	_, err := database.Pool.Exec(ctx, `
-		UPDATE quota_recommendation_sets
-		SET storage_request_hard_bytes = NULL,
-			storage_request_used_bytes = NULL,
+		UPDATE daily_namespace_quota_digests
+		SET storage_request_hard = NULL,
+			storage_request_used = NULL,
 			pods_hard = NULL,
 			pods_used = NULL,
-			cpu_limit_hard_millicores = NULL
+			cpu_limit_hard = NULL
 		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = 'ns-beta'`,
 		orgID, clusterA)
 	require.NoError(t, err)

@@ -109,12 +109,38 @@ type namespaceDigestRow struct {
 	CPURequestUsedMC int64
 }
 
+// newNamespaceDigestBatchForWriterTest activates the quota-used writer fence
+// before construction: NewNamespaceDigestBatch's stale-staging sweep is a
+// fenced operation as of Task 6, so the transaction-local attestation must be
+// available before the batch exists. EnsureInactive keeps repeated helpers in
+// one test independent; the activation result is only true for the transition.
+func newNamespaceDigestBatchForWriterTest(
+	t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID, cluster, manifestID string,
+) (*NamespaceDigestBatch, error) {
+	t.Helper()
+	testutil.EnsureInactiveQuotaUsedWriterFence(t, pool)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
+	return NewNamespaceDigestBatch(ctx, pool, orgID, cluster, manifestID)
+}
+
+// flushNamespaceDigestBatchForWriterTest flushes a batch whose cleanup delete
+// is fenced by the same active fence as its digest writes.
+func flushNamespaceDigestBatchForWriterTest(
+	t *testing.T, ctx context.Context, batch *NamespaceDigestBatch,
+) error {
+	t.Helper()
+	return batch.Flush(ctx)
+}
+
 func readNamespaceDigest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID string) namespaceDigestRow {
 	t.Helper()
 	var row namespaceDigestRow
 	err := pool.QueryRow(ctx, `
 		SELECT sample_count, cpu_usage_p95_mc, cpu_usage_p99_mc, cpu_usage_max_mc,
-			cpu_usage_mean_mc, cpu_request_used_millicores
+			cpu_usage_mean_mc,
+			(SELECT MAX(q.cpu_request_used) FROM daily_namespace_quota_digests q
+			 WHERE q.org_id = $1 AND q.cluster_uuid = $2 AND q.namespace = 'ns-split'
+			   AND q.report_date = $3)
 		FROM daily_namespace_digests
 		WHERE org_id = $1 AND cluster_uuid = $2 AND namespace = 'ns-split'
 			AND bucket_date = $3 AND schedule_type = 'all_hours'`,
@@ -131,6 +157,7 @@ func readNamespaceDigest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 // union's 24, 12000 mc, 5000 mc.
 func TestNamespaceSplitParts_EqualSingleFileIngest(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	splitOrg, wholeOrg := "8100001", "8100002"
 	cluster := testutil.TestClusterUUID
@@ -141,13 +168,13 @@ func TestNamespaceSplitParts_EqualSingleFileIngest(t *testing.T) {
 	want := readNamespaceDigest(t, ctx, pool, wholeOrg)
 
 	// Split: the same day in two parts, ingested through the manifest batch.
-	batch, err := NewNamespaceDigestBatch(ctx, pool, splitOrg, cluster, "manifest-ns-split")
+	batch, err := newNamespaceDigestBatchForWriterTest(t, ctx, pool, splitOrg, cluster, "manifest-ns-split")
 	require.NoError(t, err)
 	_, err = batch.AddFile(ctx, strings.NewReader(namespaceFirstHalfCSV()))
 	require.NoError(t, err)
 	_, err = batch.AddFile(ctx, strings.NewReader(namespaceSecondHalfCSV()))
 	require.NoError(t, err)
-	require.NoError(t, batch.Flush(ctx))
+	require.NoError(t, flushNamespaceDigestBatchForWriterTest(t, ctx, batch))
 
 	got := readNamespaceDigest(t, ctx, pool, splitOrg)
 	assert.Equal(t, want.SampleCount, got.SampleCount,
@@ -175,6 +202,7 @@ func TestNamespaceSplitParts_EqualSingleFileIngest(t *testing.T) {
 // accumulating. This is what makes the batch necessary for split manifests.
 func TestNamespacePerFileIngest_LastPartReplacesWholeDay(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "8100003"
 	cluster := testutil.TestClusterUUID
@@ -187,7 +215,8 @@ func TestNamespacePerFileIngest_LastPartReplacesWholeDay(t *testing.T) {
 	got := readNamespaceDigest(t, ctx, pool, orgID)
 	assert.Equal(t, 12, got.SampleCount, "per-file ingest replaces the day with the last part's samples")
 	assert.Equal(t, int64(120), got.CPUUsageMaxMC, "the last part's peak wins outside the batch")
-	assert.Equal(t, int64(0), got.CPURequestUsedMC, "the last part's empty quota snapshot wins outside the batch")
+	assert.Equal(t, int64(5000), got.CPURequestUsedMC,
+		"quota-used presence merges atomically across per-file upserts; the hidden namespace snapshot is quarantined")
 }
 
 // The staged path (threshold 1) must produce exactly the same digest as the
@@ -195,6 +224,7 @@ func TestNamespacePerFileIngest_LastPartReplacesWholeDay(t *testing.T) {
 // finalize, and chunking must never split a key across replacement upserts.
 func TestNamespaceBatch_StagedPathEqualsInMemoryPath(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	cluster := testutil.TestClusterUUID
 	stagedOrg, memoryOrg := "8100011", "8100012"
@@ -204,23 +234,23 @@ func TestNamespaceBatch_StagedPathEqualsInMemoryPath(t *testing.T) {
 		config.ResetForTest()
 		_ = config.GetConfig()
 	})
-	staged, err := NewNamespaceDigestBatch(ctx, pool, stagedOrg, cluster, "manifest-ns-staged-eq")
+	staged, err := newNamespaceDigestBatchForWriterTest(t, ctx, pool, stagedOrg, cluster, "manifest-ns-staged-eq")
 	require.NoError(t, err)
 	_, err = staged.AddFile(ctx, strings.NewReader(namespaceWholeDayCSV()))
 	require.NoError(t, err)
 	require.Greater(t, staged.digestBatchesStaged, 0, "the forced threshold must have staged this batch")
-	require.NoError(t, staged.Flush(ctx))
+	require.NoError(t, flushNamespaceDigestBatchForWriterTest(t, ctx, staged))
 
 	// Unset the knob so the reference batch takes the in-memory path.
 	t.Setenv("ROS_INGEST_FLUSH_BATCH_SIZE", "")
 	config.ResetForTest()
 	_ = config.GetConfig()
-	memory, err := NewNamespaceDigestBatch(ctx, pool, memoryOrg, cluster, "manifest-ns-memory-eq")
+	memory, err := newNamespaceDigestBatchForWriterTest(t, ctx, pool, memoryOrg, cluster, "manifest-ns-memory-eq")
 	require.NoError(t, err)
 	_, err = memory.AddFile(ctx, strings.NewReader(namespaceWholeDayCSV()))
 	require.NoError(t, err)
 	require.Equal(t, 0, memory.digestBatchesStaged, "the reference batch must take the in-memory path")
-	require.NoError(t, memory.Flush(ctx))
+	require.NoError(t, flushNamespaceDigestBatchForWriterTest(t, ctx, memory))
 
 	want := readNamespaceDigest(t, ctx, pool, memoryOrg)
 	got := readNamespaceDigest(t, ctx, pool, stagedOrg)
@@ -235,6 +265,7 @@ func TestNamespaceBatch_StagedPathEqualsInMemoryPath(t *testing.T) {
 // staging table from birth).
 func TestNamespaceBatch_SecondRunDoesNotSeeFirstRunsStagedSamples(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	cluster := testutil.TestClusterUUID
 	manifestID := "manifest-ns-run-scope"
@@ -245,28 +276,28 @@ func TestNamespaceBatch_SecondRunDoesNotSeeFirstRunsStagedSamples(t *testing.T) 
 		_ = config.GetConfig()
 	})
 
-	first, err := NewNamespaceDigestBatch(ctx, pool, "8100021", cluster, manifestID)
+	first, err := newNamespaceDigestBatchForWriterTest(t, ctx, pool, "8100021", cluster, manifestID)
 	require.NoError(t, err)
 	_, err = first.AddFile(ctx, strings.NewReader(namespacePartCSV(
 		[]int{0}, func(int) string { return "1" }, func(int) string { return "5" })))
 	require.NoError(t, err)
 	require.Equal(t, 1, first.digestBatchesStaged)
 
-	second, err := NewNamespaceDigestBatch(ctx, pool, "8100022", cluster, manifestID)
+	second, err := newNamespaceDigestBatchForWriterTest(t, ctx, pool, "8100022", cluster, manifestID)
 	require.NoError(t, err)
 	_, err = second.AddFile(ctx, strings.NewReader(namespacePartCSV(
 		[]int{1}, func(int) string { return "5" }, func(int) string { return "0" })))
 	require.NoError(t, err)
 	require.Equal(t, 1, second.digestBatchesStaged)
 
-	require.NoError(t, first.Flush(ctx),
+	require.NoError(t, flushNamespaceDigestBatchForWriterTest(t, ctx, first),
 		"a concurrent run for the same manifest must not disturb this run's staged samples (#1005/#1006)")
 	got := readNamespaceDigest(t, ctx, pool, "8100021")
 	assert.Equal(t, 1, got.SampleCount, "the first run finalizes exactly its own sample")
 	assert.Equal(t, int64(1000), got.CPUUsageMaxMC,
 		"the second run's staged sample must not enter this run's digest — reads are run-scoped")
 
-	require.NoError(t, second.Flush(ctx))
+	require.NoError(t, flushNamespaceDigestBatchForWriterTest(t, ctx, second))
 	got = readNamespaceDigest(t, ctx, pool, "8100022")
 	assert.Equal(t, 1, got.SampleCount)
 	assert.Equal(t, int64(5000), got.CPUUsageMaxMC)

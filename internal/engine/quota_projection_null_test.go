@@ -9,14 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	libquota "github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
-// quota_recommendation_sets stores NULL for every hard/used resource a namespace
-// never declared (000085_quota_recommendations, 000125_namespace_quota_identity).
-// #1089: scanning those straight into the snapshot's int64 fields aborted the
-// read with "cannot scan NULL into *int64", which answered 503 for the whole
-// cluster-quota list. A NULL must surface as the "unset" zero, and the columns
-// that *are* set must still arrive intact.
+// Authoritative quota reprojection reads daily_namespace_quota_digests. Hard
+// columns still scan NULL to the unset zero, while used columns must preserve
+// the marker-aware distinction between unknown, observed zero, and a legacy
+// positive observation.
 func TestQueryNamespaceQuotaSnapshotsForNamespaces_NullHardAndUsedColumns(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -25,93 +24,139 @@ func TestQueryNamespaceQuotaSnapshotsForNamespaces_NullHardAndUsedColumns(t *tes
 	ctx := context.Background()
 	orgID := "org-quota-null-" + t.Name()
 	cluster := "550e8400-e29b-41d4-a716-4466554401f9"
-	observed := time.Date(2026, 12, 1, 4, 5, 6, 0, time.UTC)
+	observed := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
-	t.Cleanup(func() {
-		_, _ = pool.Exec(ctx, `DELETE FROM quota_recommendation_sets WHERE org_id = $1`, orgID)
-	})
+	legacy := func(namespace string, row testutil.NamespaceQuotaDigestRow) {
+		t.Helper()
+		row.OrgID = orgID
+		row.ClusterUUID = cluster
+		row.Namespace = namespace
+		row.ReportDate = observed
+		testutil.SeedNamespaceQuotaDigest(t, pool, row)
+	}
 
 	// ns-undeclared is the row a namespace emits when it declares no storage or
-	// pod quota: those columns — and the limit halves — are NULL. ns-declared
-	// keeps every column populated with distinct values, so a fix that merely
-	// zeroes the whole snapshot cannot pass.
-	_, err := pool.Exec(ctx, `
-		INSERT INTO quota_recommendation_sets (
-			org_id, cluster_uuid, namespace, quota_name,
-			cpu_request_hard_millicores, cpu_limit_hard_millicores,
-			memory_request_hard_bytes, memory_limit_hard_bytes,
-			cpu_request_used_millicores, cpu_limit_used_millicores,
-			memory_request_used_bytes, memory_limit_used_bytes,
-			storage_request_hard_bytes, storage_request_used_bytes,
-			pods_hard, pods_used, last_observed_at
-		) VALUES
-			($1, $2::uuid, 'ns-undeclared', '', 8001, NULL, 17179869185, NULL,
-			 2003, NULL, 4294967297, NULL, NULL, NULL, NULL, NULL, $3),
-			($1, $2::uuid, 'ns-declared', '', 4001, 6001, 8589934593, 12884901889,
-			 1009, 1507, 2147483649, 3221225473, 1073741825, 268435457, 13, 5, $3)`,
-		orgID, cluster, observed,
-	)
-	require.NoError(t, err)
+	// pod quota: those columns — and the limit halves — are NULL.
+	legacy("ns-undeclared", testutil.NamespaceQuotaDigestRow{
+		CPURequestHard:    ptrInt64(8001),
+		CPURequestUsed:    ptrInt64(2003),
+		MemoryRequestHard: ptrInt64(17179869185),
+		MemoryRequestUsed: ptrInt64(4294967297),
+	})
+	// ns-declared keeps every column populated with distinct values, so a fix
+	// that merely zeroes the whole snapshot cannot pass.
+	legacy("ns-declared", testutil.NamespaceQuotaDigestRow{
+		CPURequestHard:     ptrInt64(4001),
+		CPULimitHard:       ptrInt64(6001),
+		MemoryRequestHard:  ptrInt64(8589934593),
+		MemoryLimitHard:    ptrInt64(12884901889),
+		CPURequestUsed:     ptrInt64(1009),
+		CPULimitUsed:       ptrInt64(1507),
+		MemoryRequestUsed:  ptrInt64(2147483649),
+		MemoryLimitUsed:    ptrInt64(3221225473),
+		StorageRequestHard: ptrInt64(1073741825),
+		StorageRequestUsed: ptrInt64(268435457),
+		PodsHard:           ptrInt64(13),
+		PodsUsed:           ptrInt64(5),
+	})
+	// A legacy zero and a legacy NULL are both ambiguous and therefore
+	// unknown, even though the row can carry a valid hard limit.
+	legacy("ns-legacy-zero", testutil.NamespaceQuotaDigestRow{
+		CPURequestHard:    ptrInt64(1000),
+		CPURequestUsed:    ptrInt64(0),
+		MemoryRequestHard: ptrInt64(2000),
+		MemoryRequestUsed: nil,
+	})
+
+	// Presence-v1 rows can distinguish an observed zero from an explicit
+	// unknown. They require the real active-fence attestation path.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
+	presence := func(namespace string, row testutil.NamespaceQuotaDigestRow) {
+		t.Helper()
+		row.OrgID = orgID
+		row.ClusterUUID = cluster
+		row.Namespace = namespace
+		row.ReportDate = observed
+		testutil.SeedNamespaceQuotaDigestPresenceV1(t, pool, row)
+	}
+	presence("ns-present-zero", testutil.NamespaceQuotaDigestRow{
+		CPURequestHard:     ptrInt64(9000),
+		CPURequestUsed:     ptrInt64(0),
+		MemoryRequestHard:  ptrInt64(10000),
+		MemoryRequestUsed:  ptrInt64(0),
+		StorageRequestHard: ptrInt64(11000),
+		StorageRequestUsed: ptrInt64(0),
+		PodsHard:           ptrInt64(12),
+		PodsUsed:           ptrInt64(0),
+		ObjectCountHard:    ptrInt64(13),
+		ObjectCountUsed:    ptrInt64(0),
+		UsedInputMask:      int16(libquota.UsedInputCPURequest | libquota.UsedInputMemoryRequest | libquota.UsedInputStorageRequest | libquota.UsedInputPods | libquota.UsedInputObjectCount),
+	})
+	presence("ns-present-null", testutil.NamespaceQuotaDigestRow{
+		CPURequestHard: ptrInt64(7000),
+		CPURequestUsed: nil,
+		UsedInputMask:  int16(libquota.UsedInputCPURequest),
+	})
 
 	snaps, err := QueryNamespaceQuotaSnapshotsForNamespaces(ctx, pool, orgID, cluster,
-		[]string{"ns-undeclared", "ns-declared"})
+		libquota.ParseNamespaceRoster("ns-undeclared,ns-declared,ns-legacy-zero,ns-present-zero,ns-present-null"))
 	require.NoError(t, err, "a NULL hard/used column must not fail the namespace snapshot read")
-	require.Len(t, snaps, 2, "both namespaces must be returned, including the one with NULL columns")
+	require.Len(t, snaps, 5, "every authoritative namespace row must be returned")
 
-	byNamespace := make(map[string]int64)
-	byNamespaceField := make(map[string]map[string]int64)
+	byNamespace := make(map[string]NamespaceQuotaSnapshot, len(snaps))
 	for _, s := range snaps {
 		require.NotZero(t, s.LastObservedAt, "last_observed_at is NOT NULL in the table")
 		assert.WithinDuration(t, observed, s.LastObservedAt, time.Second, "%s", s.Namespace)
-		byNamespaceField[s.Namespace] = map[string]int64{
-			"cpu_request_hard":     s.CPURequestHardMC,
-			"cpu_limit_hard":       s.CPULimitHardMC,
-			"memory_request_hard":  s.MemoryRequestHardBytes,
-			"memory_limit_hard":    s.MemoryLimitHardBytes,
-			"cpu_request_used":     s.CPURequestUsedMC,
-			"cpu_limit_used":       s.CPULimitUsedMC,
-			"memory_request_used":  s.MemoryRequestUsedBytes,
-			"memory_limit_used":    s.MemoryLimitUsedBytes,
-			"storage_request_hard": s.StorageRequestHardBytes,
-			"storage_request_used": s.StorageRequestUsedBytes,
-			"pods_hard":            s.PodsHard,
-			"pods_used":            s.PodsUsed,
-		}
-		byNamespace[s.Namespace] = s.StorageRequestHardBytes
+		byNamespace[s.Namespace] = s
 	}
 
-	// The NULL columns collapse to the "unset" zero the quota math reads; the
-	// populated columns keep their own values (a shifted scan fails here).
-	assert.Equal(t, map[string]int64{
-		"cpu_request_hard":     8001,
-		"cpu_limit_hard":       0,
-		"memory_request_hard":  17179869185,
-		"memory_limit_hard":    0,
-		"cpu_request_used":     2003,
-		"cpu_limit_used":       0,
-		"memory_request_used":  4294967297,
-		"memory_limit_used":    0,
-		"storage_request_hard": 0,
-		"storage_request_used": 0,
-		"pods_hard":            0,
-		"pods_used":            0,
-	}, byNamespaceField["ns-undeclared"])
+	undeclared := byNamespace["ns-undeclared"]
+	assert.Equal(t, int64(8001), undeclared.CPURequestHardMC)
+	assert.Equal(t, int64(0), undeclared.CPULimitHardMC)
+	assert.Equal(t, int64(17179869185), undeclared.MemoryRequestHardBytes)
+	assert.Equal(t, int64(0), undeclared.MemoryLimitHardBytes)
+	assert.Equal(t, libquota.KnownUsed(2003), undeclared.CPURequestUsedMC)
+	assert.Equal(t, libquota.UnknownUsed(), undeclared.CPULimitUsedMC)
+	assert.Equal(t, libquota.KnownUsed(4294967297), undeclared.MemoryRequestUsedBytes)
+	assert.Equal(t, libquota.UnknownUsed(), undeclared.MemoryLimitUsedBytes)
+	assert.Equal(t, int64(0), undeclared.StorageRequestHardBytes)
+	assert.Equal(t, libquota.UnknownUsed(), undeclared.StorageRequestUsedBytes)
+	assert.Equal(t, int64(0), undeclared.PodsHard)
+	assert.Equal(t, libquota.UnknownUsed(), undeclared.PodsUsed)
+	assert.Equal(t, libquota.UsedSemanticsLegacy, undeclared.UsedSemantics)
 
-	assert.Equal(t, map[string]int64{
-		"cpu_request_hard":     4001,
-		"cpu_limit_hard":       6001,
-		"memory_request_hard":  8589934593,
-		"memory_limit_hard":    12884901889,
-		"cpu_request_used":     1009,
-		"cpu_limit_used":       1507,
-		"memory_request_used":  2147483649,
-		"memory_limit_used":    3221225473,
-		"storage_request_hard": 1073741825,
-		"storage_request_used": 268435457,
-		"pods_hard":            13,
-		"pods_used":            5,
-	}, byNamespaceField["ns-declared"])
+	declared := byNamespace["ns-declared"]
+	assert.Equal(t, int64(4001), declared.CPURequestHardMC)
+	assert.Equal(t, int64(6001), declared.CPULimitHardMC)
+	assert.Equal(t, int64(8589934593), declared.MemoryRequestHardBytes)
+	assert.Equal(t, int64(12884901889), declared.MemoryLimitHardBytes)
+	assert.Equal(t, libquota.KnownUsed(1009), declared.CPURequestUsedMC)
+	assert.Equal(t, libquota.KnownUsed(1507), declared.CPULimitUsedMC)
+	assert.Equal(t, libquota.KnownUsed(2147483649), declared.MemoryRequestUsedBytes)
+	assert.Equal(t, libquota.KnownUsed(3221225473), declared.MemoryLimitUsedBytes)
+	assert.Equal(t, int64(1073741825), declared.StorageRequestHardBytes)
+	assert.Equal(t, libquota.KnownUsed(268435457), declared.StorageRequestUsedBytes)
+	assert.Equal(t, int64(13), declared.PodsHard)
+	assert.Equal(t, libquota.KnownUsed(5), declared.PodsUsed)
 
-	assert.Equal(t, int64(1073741825), byNamespace["ns-declared"],
-		"a declared storage limit must survive: zeroing every row would silently remove it")
+	legacyZero := byNamespace["ns-legacy-zero"]
+	assert.Equal(t, libquota.UnknownUsed(), legacyZero.CPURequestUsedMC,
+		"marker-0 zero is ambiguous and must not become observed zero")
+	assert.Equal(t, libquota.UnknownUsed(), legacyZero.MemoryRequestUsedBytes,
+		"marker-0 NULL remains unknown")
+
+	presentZero := byNamespace["ns-present-zero"]
+	assert.Equal(t, libquota.UsedSemanticsPresenceV1, presentZero.UsedSemantics)
+	assert.Equal(t, libquota.KnownUsed(0), presentZero.CPURequestUsedMC)
+	assert.Equal(t, libquota.KnownUsed(0), presentZero.MemoryRequestUsedBytes)
+	assert.Equal(t, libquota.KnownUsed(0), presentZero.StorageRequestUsedBytes)
+	assert.Equal(t, libquota.KnownUsed(0), presentZero.PodsUsed)
+	assert.Equal(t, libquota.KnownUsed(0), presentZero.ObjectCountUsed)
+	assert.Equal(t, int64(13), presentZero.ObjectCountHard)
+	assert.True(t, presentZero.UsedInput.Has(libquota.UsedInputObjectCount))
+
+	presentNull := byNamespace["ns-present-null"]
+	assert.Equal(t, libquota.UsedSemanticsPresenceV1, presentNull.UsedSemantics)
+	assert.Equal(t, libquota.UnknownUsed(), presentNull.CPURequestUsedMC)
+	assert.True(t, presentNull.UsedInput.Has(libquota.UsedInputCPURequest))
 }

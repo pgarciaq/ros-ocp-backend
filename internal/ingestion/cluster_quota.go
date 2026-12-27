@@ -4,12 +4,17 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	libcsv "github.com/redhatinsights/ros-ocp-backend/librobne/csv"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgschema"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 // ClusterQuotaMetricRow is a parsed ClusterResourceQuota CSV row (librobne/csv.ClusterQuotaRow).
@@ -56,20 +61,22 @@ type clusterQuotaDigestKey struct {
 
 type clusterQuotaDigestAgg struct {
 	key                clusterQuotaDigestKey
+	initialized        bool
+	usedInput          quota.UsedInputMask
 	cpuRequestHard     int64
-	cpuRequestUsed     int64
+	cpuRequestUsed     quota.UsedValue
 	cpuLimitHard       int64
-	cpuLimitUsed       int64
+	cpuLimitUsed       quota.UsedValue
 	memoryRequestHard  int64
-	memoryRequestUsed  int64
+	memoryRequestUsed  quota.UsedValue
 	memoryLimitHard    int64
-	memoryLimitUsed    int64
+	memoryLimitUsed    quota.UsedValue
 	storageRequestHard int64
-	storageRequestUsed int64
+	storageRequestUsed quota.UsedValue
 	podsHard           int64
-	podsUsed           int64
+	podsUsed           quota.UsedValue
 	objectCountHard    int64
-	objectCountUsed    int64
+	objectCountUsed    quota.UsedValue
 	namespaces         string
 }
 
@@ -86,20 +93,40 @@ func addClusterQuotaRowToGroups(out map[clusterQuotaDigestKey]*clusterQuotaDiges
 		agg = &clusterQuotaDigestAgg{key: key}
 		out[key] = agg
 	}
-	agg.cpuRequestHard = maxInt64(agg.cpuRequestHard, row.CPURequestHardMC)
-	agg.cpuRequestUsed = maxInt64(agg.cpuRequestUsed, row.CPURequestUsedMC)
-	agg.cpuLimitHard = maxInt64(agg.cpuLimitHard, row.CPULimitHardMC)
-	agg.cpuLimitUsed = maxInt64(agg.cpuLimitUsed, row.CPULimitUsedMC)
-	agg.memoryRequestHard = maxInt64(agg.memoryRequestHard, row.MemoryRequestHardBytes)
-	agg.memoryRequestUsed = maxInt64(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
-	agg.memoryLimitHard = maxInt64(agg.memoryLimitHard, row.MemoryLimitHardBytes)
-	agg.memoryLimitUsed = maxInt64(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
-	agg.storageRequestHard = maxInt64(agg.storageRequestHard, row.StorageRequestHardBytes)
-	agg.storageRequestUsed = maxInt64(agg.storageRequestUsed, row.StorageRequestUsedBytes)
-	agg.podsHard = maxInt64(agg.podsHard, row.PodsHard)
-	agg.podsUsed = maxInt64(agg.podsUsed, row.PodsUsed)
-	agg.objectCountHard = maxInt64(agg.objectCountHard, row.ObjectCountHard)
-	agg.objectCountUsed = maxInt64(agg.objectCountUsed, row.ObjectCountUsed)
+	if !agg.initialized {
+		agg.initialized = true
+		agg.usedInput = row.UsedInput
+		agg.cpuRequestHard = row.CPURequestHardMC
+		agg.cpuRequestUsed = row.CPURequestUsedMC
+		agg.cpuLimitHard = row.CPULimitHardMC
+		agg.cpuLimitUsed = row.CPULimitUsedMC
+		agg.memoryRequestHard = row.MemoryRequestHardBytes
+		agg.memoryRequestUsed = row.MemoryRequestUsedBytes
+		agg.memoryLimitHard = row.MemoryLimitHardBytes
+		agg.memoryLimitUsed = row.MemoryLimitUsedBytes
+		agg.storageRequestHard = row.StorageRequestHardBytes
+		agg.storageRequestUsed = row.StorageRequestUsedBytes
+		agg.podsHard = row.PodsHard
+		agg.podsUsed = row.PodsUsed
+		agg.objectCountHard = row.ObjectCountHard
+		agg.objectCountUsed = row.ObjectCountUsed
+	} else {
+		agg.usedInput |= row.UsedInput
+		agg.cpuRequestHard = maxInt64(agg.cpuRequestHard, row.CPURequestHardMC)
+		agg.cpuRequestUsed = quota.MergeUsed(agg.cpuRequestUsed, row.CPURequestUsedMC)
+		agg.cpuLimitHard = maxInt64(agg.cpuLimitHard, row.CPULimitHardMC)
+		agg.cpuLimitUsed = quota.MergeUsed(agg.cpuLimitUsed, row.CPULimitUsedMC)
+		agg.memoryRequestHard = maxInt64(agg.memoryRequestHard, row.MemoryRequestHardBytes)
+		agg.memoryRequestUsed = quota.MergeUsed(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
+		agg.memoryLimitHard = maxInt64(agg.memoryLimitHard, row.MemoryLimitHardBytes)
+		agg.memoryLimitUsed = quota.MergeUsed(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
+		agg.storageRequestHard = maxInt64(agg.storageRequestHard, row.StorageRequestHardBytes)
+		agg.storageRequestUsed = quota.MergeUsed(agg.storageRequestUsed, row.StorageRequestUsedBytes)
+		agg.podsHard = maxInt64(agg.podsHard, row.PodsHard)
+		agg.podsUsed = quota.MergeUsed(agg.podsUsed, row.PodsUsed)
+		agg.objectCountHard = maxInt64(agg.objectCountHard, row.ObjectCountHard)
+		agg.objectCountUsed = quota.MergeUsed(agg.objectCountUsed, row.ObjectCountUsed)
+	}
 	if row.Namespaces != "" {
 		agg.namespaces = row.Namespaces
 	}
@@ -130,7 +157,25 @@ func ProcessClusterQuotaCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader
 	if n == 0 {
 		return nil
 	}
+	entries := make([]*clusterQuotaDigestAgg, 0, len(groups))
 	for _, agg := range groups {
+		entries = append(entries, agg)
+	}
+	// Keep per-write transaction boundaries, but make their order deterministic
+	// so concurrent cluster-quota writers acquire row locks in index order.
+	slices.SortFunc(entries, func(a, b *clusterQuotaDigestAgg) int {
+		if c := strings.Compare(a.key.orgID, b.key.orgID); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.key.clusterUUID, b.key.clusterUUID); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.key.clusterQuotaName, b.key.clusterQuotaName); c != 0 {
+			return c
+		}
+		return a.key.reportDate.Compare(b.key.reportDate)
+	})
+	for _, agg := range entries {
 		if err := upsertClusterQuotaDigest(ctx, pool, agg); err != nil {
 			return err
 		}
@@ -138,8 +183,9 @@ func ProcessClusterQuotaCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader
 	return nil
 }
 
-func upsertClusterQuotaDigest(ctx context.Context, pool *pgxpool.Pool, agg *clusterQuotaDigestAgg) error {
-	_, err := pool.Exec(ctx, `
+func writeClusterQuotaDigest(ctx context.Context, tx pgx.Tx, agg *clusterQuotaDigestAgg) error {
+	usedAssignments := mergeUsedAssignments("daily_cluster_quota_digests", quotaUsedResources)
+	_, err := tx.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO daily_cluster_quota_digests (
 			org_id, cluster_uuid, cluster_quota_name, report_date,
 			cpu_request_hard, cpu_request_used,
@@ -149,41 +195,58 @@ func upsertClusterQuotaDigest(ctx context.Context, pool *pgxpool.Pool, agg *clus
 			storage_request_hard, storage_request_used,
 			pods_hard, pods_used,
 			object_count_hard, object_count_used,
-			namespaces
+			namespaces, used_semantics, used_input_mask
 		) VALUES (
 			$1, $2::uuid, $3, $4,
 			$5, $6, $7, $8, $9, $10, $11, $12,
-			$13, $14, $15, $16, $17, $18, $19
+			$13, $14, $15, $16, $17, $18,
+			$19, $20, $21
 		)
 		ON CONFLICT (org_id, cluster_uuid, cluster_quota_name, report_date)
 		DO UPDATE SET
 			cpu_request_hard = GREATEST(COALESCE(daily_cluster_quota_digests.cpu_request_hard, 0), COALESCE(EXCLUDED.cpu_request_hard, 0)),
-			cpu_request_used = GREATEST(COALESCE(daily_cluster_quota_digests.cpu_request_used, 0), COALESCE(EXCLUDED.cpu_request_used, 0)),
+			%[1]s,
 			cpu_limit_hard = GREATEST(COALESCE(daily_cluster_quota_digests.cpu_limit_hard, 0), COALESCE(EXCLUDED.cpu_limit_hard, 0)),
-			cpu_limit_used = GREATEST(COALESCE(daily_cluster_quota_digests.cpu_limit_used, 0), COALESCE(EXCLUDED.cpu_limit_used, 0)),
 			memory_request_hard = GREATEST(COALESCE(daily_cluster_quota_digests.memory_request_hard, 0), COALESCE(EXCLUDED.memory_request_hard, 0)),
-			memory_request_used = GREATEST(COALESCE(daily_cluster_quota_digests.memory_request_used, 0), COALESCE(EXCLUDED.memory_request_used, 0)),
 			memory_limit_hard = GREATEST(COALESCE(daily_cluster_quota_digests.memory_limit_hard, 0), COALESCE(EXCLUDED.memory_limit_hard, 0)),
-			memory_limit_used = GREATEST(COALESCE(daily_cluster_quota_digests.memory_limit_used, 0), COALESCE(EXCLUDED.memory_limit_used, 0)),
 			storage_request_hard = GREATEST(COALESCE(daily_cluster_quota_digests.storage_request_hard, 0), COALESCE(EXCLUDED.storage_request_hard, 0)),
-			storage_request_used = GREATEST(COALESCE(daily_cluster_quota_digests.storage_request_used, 0), COALESCE(EXCLUDED.storage_request_used, 0)),
 			pods_hard = GREATEST(COALESCE(daily_cluster_quota_digests.pods_hard, 0), COALESCE(EXCLUDED.pods_hard, 0)),
-			pods_used = GREATEST(COALESCE(daily_cluster_quota_digests.pods_used, 0), COALESCE(EXCLUDED.pods_used, 0)),
 			object_count_hard = GREATEST(COALESCE(daily_cluster_quota_digests.object_count_hard, 0), COALESCE(EXCLUDED.object_count_hard, 0)),
-			object_count_used = GREATEST(COALESCE(daily_cluster_quota_digests.object_count_used, 0), COALESCE(EXCLUDED.object_count_used, 0)),
+			used_semantics = %[2]s,
+			used_input_mask = %[3]s,
 			namespaces = COALESCE(NULLIF(EXCLUDED.namespaces, ''), daily_cluster_quota_digests.namespaces)`,
+		usedAssignments,
+		pgschema.MergeUsedSemanticsExpr("daily_cluster_quota_digests.used_semantics", "EXCLUDED.used_semantics"),
+		mergeUsedInputMask("daily_cluster_quota_digests", quotaUsedResources),
+	),
 		agg.key.orgID, agg.key.clusterUUID, agg.key.clusterQuotaName, agg.key.reportDate,
-		nullableInt64Digest(agg.cpuRequestHard), nullableInt64Digest(agg.cpuRequestUsed),
-		nullableInt64Digest(agg.cpuLimitHard), nullableInt64Digest(agg.cpuLimitUsed),
-		nullableInt64Digest(agg.memoryRequestHard), nullableInt64Digest(agg.memoryRequestUsed),
-		nullableInt64Digest(agg.memoryLimitHard), nullableInt64Digest(agg.memoryLimitUsed),
-		nullableInt64Digest(agg.storageRequestHard), nullableInt64Digest(agg.storageRequestUsed),
-		nullableInt64Digest(agg.podsHard), nullableInt64Digest(agg.podsUsed),
-		nullableInt64Digest(agg.objectCountHard), nullableInt64Digest(agg.objectCountUsed),
+		nullableInt64Digest(agg.cpuRequestHard), agg.cpuRequestUsed.Ptr(),
+		nullableInt64Digest(agg.cpuLimitHard), agg.cpuLimitUsed.Ptr(),
+		nullableInt64Digest(agg.memoryRequestHard), agg.memoryRequestUsed.Ptr(),
+		nullableInt64Digest(agg.memoryLimitHard), agg.memoryLimitUsed.Ptr(),
+		nullableInt64Digest(agg.storageRequestHard), agg.storageRequestUsed.Ptr(),
+		nullableInt64Digest(agg.podsHard), agg.podsUsed.Ptr(),
+		nullableInt64Digest(agg.objectCountHard), agg.objectCountUsed.Ptr(),
 		nullableStringDigest(agg.namespaces),
+		quota.UsedSemanticsPresenceV1, agg.usedInput.Int16(),
 	)
 	if err != nil {
 		return fmt.Errorf("upsert cluster quota digest %s: %w", agg.key.clusterQuotaName, err)
+	}
+	return nil
+}
+
+func upsertClusterQuotaDigest(ctx context.Context, pool *pgxpool.Pool, agg *clusterQuotaDigestAgg) error {
+	tx, err := beginQuotaUsedWriteTx(ctx, pool)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := writeClusterQuotaDigest(ctx, tx, agg); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit cluster quota digest %s: %w", agg.key.clusterQuotaName, err)
 	}
 	return nil
 }

@@ -472,10 +472,10 @@ type quotaExplainOut struct {
 	PodsRecommended                int64  `json:"pods_recommended"`
 	EstimatedSavingsCents          *int64 `json:"estimated_savings_cents"`
 	HeadroomBP                     int32  `json:"headroom_bp"`
-	ContainerCPUSumMC              int64  `json:"container_cpu_sum_mc"`
-	ContainerMemSumBytes           int64  `json:"container_mem_sum_bytes"`
-	SignalCCPUUsedMC               int64  `json:"signal_c_cpu_used_mc"`
-	MaxUtilizationBP               int32  `json:"max_utilization_bp"`
+	ContainerCPUSumMC              *int64 `json:"container_cpu_sum_mc"`
+	ContainerMemSumBytes           *int64 `json:"container_mem_sum_bytes"`
+	SignalCCPUUsedMC               *int64 `json:"signal_c_cpu_used_mc"`
+	MaxUtilizationBP               *int32 `json:"max_utilization_bp"`
 	RecommendationReason           string `json:"recommendation_reason"`
 }
 
@@ -552,10 +552,10 @@ type clusterQuotaExplainOut struct {
 	PodsRecommended                int64  `json:"pods_recommended"`
 	EstimatedSavingsCents          *int64 `json:"estimated_savings_cents"`
 	HeadroomBP                     int32  `json:"headroom_bp"`
-	NSQuotaCPUSumMC                int64  `json:"ns_quota_cpu_sum_mc"`
-	NSQuotaMemSumBytes             int64  `json:"ns_quota_mem_sum_bytes"`
-	BaseCPUMC                      int64  `json:"base_cpu_mc"`
-	MaxUtilizationBP               int32  `json:"max_utilization_bp"`
+	NSQuotaCPUSumMC                *int64 `json:"ns_quota_cpu_sum_mc"`
+	NSQuotaMemSumBytes             *int64 `json:"ns_quota_mem_sum_bytes"`
+	BaseCPUMC                      *int64 `json:"base_cpu_mc"`
+	MaxUtilizationBP               *int32 `json:"max_utilization_bp"`
 	RecommendationReason           string `json:"recommendation_reason"`
 }
 

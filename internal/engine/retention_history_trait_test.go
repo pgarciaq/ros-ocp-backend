@@ -64,6 +64,9 @@ func TestHistoryRetention_PluginDeclarationUsesDaysCutoff(t *testing.T) {
 
 	t.Setenv("ROS_HISTORY_RETENTION_DAYS", "45")
 	config.ResetForTest()
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 3))
 
 	partitions, err := listPartitions(ctx, pool, table)
@@ -126,6 +129,9 @@ func TestHistoryRetention_HcpCapacityHistoryUsesDaysConfig(t *testing.T) {
 	// ride the days config.
 	t.Setenv("ROS_HISTORY_RETENTION_DAYS", "45")
 	config.ResetForTest()
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 3))
 
 	partitions, err := listPartitions(ctx, pool, "hcp_capacity_history")

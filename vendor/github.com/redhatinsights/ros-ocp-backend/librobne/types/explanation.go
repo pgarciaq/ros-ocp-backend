@@ -69,22 +69,26 @@ type PVCExplanationFactors struct {
 
 // QuotaExplanationFactors captures namespace quota driving factors for expl_* columns.
 type QuotaExplanationFactors struct {
-	HeadroomBP           int32
-	ContainerCPUSumMC    int64
-	ContainerMemSumBytes int64
-	SignalCCPUUsedMC     int64
-	MaxUtilizationBP     int32
+	HeadroomBP int32
+	// Container aggregate sums and final signal numerators are nullable:
+	// unknown inputs must persist SQL NULL, while observed zero stays 0.
+	ContainerCPUSumMC    *int64
+	ContainerMemSumBytes *int64
+	SignalCCPUUsedMC     *int64
+	MaxUtilizationBP     *int32
 	RiskLevel            string
 	RecommendationReason string
 }
 
 // ClusterQuotaExplanationFactors captures cluster quota driving factors for expl_* columns.
 type ClusterQuotaExplanationFactors struct {
-	HeadroomBP           int32
-	NSQuotaCPUSumMC      int64
-	NSQuotaMemSumBytes   int64
-	BaseCPUMC            int64
-	MaxUtilizationBP     int32
+	HeadroomBP int32
+	// Aggregate sums and base CPU are nullable: unknown operands must persist
+	// SQL NULL, while observed zero stays 0.
+	NSQuotaCPUSumMC      *int64
+	NSQuotaMemSumBytes   *int64
+	BaseCPUMC            *int64
+	MaxUtilizationBP     *int32
 	RecommendationReason string
 }
 

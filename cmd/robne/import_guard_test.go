@@ -1,8 +1,10 @@
 package main
 
 import (
+	"go/parser"
+	"go/token"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -11,6 +13,10 @@ import (
 
 func TestProductionFilesDoNotImportEngineGodPackage(t *testing.T) {
 	t.Parallel()
+	banned := []string{
+		"github.com/redhatinsights/ros-ocp-backend/internal/engine",
+		"github.com/redhatinsights/ros-ocp-backend/internal/costdata",
+	}
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)
 	for _, e := range entries {
@@ -18,10 +24,16 @@ func TestProductionFilesDoNotImportEngineGodPackage(t *testing.T) {
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Clean(name)) //nolint:gosec // G304: local cmd/robne sources
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
 		require.NoError(t, err)
-		if strings.Contains(string(b), "ros-ocp-backend/internal/engine") {
-			t.Errorf("%s must not import internal/engine", name)
+		for _, imp := range f.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			require.NoError(t, err)
+			for _, root := range banned {
+				if path == root || strings.HasPrefix(path, root+"/") {
+					t.Errorf("%s must not import %s", name, path)
+				}
+			}
 		}
 	}
 }

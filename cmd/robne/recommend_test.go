@@ -636,7 +636,7 @@ func namespaceQuotaTwoDayCSV(ns, quotaName string) string {
 	return b.String()
 }
 
-func threeDayCSV(ns, wl, cluster string) string {
+func threeDayCSV() string {
 	var b strings.Builder
 	b.WriteString("interval_start,interval_end,namespace,workload,workload_type,container_name,pod,cluster_id,cpu_request_container_avg,cpu_usage_container_avg,memory_request_container_avg,memory_usage_container_avg\n")
 	for day := 1; day <= 3; day++ {
@@ -649,8 +649,7 @@ func threeDayCSV(ns, wl, cluster string) string {
 				endDay = day + 1
 			}
 			end := fmt.Sprintf("2026-08-%02d %02d:00:00 +0000 UTC", endDay, endH)
-			fmt.Fprintf(&b, "%s,%s,%s,%s,deployment,%s,%s-0,%s,0.2,0.05,104857600,52428800\n",
-				start, end, ns, wl, wl, wl, cluster)
+			fmt.Fprintf(&b, "%s,%s,app,api,deployment,api,api-0,cluster-a,0.2,0.05,104857600,52428800\n", start, end)
 		}
 	}
 	return b.String()
@@ -770,7 +769,7 @@ func TestRecommend_DefaultPluginsRunsQuotaFiles(t *testing.T) {
 
 func TestRecommend_QuotaUsesContainerAggregates(t *testing.T) {
 	cwd := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(threeDayCSV("app", "api", "cluster-a")), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(threeDayCSV()), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"), []byte(namespaceQuotaOneDayCSV("compute-resources")), 0o600))
 
 	t.Setenv("HOME", t.TempDir())
@@ -1029,9 +1028,14 @@ func TestRecommend_ClusterQuotaWithoutNamespaceStillEmits(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, result.ClusterQuotaRecs)
-	assert.Equal(t, int64(0), result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
-	assert.Equal(t, int64(3300), result.ClusterQuotaRecs[0].Recommended.CPURequestMillicores,
-		"used 3000 mc × 110% headroom with zero namespace aggregates")
+	rec := result.ClusterQuotaRecs[0]
+	assert.Nil(t, rec.Expl.NSQuotaCPUSumMC,
+		"explicit roster member app has no authoritative namespace digest, so the aggregate is unknown")
+	assert.False(t, rec.RecommendedKnown.Has(quota.UsedInputCPURequest))
+	assert.False(t, rec.CapacityComplete)
+	assert.Equal(t, quota.QuotaRecTypeUnknown, rec.RecommendationType)
+	assert.Zero(t, rec.Recommended.CPURequestMillicores,
+		"a missing explicit namespace cannot become an exact zero lower bound")
 }
 
 func TestRecommend_ClusterQuotaEmptyNamespacesSumsAll(t *testing.T) {
@@ -1055,7 +1059,8 @@ func TestRecommend_ClusterQuotaEmptyNamespacesSumsAll(t *testing.T) {
 	require.Len(t, result.QuotaRecs, 2)
 	require.NotEmpty(t, result.ClusterQuotaRecs)
 	want := sumQuotaCPURecommended(result.QuotaRecs)
-	assert.Equal(t, want, result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
+	require.NotNil(t, result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
+	assert.Equal(t, want, *result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
 	assert.Greater(t, want, int64(0))
 }
 
@@ -1080,13 +1085,14 @@ func TestRecommend_ClusterQuotaNamespacesFilterMembership(t *testing.T) {
 	require.NotEmpty(t, result.ClusterQuotaRecs)
 	appOnly := sumQuotaCPURecommended(result.QuotaRecs, "app")
 	all := sumQuotaCPURecommended(result.QuotaRecs)
-	assert.Equal(t, appOnly, result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
+	require.NotNil(t, result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
+	assert.Equal(t, appOnly, *result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
 	assert.Greater(t, all, appOnly)
 }
 
 func TestRecommend_ClusterQuotaTwoQuotasInOneNamespaceBothCount(t *testing.T) {
 	cwd := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(threeDayCSV("app", "api", "cluster-a")), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_usage.csv"), []byte(threeDayCSV()), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_namespace_usage.csv"), []byte(namespaceQuotaOneDayMultiCSV([][2]string{{"app", "compute-a"}, {"app", "compute-b"}})), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "ocp_ros_cluster_quota.csv"), []byte(clusterQuotaOneDayCSV("app", "0.100")), 0o600))
 
@@ -1103,8 +1109,9 @@ func TestRecommend_ClusterQuotaTwoQuotasInOneNamespaceBothCount(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.QuotaRecs, 2)
 	require.NotEmpty(t, result.ClusterQuotaRecs)
-	assert.Equal(t, sumQuotaCPURecommended(result.QuotaRecs), result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
-	assert.Equal(t, result.QuotaRecs[0].Recommended.CPURequestMillicores*2, result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
+	require.NotNil(t, result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
+	assert.Equal(t, sumQuotaCPURecommended(result.QuotaRecs), *result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
+	assert.Equal(t, result.QuotaRecs[0].Recommended.CPURequestMillicores*2, *result.ClusterQuotaRecs[0].Expl.NSQuotaCPUSumMC)
 }
 
 func snapshotInventoryCSV() string {

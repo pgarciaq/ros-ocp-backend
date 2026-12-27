@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 
 	"github.com/labstack/echo/v4"
@@ -242,7 +244,66 @@ func gpuMIGNextCursor(last model.GPUMIGRecommendationEntry, sortValue interface{
 	})
 }
 
-func applyQuotaCursor(c echo.Context, orderBy string) (QuotaCursor, bool, error) {
+// quotaFlatCursorMetadataValid rejects cursors whose explicit state does not
+// describe their payload. sort_state is authoritative: known carries sv
+// (including zero), while null omits it. A direction, mode, or order-by change
+// restarts at page 1 rather than reusing a seek position from a different
+// ordering.
+func quotaFlatCursorMetadataValid(
+	sortState, orderHow, mode, cursorOrderBy, requestOrderBy, requestOrderHow string,
+	sortValue json.RawMessage,
+) bool {
+	if mode != "flat" || (orderHow != "asc" && orderHow != "desc") || orderHow != requestOrderHow {
+		return false
+	}
+	if cursorOrderBy != requestOrderBy {
+		return false
+	}
+	switch sortState {
+	case "known":
+		return len(sortValue) > 0 &&
+			!bytes.Equal(bytes.TrimSpace(sortValue), []byte("null")) &&
+			quotaSortValueMatchesOrder(requestOrderBy, sortValue)
+	case "null":
+		return len(sortValue) == 0
+	default:
+		return false
+	}
+}
+
+func quotaGroupedCursorMetadataValid(sortState, orderHow, mode, groupKey string, sortValue json.RawMessage, orderBy string) bool {
+	if mode != "grouped" || sortState != "known" || orderHow != "asc" || groupKey == "" {
+		return false
+	}
+	// Grouped reads seek only by group key; a flat sort payload means the
+	// cursor was assembled for a different mode.
+	return len(sortValue) == 0 && orderBy == ""
+}
+
+func quotaSortValueMatchesOrder(orderBy string, raw json.RawMessage) bool {
+	value, err := model.DecodePaginationSortValue(raw)
+	if err != nil {
+		return false
+	}
+	switch {
+	case isQuotaSavingsOrder(orderBy), isQuotaRiskOrder(orderBy), isQuotaUtilizationOrder(orderBy):
+		// Integer literals now decode as int64; decimal/exponent forms keep
+		// their legacy float64 representation.
+		switch value.(type) {
+		case int64, float64:
+			return true
+		default:
+			return false
+		}
+	case orderBy == "namespace", orderBy == "quota_name", orderBy == "cluster_quota_name":
+		_, ok := value.(string)
+		return ok
+	default:
+		return true
+	}
+}
+
+func applyQuotaCursor(c echo.Context, orderBy, orderHow string, grouped bool) (QuotaCursor, bool, error) {
 	after := c.QueryParam("after")
 	if after == "" {
 		return QuotaCursor{}, false, nil
@@ -251,13 +312,28 @@ func applyQuotaCursor(c echo.Context, orderBy string) (QuotaCursor, bool, error)
 	if err != nil {
 		return QuotaCursor{}, false, fmt.Errorf("invalid after parameter: %w", err)
 	}
-	if cursorSortMismatch(cursor.OrderBy, orderBy, cursor.SortValue) {
+	if grouped {
+		if !quotaGroupedCursorMetadataValid(
+			cursor.SortState, cursor.OrderHow, cursor.Mode, cursor.GroupKey,
+			cursor.SortValue, cursor.OrderBy,
+		) || cursor.ClusterUUID != "" || cursor.Namespace != "" || cursor.QuotaName != "" {
+			return QuotaCursor{}, false, nil
+		}
+		return cursor, true, nil
+	}
+	if cursor.GroupKey != "" || cursor.ClusterUUID == "" || cursor.Namespace == "" {
+		return QuotaCursor{}, false, nil
+	}
+	if !quotaFlatCursorMetadataValid(
+		cursor.SortState, cursor.OrderHow, cursor.Mode, cursor.OrderBy,
+		orderBy, orderHow, cursor.SortValue,
+	) {
 		return QuotaCursor{}, false, nil
 	}
 	return cursor, true, nil
 }
 
-func applyClusterQuotaCursor(c echo.Context, orderBy string) (ClusterQuotaCursor, bool, error) {
+func applyClusterQuotaCursor(c echo.Context, orderBy, orderHow string, grouped bool) (ClusterQuotaCursor, bool, error) {
 	after := c.QueryParam("after")
 	if after == "" {
 		return ClusterQuotaCursor{}, false, nil
@@ -266,7 +342,22 @@ func applyClusterQuotaCursor(c echo.Context, orderBy string) (ClusterQuotaCursor
 	if err != nil {
 		return ClusterQuotaCursor{}, false, fmt.Errorf("invalid after parameter: %w", err)
 	}
-	if cursorSortMismatch(cursor.OrderBy, orderBy, cursor.SortValue) {
+	if grouped {
+		if !quotaGroupedCursorMetadataValid(
+			cursor.SortState, cursor.OrderHow, cursor.Mode, cursor.GroupKey,
+			cursor.SortValue, cursor.OrderBy,
+		) || cursor.ClusterUUID != "" || cursor.ClusterQuotaName != "" {
+			return ClusterQuotaCursor{}, false, nil
+		}
+		return cursor, true, nil
+	}
+	if cursor.GroupKey != "" || cursor.ClusterUUID == "" || cursor.ClusterQuotaName == "" {
+		return ClusterQuotaCursor{}, false, nil
+	}
+	if !quotaFlatCursorMetadataValid(
+		cursor.SortState, cursor.OrderHow, cursor.Mode, cursor.OrderBy,
+		orderBy, orderHow, cursor.SortValue,
+	) {
 		return ClusterQuotaCursor{}, false, nil
 	}
 	return cursor, true, nil
@@ -318,11 +409,16 @@ func applySnapshotCursor(c echo.Context, orderBy string) (SnapshotCursor, bool, 
 }
 
 // compareSortValues is a generic comparator for cursor sort values (strings and
-// numbers). Numeric kinds are compared numerically: the GPU savings sort encodes
-// a float64 and the replica count an integer, and the previous float32-only case
-// treated every other number as "equal", which silently reduced a cursor seek to
-// its tie-break (#1111).
+// numbers). Two integer values are compared exactly before any float fallback:
+// converting both to float64 collapses distinct keys above 2^53 and can make a
+// keyset seek revisit or skip rows (#1233 D8). Mixed integer/float values keep
+// the historical numeric behavior for legacy cursor forms.
 func compareSortValues(a, b interface{}) int {
+	if ai, aok := exactIntegerSortValue(a); aok {
+		if bi, bok := exactIntegerSortValue(b); bok {
+			return compareExactIntegers(ai, bi)
+		}
+	}
 	if af, aok := numericSortValue(a); aok {
 		bf, bok := numericSortValue(b)
 		if !bok {
@@ -349,6 +445,81 @@ func compareSortValues(a, b interface{}) int {
 		return 1
 	}
 	return 0
+}
+
+type exactInteger struct {
+	signed bool
+	i      int64
+	u      uint64
+}
+
+func exactIntegerSortValue(v interface{}) (exactInteger, bool) {
+	switch n := v.(type) {
+	case int:
+		return exactInteger{signed: true, i: int64(n)}, true
+	case int8:
+		return exactInteger{signed: true, i: int64(n)}, true
+	case int16:
+		return exactInteger{signed: true, i: int64(n)}, true
+	case int32:
+		return exactInteger{signed: true, i: int64(n)}, true
+	case int64:
+		return exactInteger{signed: true, i: n}, true
+	case uint:
+		return exactInteger{u: uint64(n)}, true
+	case uint8:
+		return exactInteger{u: uint64(n)}, true
+	case uint16:
+		return exactInteger{u: uint64(n)}, true
+	case uint32:
+		return exactInteger{u: uint64(n)}, true
+	case uint64:
+		return exactInteger{u: n}, true
+	default:
+		return exactInteger{}, false
+	}
+}
+
+func compareExactIntegers(a, b exactInteger) int {
+	if a.signed && b.signed {
+		switch {
+		case a.i < b.i:
+			return -1
+		case a.i > b.i:
+			return 1
+		default:
+			return 0
+		}
+	}
+	if !a.signed && !b.signed {
+		switch {
+		case a.u < b.u:
+			return -1
+		case a.u > b.u:
+			return 1
+		default:
+			return 0
+		}
+	}
+	if a.signed {
+		if a.i < 0 {
+			return -1
+		}
+		a.u = uint64(a.i)
+	} else {
+		if b.i < 0 {
+			return 1
+		}
+		b.u = uint64(b.i)
+	}
+	switch {
+	case a.u < b.u:
+		return -1
+	case a.u > b.u:
+		return 1
+	default:
+		return 0
+	}
 }
 
 func numericSortValue(v interface{}) (float64, bool) {

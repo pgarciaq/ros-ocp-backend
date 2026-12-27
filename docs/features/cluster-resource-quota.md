@@ -90,8 +90,13 @@ Unknown operands are removed from CRQ `max` formulas, and affected utilization,
 capacity, savings, and grouped aggregates are suppressed rather than partially
 presented as complete. The object-count-only exception preserves public capacity and
 money. Presence-aware backends always emit history `current_used`; pre-#1233
-backends may omit it, which also means unknown. Unknown utilization/savings/risk sorts
-last in both directions. Detail `explanation.recommendation_reason` carries
+backends may omit it, which also means unknown. `used_semantics=1` owns an observed zero;
+marker-0 zero/NULL stays ambiguous while marker-0 positive remains usable. Unknown
+utilization/savings/risk sorts last in both directions. `order_by=utilization` takes the
+greatest **known public** CPU/memory/storage/pods value and excludes object count; only an
+all-public-unknown row gets a NULL key, which is never represented as a known zero.
+Migration 243's expand/validation phases do not activate new server/`robne` writers; the
+coordinated cutover does. Detail `explanation.recommendation_reason` carries
 `used_unknown` or `object_count_used_unknown`.
 
 **Namespace membership:** The operator exports a comma-separated `namespaces` column on

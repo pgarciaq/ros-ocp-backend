@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	libquota "github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 // QuotaTrendEntry represents a single day's quota hard vs used values.
@@ -142,7 +143,8 @@ func QueryQuotaTrend(
 			cpu_request_hard,
 			cpu_request_used,
 			memory_request_hard,
-			memory_request_used
+			memory_request_used,
+			used_semantics
 		FROM daily_namespace_quota_digests
 		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = $3
 			AND report_date >= $4 AND report_date <= $5
@@ -158,15 +160,17 @@ func QueryQuotaTrend(
 	for rows.Next() {
 		var reportDate time.Time
 		var cpuHard, cpuUsed, memHard, memUsed *int64
-		if err := rows.Scan(&reportDate, &cpuHard, &cpuUsed, &memHard, &memUsed); err != nil {
+		var semanticsRaw int16
+		if err := rows.Scan(&reportDate, &cpuHard, &cpuUsed, &memHard, &memUsed, &semanticsRaw); err != nil {
 			return nil, fmt.Errorf("QueryQuotaTrend scan: %w", err)
 		}
+		semantics := libquota.UsedSemantics(semanticsRaw)
 		entries = append(entries, QuotaTrendEntry{
 			Date:                     reportDate.Format("2006-01-02"),
 			CPURequestHardMillicores: cpuHard,
-			CPURequestUsedMillicores: cpuUsed,
+			CPURequestUsedMillicores: libquota.UsedFromStored(cpuUsed, semantics).Ptr(),
 			MemoryRequestHardBytes:   memHard,
-			MemoryRequestUsedBytes:   memUsed,
+			MemoryRequestUsedBytes:   libquota.UsedFromStored(memUsed, semantics).Ptr(),
 		})
 	}
 	if err := rows.Err(); err != nil {

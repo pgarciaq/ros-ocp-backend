@@ -255,6 +255,7 @@ func TestExecuteRecommend_PathAMixedContainerNamespace(t *testing.T) {
 
 func TestExecuteRecommend_PathAQuotaNestedNoContainerPlugin(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
@@ -297,6 +298,7 @@ func TestExecuteRecommend_PathAQuotaNestedNoContainerPlugin(t *testing.T) {
 
 func TestExecuteRecommend_PathAClusterQuotaWithoutQuotaDays(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
@@ -306,7 +308,7 @@ func TestExecuteRecommend_PathAClusterQuotaWithoutQuotaDays(t *testing.T) {
 		ClusterID: cluster,
 		Now:       day,
 		ClusterQuotaDigests: []quota.ClusterQuotaSnapshot{{
-			ClusterQuotaName: "team-a", CPURequestHardMC: 10000, CPURequestUsedMC: 1000, LastObservedAt: day,
+			ClusterQuotaName: "team-a", CPURequestHardMC: 10000, CPURequestUsedMC: quota.KnownUsed(1000), LastObservedAt: day,
 		}},
 	}))
 	pathAEnv(t)
@@ -527,6 +529,7 @@ func TestExecuteRecommend_PathBPersistsNamespaceRecs(t *testing.T) {
 
 func TestPersist_MixedEntityRecs(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
@@ -582,7 +585,7 @@ func TestPersist_MixedEntityRecs(t *testing.T) {
 			OrgID: orgID, ClusterUUID: cluster, Namespace: "app", QuotaName: "compute-resources",
 			HeadroomBP: 11000, RecommendationType: quota.QuotaRecTypeTighten, RiskLevel: quota.QuotaRiskLow,
 			Currency: "USD", NotificationCodes: []int16{},
-			Snapshot:    quota.NamespaceQuotaSnapshot{CPURequestHardMC: 100000, CPURequestUsedMC: 25000, LastObservedAt: now},
+			Snapshot:    quota.NamespaceQuotaSnapshot{CPURequestHardMC: 100000, CPURequestUsedMC: quota.KnownUsed(25000), LastObservedAt: now},
 			Recommended: quota.QuotaResourceBundle{CPURequestMillicores: 36000},
 		}},
 		ClusterQuotaRecs: []quota.ClusterQuotaRec{{
@@ -659,6 +662,7 @@ func TestPersist_GPURecsWithoutProductQuery(t *testing.T) {
 
 func TestExecuteRecommend_PathBQuotaPersistsAllQuotaDays(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
@@ -698,6 +702,7 @@ func TestExecuteRecommend_PathBQuotaPersistsAllQuotaDays(t *testing.T) {
 
 func TestExecuteRecommend_PathBQuotaWithContainerCSVPersistsContainerDays(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
 	cwd := t.TempDir()
@@ -767,6 +772,7 @@ func TestExecuteRecommend_PathBGPUPersistsGPUDigests(t *testing.T) {
 
 func TestPersist_MixedEntityDigests(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
@@ -948,6 +954,7 @@ func TestPersist_PVCWriteReplacesDay(t *testing.T) {
 
 func TestPersist_QuotaMergeKeepsGreatestUsed(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "1234567"
 	cluster := testutil.TestClusterUUID
@@ -960,10 +967,10 @@ func TestPersist_QuotaMergeKeepsGreatestUsed(t *testing.T) {
 			Now:       day,
 			QuotaDigests: []quota.NamespaceQuotaSnapshot{{
 				Namespace: "app", QuotaName: "compute",
-				CPURequestUsedMC: used, CPURequestHardMC: hard, LastObservedAt: day,
+				CPURequestUsedMC: quota.KnownUsed(used), CPURequestHardMC: hard, LastObservedAt: day,
 			}},
 			ClusterQuotaDigests: []quota.ClusterQuotaSnapshot{{
-				ClusterQuotaName: "team-a", CPURequestUsedMC: used, CPURequestHardMC: hard,
+				ClusterQuotaName: "team-a", CPURequestUsedMC: quota.KnownUsed(used), CPURequestHardMC: hard,
 				Namespaces: nsList, LastObservedAt: day,
 			}},
 		}))

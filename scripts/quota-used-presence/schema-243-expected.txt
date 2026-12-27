@@ -1,0 +1,591 @@
+[expand]
+column|APP|cluster_quota_recommendation_history|1|id|bigint|NOT NULL|nextval('cluster_quota_recommendation_history_id_seq'::regclass)
+column|APP|cluster_quota_recommendation_history|2|org_id|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|3|cluster_uuid|uuid|NOT NULL|
+column|APP|cluster_quota_recommendation_history|4|cluster_quota_name|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|5|resource|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|6|recommendation_type|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|7|risk_level|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|8|recommended_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|9|current_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|10|current_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|11|utilization_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_history|12|recorded_at|timestamp with time zone|NOT NULL|now()
+column|APP|cluster_quota_recommendation_history|13|expl_headroom_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_history|14|expl_ns_quota_cpu_sum_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|15|expl_ns_quota_mem_sum_bytes|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|16|expl_base_cpu_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|17|expl_max_utilization_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_history|18|expl_recommendation_reason|text|NULL|
+column|APP|cluster_quota_recommendation_history|19|used_semantics|smallint|NOT NULL|0
+column|APP|cluster_quota_recommendation_sets|1|id|bigint|NOT NULL|nextval('cluster_quota_recommendation_sets_id_seq'::regclass)
+column|APP|cluster_quota_recommendation_sets|2|org_id|text|NOT NULL|
+column|APP|cluster_quota_recommendation_sets|3|cluster_uuid|uuid|NOT NULL|
+column|APP|cluster_quota_recommendation_sets|4|cluster_quota_name|text|NOT NULL|
+column|APP|cluster_quota_recommendation_sets|5|recommendation_type|text|NOT NULL|'none'::text
+column|APP|cluster_quota_recommendation_sets|6|risk_level|text|NOT NULL|'low'::text
+column|APP|cluster_quota_recommendation_sets|7|cpu_request_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|8|cpu_request_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|9|cpu_request_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|10|cpu_limit_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|11|cpu_limit_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|12|cpu_limit_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|13|memory_request_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|14|memory_request_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|15|memory_request_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|16|memory_limit_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|17|memory_limit_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|18|memory_limit_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|19|utilization_cpu_request_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|20|utilization_memory_request_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|21|savings_cpu_millicores_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|22|savings_memory_bytes_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|23|estimated_savings_cents|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|24|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|cluster_quota_recommendation_sets|25|updated_at|timestamp with time zone|NOT NULL|now()
+column|APP|cluster_quota_recommendation_sets|26|notification_codes|smallint[]|NOT NULL|'{}'::smallint[]
+column|APP|cluster_quota_recommendation_sets|27|namespaces|text|NULL|
+column|APP|cluster_quota_recommendation_sets|28|storage_request_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|29|storage_request_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|30|storage_request_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|31|pods_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|32|pods_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|33|pods_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|34|utilization_storage_request_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|35|utilization_pods_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|36|savings_storage_bytes_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|37|savings_pods_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|38|expl_headroom_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|39|expl_ns_quota_cpu_sum_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|40|expl_ns_quota_mem_sum_bytes|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|41|expl_base_cpu_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|42|expl_max_utilization_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|43|expl_recommendation_reason|text|NULL|
+column|APP|cluster_quota_recommendation_sets|44|used_semantics|smallint|NOT NULL|0
+column|APP|cluster_quota_recommendation_sets|45|used_input_mask|smallint|NOT NULL|0
+column|APP|cluster_quota_recommendation_sets|46|object_count_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|47|object_count_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|48|capacity_complete|boolean|NOT NULL|false
+column|APP|daily_cluster_quota_digests|1|id|bigint|NOT NULL|nextval('daily_cluster_quota_digests_id_seq'::regclass)
+column|APP|daily_cluster_quota_digests|2|org_id|text|NOT NULL|
+column|APP|daily_cluster_quota_digests|3|cluster_uuid|uuid|NOT NULL|
+column|APP|daily_cluster_quota_digests|4|cluster_quota_name|text|NOT NULL|
+column|APP|daily_cluster_quota_digests|5|report_date|date|NOT NULL|
+column|APP|daily_cluster_quota_digests|6|cpu_request_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|7|cpu_request_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|8|cpu_limit_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|9|cpu_limit_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|10|memory_request_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|11|memory_request_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|12|memory_limit_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|13|memory_limit_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|14|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|daily_cluster_quota_digests|15|namespaces|text|NULL|
+column|APP|daily_cluster_quota_digests|16|storage_request_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|17|storage_request_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|18|pods_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|19|pods_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|20|object_count_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|21|object_count_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|22|used_semantics|smallint|NOT NULL|0
+column|APP|daily_cluster_quota_digests|23|used_input_mask|smallint|NOT NULL|0
+column|APP|daily_namespace_quota_digests|1|id|bigint|NOT NULL|nextval('daily_namespace_quota_digests_id_seq'::regclass)
+column|APP|daily_namespace_quota_digests|2|org_id|text|NOT NULL|
+column|APP|daily_namespace_quota_digests|3|cluster_uuid|uuid|NOT NULL|
+column|APP|daily_namespace_quota_digests|4|namespace|text|NOT NULL|
+column|APP|daily_namespace_quota_digests|5|quota_name|text|NOT NULL|''::text
+column|APP|daily_namespace_quota_digests|6|report_date|date|NOT NULL|
+column|APP|daily_namespace_quota_digests|7|cpu_request_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|8|cpu_request_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|9|cpu_limit_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|10|cpu_limit_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|11|memory_request_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|12|memory_request_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|13|memory_limit_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|14|memory_limit_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|15|storage_request_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|16|storage_request_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|17|pods_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|18|pods_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|19|object_count_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|20|object_count_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|21|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|daily_namespace_quota_digests|22|used_semantics|smallint|NOT NULL|0
+column|APP|daily_namespace_quota_digests|23|used_input_mask|smallint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|1|run_id|uuid|NOT NULL|
+column|APP|namespace_metric_samples_staging|2|manifest_id|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|3|org_id|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|4|cluster_uuid|uuid|NOT NULL|
+column|APP|namespace_metric_samples_staging|5|namespace|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|6|bucket_date|date|NOT NULL|
+column|APP|namespace_metric_samples_staging|7|schedule_type|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|8|interval_start|timestamp with time zone|NOT NULL|
+column|APP|namespace_metric_samples_staging|9|cpu_request_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|10|cpu_usage_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|11|mem_request_kib|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|12|mem_usage_kib|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|13|quota_name|text|NOT NULL|''::text
+column|APP|namespace_metric_samples_staging|14|cpu_request_hard_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|15|cpu_limit_hard_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|16|memory_request_hard_bytes|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|17|memory_limit_hard_bytes|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|18|cpu_request_used_mc|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|19|cpu_limit_used_mc|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|20|memory_request_used_bytes|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|21|memory_limit_used_bytes|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|22|storage_request_hard_bytes|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|23|storage_request_used_bytes|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|24|pods_hard|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|25|pods_used|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|26|object_count_hard|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|27|object_count_used|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|28|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|namespace_metric_samples_staging|29|used_input_mask|smallint|NOT NULL|0
+column|APP|quota_recommendation_history|1|id|bigint|NOT NULL|nextval('quota_recommendation_history_id_seq'::regclass)
+column|APP|quota_recommendation_history|2|org_id|text|NOT NULL|
+column|APP|quota_recommendation_history|3|cluster_uuid|uuid|NOT NULL|
+column|APP|quota_recommendation_history|4|namespace|text|NOT NULL|
+column|APP|quota_recommendation_history|5|recommendation_type|text|NOT NULL|
+column|APP|quota_recommendation_history|6|risk_level|text|NOT NULL|
+column|APP|quota_recommendation_history|7|cpu_request_hard_millicores|bigint|NULL|
+column|APP|quota_recommendation_history|8|cpu_request_used_millicores|bigint|NULL|
+column|APP|quota_recommendation_history|9|cpu_request_recommended_millicores|bigint|NULL|
+column|APP|quota_recommendation_history|10|memory_request_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|11|memory_request_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|12|memory_request_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|13|max_utilization_percent|double precision|NULL|
+column|APP|quota_recommendation_history|14|recorded_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_history|15|quota_name|text|NOT NULL|''::text
+column|APP|quota_recommendation_history|16|resource|text|NULL|
+column|APP|quota_recommendation_history|17|recommended_hard|bigint|NULL|
+column|APP|quota_recommendation_history|18|current_hard|bigint|NULL|
+column|APP|quota_recommendation_history|19|current_used|bigint|NULL|
+column|APP|quota_recommendation_history|20|utilization_percent|integer|NULL|
+column|APP|quota_recommendation_history|21|expl_headroom_bp|integer|NULL|
+column|APP|quota_recommendation_history|22|expl_container_cpu_sum_mc|bigint|NULL|
+column|APP|quota_recommendation_history|23|expl_container_mem_sum_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|24|expl_signal_c_cpu_used_mc|bigint|NULL|
+column|APP|quota_recommendation_history|25|expl_max_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_history|26|expl_risk_level|text|NULL|
+column|APP|quota_recommendation_history|27|expl_recommendation_reason|text|NULL|
+column|APP|quota_recommendation_history|28|used_semantics|smallint|NOT NULL|0
+column|APP|quota_recommendation_sets|1|id|bigint|NOT NULL|nextval('quota_recommendation_sets_id_seq'::regclass)
+column|APP|quota_recommendation_sets|2|org_id|text|NOT NULL|
+column|APP|quota_recommendation_sets|3|cluster_uuid|uuid|NOT NULL|
+column|APP|quota_recommendation_sets|4|namespace|text|NOT NULL|
+column|APP|quota_recommendation_sets|5|cpu_request_hard_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|6|cpu_limit_hard_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|7|memory_request_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|8|memory_limit_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|9|cpu_request_used_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|10|cpu_limit_used_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|11|memory_request_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|12|memory_limit_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|13|cpu_request_recommended_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|14|cpu_limit_recommended_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|15|memory_request_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|16|memory_limit_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|17|headroom_basis_points|integer|NOT NULL|12000
+column|APP|quota_recommendation_sets|18|cpu_request_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|19|cpu_limit_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|20|memory_request_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|21|memory_limit_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|22|cpu_freed_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|23|memory_freed_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|24|estimated_savings_cents|bigint|NULL|
+column|APP|quota_recommendation_sets|25|currency|text|NOT NULL|'USD'::text
+column|APP|quota_recommendation_sets|26|recommendation_type|text|NOT NULL|'none'::text
+column|APP|quota_recommendation_sets|27|risk_level|text|NOT NULL|'none'::text
+column|APP|quota_recommendation_sets|28|last_observed_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_sets|29|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_sets|30|updated_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_sets|31|notification_codes|smallint[]|NOT NULL|'{}'::smallint[]
+column|APP|quota_recommendation_sets|32|quota_name|text|NOT NULL|''::text
+column|APP|quota_recommendation_sets|33|storage_request_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|34|storage_request_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|35|storage_request_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|36|pods_hard|bigint|NULL|
+column|APP|quota_recommendation_sets|37|pods_used|bigint|NULL|
+column|APP|quota_recommendation_sets|38|pods_recommended|bigint|NULL|
+column|APP|quota_recommendation_sets|39|utilization_storage_request_bp|integer|NULL|
+column|APP|quota_recommendation_sets|40|utilization_pods_bp|integer|NULL|
+column|APP|quota_recommendation_sets|41|storage_freed_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|42|pods_freed|bigint|NULL|
+column|APP|quota_recommendation_sets|43|expl_headroom_bp|integer|NULL|
+column|APP|quota_recommendation_sets|44|expl_container_cpu_sum_mc|bigint|NULL|
+column|APP|quota_recommendation_sets|45|expl_container_mem_sum_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|46|expl_signal_c_cpu_used_mc|bigint|NULL|
+column|APP|quota_recommendation_sets|47|expl_max_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|48|expl_risk_level|text|NULL|
+column|APP|quota_recommendation_sets|49|expl_recommendation_reason|text|NULL|
+column|APP|quota_recommendation_sets|50|quota_id|text|NULL|
+column|APP|quota_recommendation_sets|51|used_semantics|smallint|NOT NULL|0
+column|APP|quota_recommendation_sets|52|used_input_mask|smallint|NOT NULL|0
+column|APP|quota_recommendation_sets|53|object_count_hard|bigint|NULL|
+column|APP|quota_recommendation_sets|54|object_count_used|bigint|NULL|
+column|APP|quota_recommendation_sets|55|capacity_complete|boolean|NOT NULL|false
+column|CONTROL|quota_used_installation|1|id|boolean|NOT NULL|true
+column|CONTROL|quota_used_installation|2|application_schema|name|NOT NULL|
+column|CONTROL|quota_used_writer_fence|1|id|boolean|NOT NULL|true
+column|CONTROL|quota_used_writer_fence|2|active|boolean|NOT NULL|false
+column|CONTROL|quota_used_writer_fence|3|activated_at|timestamp with time zone|NULL|
+column|CONTROL|quota_used_writer_fence|4|activated_by|text|NULL|
+check|cluster_quota_recommendation_history|chk_used_semantics|f|CHECK ((used_semantics = ANY (ARRAY[0, 1]))) NOT VALID
+check|cluster_quota_recommendation_sets|chk_capacity_complete_requires_presence|f|CHECK (((used_semantics = 0) OR (NOT capacity_complete) OR (((COALESCE(cpu_request_hard, (0)::bigint) <= 0) OR (cpu_request_used IS NOT NULL)) AND ((COALESCE(memory_request_hard, (0)::bigint) <= 0) OR (memory_request_used IS NOT NULL)) AND ((COALESCE(storage_request_hard, (0)::bigint) <= 0) OR (storage_request_used IS NOT NULL)) AND ((COALESCE(pods_hard, (0)::bigint) <= 0) OR (pods_used IS NOT NULL))))) NOT VALID
+check|cluster_quota_recommendation_sets|chk_used_input_mask_range|f|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127))) NOT VALID
+check|cluster_quota_recommendation_sets|chk_used_semantics|f|CHECK ((used_semantics = ANY (ARRAY[0, 1]))) NOT VALID
+check|cluster_quota_recommendation_sets|chk_used_semantics_mask|f|CHECK (((used_semantics = 1) OR (used_input_mask = 0))) NOT VALID
+check|daily_cluster_quota_digests|chk_used_input_mask_range|f|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127))) NOT VALID
+check|daily_cluster_quota_digests|chk_used_semantics|f|CHECK ((used_semantics = ANY (ARRAY[0, 1]))) NOT VALID
+check|daily_cluster_quota_digests|chk_used_semantics_mask|f|CHECK (((used_semantics = 1) OR (used_input_mask = 0))) NOT VALID
+check|daily_namespace_quota_digests|chk_used_input_mask_range|f|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127))) NOT VALID
+check|daily_namespace_quota_digests|chk_used_semantics|f|CHECK ((used_semantics = ANY (ARRAY[0, 1]))) NOT VALID
+check|daily_namespace_quota_digests|chk_used_semantics_mask|f|CHECK (((used_semantics = 1) OR (used_input_mask = 0))) NOT VALID
+check|namespace_metric_samples_staging|chk_used_input_mask_range|f|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127))) NOT VALID
+check|quota_recommendation_history|chk_used_semantics|f|CHECK ((used_semantics = ANY (ARRAY[0, 1]))) NOT VALID
+check|quota_recommendation_sets|chk_capacity_complete_requires_presence|f|CHECK (((used_semantics = 0) OR (NOT capacity_complete) OR (((COALESCE(cpu_request_hard_millicores, (0)::bigint) <= 0) OR (cpu_request_used_millicores IS NOT NULL)) AND ((COALESCE(cpu_limit_hard_millicores, (0)::bigint) <= 0) OR (cpu_limit_used_millicores IS NOT NULL)) AND ((COALESCE(memory_request_hard_bytes, (0)::bigint) <= 0) OR (memory_request_used_bytes IS NOT NULL)) AND ((COALESCE(memory_limit_hard_bytes, (0)::bigint) <= 0) OR (memory_limit_used_bytes IS NOT NULL)) AND ((COALESCE(storage_request_hard_bytes, (0)::bigint) <= 0) OR (storage_request_used_bytes IS NOT NULL)) AND ((COALESCE(pods_hard, (0)::bigint) <= 0) OR (pods_used IS NOT NULL))))) NOT VALID
+check|quota_recommendation_sets|chk_used_input_mask_range|f|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127))) NOT VALID
+check|quota_recommendation_sets|chk_used_semantics|f|CHECK ((used_semantics = ANY (ARRAY[0, 1]))) NOT VALID
+check|quota_recommendation_sets|chk_used_semantics_mask|f|CHECK (((used_semantics = 1) OR (used_input_mask = 0))) NOT VALID
+function|activate_quota_used_writer_fence||boolean|plpgsql|v|f|f|search_path=public, pg_catalog, pg_temp|29650fdaf3126e177f4508a264d328c4
+function|quota_used_fence_row_guard||trigger|plpgsql|v|f|f|search_path=public, pg_catalog, pg_temp|7601daf3ab8d6e3fc6f1f4c9a2ed436a
+function|quota_used_fence_statement_guard||trigger|plpgsql|v|f|f|search_path=public, pg_catalog, pg_temp|8903f74e34408922b1e7887b535b1dd8
+function|quota_used_lock_target_schema||name|sql|s|f|f|search_path=public, pg_catalog, pg_temp|049f0f436b44c16890c1d9baa09ec143
+function|quota_used_writer_attested||boolean|sql|s|f|f|search_path=public, pg_catalog, pg_temp|1a1fd00f3787d61abb85584d549d3c82
+trigger|cluster_quota_recommendation_history|qwf_row_cl_rec_history|O|CREATE TRIGGER qwf_row_cl_rec_history BEFORE INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_history FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|cluster_quota_recommendation_history|qwf_stmt_cl_rec_history|O|CREATE TRIGGER qwf_stmt_cl_rec_history AFTER INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_history FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|cluster_quota_recommendation_sets|qwf_row_cl_rec_sets|O|CREATE TRIGGER qwf_row_cl_rec_sets BEFORE INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_sets FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|cluster_quota_recommendation_sets|qwf_stmt_cl_rec_sets|O|CREATE TRIGGER qwf_stmt_cl_rec_sets AFTER INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_sets FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|daily_cluster_quota_digests|qwf_row_cl_quota_digests|O|CREATE TRIGGER qwf_row_cl_quota_digests BEFORE INSERT OR DELETE OR UPDATE ON APP.daily_cluster_quota_digests FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|daily_cluster_quota_digests|qwf_stmt_cl_quota_digests|O|CREATE TRIGGER qwf_stmt_cl_quota_digests AFTER INSERT OR DELETE OR UPDATE ON APP.daily_cluster_quota_digests FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|daily_namespace_quota_digests|qwf_row_ns_quota_digests|O|CREATE TRIGGER qwf_row_ns_quota_digests BEFORE INSERT OR DELETE OR UPDATE ON APP.daily_namespace_quota_digests FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|daily_namespace_quota_digests|qwf_stmt_ns_quota_digests|O|CREATE TRIGGER qwf_stmt_ns_quota_digests AFTER INSERT OR DELETE OR UPDATE ON APP.daily_namespace_quota_digests FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|quota_recommendation_history|qwf_row_ns_rec_history|O|CREATE TRIGGER qwf_row_ns_rec_history BEFORE INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_history FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|quota_recommendation_history|qwf_stmt_ns_rec_history|O|CREATE TRIGGER qwf_stmt_ns_rec_history AFTER INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_history FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|quota_recommendation_sets|qwf_row_ns_rec_sets|O|CREATE TRIGGER qwf_row_ns_rec_sets BEFORE INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_sets FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|quota_recommendation_sets|qwf_stmt_ns_rec_sets|O|CREATE TRIGGER qwf_stmt_ns_rec_sets AFTER INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_sets FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+function_acl|activate_quota_used_writer_fence|postgres|postgres|EXECUTE|f
+function_acl|quota_used_fence_row_guard|postgres|PUBLIC|EXECUTE|f
+function_acl|quota_used_fence_row_guard|postgres|postgres|EXECUTE|f
+function_acl|quota_used_fence_statement_guard|postgres|PUBLIC|EXECUTE|f
+function_acl|quota_used_fence_statement_guard|postgres|postgres|EXECUTE|f
+function_acl|quota_used_lock_target_schema|postgres|postgres|EXECUTE|f
+function_acl|quota_used_writer_attested|postgres|PUBLIC|EXECUTE|f
+function_acl|quota_used_writer_attested|postgres|postgres|EXECUTE|f
+schema_acl|ros_quota_control|postgres|PUBLIC|USAGE|f
+schema_acl|ros_quota_control|postgres|postgres|CREATE|f
+schema_acl|ros_quota_control|postgres|postgres|USAGE|f
+table_acl|quota_used_installation|postgres|postgres|DELETE|f
+table_acl|quota_used_installation|postgres|postgres|INSERT|f
+table_acl|quota_used_installation|postgres|postgres|REFERENCES|f
+table_acl|quota_used_installation|postgres|postgres|SELECT|f
+table_acl|quota_used_installation|postgres|postgres|TRIGGER|f
+table_acl|quota_used_installation|postgres|postgres|TRUNCATE|f
+table_acl|quota_used_installation|postgres|postgres|UPDATE|f
+table_acl|quota_used_writer_fence|postgres|PUBLIC|SELECT|f
+table_acl|quota_used_writer_fence|postgres|postgres|DELETE|f
+table_acl|quota_used_writer_fence|postgres|postgres|INSERT|f
+table_acl|quota_used_writer_fence|postgres|postgres|REFERENCES|f
+table_acl|quota_used_writer_fence|postgres|postgres|SELECT|f
+table_acl|quota_used_writer_fence|postgres|postgres|TRIGGER|f
+table_acl|quota_used_writer_fence|postgres|postgres|TRUNCATE|f
+table_acl|quota_used_writer_fence|postgres|postgres|UPDATE|f
+installation|APP
+writer_fence|f||
+migration|243|f
+
+[validated]
+column|APP|cluster_quota_recommendation_history|1|id|bigint|NOT NULL|nextval('cluster_quota_recommendation_history_id_seq'::regclass)
+column|APP|cluster_quota_recommendation_history|2|org_id|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|3|cluster_uuid|uuid|NOT NULL|
+column|APP|cluster_quota_recommendation_history|4|cluster_quota_name|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|5|resource|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|6|recommendation_type|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|7|risk_level|text|NOT NULL|
+column|APP|cluster_quota_recommendation_history|8|recommended_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|9|current_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|10|current_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|11|utilization_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_history|12|recorded_at|timestamp with time zone|NOT NULL|now()
+column|APP|cluster_quota_recommendation_history|13|expl_headroom_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_history|14|expl_ns_quota_cpu_sum_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|15|expl_ns_quota_mem_sum_bytes|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|16|expl_base_cpu_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_history|17|expl_max_utilization_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_history|18|expl_recommendation_reason|text|NULL|
+column|APP|cluster_quota_recommendation_history|19|used_semantics|smallint|NOT NULL|0
+column|APP|cluster_quota_recommendation_sets|1|id|bigint|NOT NULL|nextval('cluster_quota_recommendation_sets_id_seq'::regclass)
+column|APP|cluster_quota_recommendation_sets|2|org_id|text|NOT NULL|
+column|APP|cluster_quota_recommendation_sets|3|cluster_uuid|uuid|NOT NULL|
+column|APP|cluster_quota_recommendation_sets|4|cluster_quota_name|text|NOT NULL|
+column|APP|cluster_quota_recommendation_sets|5|recommendation_type|text|NOT NULL|'none'::text
+column|APP|cluster_quota_recommendation_sets|6|risk_level|text|NOT NULL|'low'::text
+column|APP|cluster_quota_recommendation_sets|7|cpu_request_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|8|cpu_request_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|9|cpu_request_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|10|cpu_limit_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|11|cpu_limit_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|12|cpu_limit_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|13|memory_request_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|14|memory_request_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|15|memory_request_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|16|memory_limit_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|17|memory_limit_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|18|memory_limit_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|19|utilization_cpu_request_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|20|utilization_memory_request_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|21|savings_cpu_millicores_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|22|savings_memory_bytes_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|23|estimated_savings_cents|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|24|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|cluster_quota_recommendation_sets|25|updated_at|timestamp with time zone|NOT NULL|now()
+column|APP|cluster_quota_recommendation_sets|26|notification_codes|smallint[]|NOT NULL|'{}'::smallint[]
+column|APP|cluster_quota_recommendation_sets|27|namespaces|text|NULL|
+column|APP|cluster_quota_recommendation_sets|28|storage_request_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|29|storage_request_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|30|storage_request_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|31|pods_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|32|pods_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|33|pods_recommended|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|34|utilization_storage_request_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|35|utilization_pods_percent|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|36|savings_storage_bytes_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|37|savings_pods_freed|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|38|expl_headroom_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|39|expl_ns_quota_cpu_sum_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|40|expl_ns_quota_mem_sum_bytes|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|41|expl_base_cpu_mc|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|42|expl_max_utilization_bp|integer|NULL|
+column|APP|cluster_quota_recommendation_sets|43|expl_recommendation_reason|text|NULL|
+column|APP|cluster_quota_recommendation_sets|44|used_semantics|smallint|NOT NULL|0
+column|APP|cluster_quota_recommendation_sets|45|used_input_mask|smallint|NOT NULL|0
+column|APP|cluster_quota_recommendation_sets|46|object_count_hard|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|47|object_count_used|bigint|NULL|
+column|APP|cluster_quota_recommendation_sets|48|capacity_complete|boolean|NOT NULL|false
+column|APP|daily_cluster_quota_digests|1|id|bigint|NOT NULL|nextval('daily_cluster_quota_digests_id_seq'::regclass)
+column|APP|daily_cluster_quota_digests|2|org_id|text|NOT NULL|
+column|APP|daily_cluster_quota_digests|3|cluster_uuid|uuid|NOT NULL|
+column|APP|daily_cluster_quota_digests|4|cluster_quota_name|text|NOT NULL|
+column|APP|daily_cluster_quota_digests|5|report_date|date|NOT NULL|
+column|APP|daily_cluster_quota_digests|6|cpu_request_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|7|cpu_request_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|8|cpu_limit_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|9|cpu_limit_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|10|memory_request_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|11|memory_request_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|12|memory_limit_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|13|memory_limit_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|14|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|daily_cluster_quota_digests|15|namespaces|text|NULL|
+column|APP|daily_cluster_quota_digests|16|storage_request_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|17|storage_request_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|18|pods_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|19|pods_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|20|object_count_hard|bigint|NULL|
+column|APP|daily_cluster_quota_digests|21|object_count_used|bigint|NULL|
+column|APP|daily_cluster_quota_digests|22|used_semantics|smallint|NOT NULL|0
+column|APP|daily_cluster_quota_digests|23|used_input_mask|smallint|NOT NULL|0
+column|APP|daily_namespace_quota_digests|1|id|bigint|NOT NULL|nextval('daily_namespace_quota_digests_id_seq'::regclass)
+column|APP|daily_namespace_quota_digests|2|org_id|text|NOT NULL|
+column|APP|daily_namespace_quota_digests|3|cluster_uuid|uuid|NOT NULL|
+column|APP|daily_namespace_quota_digests|4|namespace|text|NOT NULL|
+column|APP|daily_namespace_quota_digests|5|quota_name|text|NOT NULL|''::text
+column|APP|daily_namespace_quota_digests|6|report_date|date|NOT NULL|
+column|APP|daily_namespace_quota_digests|7|cpu_request_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|8|cpu_request_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|9|cpu_limit_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|10|cpu_limit_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|11|memory_request_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|12|memory_request_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|13|memory_limit_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|14|memory_limit_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|15|storage_request_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|16|storage_request_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|17|pods_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|18|pods_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|19|object_count_hard|bigint|NULL|
+column|APP|daily_namespace_quota_digests|20|object_count_used|bigint|NULL|
+column|APP|daily_namespace_quota_digests|21|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|daily_namespace_quota_digests|22|used_semantics|smallint|NOT NULL|0
+column|APP|daily_namespace_quota_digests|23|used_input_mask|smallint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|1|run_id|uuid|NOT NULL|
+column|APP|namespace_metric_samples_staging|2|manifest_id|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|3|org_id|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|4|cluster_uuid|uuid|NOT NULL|
+column|APP|namespace_metric_samples_staging|5|namespace|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|6|bucket_date|date|NOT NULL|
+column|APP|namespace_metric_samples_staging|7|schedule_type|text|NOT NULL|
+column|APP|namespace_metric_samples_staging|8|interval_start|timestamp with time zone|NOT NULL|
+column|APP|namespace_metric_samples_staging|9|cpu_request_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|10|cpu_usage_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|11|mem_request_kib|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|12|mem_usage_kib|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|13|quota_name|text|NOT NULL|''::text
+column|APP|namespace_metric_samples_staging|14|cpu_request_hard_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|15|cpu_limit_hard_mc|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|16|memory_request_hard_bytes|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|17|memory_limit_hard_bytes|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|18|cpu_request_used_mc|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|19|cpu_limit_used_mc|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|20|memory_request_used_bytes|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|21|memory_limit_used_bytes|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|22|storage_request_hard_bytes|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|23|storage_request_used_bytes|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|24|pods_hard|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|25|pods_used|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|26|object_count_hard|bigint|NOT NULL|0
+column|APP|namespace_metric_samples_staging|27|object_count_used|bigint|NULL|0
+column|APP|namespace_metric_samples_staging|28|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|namespace_metric_samples_staging|29|used_input_mask|smallint|NOT NULL|0
+column|APP|quota_recommendation_history|1|id|bigint|NOT NULL|nextval('quota_recommendation_history_id_seq'::regclass)
+column|APP|quota_recommendation_history|2|org_id|text|NOT NULL|
+column|APP|quota_recommendation_history|3|cluster_uuid|uuid|NOT NULL|
+column|APP|quota_recommendation_history|4|namespace|text|NOT NULL|
+column|APP|quota_recommendation_history|5|recommendation_type|text|NOT NULL|
+column|APP|quota_recommendation_history|6|risk_level|text|NOT NULL|
+column|APP|quota_recommendation_history|7|cpu_request_hard_millicores|bigint|NULL|
+column|APP|quota_recommendation_history|8|cpu_request_used_millicores|bigint|NULL|
+column|APP|quota_recommendation_history|9|cpu_request_recommended_millicores|bigint|NULL|
+column|APP|quota_recommendation_history|10|memory_request_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|11|memory_request_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|12|memory_request_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|13|max_utilization_percent|double precision|NULL|
+column|APP|quota_recommendation_history|14|recorded_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_history|15|quota_name|text|NOT NULL|''::text
+column|APP|quota_recommendation_history|16|resource|text|NULL|
+column|APP|quota_recommendation_history|17|recommended_hard|bigint|NULL|
+column|APP|quota_recommendation_history|18|current_hard|bigint|NULL|
+column|APP|quota_recommendation_history|19|current_used|bigint|NULL|
+column|APP|quota_recommendation_history|20|utilization_percent|integer|NULL|
+column|APP|quota_recommendation_history|21|expl_headroom_bp|integer|NULL|
+column|APP|quota_recommendation_history|22|expl_container_cpu_sum_mc|bigint|NULL|
+column|APP|quota_recommendation_history|23|expl_container_mem_sum_bytes|bigint|NULL|
+column|APP|quota_recommendation_history|24|expl_signal_c_cpu_used_mc|bigint|NULL|
+column|APP|quota_recommendation_history|25|expl_max_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_history|26|expl_risk_level|text|NULL|
+column|APP|quota_recommendation_history|27|expl_recommendation_reason|text|NULL|
+column|APP|quota_recommendation_history|28|used_semantics|smallint|NOT NULL|0
+column|APP|quota_recommendation_sets|1|id|bigint|NOT NULL|nextval('quota_recommendation_sets_id_seq'::regclass)
+column|APP|quota_recommendation_sets|2|org_id|text|NOT NULL|
+column|APP|quota_recommendation_sets|3|cluster_uuid|uuid|NOT NULL|
+column|APP|quota_recommendation_sets|4|namespace|text|NOT NULL|
+column|APP|quota_recommendation_sets|5|cpu_request_hard_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|6|cpu_limit_hard_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|7|memory_request_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|8|memory_limit_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|9|cpu_request_used_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|10|cpu_limit_used_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|11|memory_request_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|12|memory_limit_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|13|cpu_request_recommended_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|14|cpu_limit_recommended_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|15|memory_request_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|16|memory_limit_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|17|headroom_basis_points|integer|NOT NULL|12000
+column|APP|quota_recommendation_sets|18|cpu_request_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|19|cpu_limit_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|20|memory_request_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|21|memory_limit_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|22|cpu_freed_millicores|bigint|NULL|
+column|APP|quota_recommendation_sets|23|memory_freed_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|24|estimated_savings_cents|bigint|NULL|
+column|APP|quota_recommendation_sets|25|currency|text|NOT NULL|'USD'::text
+column|APP|quota_recommendation_sets|26|recommendation_type|text|NOT NULL|'none'::text
+column|APP|quota_recommendation_sets|27|risk_level|text|NOT NULL|'none'::text
+column|APP|quota_recommendation_sets|28|last_observed_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_sets|29|created_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_sets|30|updated_at|timestamp with time zone|NOT NULL|now()
+column|APP|quota_recommendation_sets|31|notification_codes|smallint[]|NOT NULL|'{}'::smallint[]
+column|APP|quota_recommendation_sets|32|quota_name|text|NOT NULL|''::text
+column|APP|quota_recommendation_sets|33|storage_request_hard_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|34|storage_request_used_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|35|storage_request_recommended_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|36|pods_hard|bigint|NULL|
+column|APP|quota_recommendation_sets|37|pods_used|bigint|NULL|
+column|APP|quota_recommendation_sets|38|pods_recommended|bigint|NULL|
+column|APP|quota_recommendation_sets|39|utilization_storage_request_bp|integer|NULL|
+column|APP|quota_recommendation_sets|40|utilization_pods_bp|integer|NULL|
+column|APP|quota_recommendation_sets|41|storage_freed_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|42|pods_freed|bigint|NULL|
+column|APP|quota_recommendation_sets|43|expl_headroom_bp|integer|NULL|
+column|APP|quota_recommendation_sets|44|expl_container_cpu_sum_mc|bigint|NULL|
+column|APP|quota_recommendation_sets|45|expl_container_mem_sum_bytes|bigint|NULL|
+column|APP|quota_recommendation_sets|46|expl_signal_c_cpu_used_mc|bigint|NULL|
+column|APP|quota_recommendation_sets|47|expl_max_utilization_bp|integer|NULL|
+column|APP|quota_recommendation_sets|48|expl_risk_level|text|NULL|
+column|APP|quota_recommendation_sets|49|expl_recommendation_reason|text|NULL|
+column|APP|quota_recommendation_sets|50|quota_id|text|NULL|
+column|APP|quota_recommendation_sets|51|used_semantics|smallint|NOT NULL|0
+column|APP|quota_recommendation_sets|52|used_input_mask|smallint|NOT NULL|0
+column|APP|quota_recommendation_sets|53|object_count_hard|bigint|NULL|
+column|APP|quota_recommendation_sets|54|object_count_used|bigint|NULL|
+column|APP|quota_recommendation_sets|55|capacity_complete|boolean|NOT NULL|false
+column|CONTROL|quota_used_installation|1|id|boolean|NOT NULL|true
+column|CONTROL|quota_used_installation|2|application_schema|name|NOT NULL|
+column|CONTROL|quota_used_writer_fence|1|id|boolean|NOT NULL|true
+column|CONTROL|quota_used_writer_fence|2|active|boolean|NOT NULL|false
+column|CONTROL|quota_used_writer_fence|3|activated_at|timestamp with time zone|NULL|
+column|CONTROL|quota_used_writer_fence|4|activated_by|text|NULL|
+check|cluster_quota_recommendation_history|chk_used_semantics|t|CHECK ((used_semantics = ANY (ARRAY[0, 1])))
+check|cluster_quota_recommendation_sets|chk_capacity_complete_requires_presence|t|CHECK (((used_semantics = 0) OR (NOT capacity_complete) OR (((COALESCE(cpu_request_hard, (0)::bigint) <= 0) OR (cpu_request_used IS NOT NULL)) AND ((COALESCE(memory_request_hard, (0)::bigint) <= 0) OR (memory_request_used IS NOT NULL)) AND ((COALESCE(storage_request_hard, (0)::bigint) <= 0) OR (storage_request_used IS NOT NULL)) AND ((COALESCE(pods_hard, (0)::bigint) <= 0) OR (pods_used IS NOT NULL)))))
+check|cluster_quota_recommendation_sets|chk_used_input_mask_range|t|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127)))
+check|cluster_quota_recommendation_sets|chk_used_semantics|t|CHECK ((used_semantics = ANY (ARRAY[0, 1])))
+check|cluster_quota_recommendation_sets|chk_used_semantics_mask|t|CHECK (((used_semantics = 1) OR (used_input_mask = 0)))
+check|daily_cluster_quota_digests|chk_used_input_mask_range|t|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127)))
+check|daily_cluster_quota_digests|chk_used_semantics|t|CHECK ((used_semantics = ANY (ARRAY[0, 1])))
+check|daily_cluster_quota_digests|chk_used_semantics_mask|t|CHECK (((used_semantics = 1) OR (used_input_mask = 0)))
+check|daily_namespace_quota_digests|chk_used_input_mask_range|t|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127)))
+check|daily_namespace_quota_digests|chk_used_semantics|t|CHECK ((used_semantics = ANY (ARRAY[0, 1])))
+check|daily_namespace_quota_digests|chk_used_semantics_mask|t|CHECK (((used_semantics = 1) OR (used_input_mask = 0)))
+check|namespace_metric_samples_staging|chk_used_input_mask_range|t|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127)))
+check|quota_recommendation_history|chk_used_semantics|t|CHECK ((used_semantics = ANY (ARRAY[0, 1])))
+check|quota_recommendation_sets|chk_capacity_complete_requires_presence|t|CHECK (((used_semantics = 0) OR (NOT capacity_complete) OR (((COALESCE(cpu_request_hard_millicores, (0)::bigint) <= 0) OR (cpu_request_used_millicores IS NOT NULL)) AND ((COALESCE(cpu_limit_hard_millicores, (0)::bigint) <= 0) OR (cpu_limit_used_millicores IS NOT NULL)) AND ((COALESCE(memory_request_hard_bytes, (0)::bigint) <= 0) OR (memory_request_used_bytes IS NOT NULL)) AND ((COALESCE(memory_limit_hard_bytes, (0)::bigint) <= 0) OR (memory_limit_used_bytes IS NOT NULL)) AND ((COALESCE(storage_request_hard_bytes, (0)::bigint) <= 0) OR (storage_request_used_bytes IS NOT NULL)) AND ((COALESCE(pods_hard, (0)::bigint) <= 0) OR (pods_used IS NOT NULL)))))
+check|quota_recommendation_sets|chk_used_input_mask_range|t|CHECK (((used_input_mask >= 0) AND (used_input_mask <= 127)))
+check|quota_recommendation_sets|chk_used_semantics|t|CHECK ((used_semantics = ANY (ARRAY[0, 1])))
+check|quota_recommendation_sets|chk_used_semantics_mask|t|CHECK (((used_semantics = 1) OR (used_input_mask = 0)))
+function|activate_quota_used_writer_fence||boolean|plpgsql|v|f|f|search_path=public, pg_catalog, pg_temp|29650fdaf3126e177f4508a264d328c4
+function|quota_used_fence_row_guard||trigger|plpgsql|v|f|f|search_path=public, pg_catalog, pg_temp|7601daf3ab8d6e3fc6f1f4c9a2ed436a
+function|quota_used_fence_statement_guard||trigger|plpgsql|v|f|f|search_path=public, pg_catalog, pg_temp|8903f74e34408922b1e7887b535b1dd8
+function|quota_used_lock_target_schema||name|sql|s|f|f|search_path=public, pg_catalog, pg_temp|049f0f436b44c16890c1d9baa09ec143
+function|quota_used_writer_attested||boolean|sql|s|f|f|search_path=public, pg_catalog, pg_temp|1a1fd00f3787d61abb85584d549d3c82
+trigger|cluster_quota_recommendation_history|qwf_row_cl_rec_history|O|CREATE TRIGGER qwf_row_cl_rec_history BEFORE INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_history FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|cluster_quota_recommendation_history|qwf_stmt_cl_rec_history|O|CREATE TRIGGER qwf_stmt_cl_rec_history AFTER INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_history FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|cluster_quota_recommendation_sets|qwf_row_cl_rec_sets|O|CREATE TRIGGER qwf_row_cl_rec_sets BEFORE INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_sets FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|cluster_quota_recommendation_sets|qwf_stmt_cl_rec_sets|O|CREATE TRIGGER qwf_stmt_cl_rec_sets AFTER INSERT OR DELETE OR UPDATE ON APP.cluster_quota_recommendation_sets FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|daily_cluster_quota_digests|qwf_row_cl_quota_digests|O|CREATE TRIGGER qwf_row_cl_quota_digests BEFORE INSERT OR DELETE OR UPDATE ON APP.daily_cluster_quota_digests FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|daily_cluster_quota_digests|qwf_stmt_cl_quota_digests|O|CREATE TRIGGER qwf_stmt_cl_quota_digests AFTER INSERT OR DELETE OR UPDATE ON APP.daily_cluster_quota_digests FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|daily_namespace_quota_digests|qwf_row_ns_quota_digests|O|CREATE TRIGGER qwf_row_ns_quota_digests BEFORE INSERT OR DELETE OR UPDATE ON APP.daily_namespace_quota_digests FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|daily_namespace_quota_digests|qwf_stmt_ns_quota_digests|O|CREATE TRIGGER qwf_stmt_ns_quota_digests AFTER INSERT OR DELETE OR UPDATE ON APP.daily_namespace_quota_digests FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|quota_recommendation_history|qwf_row_ns_rec_history|O|CREATE TRIGGER qwf_row_ns_rec_history BEFORE INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_history FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|quota_recommendation_history|qwf_stmt_ns_rec_history|O|CREATE TRIGGER qwf_stmt_ns_rec_history AFTER INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_history FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+trigger|quota_recommendation_sets|qwf_row_ns_rec_sets|O|CREATE TRIGGER qwf_row_ns_rec_sets BEFORE INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_sets FOR EACH ROW EXECUTE FUNCTION quota_used_fence_row_guard()
+trigger|quota_recommendation_sets|qwf_stmt_ns_rec_sets|O|CREATE TRIGGER qwf_stmt_ns_rec_sets AFTER INSERT OR DELETE OR UPDATE ON APP.quota_recommendation_sets FOR EACH STATEMENT EXECUTE FUNCTION quota_used_fence_statement_guard()
+function_acl|activate_quota_used_writer_fence|postgres|postgres|EXECUTE|f
+function_acl|quota_used_fence_row_guard|postgres|PUBLIC|EXECUTE|f
+function_acl|quota_used_fence_row_guard|postgres|postgres|EXECUTE|f
+function_acl|quota_used_fence_statement_guard|postgres|PUBLIC|EXECUTE|f
+function_acl|quota_used_fence_statement_guard|postgres|postgres|EXECUTE|f
+function_acl|quota_used_lock_target_schema|postgres|postgres|EXECUTE|f
+function_acl|quota_used_writer_attested|postgres|PUBLIC|EXECUTE|f
+function_acl|quota_used_writer_attested|postgres|postgres|EXECUTE|f
+schema_acl|ros_quota_control|postgres|PUBLIC|USAGE|f
+schema_acl|ros_quota_control|postgres|postgres|CREATE|f
+schema_acl|ros_quota_control|postgres|postgres|USAGE|f
+table_acl|quota_used_installation|postgres|postgres|DELETE|f
+table_acl|quota_used_installation|postgres|postgres|INSERT|f
+table_acl|quota_used_installation|postgres|postgres|REFERENCES|f
+table_acl|quota_used_installation|postgres|postgres|SELECT|f
+table_acl|quota_used_installation|postgres|postgres|TRIGGER|f
+table_acl|quota_used_installation|postgres|postgres|TRUNCATE|f
+table_acl|quota_used_installation|postgres|postgres|UPDATE|f
+table_acl|quota_used_writer_fence|postgres|PUBLIC|SELECT|f
+table_acl|quota_used_writer_fence|postgres|postgres|DELETE|f
+table_acl|quota_used_writer_fence|postgres|postgres|INSERT|f
+table_acl|quota_used_writer_fence|postgres|postgres|REFERENCES|f
+table_acl|quota_used_writer_fence|postgres|postgres|SELECT|f
+table_acl|quota_used_writer_fence|postgres|postgres|TRIGGER|f
+table_acl|quota_used_writer_fence|postgres|postgres|TRUNCATE|f
+table_acl|quota_used_writer_fence|postgres|postgres|UPDATE|f
+installation|APP
+writer_fence|f||
+migration|243|f

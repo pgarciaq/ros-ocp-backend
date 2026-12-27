@@ -395,6 +395,70 @@ func RecalcCostDataProvider() costdata.CostDataProvider {
 	return costdata.NewHTTPCostDataProvider(cfg.KokuMasuURL, timeout)
 }
 
+// StrictCostDataResult is the quota-specific effective-rates outcome. Data is
+// present only for usable and empty_model outcomes. Callers must not apply a
+// pricing pass for disabled, unconfigured, no-eligible-rows, or error outcomes.
+type StrictCostDataResult struct {
+	Outcome costdata.CostDataOutcome  `json:"outcome"`
+	Data    *costdata.ClusterCostData `json:"-"`
+}
+
+// PricingApplied reports whether this result represents a successful pricing
+// pass. A valid empty model is successful and evaluates eligible rows at zero.
+func (r StrictCostDataResult) PricingApplied() bool {
+	return r.Outcome == costdata.CostOutcomeUsable || r.Outcome == costdata.CostOutcomeEmptyModel
+}
+
+// FetchStrictQuotaCostData is the quota-only strict effective-rates adapter.
+// It deliberately does not use FetchRecalcCostData: non-quota recommendation
+// wrappers retain their historical best-effort behavior, while quota normal
+// runs and reconciliation must abort before writes on every typed failure,
+// including every Koku 404.
+func FetchStrictQuotaCostData(
+	ctx context.Context,
+	orgID, clusterUUID string,
+	asOf time.Time,
+	eligible bool,
+) (StrictCostDataResult, error) {
+	if !eligible {
+		return StrictCostDataResult{Outcome: costdata.CostOutcomeNoEligibleRows}, nil
+	}
+	cfg := config.GetConfig()
+	if !cfg.SavingsEstimatesEnabled {
+		return StrictCostDataResult{Outcome: costdata.CostOutcomeDisabled}, nil
+	}
+	if cfg.KokuMasuURL == "" {
+		return StrictCostDataResult{Outcome: costdata.CostOutcomeUnconfigured}, nil
+	}
+
+	start := asOf.UTC().AddDate(0, 0, -cfg.MaxLookbackDays)
+	provider := costdata.NewHTTPCostDataProvider(
+		cfg.KokuMasuURL,
+		time.Duration(cfg.GlobalHTTPClientTimeoutSecs)*time.Second,
+	)
+	data, err := provider.GetEffectiveRatesFresh(ctx, orgID, clusterUUID, start, asOf.UTC())
+	if err != nil {
+		outcome := costdata.CostDataOutcomeOf(err)
+		logging.ForOrg(orgID, clusterUUID).Warnf("quota cost data fetch failed (%s): %v", outcome, err)
+		return StrictCostDataResult{Outcome: outcome}, err
+	}
+	if data == nil {
+		err := &costdata.EffectiveRatesError{
+			Outcome: costdata.CostOutcomeInvalidPayload,
+			Err:     fmt.Errorf("koku effective-rates returned an empty payload"),
+		}
+		return StrictCostDataResult{Outcome: costdata.CostOutcomeInvalidPayload}, err
+	}
+	outcome := costdata.CostOutcomeUsable
+	if len(data.ConfiguredRates) == 0 {
+		outcome = costdata.CostOutcomeEmptyModel
+	}
+	return StrictCostDataResult{Outcome: outcome, Data: data}, nil
+}
+
+// FetchRecalcCostData preserves the historical best-effort contract used by
+// non-quota wrappers. Quota normal runs and reconciliation must use
+// FetchStrictQuotaCostData instead.
 func FetchRecalcCostData(ctx context.Context, orgID, clusterUUID string, start, end time.Time) *costdata.ClusterCostData {
 	provider := RecalcCostDataProvider()
 	cd, err := provider.GetEffectiveRates(ctx, orgID, clusterUUID, start, end)

@@ -13,6 +13,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	libcsv "github.com/redhatinsights/ros-ocp-backend/librobne/csv"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 // NamespaceMetricRow is a parsed ROS namespace CSV row (librobne/csv.NamespaceRow).
@@ -64,10 +65,11 @@ type NamespaceDigestResult struct {
 	CPULimitHardMC         int64
 	MemoryRequestHardBytes int64
 	MemoryLimitHardBytes   int64
-	CPURequestUsedMC       int64
-	CPULimitUsedMC         int64
-	MemoryRequestUsedBytes int64
-	MemoryLimitUsedBytes   int64
+	CPURequestUsedMC       quota.UsedValue
+	CPULimitUsedMC         quota.UsedValue
+	MemoryRequestUsedBytes quota.UsedValue
+	MemoryLimitUsedBytes   quota.UsedValue
+	UsedInput              quota.UsedInputMask
 }
 
 // forEachNamespaceCSVRow parses namespace CSV rows one at a time without retaining a full-slice copy.
@@ -278,20 +280,35 @@ func ComputeNamespaceDigestWeighted(key NamespaceDigestKey, rows []NamespaceMetr
 		CPULimitUsedMC:         quotaHardUsed.CPULimitUsedMC,
 		MemoryRequestUsedBytes: quotaHardUsed.MemoryRequestUsedBytes,
 		MemoryLimitUsedBytes:   quotaHardUsed.MemoryLimitUsedBytes,
+		UsedInput:              quotaHardUsed.UsedInput,
 	}
 }
 
 func computeNamespaceQuotaSnapshot(rows []NamespaceMetricRow) NamespaceDigestResult {
 	var snap NamespaceDigestResult
+	initialized := false
 	for _, r := range rows {
 		snap.CPURequestHardMC = maxInt64NS(snap.CPURequestHardMC, r.CPURequestHardMC)
 		snap.CPULimitHardMC = maxInt64NS(snap.CPULimitHardMC, r.CPULimitHardMC)
 		snap.MemoryRequestHardBytes = maxInt64NS(snap.MemoryRequestHardBytes, r.MemoryRequestHardBytes)
 		snap.MemoryLimitHardBytes = maxInt64NS(snap.MemoryLimitHardBytes, r.MemoryLimitHardBytes)
-		snap.CPURequestUsedMC = maxInt64NS(snap.CPURequestUsedMC, r.CPURequestUsedMC)
-		snap.CPULimitUsedMC = maxInt64NS(snap.CPULimitUsedMC, r.CPULimitUsedMC)
-		snap.MemoryRequestUsedBytes = maxInt64NS(snap.MemoryRequestUsedBytes, r.MemoryRequestUsedBytes)
-		snap.MemoryLimitUsedBytes = maxInt64NS(snap.MemoryLimitUsedBytes, r.MemoryLimitUsedBytes)
+		if !initialized {
+			// A zero-value UsedValue is unknown, not an identity operand.
+			// Initialize from the complete first row, then use the shared
+			// unknown-absorbing algebra.
+			initialized = true
+			snap.CPURequestUsedMC = r.CPURequestUsedMC
+			snap.CPULimitUsedMC = r.CPULimitUsedMC
+			snap.MemoryRequestUsedBytes = r.MemoryRequestUsedBytes
+			snap.MemoryLimitUsedBytes = r.MemoryLimitUsedBytes
+			snap.UsedInput = r.UsedInput
+			continue
+		}
+		snap.CPURequestUsedMC = quota.MergeUsed(snap.CPURequestUsedMC, r.CPURequestUsedMC)
+		snap.CPULimitUsedMC = quota.MergeUsed(snap.CPULimitUsedMC, r.CPULimitUsedMC)
+		snap.MemoryRequestUsedBytes = quota.MergeUsed(snap.MemoryRequestUsedBytes, r.MemoryRequestUsedBytes)
+		snap.MemoryLimitUsedBytes = quota.MergeUsed(snap.MemoryLimitUsedBytes, r.MemoryLimitUsedBytes)
+		snap.UsedInput |= r.UsedInput
 	}
 	return snap
 }
@@ -444,11 +461,7 @@ func upsertNamespaceDigests(
 				cpu_request_hard_millicores = EXCLUDED.cpu_request_hard_millicores,
 				cpu_limit_hard_millicores = EXCLUDED.cpu_limit_hard_millicores,
 				memory_request_hard_bytes = EXCLUDED.memory_request_hard_bytes,
-				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes,
-				cpu_request_used_millicores = EXCLUDED.cpu_request_used_millicores,
-				cpu_limit_used_millicores = EXCLUDED.cpu_limit_used_millicores,
-				memory_request_used_bytes = EXCLUDED.memory_request_used_bytes,
-				memory_limit_used_bytes = EXCLUDED.memory_limit_used_bytes`,
+				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes`,
 			key.BucketDate.Format("2006-01-02"),
 			key.OrgID, key.ClusterUUID, key.Namespace, string(key.ScheduleType),
 			d.CPURequestP50MC, d.CPURequestP60MC, d.CPURequestP95MC, d.CPURequestP98MC, d.CPURequestP99MC,
@@ -457,7 +470,10 @@ func upsertNamespaceDigests(
 			d.MemUsageP50KiB, d.MemUsageP60KiB, d.MemUsageP95KiB, d.MemUsageP98KiB, d.MemUsageP99KiB, d.MemUsageMaxKiB,
 			d.CPUUsageMeanMC, d.MemUsageMeanKiB, d.SampleCount,
 			d.CPURequestHardMC, d.CPULimitHardMC, d.MemoryRequestHardBytes, d.MemoryLimitHardBytes,
-			d.CPURequestUsedMC, d.CPULimitUsedMC, d.MemoryRequestUsedBytes, d.MemoryLimitUsedBytes,
+			// #1233 D4/D10: the daily_namespace_digests quota-used
+			// snapshot is quarantined. The quota digest tables are the
+			// authoritative used source; this hidden snapshot is always NULL.
+			nil, nil, nil, nil,
 		)
 	}
 

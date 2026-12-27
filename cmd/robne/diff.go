@@ -302,7 +302,56 @@ func fieldDiffs(left, right any) []string {
 	return diffs
 }
 
+type rawJSONFielder interface {
+	rawJSONFields() map[string]json.RawMessage
+}
+
+func (q quotaOut) rawJSONFields() map[string]json.RawMessage        { return q.rawFields }
+func (q clusterQuotaOut) rawJSONFields() map[string]json.RawMessage { return q.rawFields }
+
+// UnmarshalJSON retains the raw key set so diff can distinguish an omitted
+// key from an explicit JSON null after the typed envelope is decoded.
+func (q *quotaOut) UnmarshalJSON(data []byte) error {
+	type plain quotaOut
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*q = quotaOut(decoded)
+	q.rawFields = raw
+	return nil
+}
+
+// UnmarshalJSON is the cluster-grain counterpart of quotaOut.UnmarshalJSON.
+func (q *clusterQuotaOut) UnmarshalJSON(data []byte) error {
+	type plain clusterQuotaOut
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*q = clusterQuotaOut(decoded)
+	q.rawFields = raw
+	return nil
+}
+
 func jsonFields(v any) map[string]string {
+	if rf, ok := v.(rawJSONFielder); ok {
+		if raw := rf.rawJSONFields(); raw != nil {
+			out := make(map[string]string, len(raw))
+			for k, value := range raw {
+				out[k] = string(value)
+			}
+			return out
+		}
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return map[string]string{"<marshal>": err.Error()}

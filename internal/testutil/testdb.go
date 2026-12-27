@@ -68,13 +68,25 @@ func SetupTestDB(tb testing.TB) *pgxpool.Pool {
 		database.DB = OpenTestGORM(sharedTestDB)
 	})
 	tb.Cleanup(sharedTestDBMu.Unlock)
-	waitForAsyncJobsBeforeTruncate(tb)
-	truncatePublicTables(tb, sharedTestDB)
-	clustercache.ResetForTest()
-	fleetheatmap.ResetForTest()
+	resetSharedTestState(tb, sharedTestDB)
 	database.SetForceTestPool(sharedTestDB)
 	database.DB = OpenTestGORM(sharedTestDB)
 	return sharedTestDB
+}
+
+// resetSharedTestState is the shared per-test reset path. It truncates test
+// rows and then restores the singleton quota-used writer fence to exactly one
+// inactive row with cleared activation metadata. Truncation removes the
+// singleton with the other tables; leaving it absent would make fenced writers
+// fail closed and would make migration tests false-green on a missing control
+// row. Test-only: production has no deactivation path.
+func resetSharedTestState(tb testing.TB, pool *pgxpool.Pool) {
+	tb.Helper()
+	waitForAsyncJobsBeforeTruncate(tb)
+	truncatePublicTables(tb, pool)
+	EnsureInactiveQuotaUsedWriterFence(tb, pool)
+	clustercache.ResetForTest()
+	fleetheatmap.ResetForTest()
 }
 
 func waitForAsyncJobsBeforeTruncate(tb testing.TB) {

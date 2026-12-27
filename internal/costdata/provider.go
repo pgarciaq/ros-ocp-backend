@@ -3,8 +3,10 @@ package costdata
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
@@ -111,6 +113,74 @@ func (cd *ClusterCostData) DeriveTierBGPURate(gpuCountMonths float64) {
 		return
 	}
 	cd.TierBGPUMonthlyRateMicroCents = int64(float64(spend) / gpuCountMonths)
+}
+
+// CostDataOutcome classifies the outcome of a strict effective-rates
+// retrieval. Quota reconciliation records this outcome in its reviewed hash:
+// disabled/unconfigured are unavailable (preserve old savings), usable and
+// empty_model are successful pricing passes, and the remaining values abort
+// the affected operation before any write.
+type CostDataOutcome string
+
+const (
+	CostOutcomeDisabled       CostDataOutcome = "disabled"
+	CostOutcomeUnconfigured   CostDataOutcome = "unconfigured"
+	CostOutcomeUsable         CostDataOutcome = "usable"
+	CostOutcomeEmptyModel     CostDataOutcome = "empty_model"
+	CostOutcomeNotFound       CostDataOutcome = "not_found"
+	CostOutcomeHTTPError      CostDataOutcome = "http_error"
+	CostOutcomeTransportError CostDataOutcome = "transport_error"
+	CostOutcomeInvalidPayload CostDataOutcome = "invalid_payload"
+	CostOutcomeInvalidConfig  CostDataOutcome = "invalid_config"
+	CostOutcomeNoEligibleRows CostDataOutcome = "no_eligible_rows"
+)
+
+// ErrEffectiveRatesNotFound is matchable with errors.Is for every Koku 404.
+// Callers must not inspect the response body to distinguish 404 variants:
+// the owner-approved policy aborts on every 404.
+var ErrEffectiveRatesNotFound = errors.New("koku effective-rates not found")
+
+// EffectiveRatesError is the typed failure returned by the HTTP provider.
+// StatusCode is zero when the request never received an HTTP response.
+type EffectiveRatesError struct {
+	Outcome    CostDataOutcome
+	StatusCode int
+	Err        error
+}
+
+func (e *EffectiveRatesError) Error() string {
+	if e == nil || e.Err == nil {
+		return "koku effective-rates request failed"
+	}
+	return e.Err.Error()
+}
+
+func (e *EffectiveRatesError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// CostDataOutcomeOf returns the typed outcome carried by err. Untyped errors
+// are conservatively classified as HTTP failures so strict callers fail
+// closed rather than silently pricing from an unknown response.
+func CostDataOutcomeOf(err error) CostDataOutcome {
+	if err == nil {
+		return ""
+	}
+	var rateErr *EffectiveRatesError
+	if errors.As(err, &rateErr) && rateErr.Outcome != "" {
+		return rateErr.Outcome
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return CostOutcomeTransportError
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return CostOutcomeTransportError
+	}
+	return CostOutcomeHTTPError
 }
 
 // CostDataProvider is the interface for fetching cost data from Koku.
@@ -265,6 +335,18 @@ func (p *HTTPCostDataProvider) GetEffectiveRates(
 	return data, nil
 }
 
+// GetEffectiveRatesFresh bypasses the successful-response cache. Strict
+// quota reconciliation uses it on both review and apply so a cached earlier
+// success cannot hide a current 404/outage and changed upstream rates are
+// reviewed rather than silently committed.
+func (p *HTTPCostDataProvider) GetEffectiveRatesFresh(
+	ctx context.Context,
+	orgID, clusterID string,
+	start, end time.Time,
+) (*ClusterCostData, error) {
+	return p.fetchEffectiveRates(ctx, orgID, clusterID, start, end)
+}
+
 func (p *HTTPCostDataProvider) fetchEffectiveRates(
 	ctx context.Context,
 	orgID, clusterID string,
@@ -286,18 +368,30 @@ func (p *HTTPCostDataProvider) fetchEffectiveRates(
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, &EffectiveRatesError{
+			Outcome: CostOutcomeInvalidConfig,
+			Err:     fmt.Errorf("build request: %w", err),
+		}
 	}
 
 	resp, err := p.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("HTTP request to Koku: %w", err)
+		return nil, &EffectiveRatesError{
+			Outcome: CostOutcomeTransportError,
+			Err:     fmt.Errorf("HTTP request to Koku: %w", err),
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, fmt.Errorf("koku effective-rates returned %d: %s", resp.StatusCode, string(body))
+		outcome := CostOutcomeHTTPError
+		cause := fmt.Errorf("koku effective-rates returned %d: %s", resp.StatusCode, string(body))
+		if resp.StatusCode == http.StatusNotFound {
+			outcome = CostOutcomeNotFound
+			cause = fmt.Errorf("%w: %s", ErrEffectiveRatesNotFound, cause)
+		}
+		return nil, &EffectiveRatesError{Outcome: outcome, StatusCode: resp.StatusCode, Err: cause}
 	}
 
 	var data ClusterCostData
@@ -305,9 +399,12 @@ func (p *HTTPCostDataProvider) fetchEffectiveRates(
 		// #461: a float in a money or hours field is the signature of a Masu
 		// build that predates the integer contract. Name that here, otherwise
 		// the operator only sees a generic unmarshal failure.
-		return nil, fmt.Errorf(
-			"decode response: %w (a float money/hours field means the Koku/Masu build "+
-				"predates #461; this build only reads money_scale=%q)", err, MoneyScaleMicroCents)
+		return nil, &EffectiveRatesError{
+			Outcome: CostOutcomeInvalidPayload,
+			Err: fmt.Errorf(
+				"decode response: %w (a float money/hours field means the Koku/Masu build "+
+					"predates #461; this build only reads money_scale=%q)", err, MoneyScaleMicroCents),
+		}
 	}
 
 	// #461: refuse a payload on any other scale. A Masu build that predates the
@@ -316,11 +413,14 @@ func (p *HTTPCostDataProvider) fetchEffectiveRates(
 	// saving by 100_000_000x with no error anywhere. The caller turns this into
 	// NotifNoCostData, so the failure is visible in the recommendation.
 	if data.MoneyScale != MoneyScaleMicroCents {
-		return nil, fmt.Errorf(
-			"koku effective-rates answered money_scale=%q; this build requires %q "+
-				"(the Koku/Masu build predates #461 or ignored the parameter)",
-			data.MoneyScale, MoneyScaleMicroCents,
-		)
+		return nil, &EffectiveRatesError{
+			Outcome: CostOutcomeInvalidPayload,
+			Err: fmt.Errorf(
+				"koku effective-rates answered money_scale=%q; this build requires %q "+
+					"(the Koku/Masu build predates #461 or ignored the parameter)",
+				data.MoneyScale, MoneyScaleMicroCents,
+			),
+		}
 	}
 
 	return &data, nil

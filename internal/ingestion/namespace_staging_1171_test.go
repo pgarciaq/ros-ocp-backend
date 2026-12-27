@@ -71,6 +71,7 @@ func TestContainerBatch_StagingClearsCoverageAndRebuildsIt(t *testing.T) {
 // regress it.
 func TestNamespaceBatch_StagingFlushesQuotaAggsAndPreservesMax(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-quota-bound"
 	cluster := testutil.TestClusterUUID
@@ -84,13 +85,13 @@ func TestNamespaceBatch_StagingFlushesQuotaAggsAndPreservesMax(t *testing.T) {
 		_, _ = pool.Exec(ctx, `DELETE FROM daily_namespace_digests WHERE org_id = $1`, orgID)
 	})
 
-	batch, err := NewNamespaceDigestBatch(ctx, pool, orgID, cluster, "manifest-quota-bound")
+	batch, err := newNamespaceDigestBatchForWriterTest(t, ctx, pool, orgID, cluster, "manifest-quota-bound")
 	require.NoError(t, err)
 
 	// Two distinct namespaces: the second row crosses the two-key threshold.
 	// ns-a carries the day's high-water quota (5 cores); ns-b carries 2 cores.
-	// Both are non-zero: the writer stores a zero as NULL, so a zero-value row
-	// would be indistinguishable from "no snapshot at all".
+	// Both are non-zero to keep this legacy max-focused fixture independent of
+	// the presence-v1 zero/NULL distinction covered by the #1233 tests.
 	var fileA strings.Builder
 	fileA.WriteString(namespaceCSVHeader())
 	fileA.WriteString(namespaceQuotaProbeRow("ns-a", 0, "5"))
@@ -124,7 +125,7 @@ func TestNamespaceBatch_StagingFlushesQuotaAggsAndPreservesMax(t *testing.T) {
 	fileB.WriteString(namespaceQuotaProbeRow("ns-a", 1, "1"))
 	_, err = batch.AddFile(ctx, strings.NewReader(fileB.String()))
 	require.NoError(t, err)
-	require.NoError(t, batch.Flush(ctx))
+	require.NoError(t, flushNamespaceDigestBatchForWriterTest(t, ctx, batch))
 
 	require.NoError(t, pool.QueryRow(ctx, `
 		SELECT cpu_request_used FROM daily_namespace_quota_digests
@@ -152,6 +153,7 @@ func namespaceQuotaProbeRow(ns string, hour int, quotaUsedCores string) string {
 func TestNamespaceBatch_DuplicateIntervalCollapsesInBothSchedules(t *testing.T) {
 	enableBusinessHoursForTest(t)
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-ns-dedupe-bh"
 	cluster := testutil.TestClusterUUID
@@ -169,7 +171,7 @@ func TestNamespaceBatch_DuplicateIntervalCollapsesInBothSchedules(t *testing.T) 
 		StartTime: "00:00", EndTime: "23:59", OffHoursWeight: 0.0, Enabled: true,
 	}))
 
-	batch, err := NewNamespaceDigestBatch(ctx, pool, orgID, cluster, "manifest-ns-dedupe-bh")
+	batch, err := newNamespaceDigestBatchForWriterTest(t, ctx, pool, orgID, cluster, "manifest-ns-dedupe-bh")
 	require.NoError(t, err)
 
 	// 24 distinct hours plus ONE duplicated interval (hour 8 appears twice).
@@ -183,7 +185,7 @@ func TestNamespaceBatch_DuplicateIntervalCollapsesInBothSchedules(t *testing.T) 
 	}
 	_, err = batch.AddFile(ctx, strings.NewReader(csv.String()))
 	require.NoError(t, err)
-	require.NoError(t, batch.Flush(ctx))
+	require.NoError(t, flushNamespaceDigestBatchForWriterTest(t, ctx, batch))
 
 	rows, err := pool.Query(ctx, `
 		SELECT schedule_type, sample_count FROM daily_namespace_digests

@@ -15,20 +15,28 @@ type quotaDigestKey struct {
 }
 
 type quotaDigestAgg struct {
+	initialized        bool
 	cpuRequestHard     int64
-	cpuRequestUsed     int64
+	cpuRequestUsed     quota.UsedValue
 	cpuLimitHard       int64
-	cpuLimitUsed       int64
+	cpuLimitUsed       quota.UsedValue
 	memoryRequestHard  int64
-	memoryRequestUsed  int64
+	memoryRequestUsed  quota.UsedValue
 	memoryLimitHard    int64
-	memoryLimitUsed    int64
+	memoryLimitUsed    quota.UsedValue
 	storageRequestHard int64
-	storageRequestUsed int64
+	storageRequestUsed quota.UsedValue
 	podsHard           int64
-	podsUsed           int64
+	podsUsed           quota.UsedValue
 	objectCountHard    int64
-	objectCountUsed    int64
+	objectCountUsed    quota.UsedValue
+	usedInput          quota.UsedInputMask
+}
+
+// HasQuotaUsedInput reports whether any used input contributed to the
+// aggregate.
+func (a *quotaDigestAgg) HasQuotaUsedInput() bool {
+	return a.usedInput.Any()
 }
 
 func (a *quotaDigestAgg) snapshot(key quotaDigestKey) quota.NamespaceQuotaSnapshot {
@@ -49,7 +57,12 @@ func (a *quotaDigestAgg) snapshot(key quotaDigestKey) quota.NamespaceQuotaSnapsh
 		PodsUsed:                a.podsUsed,
 		ObjectCountHard:         a.objectCountHard,
 		ObjectCountUsed:         a.objectCountUsed,
-		LastObservedAt:          key.Date,
+		// CSV parsing records explicit presence, so these snapshots are
+		// presence-v1. Legacy semantics arise only when reading stored rows;
+		// no CSV-derived snapshot is intentionally legacy.
+		UsedSemantics:  quota.UsedSemanticsPresenceV1,
+		UsedInput:      a.usedInput,
+		LastObservedAt: key.Date,
 	}
 }
 
@@ -67,31 +80,54 @@ func aggregateNamespaceQuotaDays(rows []NamespaceRow) map[quotaDigestKey]*quotaD
 		key := quotaDigestKey{Namespace: row.Namespace, QuotaName: row.QuotaName, Date: date}
 		agg, ok := daily[key]
 		if !ok {
-			agg = &quotaDigestAgg{}
+			// First row is a complete observation, including unknown used
+			// values. Initialize directly: merging into a zero-value
+			// aggregate would treat unknown as an identity and could
+			// fabricate a known value from an all-unknown first row.
+			agg = &quotaDigestAgg{
+				initialized:        true,
+				cpuRequestHard:     row.CPURequestMC,
+				cpuLimitHard:       row.CPULimitMC,
+				memoryRequestHard:  row.MemRequestKiB * 1024,
+				memoryLimitHard:    row.MemLimitKiB * 1024,
+				cpuRequestUsed:     row.CPURequestUsedMC,
+				cpuLimitUsed:       row.CPULimitUsedMC,
+				memoryRequestUsed:  row.MemoryRequestUsedBytes,
+				memoryLimitUsed:    row.MemoryLimitUsedBytes,
+				storageRequestHard: row.StorageRequestHardBytes,
+				storageRequestUsed: row.StorageRequestUsedBytes,
+				podsHard:           row.PodsHard,
+				podsUsed:           row.PodsUsed,
+				objectCountHard:    row.ObjectCountHard,
+				objectCountUsed:    row.ObjectCountUsed,
+				usedInput:          row.UsedInput,
+			}
 			daily[key] = agg
+			continue
 		}
 		agg.cpuRequestHard = max(agg.cpuRequestHard, row.CPURequestMC)
 		agg.cpuLimitHard = max(agg.cpuLimitHard, row.CPULimitMC)
 		agg.memoryRequestHard = max(agg.memoryRequestHard, row.MemRequestKiB*1024)
 		agg.memoryLimitHard = max(agg.memoryLimitHard, row.MemLimitKiB*1024)
-		agg.cpuRequestUsed = max(agg.cpuRequestUsed, row.CPURequestUsedMC)
-		agg.cpuLimitUsed = max(agg.cpuLimitUsed, row.CPULimitUsedMC)
-		agg.memoryRequestUsed = max(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
-		agg.memoryLimitUsed = max(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
+		agg.cpuRequestUsed = quota.MergeUsed(agg.cpuRequestUsed, row.CPURequestUsedMC)
+		agg.cpuLimitUsed = quota.MergeUsed(agg.cpuLimitUsed, row.CPULimitUsedMC)
+		agg.memoryRequestUsed = quota.MergeUsed(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
+		agg.memoryLimitUsed = quota.MergeUsed(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
 		agg.storageRequestHard = max(agg.storageRequestHard, row.StorageRequestHardBytes)
-		agg.storageRequestUsed = max(agg.storageRequestUsed, row.StorageRequestUsedBytes)
+		agg.storageRequestUsed = quota.MergeUsed(agg.storageRequestUsed, row.StorageRequestUsedBytes)
 		agg.podsHard = max(agg.podsHard, row.PodsHard)
-		agg.podsUsed = max(agg.podsUsed, row.PodsUsed)
+		agg.podsUsed = quota.MergeUsed(agg.podsUsed, row.PodsUsed)
 		agg.objectCountHard = max(agg.objectCountHard, row.ObjectCountHard)
-		agg.objectCountUsed = max(agg.objectCountUsed, row.ObjectCountUsed)
+		agg.objectCountUsed = quota.MergeUsed(agg.objectCountUsed, row.ObjectCountUsed)
+		agg.usedInput |= row.UsedInput
 	}
 	return daily
 }
 
-// DailyNamespaceQuotaDigests aggregates named ResourceQuota rows by day
-// (max of each hard/used field, same as ingest). One row per
-// namespace×quota_name×day. LastObservedAt is that day's date (interval end).
-// Rows with empty quota_name are skipped.
+// DailyNamespaceQuotaDigests aggregates named ResourceQuota rows by day:
+// hard fields use max and used fields use unknown-absorbing MergeUsed. One row
+// per namespace×quota_name×day. LastObservedAt is that day's date (interval
+// end). Rows with empty quota_name are skipped.
 func DailyNamespaceQuotaDigests(rows []NamespaceRow) []quota.NamespaceQuotaSnapshot {
 	daily := aggregateNamespaceQuotaDays(rows)
 	out := make([]quota.NamespaceQuotaSnapshot, 0, len(daily))

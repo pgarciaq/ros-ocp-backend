@@ -14,6 +14,7 @@ import (
 // helper turned into NULL, losing the saving entirely.
 func TestWriteClusterQuotaRecommendations_SubCoreCPUPersists(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	testutil.ActivateQuotaUsedWriterFenceForTest(t, pool)
 	ctx := context.Background()
 	orgID := "org-crq-write-subcore"
 	clusterUUID := "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"

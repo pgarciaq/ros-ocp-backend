@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 // ClusterQuotaRow is one interval from a ClusterResourceQuota ROS CSV.
@@ -16,20 +18,27 @@ type ClusterQuotaRow struct {
 	IntervalEnd             time.Time
 	ClusterQuotaName        string
 	CPURequestHardMC        int64
-	CPURequestUsedMC        int64
+	CPURequestUsedMC        quota.UsedValue
 	CPULimitHardMC          int64
-	CPULimitUsedMC          int64
+	CPULimitUsedMC          quota.UsedValue
 	MemoryRequestHardBytes  int64
-	MemoryRequestUsedBytes  int64
+	MemoryRequestUsedBytes  quota.UsedValue
 	MemoryLimitHardBytes    int64
-	MemoryLimitUsedBytes    int64
+	MemoryLimitUsedBytes    quota.UsedValue
 	StorageRequestHardBytes int64
-	StorageRequestUsedBytes int64
+	StorageRequestUsedBytes quota.UsedValue
 	PodsHard                int64
-	PodsUsed                int64
+	PodsUsed                quota.UsedValue
 	ObjectCountHard         int64
-	ObjectCountUsed         int64
+	ObjectCountUsed         quota.UsedValue
+	UsedInput               quota.UsedInputMask
 	Namespaces              string
+}
+
+// HasQuotaUsedInput reports whether any used column was present in the source
+// CSV, independently of whether any particular value was observed.
+func (r ClusterQuotaRow) HasQuotaUsedInput() bool {
+	return r.UsedInput.Any()
 }
 
 // MissingClusterQuotaColumnsError lists required cluster-quota headers that were absent.
@@ -59,6 +68,7 @@ type clusterQuotaColumnIndex struct {
 	objectCountHard            int
 	objectCountUsed            int
 	namespaces                 int
+	usedInput                  quota.UsedInputMask
 }
 
 func newClusterQuotaColumnIndex() clusterQuotaColumnIndex {
@@ -130,7 +140,36 @@ func buildClusterQuotaColumnIndex(header []string) (clusterQuotaColumnIndex, err
 	if len(missing) > 0 {
 		return idx, &MissingClusterQuotaColumnsError{Columns: missing}
 	}
+	idx.usedInput = clusterUsedInputMask(idx)
 	return idx, nil
+}
+
+// clusterUsedInputMask records used-column presence per resource, independent
+// of whether the cell was empty or observed.
+func clusterUsedInputMask(idx clusterQuotaColumnIndex) quota.UsedInputMask {
+	var mask quota.UsedInputMask
+	if idx.cpuRequestUsed >= 0 {
+		mask = mask.With(quota.UsedInputCPURequest)
+	}
+	if idx.cpuLimitUsed >= 0 {
+		mask = mask.With(quota.UsedInputCPULimit)
+	}
+	if idx.memRequestUsed >= 0 {
+		mask = mask.With(quota.UsedInputMemoryRequest)
+	}
+	if idx.memLimitUsed >= 0 {
+		mask = mask.With(quota.UsedInputMemoryLimit)
+	}
+	if idx.storageRequestUsed >= 0 {
+		mask = mask.With(quota.UsedInputStorageRequest)
+	}
+	if idx.podsUsed >= 0 {
+		mask = mask.With(quota.UsedInputPods)
+	}
+	if idx.objectCountUsed >= 0 {
+		mask = mask.With(quota.UsedInputObjectCount)
+	}
+	return mask
 }
 
 // ForEachClusterQuota parses a ClusterResourceQuota CSV one record at a time
@@ -219,46 +258,47 @@ func parseClusterQuotaRecord(record []string, idx clusterQuotaColumnIndex) (Clus
 		return row, err
 	}
 	row.ClusterQuotaName = cell(record, idx.clusterQuotaName)
+	row.UsedInput = idx.usedInput
 	if row.CPURequestHardMC, err = optionalCoreToMCErr(record, idx.cpuRequestHard); err != nil {
 		return row, err
 	}
-	if row.CPURequestUsedMC, err = optionalCoreToMCErr(record, idx.cpuRequestUsed); err != nil {
+	if row.CPURequestUsedMC, err = parseUsedCell(cell(record, idx.cpuRequestUsed), coreToMillicores); err != nil {
 		return row, err
 	}
 	if row.CPULimitHardMC, err = optionalCoreToMCErr(record, idx.cpuLimitHard); err != nil {
 		return row, err
 	}
-	if row.CPULimitUsedMC, err = optionalCoreToMCErr(record, idx.cpuLimitUsed); err != nil {
+	if row.CPULimitUsedMC, err = parseUsedCell(cell(record, idx.cpuLimitUsed), coreToMillicores); err != nil {
 		return row, err
 	}
 	if row.MemoryRequestHardBytes, err = optionalInt64Err(record, idx.memRequestHard); err != nil {
 		return row, err
 	}
-	if row.MemoryRequestUsedBytes, err = optionalInt64Err(record, idx.memRequestUsed); err != nil {
+	if row.MemoryRequestUsedBytes, err = parseUsedCell(cell(record, idx.memRequestUsed), parseInt64Field); err != nil {
 		return row, err
 	}
 	if row.MemoryLimitHardBytes, err = optionalInt64Err(record, idx.memLimitHard); err != nil {
 		return row, err
 	}
-	if row.MemoryLimitUsedBytes, err = optionalInt64Err(record, idx.memLimitUsed); err != nil {
+	if row.MemoryLimitUsedBytes, err = parseUsedCell(cell(record, idx.memLimitUsed), parseInt64Field); err != nil {
 		return row, err
 	}
 	if row.StorageRequestHardBytes, err = optionalInt64Err(record, idx.storageRequestHard); err != nil {
 		return row, err
 	}
-	if row.StorageRequestUsedBytes, err = optionalInt64Err(record, idx.storageRequestUsed); err != nil {
+	if row.StorageRequestUsedBytes, err = parseUsedCell(cell(record, idx.storageRequestUsed), parseInt64Field); err != nil {
 		return row, err
 	}
 	if row.PodsHard, err = optionalInt64Err(record, idx.podsHard); err != nil {
 		return row, err
 	}
-	if row.PodsUsed, err = optionalInt64Err(record, idx.podsUsed); err != nil {
+	if row.PodsUsed, err = parseUsedCell(cell(record, idx.podsUsed), parseInt64Field); err != nil {
 		return row, err
 	}
 	if row.ObjectCountHard, err = optionalInt64Err(record, idx.objectCountHard); err != nil {
 		return row, err
 	}
-	if row.ObjectCountUsed, err = optionalInt64Err(record, idx.objectCountUsed); err != nil {
+	if row.ObjectCountUsed, err = parseUsedCell(cell(record, idx.objectCountUsed), parseInt64Field); err != nil {
 		return row, err
 	}
 	row.Namespaces = cell(record, idx.namespaces)

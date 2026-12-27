@@ -1,6 +1,6 @@
 # quota
 
-> **Last verified:** 2026-12-22
+> **Last verified:** 2026-12-27
 
 Package: [`internal/plugins/quota`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/quota)
 
@@ -82,9 +82,14 @@ A participating unknown fails closed to `recommendation_type: unknown` and
 `risk_level: unknown` unless an independent known-high signal yields `raise`/`high`.
 Detail `explanation.recommendation_reason` is `used_unknown` or
 `object_count_used_unknown`; the latter preserves independently complete public
-capacity/savings. Unknown utilization/savings/risk sort last in both directions.
+capacity/savings. `order_by=utilization` uses the greatest **known public** value across
+CPU, memory, storage request, and pods; object count is excluded and no-known-value rows have a
+null key. Unknown utilization/savings/risk sort last in both directions.
 Presence-aware backends always emit `history[].current_used` as a value or `null`;
-pre-#1233 backends may omit it, which also means unknown.
+pre-#1233 backends may omit it, which also means unknown. Observation provenance, not numeric
+zero alone, distinguishes an observed zero from legacy ambiguity. The additive schema migration
+does not activate new server/CLI writers by itself; rollout requires the separate coordinated
+cutover.
 
 #### RBAC
 

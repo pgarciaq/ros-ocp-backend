@@ -661,9 +661,16 @@ func TestQuotaOutCSVHeadersMatchJSONTags(t *testing.T) {
 	rt := reflect.TypeOf(quotaOut{})
 	var tags []string
 	for i := 0; i < rt.NumField(); i++ {
-		tag := rt.Field(i).Tag.Get("json")
+		field := rt.Field(i)
+		if field.PkgPath != "" { // unexported implementation detail
+			continue
+		}
+		tag := field.Tag.Get("json")
 		name, _, _ := strings.Cut(tag, ",")
 		require.NotEmpty(t, name)
+		if name == "-" {
+			continue
+		}
 		tags = append(tags, name)
 	}
 	assert.Equal(t, quotaOutCSVHeader, tags)
@@ -719,7 +726,11 @@ func TestWriteRecs_JSONClusterQuotaSibling(t *testing.T) {
 	assert.NotContains(t, raw, "RecommendationReason")
 	assert.NotContains(t, raw, `"snapshot"`)
 	assert.NotContains(t, raw, `"quota_used"`)
-	assert.NotContains(t, raw, "cpu_request_used")
+	// Hard-bearing public used fields are present and unknown/null; object
+	// count stays internal.
+	assert.Contains(t, raw, `"cpu_request_used_mc": null`)
+	assert.Contains(t, raw, `"memory_request_used_bytes": null`)
+	assert.NotContains(t, raw, "object_count_used")
 	compact := strings.ReplaceAll(strings.ReplaceAll(raw, " ", ""), "\n", "")
 	assert.Contains(t, compact, `"version":8`)
 	assert.Contains(t, compact, `"cluster_quota_recommendations":[{`)
@@ -747,9 +758,16 @@ func TestClusterQuotaOutCSVHeadersMatchJSONTags(t *testing.T) {
 	rt := reflect.TypeOf(clusterQuotaOut{})
 	var tags []string
 	for i := 0; i < rt.NumField(); i++ {
-		tag := rt.Field(i).Tag.Get("json")
+		field := rt.Field(i)
+		if field.PkgPath != "" { // unexported implementation detail
+			continue
+		}
+		tag := field.Tag.Get("json")
 		name, _, _ := strings.Cut(tag, ",")
 		require.NotEmpty(t, name)
+		if name == "-" {
+			continue
+		}
 		tags = append(tags, name)
 	}
 	assert.Equal(t, clusterQuotaOutCSVHeader, tags)

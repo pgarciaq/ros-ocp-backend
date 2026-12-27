@@ -44,6 +44,7 @@ func TestNamespaceStreamFlushKnobIgnored_SingleEOFFlushDespiteGroupCount(t *test
 	config.ResetForTest()
 
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-ns-flush-batch-" + t.Name()
 	clusterUUID := testutil.TestClusterUUID
@@ -76,6 +77,7 @@ func TestNamespaceStreamFlushKnobIgnored_SmallPayloadSingleEOFFlush(t *testing.T
 	config.ResetForTest()
 
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-ns-flush-small-" + t.Name()
 	clusterUUID := testutil.TestClusterUUID
@@ -128,6 +130,7 @@ func TestNamespaceStreamFlushKnobIgnored_NamespaceDayNotFragmented(t *testing.T)
 	config.ResetForTest()
 
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-822-ns-frag-" + t.Name()
 	clusterUUID := testutil.TestClusterUUID

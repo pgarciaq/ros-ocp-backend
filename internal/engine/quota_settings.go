@@ -151,6 +151,56 @@ func ResolveQuotaRecConfig(ctx context.Context, pool *pgxpool.Pool, orgID string
 	return quotaRecConfigFromSettings(settings), nil
 }
 
+// ResolveQuotaSettingsTx resolves settings through the supplied transaction.
+// Unlike the pool entrypoint it deliberately bypasses the process cache so a
+// REPEATABLE READ run observes one coherent settings snapshot.
+func ResolveQuotaSettingsTx(ctx context.Context, tx pgx.Tx, orgID string) (QuotaSettings, error) {
+	result := quotaSettingsFromConfig(config.GetConfig())
+	if !IsSettingsLocked(quotaRecommendationType) {
+		overlay, err := loadQuotaSettingsStoredQ(ctx, tx, orgID)
+		if err != nil {
+			return result, err
+		}
+		applyQuotaStoredOverlay(&result, overlay)
+	}
+	return applyQuotaEnvLocks(result, config.GetConfig()), nil
+}
+
+// ResolveQuotaRecConfigTx is the transaction-scoped basis-point adapter.
+func ResolveQuotaRecConfigTx(ctx context.Context, tx pgx.Tx, orgID string) (quota.QuotaRecConfig, error) {
+	settings, err := ResolveQuotaSettingsTx(ctx, tx, orgID)
+	if err != nil {
+		return quota.QuotaRecConfig{}, err
+	}
+	return quotaRecConfigFromSettings(settings), nil
+}
+
+type quotaSettingsQueryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func loadQuotaSettingsStoredQ(ctx context.Context, q quotaSettingsQueryRower, orgID string) (*quotaSettingsStored, error) {
+	var raw []byte
+	err := q.QueryRow(ctx, `
+		SELECT thresholds FROM recommendation_thresholds
+		WHERE org_id = $1 AND recommendation_type = $2`, orgID, quotaRecommendationType,
+	).Scan(&raw)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query quota settings: %w", err)
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var stored quotaSettingsStored
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return nil, fmt.Errorf("decode quota settings: %w", err)
+	}
+	return &stored, nil
+}
+
 // GetQuotaSettingsForAPI returns merged quota settings for GET.
 func GetQuotaSettingsForAPI(ctx context.Context, pool *pgxpool.Pool, orgID string) (QuotaSettingsResponse, error) {
 	settings, err := ResolveQuotaSettings(ctx, pool, orgID)
@@ -170,25 +220,7 @@ func loadQuotaSettingsStored(ctx context.Context, pool *pgxpool.Pool, orgID stri
 	if pool == nil {
 		return nil, nil
 	}
-	var raw []byte
-	err := pool.QueryRow(ctx, `
-		SELECT thresholds FROM recommendation_thresholds
-		WHERE org_id = $1 AND recommendation_type = $2`, orgID, quotaRecommendationType,
-	).Scan(&raw)
-	if err == pgx.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("query quota settings: %w", err)
-	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var stored quotaSettingsStored
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		return nil, fmt.Errorf("decode quota settings: %w", err)
-	}
-	return &stored, nil
+	return loadQuotaSettingsStoredQ(ctx, pool, orgID)
 }
 
 func applyQuotaStoredOverlay(dest *QuotaSettings, stored *quotaSettingsStored) {

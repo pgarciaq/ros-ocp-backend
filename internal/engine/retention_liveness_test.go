@@ -558,6 +558,9 @@ func TestRunRetentionSweep_MarksButDoesNotPurgeFreshMark(t *testing.T) {
 	reportedAt := time.Now().UTC().AddDate(0, 0, -30)
 	seedLivenessContainerRowAt(t, pool, org, cluster, "c", reportedAt)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	require.Equalf(t, 1, countRows(t, pool,
@@ -584,6 +587,9 @@ func TestRunRetentionSweep_PurgesWhenMarkAged(t *testing.T) {
 	seedStaleContainerRow(t, pool, org, cluster, &markedAt, markedAt)
 	seedStaleNamespaceRow(t, pool, org, cluster, "ns-live", &markedAt, markedAt)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	assert.Zero(t, countRows(t, pool,

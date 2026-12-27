@@ -59,6 +59,6 @@ func quotaResourceBlocking(snap NamespaceQuotaSnapshot) bool {
 		quotaUsedAtHard(snap.ObjectCountUsed, snap.ObjectCountHard)
 }
 
-func quotaUsedAtHard(used, hard int64) bool {
-	return hard > 0 && used >= hard
+func quotaUsedAtHard(used UsedValue, hard int64) bool {
+	return used.Known && hard > 0 && used.Value >= hard
 }

@@ -63,7 +63,7 @@ func TestRegisterDisabledPluginRouteGuards_QuotaDisabled_Returns404(t *testing.T
 	require.Contains(t, msg, "plugin 'quota' is not enabled")
 }
 
-func setupQuotaRecommendationsHandler(t *testing.T, orgID string) *echo.Echo {
+func setupQuotaRecommendationsHandler(t testing.TB, orgID string) *echo.Echo {
 	t.Helper()
 	pool := testutil.SetupTestDB(t)
 	database.Pool = pool

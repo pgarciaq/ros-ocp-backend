@@ -1,6 +1,6 @@
 # ResourceQuota Recommendations
 
-> **Last verified:** 2026-12-22
+> **Last verified:** 2026-12-27
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/quota/`  
@@ -125,6 +125,12 @@ Utilization uses the **greater** of quota **used** metrics and container recomme
 vs hard limits. An independently observed high signal can still produce `raise`/`high` when
 another dimension is unknown.
 
+For `order_by=utilization`, the key is the greatest **known public** utilization across CPU,
+memory, storage request, and pods; internal object-count utilization never participates. A row
+with no known public utilization has a null sort key rather than a zero key, and null keys sort
+last in both directions. Risk and savings use the same null-last rule when their value is
+unknown or not computable.
+
 ### Used-value presence: omitted, `null`, and `0`
 
 `quota_used` preserves the difference between a missing observation and an observed zero:
@@ -137,8 +143,10 @@ another dimension is unknown.
   emitted and non-applicable fields are omitted. A `null` field is
   applicable-but-unknown; a field with `0` is an observed zero.
 - **Unknown is not zero:** a missing/empty CSV used value and a legacy row with an ambiguous
-  zero stay unknown. They cannot create headroom, capacity freed, savings, blocking
-  notifications, grouped totals, or an `optimal` verdict.
+  zero stay unknown. Observation provenance, not the numeric value alone, decides whether a
+  stored zero is known: a presence-aware explicit `0` is observed, while a positive used value
+  from a legacy row remains usable. Unknown values cannot create headroom, capacity freed,
+  savings, blocking notifications, grouped totals, or an `optimal` verdict.
 - **Per-formula survival:** namespace CPU/memory formulas can still use independently complete
   container aggregates. An independent high signal can still yield `raise`/`high`; otherwise
   an unknown participating value yields `unknown`/`unknown`. When only object-count usage is
@@ -151,6 +159,12 @@ in both directions. CSV export uses an empty cell for unknown/not-applicable use
 `0` for an observed zero. On presence-aware backends, detail `history[]` always emits
 `current_used`, with `null` for unknown rather than omitting it. Pre-#1233 backends may
 omit `current_used`; consumers must treat that legacy omission as unknown too.
+
+**Rollout compatibility:** schema expansion/validation alone does not rewrite existing
+recommendations or activate presence-aware writers. During a rolling deployment, readers must
+continue to accept all three states (including legacy omission); a new server or `robne`
+PostgreSQL writer is enabled only through the coordinated cutover, never merely by applying the
+additive migration.
 
 ### Notification codes
 

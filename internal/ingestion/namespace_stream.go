@@ -105,27 +105,14 @@ func accumulateNamespaceQuotaRow(
 		agg = &namespaceQuotaDigestAgg{key: key}
 		aggs[key] = agg
 	}
-	agg.cpuRequestHard = maxInt64NS(agg.cpuRequestHard, row.CPURequestHardMC)
-	agg.cpuRequestUsed = maxInt64NS(agg.cpuRequestUsed, row.CPURequestUsedMC)
-	agg.cpuLimitHard = maxInt64NS(agg.cpuLimitHard, row.CPULimitHardMC)
-	agg.cpuLimitUsed = maxInt64NS(agg.cpuLimitUsed, row.CPULimitUsedMC)
-	agg.memoryRequestHard = maxInt64NS(agg.memoryRequestHard, row.MemoryRequestHardBytes)
-	agg.memoryRequestUsed = maxInt64NS(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
-	agg.memoryLimitHard = maxInt64NS(agg.memoryLimitHard, row.MemoryLimitHardBytes)
-	agg.memoryLimitUsed = maxInt64NS(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
-	agg.storageRequestHard = maxInt64NS(agg.storageRequestHard, row.StorageRequestHardBytes)
-	agg.storageRequestUsed = maxInt64NS(agg.storageRequestUsed, row.StorageRequestUsedBytes)
-	agg.podsHard = maxInt64NS(agg.podsHard, row.PodsHard)
-	agg.podsUsed = maxInt64NS(agg.podsUsed, row.PodsUsed)
-	agg.objectCountHard = maxInt64NS(agg.objectCountHard, row.ObjectCountHard)
-	agg.objectCountUsed = maxInt64NS(agg.objectCountUsed, row.ObjectCountUsed)
+	agg.accumulate(row)
 }
 
 // upsertNamespaceQuotaDigestsFromAggs is the single quota writer: entries are
-// ordered by the table's unique index and the whole loop is retried on a
-// PostgreSQL deadlock (#1171, S17-02). Autocommit per row is intentional —
-// the upsert is GREATEST(existing, excluded), so a partial run is exact and
-// idempotent under a retry.
+// ordered by the table's unique index and the whole transaction is retried on
+// a PostgreSQL deadlock (#1171, S17-02). Retry covers begin, every write, and
+// commit; each attempt gets a fresh transaction-local fence attestation. A
+// failed attempt leaves no partial row set.
 func upsertNamespaceQuotaDigestsFromAggs(ctx context.Context, pool *pgxpool.Pool, aggs map[namespaceQuotaDigestKey]*namespaceQuotaDigestAgg) error {
 	if len(aggs) == 0 {
 		return nil
@@ -136,10 +123,18 @@ func upsertNamespaceQuotaDigestsFromAggs(ctx context.Context, pool *pgxpool.Pool
 	}
 	sortNamespaceQuotaAggs(entries)
 	return WithDeadlockRetry("flush_namespace_quota_digests", func() error {
+		tx, err := beginQuotaUsedWriteTx(ctx, pool)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
 		for _, agg := range entries {
-			if err := upsertNamespaceQuotaDigest(ctx, pool, agg); err != nil {
+			if err := writeNamespaceQuotaDigest(ctx, tx, agg); err != nil {
 				return err
 			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit namespace quota digests: %w", err)
 		}
 		return nil
 	})

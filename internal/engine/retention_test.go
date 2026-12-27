@@ -31,6 +31,9 @@ func TestRunRetentionSweep_DropsOldHistoryPartitions(t *testing.T) {
 	_, err := pool.Exec(ctx, sql)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	partitions, err := listPartitions(ctx, pool, "recommendation_history")
@@ -62,6 +65,9 @@ func TestRunRetentionSweep_DropsOldHCPCapacityPartitions(t *testing.T) {
 	_, err := pool.Exec(ctx, sql)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	partitions, err := listPartitions(ctx, pool, "hcp_capacity_history")
@@ -97,6 +103,9 @@ func TestRunRetentionSweep_DropsOldGPUDigestPartitions(t *testing.T) {
 	}
 	require.True(t, found, "old GPU digest partition should exist before sweep")
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	partitions, err = listPartitions(ctx, pool, "gpu_container_digests")
@@ -132,6 +141,9 @@ func TestRunRetentionSweep_DropsOldDailyContainerDigestPartitions(t *testing.T) 
 	}
 	require.True(t, found, "old daily container digest partition should exist before sweep")
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	partitions, err = listPartitions(ctx, pool, "daily_container_digests")
@@ -171,6 +183,9 @@ func TestRunRetentionSweep_PurgesStaleRecommendations(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	// Old stale recommendation should be deleted
@@ -220,6 +235,9 @@ func TestRunRetentionSweep_InvalidatesFleetCacheForPurgedOrgs(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	_, ok = fleetsummary.Get(orgID, false, nil)
@@ -242,6 +260,9 @@ func TestRunRetentionSweep_PurgesOldNodeRecommendations(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	var countOld int
@@ -291,6 +312,9 @@ func TestRunRetentionSweep_PurgesOldNamespaceRecommendationSets(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	var countOld int
@@ -328,6 +352,9 @@ func TestRunRetentionSweep_PurgesOldPVCRecommendationSets(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	var countOld int
@@ -374,6 +401,9 @@ func TestRunRetentionSweep_InvalidatesFleetCacheForPurgedNodeRecommendations(t *
 	)
 	require.NoError(t, err)
 
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so these pre-existing tests can exercise the rest of the sweep.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	require.NoError(t, RunRetentionSweep(ctx, pool, 6))
 
 	_, ok = fleetsummary.Get(orgID, false, nil)

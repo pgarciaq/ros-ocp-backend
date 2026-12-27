@@ -3,10 +3,26 @@ package api
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 )
+
+func isQuotaRiskOrder(orderCol string) bool {
+	return strings.HasPrefix(orderCol, "CASE risk_level")
+}
+
+func isQuotaUtilizationOrder(orderCol string) bool {
+	return strings.HasPrefix(orderCol, "GREATEST(")
+}
+
+func isQuotaSavingsOrder(orderCol string) bool {
+	// The savings expression is formatted SQL; match its semantics rather
+	// than a single-line whitespace layout.
+	normalized := strings.Join(strings.Fields(orderCol), " ")
+	return strings.HasPrefix(normalized, "CASE WHEN")
+}
 
 // persistedRiskLevel is the risk level the list's SQL ordered on. An item read
 // from the database carries it in rawRiskLevel, because a projection may have
@@ -20,29 +36,35 @@ func (item QuotaRecommendationListItem) persistedRiskLevel() string {
 }
 
 func quotaSortValue(item QuotaRecommendationListItem, orderCol string) interface{} {
-	switch orderCol {
-	case "quota_name":
+	switch {
+	case orderCol == "quota_name":
 		return item.QuotaName
-	case "estimated_savings_cents":
+	case isQuotaSavingsOrder(orderCol):
+		// The SQL selects this computed key with the same expression as the
+		// ORDER BY. A stale/non-computable money value is not a known zero.
+		if item.rawSavingsSortKey == nil {
+			return nil
+		}
+		return *item.rawSavingsSortKey
+	case orderCol == "estimated_savings_cents":
 		if item.rawSavingsCents != nil {
 			return *item.rawSavingsCents
 		}
 		return nil
-	case `CASE risk_level WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`:
+	case isQuotaRiskOrder(orderCol):
 		// The seek SQL binds this rank expression, so the cursor must carry the
-		// integer rank. Encoding item.RiskLevel put the label ("high") against
-		// an integer CASE expression, which pgx could not bind: following
-		// links.next answered 503 instead of serving page 2 (#1023). The
-		// response keeps the string; only the cursor changes.
+		// integer rank. Explicit unknown is the only NULL rank; empty and
+		// unexpected persisted values retain the historical rank 0.
 		//
 		// #1172: the rank must come from the *persisted* level. A projection
 		// rewrites RiskLevel on the page, so reading it here bound a projected
-		// rank against a persisted ORDER BY — a boundary row lowered from high
-		// to low emitted rank 1, and the descending seek then skipped the
-		// persisted-medium row the client had not seen.
-		return quotaRiskLevelRank(item.persistedRiskLevel())
-	case `GREATEST(COALESCE(cpu_request_utilization_bp,0), COALESCE(cpu_limit_utilization_bp,0), COALESCE(memory_request_utilization_bp,0), COALESCE(memory_limit_utilization_bp,0), COALESCE(utilization_storage_request_bp,0), COALESCE(utilization_pods_bp,0))`:
-		return item.rawMaxUtilBP
+		// rank against a persisted ORDER BY.
+		return quotaRiskLevelSortValue(item.persistedRiskLevel())
+	case isQuotaUtilizationOrder(orderCol):
+		if item.rawMaxUtilBP == nil {
+			return nil
+		}
+		return *item.rawMaxUtilBP
 	default:
 		return item.Namespace
 	}
@@ -84,10 +106,10 @@ func quotaOrderNulls(orderCol, orderDir string) string {
 	return orderCol + " ASC NULLS LAST"
 }
 
-// quotaRiskLevelRank mirrors the risk_level rank in the ORDER BY CASE
+// quotaRiskLevelRank mirrors the known risk_level ranks in the ORDER BY CASE
 // expression shared by /quota and /cluster-quota (high=3, medium=2, low=1,
-// anything else=0). Cursors encode this integer, never the label, because the
-// seek compares it against the integer rank (#1023).
+// anything else=0). Explicit "unknown" is handled by
+// quotaRiskLevelSortValue because it is a NULL rank, not rank zero.
 func quotaRiskLevelRank(riskLevel string) int {
 	switch riskLevel {
 	case "high":
@@ -101,16 +123,38 @@ func quotaRiskLevelRank(riskLevel string) int {
 	}
 }
 
-func quotaNextCursor(orderCol string, last QuotaRecommendationListItem, sortValue interface{}) string {
+func quotaRiskLevelSortValue(riskLevel string) interface{} {
+	if riskLevel == "unknown" {
+		return nil
+	}
+	return quotaRiskLevelRank(riskLevel)
+}
+
+func quotaCursorSortState(sortValue interface{}) string {
+	if sortValue == nil {
+		return "null"
+	}
+	return "known"
+}
+
+func quotaNextCursor(orderCol, orderHow string, last QuotaRecommendationListItem, sortValue interface{}) string {
 	return EncodeQuotaCursor(QuotaCursor{
 		ClusterUUID: last.ClusterUUID,
 		Namespace:   last.Namespace,
 		QuotaName:   last.QuotaName,
 		SortValue:   model.PaginationSortValueJSON(sortValue),
 		OrderBy:     orderCol,
+		SortState:   quotaCursorSortState(sortValue),
+		OrderHow:    orderHow,
+		Mode:        "flat",
 	})
 }
 
 func quotaGroupNextCursor(groupKey string) string {
-	return EncodeQuotaCursor(QuotaCursor{GroupKey: groupKey})
+	return EncodeQuotaCursor(QuotaCursor{
+		GroupKey:  groupKey,
+		SortState: "known",
+		OrderHow:  "asc",
+		Mode:      "grouped",
+	})
 }

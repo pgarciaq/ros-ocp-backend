@@ -28,7 +28,7 @@ type QuotaRecommendationDetailResponse struct {
 	RiskLevel           string                                     `json:"risk_level"`
 	HeadroomBasisPoints int                                        `json:"headroom_basis_points"`
 	QuotaHard           *QuotaResourceValues                       `json:"quota_hard,omitempty"`
-	QuotaUsed           *QuotaResourceValues                       `json:"quota_used,omitempty"`
+	QuotaUsed           *QuotaUsed                                 `json:"quota_used,omitempty"`
 	QuotaRecommended    *QuotaResourceValues                       `json:"quota_recommended,omitempty"`
 	Utilization         *QuotaUtilizationPercents                  `json:"utilization,omitempty"`
 	CapacityFreed       *QuotaCapacityFreedResponse                `json:"capacity_freed,omitempty"`
@@ -47,7 +47,7 @@ type ClusterQuotaRecommendationDetailResponse struct {
 	RecommendationType string                                        `json:"recommendation_type"`
 	RiskLevel          string                                        `json:"risk_level"`
 	QuotaHard          *ClusterQuotaResourceValues                   `json:"quota_hard,omitempty"`
-	QuotaUsed          *ClusterQuotaResourceValues                   `json:"quota_used,omitempty"`
+	QuotaUsed          *QuotaUsed                                    `json:"quota_used,omitempty"`
 	QuotaRecommended   *ClusterQuotaResourceValues                   `json:"quota_recommended,omitempty"`
 	Utilization        *ClusterQuotaUtilizationPercents              `json:"utilization,omitempty"`
 	CapacityFreed      *QuotaCapacityFreedResponse                   `json:"capacity_freed,omitempty"`
@@ -175,6 +175,7 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 			cpu_freed_millicores, memory_freed_bytes,
 			storage_freed_bytes, pods_freed,
 			estimated_savings_cents, currency, notification_codes, last_observed_at,
+			used_semantics, used_input_mask, capacity_complete,
 			expl_headroom_bp, expl_container_cpu_sum_mc, expl_container_mem_sum_bytes,
 			expl_signal_c_cpu_used_mc, expl_max_utilization_bp, expl_risk_level, expl_recommendation_reason
 		FROM quota_recommendation_sets
@@ -186,8 +187,6 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 	} else {
 		query += ` ORDER BY quota_name LIMIT 1`
 	}
-
-	storedCurrency := fetchClusterCurrency(ctx, orgID, id.clusterUUID)
 
 	row := pool.QueryRow(ctx, query, args...)
 	item, codes, headroomBP, expl, err := scanQuotaDetailRow(row)
@@ -209,6 +208,21 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 	if projErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": projErr.Error()})
 	}
+	storedCurrency := costdata.DefaultCurrency
+	currencyLoaded := false
+	var loadCurrency quotaCurrencyLoader
+	if projection.reproject {
+		loadCurrency = func() string {
+			if !currencyLoaded {
+				storedCurrency = fetchClusterCurrency(ctx, orgID, id.clusterUUID)
+				currencyLoaded = true
+			}
+			return storedCurrency
+		}
+	} else {
+		storedCurrency = fetchClusterCurrency(ctx, orgID, id.clusterUUID)
+		currencyLoaded = true
+	}
 	if projection.reproject {
 		cfg, cfgErr := engine.ResolveQuotaRecConfig(ctx, pool, orgID)
 		if cfgErr != nil {
@@ -218,7 +232,7 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 				"message": "unable to resolve quota settings",
 			})
 		}
-		reprojected, reprojErr := applyQuotaListReprojection(ctx, pool, orgID, cfg, projection, []QuotaRecommendationListItem{item}, storedCurrency)
+		reprojected, recs, reprojErr := projectQuotaListItems(ctx, pool, orgID, cfg, projection, []QuotaRecommendationListItem{item}, storedCurrency, loadCurrency, true)
 		if reprojErr != nil {
 			hlog.Errorf("quota detail reprojection failed: %v", reprojErr)
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -227,13 +241,8 @@ func GetQuotaRecommendationDetail(c echo.Context) error {
 			})
 		}
 		item = reprojected[0]
-		snap := namespaceSnapshotFromQuotaListItem(item)
-		aggregates, aggErr := engine.QueryContainerQuotaAggregates(ctx, pool, orgID, id.clusterUUID, projection.term, projection.engine)
-		if aggErr != nil {
-			hlog.Errorf("quota detail aggregate query failed: %v", aggErr)
-		} else {
-			costData := engine.FetchRecommendationCostData(ctx, orgID, id.clusterUUID)
-			rec := engine.ReprojectQuotaRec(orgID, id.clusterUUID, snap, aggregates[item.Namespace], cfg, costData)
+		if len(recs) == 1 {
+			rec := recs[0]
 			expl = quotaExplanationFromRec(rec)
 			codes = rec.NotificationCodes
 			headroomBP = rec.HeadroomBP
@@ -362,13 +371,13 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 			savings_storage_bytes_freed, savings_pods_freed,
 			estimated_savings_cents, notification_codes, namespaces,
 			expl_headroom_bp, expl_ns_quota_cpu_sum_mc, expl_ns_quota_mem_sum_bytes,
-			expl_base_cpu_mc, expl_max_utilization_bp, expl_recommendation_reason
+			expl_base_cpu_mc, expl_max_utilization_bp, expl_recommendation_reason,
+			used_semantics, used_input_mask, capacity_complete
 		FROM cluster_quota_recommendation_sets
 		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND cluster_quota_name = $3`
 
-	storedCurrency := fetchClusterCurrency(ctx, orgID, id.clusterUUID)
 	row := pool.QueryRow(ctx, query, orgID, id.clusterUUID, id.clusterQuotaName)
-	item, codes, expl, err := scanClusterQuotaDetailRow(row, storedCurrency)
+	item, codes, expl, err := scanClusterQuotaDetailRow(row, costdata.DefaultCurrency)
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 		return c.JSON(http.StatusNotFound, echo.Map{
 			"status":  "error",
@@ -387,8 +396,23 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 	if projErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": projErr.Error()})
 	}
+	storedCurrency := costdata.DefaultCurrency
+	currencyLoaded := false
+	var loadCurrency quotaCurrencyLoader
 	if projection.reproject {
-		cfg, cfgErr := engine.ResolveQuotaRecConfig(ctx, pool, orgID)
+		loadCurrency = func() string {
+			if !currencyLoaded {
+				storedCurrency = fetchClusterCurrency(ctx, orgID, id.clusterUUID)
+				currencyLoaded = true
+			}
+			return storedCurrency
+		}
+	} else {
+		storedCurrency = fetchClusterCurrency(ctx, orgID, id.clusterUUID)
+		currencyLoaded = true
+	}
+	if projection.reproject {
+		cfg, cfgErr := engine.ResolveClusterQuotaRecConfig(ctx, pool, orgID)
 		if cfgErr != nil {
 			hlog.Errorf("resolve quota settings: %v", cfgErr)
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -396,7 +420,7 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 				"message": "unable to resolve quota settings",
 			})
 		}
-		reprojected, reprojErr := applyClusterQuotaListReprojection(ctx, pool, orgID, cfg, projection, []ClusterQuotaRecommendationListItem{item}, storedCurrency)
+		reprojected, recs, reprojErr := projectClusterQuotaListItems(ctx, pool, orgID, cfg, projection, []ClusterQuotaRecommendationListItem{item}, storedCurrency, loadCurrency, true)
 		if reprojErr != nil {
 			hlog.Errorf("cluster-quota detail reprojection failed: %v", reprojErr)
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{
@@ -405,15 +429,8 @@ func GetClusterQuotaRecommendationDetail(c echo.Context) error {
 			})
 		}
 		item = reprojected[0]
-		snap := clusterQuotaSnapshotFromListItem(item)
-		nsAgg, aggErr := engine.QueryReprojectedNamespaceQuotaAggregateForNamespaces(
-			ctx, pool, orgID, id.clusterUUID, item.Namespaces, projection.term, projection.engine, cfg,
-		)
-		if aggErr != nil {
-			hlog.Errorf("cluster-quota detail aggregate query failed: %v", aggErr)
-		} else {
-			costData := engine.FetchRecommendationCostData(ctx, orgID, id.clusterUUID)
-			rec := engine.ReprojectClusterQuotaRec(orgID, id.clusterUUID, snap, nsAgg, cfg, costData)
+		if len(recs) == 1 {
+			rec := recs[0]
 			expl = clusterQuotaExplanationFromRec(rec)
 			codes = rec.NotificationCodes
 		}
@@ -481,6 +498,8 @@ func scanQuotaDetailRow(rows quotaDetailRowScanner) (QuotaRecommendationListItem
 	var savings sql.NullInt64
 	var currency string
 	var lastObserved sql.NullTime
+	var usedSemantics, usedInputMask int16
+	var capacityComplete bool
 	var explHeadroom, explMaxUtil sql.NullInt32
 	var explCPUSum, explMemSum, explSignalC sql.NullInt64
 	var explRisk, explReason sql.NullString
@@ -496,18 +515,30 @@ func scanQuotaDetailRow(rows quotaDetailRowScanner) (QuotaRecommendationListItem
 		&storageUtil, &podsUtil,
 		&cpuFreed, &memFreed, &storageFreed, &podsFreed,
 		&savings, &currency, &codes, &lastObserved,
+		&usedSemantics, &usedInputMask, &capacityComplete,
 		&explHeadroom, &explCPUSum, &explMemSum, &explSignalC, &explMaxUtil, &explRisk, &explReason,
 	)
 	if err != nil {
 		return item, nil, 0, nil, err
 	}
 
+	item.rawUsedSemantics = usedSemantics
+	item.rawUsedInputMask = usedInputMask
+	item.rawCapacityComplete = capacityComplete
 	item.QuotaHard = quotaValuesFromNullExtended(cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard)
-	item.QuotaUsed = quotaValuesFromNullExtended(cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed)
+	item.QuotaUsed = quotaUsedFromStored(usedSemantics, usedInputMask,
+		[6]sql.NullInt64{cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard},
+		[6]sql.NullInt64{cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed},
+	)
 	item.QuotaRecommended = quotaValuesFromNullExtended(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)
 	item.Utilization = quotaUtilFromNullBP(cpuReqUtil, cpuLimUtil, memReqUtil, memLimUtil, storageUtil, podsUtil)
-	item.CapacityFreed = quotaCapacityFreedFromNull(cpuFreed, memFreed, storageFreed, podsFreed)
-	if savings.Valid {
+	publicComplete := quotaPublicCompleteFromStored(usedSemantics, capacityComplete, item.QuotaUsed)
+	item.CapacityFreed = quotaCapacityFreedFromStored(
+		usedSemantics, cpuFreed, memFreed, storageFreed, podsFreed, capacityComplete, item.QuotaUsed,
+	)
+	// D7: incomplete public inputs make a recalculated zero unknown, not an
+	// observed zero. Legacy rows need the marker-aware gate too.
+	if savings.Valid && publicComplete {
 		item.EstimatedSavings = money.FormatCentsToAmountPtr(&savings.Int64, currency)
 	}
 	if lastObserved.Valid {
@@ -539,6 +570,8 @@ func scanClusterQuotaDetailRow(rows clusterQuotaRowScanner, currency string) (Cl
 	var explHeadroom, explMaxUtil sql.NullInt32
 	var explCPUSum, explMemSum, explBaseCPU sql.NullInt64
 	var explReason sql.NullString
+	var usedSemantics, usedInputMask int16
+	var capacityComplete bool
 
 	err := rows.Scan(
 		&item.ClusterUUID, &item.ClusterQuotaName, &item.RecommendationType, &item.RiskLevel,
@@ -550,18 +583,29 @@ func scanClusterQuotaDetailRow(rows clusterQuotaRowScanner, currency string) (Cl
 		&cpuReqUtil, &memReqUtil, &storageUtil, &podsUtil,
 		&cpuMillicoresFreed, &memFreed, &storageFreed, &podsFreed, &savings, &codes, &namespacesRaw,
 		&explHeadroom, &explCPUSum, &explMemSum, &explBaseCPU, &explMaxUtil, &explReason,
+		&usedSemantics, &usedInputMask, &capacityComplete,
 	)
 	if err != nil {
 		return item, nil, nil, err
 	}
 
+	item.rawUsedSemantics = usedSemantics
+	item.rawUsedInputMask = usedInputMask
+	item.rawCapacityComplete = capacityComplete
 	item.QuotaHard = clusterQuotaValuesFromNull(cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard)
-	item.QuotaUsed = clusterQuotaValuesFromNull(cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed)
+	item.QuotaUsed = quotaUsedFromStored(usedSemantics, usedInputMask,
+		[6]sql.NullInt64{cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard},
+		[6]sql.NullInt64{cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed},
+	)
 	item.QuotaRecommended = clusterQuotaValuesFromNull(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)
 	item.Utilization = clusterQuotaUtilFromNull(cpuReqUtil, memReqUtil, storageUtil, podsUtil)
 	// #1224: serve the stored unit (millicores); conversion is the consumer's.
-	item.CapacityFreed = quotaCapacityFreedFromNull(cpuMillicoresFreed, memFreed, storageFreed, podsFreed)
-	if savings.Valid && savings.Int64 > 0 {
+	// #1233 D7: complete optional storage/pods zeroes remain explicit.
+	publicComplete := quotaPublicCompleteFromStored(usedSemantics, capacityComplete, item.QuotaUsed)
+	item.CapacityFreed = quotaCapacityFreedFromStored(
+		usedSemantics, cpuMillicoresFreed, memFreed, storageFreed, podsFreed, capacityComplete, item.QuotaUsed,
+	)
+	if savings.Valid && publicComplete {
 		item.EstimatedSavings = money.FormatCentsToAmountPtr(&savings.Int64, currency)
 	}
 	item.Namespaces = clusterQuotaNamespacesFromDB(namespacesRaw)

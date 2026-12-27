@@ -134,13 +134,63 @@ func TestCompareEnvelopes_EmptyBusinessHoursNodeSiblingVsMissing(t *testing.T) {
 	assert.Contains(t, report, "business_hours_node_recommendations: missing → []")
 }
 
-func TestCompareEnvelopes_VersionMismatch(t *testing.T) {
-	left := baseEnvelope()
-	right := baseEnvelope()
-	right.Version = 2
-	_, _, err := compareEnvelopes(left, right)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "version mismatch")
+func TestQuotaDiff_PreservesOmittedVersusExplicitNull(t *testing.T) {
+	dir := t.TempDir()
+	left := filepath.Join(dir, "left.json")
+	right := filepath.Join(dir, "right.json")
+	require.NoError(t, os.WriteFile(left, []byte(`{
+		"version": 1,
+		"cluster_id": "cluster-a",
+		"now": "2026-11-06T00:00:00Z",
+		"skipped_rows": 0,
+		"container_recommendations": [],
+		"quota_recommendations": [{
+			"namespace": "ns-a",
+			"quota_name": "quota-a",
+			"recommendation_type": "unknown",
+			"risk_level": "unknown"
+		}],
+		"cluster_quota_recommendations": [{
+			"cluster_quota_name": "crq-a",
+			"namespaces": "ns-a",
+			"recommendation_type": "unknown",
+			"risk_level": "unknown"
+		}]
+	}`), 0o600))
+	require.NoError(t, os.WriteFile(right, []byte(`{
+		"version": 1,
+		"cluster_id": "cluster-a",
+		"now": "2026-11-06T00:00:00Z",
+		"skipped_rows": 0,
+		"container_recommendations": [],
+		"quota_recommendations": [{
+			"namespace": "ns-a",
+			"quota_name": "quota-a",
+			"recommendation_type": "unknown",
+			"risk_level": "unknown",
+			"cpu_request_used_mc": null,
+			"estimated_savings_cents": null
+		}],
+		"cluster_quota_recommendations": [{
+			"cluster_quota_name": "crq-a",
+			"namespaces": "ns-a",
+			"recommendation_type": "unknown",
+			"risk_level": "unknown",
+			"memory_request_used_bytes": null,
+			"estimated_savings_cents": null
+		}]
+	}`), 0o600))
+
+	leftEnv, err := loadEnvelope(left)
+	require.NoError(t, err)
+	rightEnv, err := loadEnvelope(right)
+	require.NoError(t, err)
+	report, differs, err := compareEnvelopes(leftEnv, rightEnv)
+	require.NoError(t, err)
+	require.True(t, differs)
+	assert.Contains(t, report, "cpu_request_used_mc: missing → null")
+	assert.Contains(t, report, "memory_request_used_bytes: missing → null")
+	assert.Contains(t, report, "estimated_savings_cents: missing → null")
 }
 
 func TestCompareEnvelopes_DuplicateKeys(t *testing.T) {

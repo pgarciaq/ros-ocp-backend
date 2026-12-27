@@ -6,6 +6,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgfence"
 )
 
 func requireOrgCluster(orgID, clusterUUID string) error {
@@ -57,6 +59,28 @@ func withWriteTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit digest tx: %w", err)
+	}
+	return nil
+}
+
+// withQuotaWriteTx is the presence-aware digest write boundary. The fence is
+// proved inside the transaction before any DML and the attestation is
+// transaction-local, so it cannot leak to another caller of the same pooled
+// session. ErrFenceInactive is returned unwrapped for errors.Is callers.
+func withQuotaWriteTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin quota digest tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := pgfence.RequireActiveTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit quota digest tx: %w", err)
 	}
 	return nil
 }

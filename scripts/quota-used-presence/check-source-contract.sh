@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# Slice 1 #1233 source-contract guard.
+# Final #1233 source-contract guard.
 #
-# Validates the tolerant consumer contract that can land before the backend
-# semantics activate:
-#   * current pre-Slice-2 OpenAPI (QuotaResourceValues family, optional
-#     history current_used) is accepted; the future QuotaUsed/required-null
-#     shape is also accepted;
+# Validates the public artifacts that carry activated presence semantics:
+#   * the strict QuotaUsed OpenAPI shape, unknown enums, required-null
+#     history current_used, and explanation reason enums;
 #   * UI types/history helpers preserve omitted/null/zero;
-#   * IQE shared validators accept legacy omission and unknown enums while
-#     strict post-activation checks remain deferred to Task 11.
+#   * IQE shared validators and frozen manifest keep the strict contract.
 #
 # Missing roots, files, or the frozen manifest are hard failures (never
 # WARN + exit 0). Behavioral coverage lives in the Go, Jest, and IQE suites.
@@ -91,7 +88,7 @@ for module in ("test_quota_used_presence", "test_cluster_quota_used_presence"):
             f"FAIL: frozen IQE manifest must contain 7 tests for {module}, found {count}"
         )
 
-# --- OpenAPI: accept current pre-Slice-2 and future Slice 2 shapes ---------
+# --- OpenAPI: strict activated presence contract ---------------------------
 spec = json.loads(openapi_path.read_text())
 schemas = spec.get("components", {}).get("schemas", {})
 used_fields = {
@@ -102,21 +99,17 @@ used_fields = {
     "storage_request_bytes",
     "pods",
 }
-resource_schema_names = ["QuotaResourceValues", "ClusterQuotaResourceValues"]
-if "QuotaUsed" in schemas:
-    resource_schema_names.append("QuotaUsed")
-for name in resource_schema_names:
-    schema = schemas.get(name)
-    if schema is None:
-        raise SystemExit(f"FAIL: OpenAPI schema {name} missing")
-    properties = schema.get("properties", {})
-    if set(properties) != used_fields:
-        raise SystemExit(f"FAIL: {name} property set drifted: {sorted(properties)}")
-    for field, prop in properties.items():
-        if prop.get("nullable") is not True:
-            raise SystemExit(f"FAIL: {name}.{field} must remain nullable for unknown presence")
-    if "required" in schema:
-        raise SystemExit(f"FAIL: {name} members must be omittable when not applicable")
+quota_used = schemas.get("QuotaUsed")
+if quota_used is None:
+    raise SystemExit("FAIL: OpenAPI schema QuotaUsed missing")
+properties = quota_used.get("properties", {})
+if set(properties) != used_fields:
+    raise SystemExit(f"FAIL: QuotaUsed property set drifted: {sorted(properties)}")
+if quota_used.get("required"):
+    raise SystemExit("FAIL: QuotaUsed members must be omittable when not applicable")
+for field, prop in properties.items():
+    if prop.get("nullable") is not True:
+        raise SystemExit(f"FAIL: QuotaUsed.{field} must be nullable for unknown presence")
 
 for name in (
     "QuotaRecommendation",
@@ -133,19 +126,12 @@ for name in (
     if "quota_used" in schema.get("required", []):
         raise SystemExit(f"FAIL: {name}.quota_used must be omittable when not applicable")
     ref = props["quota_used"].get("$ref", "")
-    if ref and ref.rsplit("/", 1)[-1] not in {
-        "QuotaUsed",
-        "QuotaResourceValues",
-        "ClusterQuotaResourceValues",
-    }:
-        raise SystemExit(f"FAIL: {name}.quota_used has unexpected schema ref {ref!r}")
+    if ref != "#/components/schemas/QuotaUsed":
+        raise SystemExit(f"FAIL: {name}.quota_used must use QuotaUsed, found {ref!r}")
     for field in ("recommendation_type", "risk_level"):
         enum = props.get(field, {}).get("enum")
-        if enum is not None and "unknown" not in enum:
-            raise SystemExit(
-                f"FAIL: {name}.{field} enum excludes unknown; Slice 1 tolerates "
-                "the pre-Slice-2 free-form field but not a closed legacy enum"
-            )
+        if not isinstance(enum, list) or "unknown" not in enum:
+            raise SystemExit(f"FAIL: {name}.{field} must be a closed enum containing unknown")
 
 history = schemas.get("QuotaRecommendationHistoryEntry")
 if history is None:
@@ -155,8 +141,41 @@ if current_used is None:
     raise SystemExit("FAIL: history current_used property missing")
 if current_used.get("nullable") is not True:
     raise SystemExit("FAIL: history current_used must be nullable")
-# Slice 1 deliberately accepts both optional (current omitempty) and required
-# (post-activation) current_used; Task 6 tightens this.
+if "current_used" not in history.get("required", []):
+    raise SystemExit("FAIL: history current_used must always be emitted")
+for field in ("recommendation_type", "risk_level"):
+    enum = history.get("properties", {}).get(field, {}).get("enum")
+    if not isinstance(enum, list) or "unknown" not in enum:
+        raise SystemExit(f"FAIL: history {field} must be a closed enum containing unknown")
+
+for name in ("QuotaExplanationAPI", "ClusterQuotaExplanationAPI"):
+    reason = schemas.get(name, {}).get("properties", {}).get("recommendation_reason", {})
+    enum = reason.get("enum")
+    if not isinstance(enum, list):
+        raise SystemExit(f"FAIL: {name}.recommendation_reason must be an enum")
+    for token in ("used_unknown", "object_count_used_unknown"):
+        if token not in enum:
+            raise SystemExit(f"FAIL: {name}.recommendation_reason lacks {token}")
+
+for path_name in (
+    "/recommendations/openshift/quota",
+    "/recommendations/openshift/cluster-quota",
+):
+    operation = spec.get("paths", {}).get(path_name, {}).get("get")
+    if operation is None:
+        raise SystemExit(f"FAIL: OpenAPI path {path_name} GET missing")
+    params = {
+        param.get("name"): param
+        for param in operation.get("parameters", [])
+        if isinstance(param, dict)
+    }
+    for param_name in ("filter[recommendation_type]", "filter[risk_level]"):
+        param = params.get(param_name)
+        if param is None:
+            raise SystemExit(f"FAIL: {path_name} {param_name} parameter missing")
+        enum = param.get("schema", {}).get("enum")
+        if not isinstance(enum, list) or "unknown" not in enum:
+            raise SystemExit(f"FAIL: {path_name} {param_name} must be a closed enum containing unknown")
 
 # --- UI: tolerant optional/null types and no zero coercion -----------------
 ui_types = ui / "apps/koku-ui-ros/src/api/ros/recommendations.ts"
@@ -297,7 +316,7 @@ for base in (root / "docs-site", root / "docs", iqe, pathlib.Path(sys.argv[2]).p
             raise SystemExit(f"FAIL: {path} invents filter[utilization]; use order_by=utilization")
 
 print(
-    "source contract OK: Slice 1 tolerant OpenAPI, UI, IQE validators, "
-    "frozen 14-ID manifest, and checker artifacts are present"
+    "source contract OK: strict QuotaUsed OpenAPI, unknown enums/reasons, "
+    "UI, IQE validators, frozen 14-ID manifest, and checker artifacts are present"
 )
 PY

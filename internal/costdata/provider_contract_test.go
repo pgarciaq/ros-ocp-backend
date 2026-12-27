@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,6 +171,36 @@ func TestKokuEffectiveRatesContract_EmptyResponse(t *testing.T) {
 	assert.Equal(t, "empty-cluster", data.ClusterID)
 	assert.Empty(t, data.ConfiguredRates)
 	assert.Empty(t, data.Namespaces)
+}
+
+// TestHTTPCostDataProviderFreshBypassesCache proves strict consumers can
+// revalidate upstream state instead of accepting a cached success across a
+// reviewed dry-run/apply boundary.
+func TestHTTPCostDataProviderFreshBypassesCache(t *testing.T) {
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"cluster_id":"cache-bypass","money_scale":"microcents",
+			"configured_rates":{},"namespace_aggregates":{}
+		}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	provider := costdata.NewHTTPCostDataProvider(srv.URL, 5*time.Second)
+	ctx := context.Background()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	for i := 0; i < 2; i++ {
+		_, err := provider.GetEffectiveRates(ctx, "fresh-org", "cache-bypass", start, end)
+		require.NoError(t, err)
+	}
+	require.Equal(t, int32(1), atomic.LoadInt32(&calls), "ordinary reads may share the cache")
+
+	_, err := provider.GetEffectiveRatesFresh(ctx, "fresh-org", "cache-bypass", start, end)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), atomic.LoadInt32(&calls), "strict reads must revalidate upstream")
 }
 
 func TestKokuEffectiveRatesContract_ServerTimeout(t *testing.T) {

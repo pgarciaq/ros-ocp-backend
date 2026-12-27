@@ -9,10 +9,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v4"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
+	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 	"github.com/redhatinsights/ros-ocp-backend/internal/notifications"
+	libquota "github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 type quotaProjectionParams struct {
@@ -52,6 +54,11 @@ func resolveQuotaListProjection(c echo.Context) (quotaProjectionParams, error) {
 	}, nil
 }
 
+// quotaCurrencyLoader resolves the request's stored currency only when a
+// real (non-repair) reprojection actually needs it. Missing-authority and
+// no-hard rows are synthetic repairs and must not trigger cost/currency I/O.
+type quotaCurrencyLoader func() string
+
 func applyQuotaListReprojection(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -60,9 +67,32 @@ func applyQuotaListReprojection(
 	projection quotaProjectionParams,
 	items []QuotaRecommendationListItem,
 	currency string,
+	loadCurrency quotaCurrencyLoader,
 ) ([]QuotaRecommendationListItem, error) {
+	out, _, err := projectQuotaListItems(ctx, pool, orgID, cfg, projection, items, currency, loadCurrency, false)
+	return out, err
+}
+
+// projectQuotaListItems reprojects from authoritative digest operands. When
+// withRecs is true it also returns the exact rec used for each changed item,
+// so detail does not have to reconstruct a lossy snapshot from its DTO.
+func projectQuotaListItems(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	cfg engine.QuotaRecConfig,
+	projection quotaProjectionParams,
+	items []QuotaRecommendationListItem,
+	currency string,
+	loadCurrency quotaCurrencyLoader,
+	withRecs bool,
+) ([]QuotaRecommendationListItem, []engine.QuotaRec, error) {
 	if !projection.reproject || len(items) == 0 {
-		return items, nil
+		return items, nil, nil
+	}
+	currencyLoaded := loadCurrency == nil
+	if loadCurrency == nil {
+		loadCurrency = func() string { return currency }
 	}
 
 	byCluster := make(map[string][]int)
@@ -75,22 +105,72 @@ func applyQuotaListReprojection(
 
 	out := make([]QuotaRecommendationListItem, len(items))
 	copy(out, items)
+	var recs []engine.QuotaRec
+	if withRecs {
+		recs = make([]engine.QuotaRec, len(items))
+	}
 
 	for clusterUUID, indexes := range byCluster {
-		aggregates, err := engine.QueryContainerQuotaAggregates(ctx, pool, orgID, clusterUUID, projection.term, projection.engine)
-		if err != nil {
-			return nil, err
+		namespaceSet := make(map[string]struct{}, len(indexes))
+		for _, idx := range indexes {
+			namespaceSet[out[idx].Namespace] = struct{}{}
 		}
-		costData := engine.FetchRecommendationCostData(ctx, orgID, clusterUUID)
+		roster := libquota.NamespaceRoster{Names: make([]string, 0, len(namespaceSet))}
+		for namespace := range namespaceSet {
+			roster.Names = append(roster.Names, namespace)
+		}
+		snapshots, err := engine.QueryNamespaceQuotaSnapshotsForNamespaces(ctx, pool, orgID, clusterUUID, roster)
+		if err != nil {
+			return nil, nil, err
+		}
+		byKey := make(map[string]engine.NamespaceQuotaSnapshot, len(snapshots))
+		hasAuthoritativeHard := false
+		for _, snap := range snapshots {
+			byKey[snap.Namespace+"\x00"+snap.QuotaName] = snap
+			hasAuthoritativeHard = hasAuthoritativeHard || snap.HasHardLimits()
+		}
+
+		// Missing and no-hard rows are synthetic repairs: they must not query
+		// container aggregates, fetch cost data, or price stale state.
+		var aggregates map[string]engine.ContainerQuotaAggregate
+		if hasAuthoritativeHard {
+			aggregates, err = engine.QueryContainerQuotaAggregates(ctx, pool, orgID, clusterUUID, projection.term, projection.engine)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		costLoaded := false
+		var costData *costdata.ClusterCostData
 		for _, idx := range indexes {
 			item := out[idx]
-			snap := namespaceSnapshotFromQuotaListItem(item)
-			rec := engine.ReprojectQuotaRec(orgID, clusterUUID, snap, aggregates[item.Namespace], cfg, costData)
+			snap, ok := byKey[item.Namespace+"\x00"+item.QuotaName]
+			var rec engine.QuotaRec
+			switch {
+			case !ok:
+				rec = engine.RepairNamespaceQuotaMissingAuthority(
+					orgID, clusterUUID, namespaceCurrentStateFromItem(item), cfg,
+				)
+			case !snap.HasHardLimits():
+				rec = engine.RepairNamespaceQuotaNoHard(orgID, clusterUUID, snap, cfg)
+			default:
+				if !currencyLoaded {
+					currency = loadCurrency()
+					currencyLoaded = true
+				}
+				if !costLoaded {
+					costData = engine.FetchRecommendationCostData(ctx, orgID, clusterUUID)
+					costLoaded = true
+				}
+				rec = engine.ReprojectQuotaRec(orgID, clusterUUID, snap, aggregates[item.Namespace], cfg, costData)
+			}
 			rec.Currency = currency
+			if withRecs {
+				recs[idx] = rec
+			}
 			out[idx] = quotaListItemFromRec(item, rec)
 		}
 	}
-	return out, nil
+	return out, recs, nil
 }
 
 func applyClusterQuotaListReprojection(
@@ -101,9 +181,31 @@ func applyClusterQuotaListReprojection(
 	projection quotaProjectionParams,
 	items []ClusterQuotaRecommendationListItem,
 	currency string,
+	loadCurrency quotaCurrencyLoader,
 ) ([]ClusterQuotaRecommendationListItem, error) {
+	out, _, err := projectClusterQuotaListItems(ctx, pool, orgID, cfg, projection, items, currency, loadCurrency, false)
+	return out, err
+}
+
+// projectClusterQuotaListItems is the cluster-grain counterpart of
+// projectQuotaListItems. The recs slice is populated only on request.
+func projectClusterQuotaListItems(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID string,
+	cfg engine.QuotaRecConfig,
+	projection quotaProjectionParams,
+	items []ClusterQuotaRecommendationListItem,
+	currency string,
+	loadCurrency quotaCurrencyLoader,
+	withRecs bool,
+) ([]ClusterQuotaRecommendationListItem, []engine.ClusterQuotaRec, error) {
 	if !projection.reproject || len(items) == 0 {
-		return items, nil
+		return items, nil, nil
+	}
+	currencyLoaded := loadCurrency == nil
+	if loadCurrency == nil {
+		loadCurrency = func() string { return currency }
 	}
 
 	byCluster := make(map[string][]int)
@@ -116,118 +218,153 @@ func applyClusterQuotaListReprojection(
 
 	out := make([]ClusterQuotaRecommendationListItem, len(items))
 	copy(out, items)
+	var recs []engine.ClusterQuotaRec
+	if withRecs {
+		recs = make([]engine.ClusterQuotaRec, len(items))
+	}
 
 	for clusterUUID, indexes := range byCluster {
-		nsSet := make(map[string]struct{})
-		for _, idx := range indexes {
-			for _, ns := range items[idx].Namespaces {
-				nsSet[ns] = struct{}{}
-			}
-		}
-		allNamespaces := make([]string, 0, len(nsSet))
-		for ns := range nsSet {
-			allNamespaces = append(allNamespaces, ns)
-		}
-
-		containerAggs, err := engine.QueryContainerQuotaAggregates(ctx, pool, orgID, clusterUUID, projection.term, projection.engine)
+		snapshots, err := engine.QueryLatestClusterQuotaSnapshots(ctx, pool, orgID, clusterUUID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		snapshots, err := engine.QueryNamespaceQuotaSnapshotsForNamespaces(ctx, pool, orgID, clusterUUID, allNamespaces)
-		if err != nil {
-			return nil, err
-		}
-		snapByNS := make(map[string][]engine.NamespaceQuotaSnapshot, len(snapshots))
+		snapByName := make(map[string]engine.ClusterQuotaSnapshot, len(snapshots))
 		for _, snap := range snapshots {
-			snapByNS[snap.Namespace] = append(snapByNS[snap.Namespace], snap)
+			snapByName[snap.ClusterQuotaName] = snap
 		}
-		costData := engine.FetchRecommendationCostData(ctx, orgID, clusterUUID)
+		aggByRoster := make(map[string]engine.NamespaceQuotaClusterAggregate)
+		costLoaded := false
+		var costData *costdata.ClusterCostData
 
 		for _, idx := range indexes {
 			item := out[idx]
-			var nsAgg engine.NamespaceQuotaClusterAggregate
-			for _, ns := range item.Namespaces {
-				for _, snap := range snapByNS[ns] {
-					rec := engine.ComputeQuotaRecommendation(orgID, clusterUUID, snap, containerAggs[snap.Namespace], cfg)
-					nsAgg.CPURequestRecommendedMC += rec.Recommended.CPURequestMillicores
-					nsAgg.CPULimitRecommendedMC += rec.Recommended.CPULimitMillicores
-					nsAgg.MemoryRequestRecommendedBytes += rec.Recommended.MemoryRequestBytes
-					nsAgg.MemoryLimitRecommendedBytes += rec.Recommended.MemoryLimitBytes
+			snap, ok := snapByName[item.ClusterQuotaName]
+			var rec engine.ClusterQuotaRec
+			switch {
+			case !ok:
+				// No authoritative cluster digest means no authoritative roster or
+				// operands; repair from the stored current row. In particular, do
+				// not call ReprojectClusterQuotaRec on a zero snapshot.
+				rec = engine.RepairClusterQuotaMissingAuthority(
+					orgID, clusterUUID, clusterCurrentStateFromItem(item), cfg,
+				)
+			case !snap.HasHardLimits():
+				rec = engine.RepairClusterQuotaNoHard(orgID, clusterUUID, snap, cfg)
+			default:
+				if !currencyLoaded {
+					currency = loadCurrency()
+					currencyLoaded = true
 				}
+				roster := libquota.ParseNamespaceRoster(snap.Namespaces)
+				rosterKey := snap.Namespaces
+				nsAgg, cached := aggByRoster[rosterKey]
+				if !cached {
+					nsAgg, err = engine.QueryReprojectedNamespaceQuotaAggregateForNamespaces(
+						ctx, pool, orgID, clusterUUID, roster, projection.term, projection.engine, cfg,
+					)
+					if err != nil {
+						return nil, nil, err
+					}
+					aggByRoster[rosterKey] = nsAgg
+				}
+				if !costLoaded {
+					costData = engine.FetchRecommendationCostData(ctx, orgID, clusterUUID)
+					costLoaded = true
+				}
+				rec = engine.ReprojectClusterQuotaRec(orgID, clusterUUID, snap, nsAgg, cfg, costData)
 			}
-			snap := clusterQuotaSnapshotFromListItem(item)
-			rec := engine.ReprojectClusterQuotaRec(orgID, clusterUUID, snap, nsAgg, cfg, costData)
+			if withRecs {
+				recs[idx] = rec
+			}
 			out[idx] = clusterQuotaListItemFromRec(item, rec, currency)
 		}
 	}
-	return out, nil
+	return out, recs, nil
 }
 
-func namespaceSnapshotFromQuotaListItem(item QuotaRecommendationListItem) engine.NamespaceQuotaSnapshot {
-	snap := engine.NamespaceQuotaSnapshot{
-		Namespace: item.Namespace,
-		QuotaName: item.QuotaName,
+// namespaceCurrentStateFromItem reconstructs the stored current-row operands
+// needed by the shared T4 fail-closed repair builders. The list/detail scan
+// keeps the raw presence marker and mask precisely so an absent authoritative
+// digest cannot turn into a synthetic all-zero snapshot.
+func namespaceCurrentStateFromItem(item QuotaRecommendationListItem) engine.NamespaceQuotaCurrentState {
+	semantics := libquota.UsedSemantics(item.rawUsedSemantics)
+	state := engine.NamespaceQuotaCurrentState{
+		EstimatedSavingsCents: item.rawSavingsCents,
 	}
+	s := &state.Snapshot
+	s.Namespace = item.Namespace
+	s.QuotaName = item.QuotaName
+	s.UsedSemantics = semantics
+	s.UsedInput = libquota.UsedInputMaskFromInt16(item.rawUsedInputMask)
 	if item.LastObservedAt != "" {
-		if t, err := time.Parse(time.RFC3339, item.LastObservedAt); err == nil {
-			snap.LastObservedAt = t
-		}
+		s.LastObservedAt, _ = time.Parse(time.RFC3339, item.LastObservedAt)
 	}
-	if item.QuotaHard != nil {
-		snap.CPURequestHardMC = int64Val(item.QuotaHard.CPURequestMillicores)
-		snap.CPULimitHardMC = int64Val(item.QuotaHard.CPULimitMillicores)
-		snap.MemoryRequestHardBytes = int64Val(item.QuotaHard.MemoryRequestBytes)
-		snap.MemoryLimitHardBytes = int64Val(item.QuotaHard.MemoryLimitBytes)
-		snap.StorageRequestHardBytes = int64Val(item.QuotaHard.StorageRequestBytes)
-		snap.PodsHard = int64Val(item.QuotaHard.Pods)
+	if hard := item.QuotaHard; hard != nil {
+		s.CPURequestHardMC = int64Value(hard.CPURequestMillicores)
+		s.CPULimitHardMC = int64Value(hard.CPULimitMillicores)
+		s.MemoryRequestHardBytes = int64Value(hard.MemoryRequestBytes)
+		s.MemoryLimitHardBytes = int64Value(hard.MemoryLimitBytes)
+		s.StorageRequestHardBytes = int64Value(hard.StorageRequestBytes)
+		s.PodsHard = int64Value(hard.Pods)
 	}
-	if item.QuotaUsed != nil {
-		snap.CPURequestUsedMC = int64Val(item.QuotaUsed.CPURequestMillicores)
-		snap.CPULimitUsedMC = int64Val(item.QuotaUsed.CPULimitMillicores)
-		snap.MemoryRequestUsedBytes = int64Val(item.QuotaUsed.MemoryRequestBytes)
-		snap.MemoryLimitUsedBytes = int64Val(item.QuotaUsed.MemoryLimitBytes)
-		snap.StorageRequestUsedBytes = int64Val(item.QuotaUsed.StorageRequestBytes)
-		snap.PodsUsed = int64Val(item.QuotaUsed.Pods)
+	if used := item.QuotaUsed; used != nil {
+		s.CPURequestUsedMC = libquota.UsedFromStored(used.CPURequestMillicores, semantics)
+		s.CPULimitUsedMC = libquota.UsedFromStored(used.CPULimitMillicores, semantics)
+		s.MemoryRequestUsedBytes = libquota.UsedFromStored(used.MemoryRequestBytes, semantics)
+		s.MemoryLimitUsedBytes = libquota.UsedFromStored(used.MemoryLimitBytes, semantics)
+		s.StorageRequestUsedBytes = libquota.UsedFromStored(used.StorageRequestBytes, semantics)
+		s.PodsUsed = libquota.UsedFromStored(used.Pods, semantics)
 	}
-	return snap
+	return state
 }
 
-func clusterQuotaSnapshotFromListItem(item ClusterQuotaRecommendationListItem) engine.ClusterQuotaSnapshot {
-	snap := engine.ClusterQuotaSnapshot{
-		ClusterQuotaName: item.ClusterQuotaName,
-		Namespaces:       strings.Join(item.Namespaces, ","),
+func clusterCurrentStateFromItem(item ClusterQuotaRecommendationListItem) engine.ClusterQuotaCurrentState {
+	semantics := libquota.UsedSemantics(item.rawUsedSemantics)
+	state := engine.ClusterQuotaCurrentState{
+		EstimatedSavingsCents: item.rawSavingsCents,
 	}
-	if item.QuotaHard != nil {
-		snap.CPURequestHardMC = int64Val(item.QuotaHard.CPURequestMillicores)
-		snap.CPULimitHardMC = int64Val(item.QuotaHard.CPULimitMillicores)
-		snap.MemoryRequestHardBytes = int64Val(item.QuotaHard.MemoryRequestBytes)
-		snap.MemoryLimitHardBytes = int64Val(item.QuotaHard.MemoryLimitBytes)
-		snap.StorageRequestHardBytes = int64Val(item.QuotaHard.StorageRequestBytes)
-		snap.PodsHard = int64Val(item.QuotaHard.Pods)
+	s := &state.Snapshot
+	s.ClusterQuotaName = item.ClusterQuotaName
+	s.Namespaces = strings.Join(item.Namespaces, ",")
+	s.UsedSemantics = semantics
+	s.UsedInput = libquota.UsedInputMaskFromInt16(item.rawUsedInputMask)
+	if hard := item.QuotaHard; hard != nil {
+		s.CPURequestHardMC = int64Value(hard.CPURequestMillicores)
+		s.CPULimitHardMC = int64Value(hard.CPULimitMillicores)
+		s.MemoryRequestHardBytes = int64Value(hard.MemoryRequestBytes)
+		s.MemoryLimitHardBytes = int64Value(hard.MemoryLimitBytes)
+		s.StorageRequestHardBytes = int64Value(hard.StorageRequestBytes)
+		s.PodsHard = int64Value(hard.Pods)
 	}
-	if item.QuotaUsed != nil {
-		snap.CPURequestUsedMC = int64Val(item.QuotaUsed.CPURequestMillicores)
-		snap.CPULimitUsedMC = int64Val(item.QuotaUsed.CPULimitMillicores)
-		snap.MemoryRequestUsedBytes = int64Val(item.QuotaUsed.MemoryRequestBytes)
-		snap.MemoryLimitUsedBytes = int64Val(item.QuotaUsed.MemoryLimitBytes)
-		snap.StorageRequestUsedBytes = int64Val(item.QuotaUsed.StorageRequestBytes)
-		snap.PodsUsed = int64Val(item.QuotaUsed.Pods)
+	if used := item.QuotaUsed; used != nil {
+		s.CPURequestUsedMC = libquota.UsedFromStored(used.CPURequestMillicores, semantics)
+		s.CPULimitUsedMC = libquota.UsedFromStored(used.CPULimitMillicores, semantics)
+		s.MemoryRequestUsedBytes = libquota.UsedFromStored(used.MemoryRequestBytes, semantics)
+		s.MemoryLimitUsedBytes = libquota.UsedFromStored(used.MemoryLimitBytes, semantics)
+		s.StorageRequestUsedBytes = libquota.UsedFromStored(used.StorageRequestBytes, semantics)
+		s.PodsUsed = libquota.UsedFromStored(used.Pods, semantics)
 	}
-	return snap
+	return state
+}
+
+func int64Value(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func quotaListItemFromRec(base QuotaRecommendationListItem, rec engine.QuotaRec) QuotaRecommendationListItem {
 	item := base
 	item.RecommendationType = rec.RecommendationType
 	item.RiskLevel = rec.RiskLevel
-	item.QuotaRecommended = quotaResourceValuesFromBundle(rec.Recommended)
+	item.QuotaUsed = quotaUsedFromNamespaceSnapshot(rec.Snapshot)
+	item.QuotaRecommended = quotaResourceValuesFromBundle(rec.Recommended, rec.RecommendedKnown)
 	item.Utilization = quotaUtilFromEngineBP(rec.Utilization)
-	item.CapacityFreed = quotaCapacityFreedFromEngine(rec.CapacityFreed)
-	if rec.EstimatedSavingsCents > 0 {
-		item.EstimatedSavings = money.FormatCentsToAmountPtr(&rec.EstimatedSavingsCents, rec.Currency)
-	} else {
-		item.EstimatedSavings = nil
-	}
+	item.CapacityFreed = quotaCapacityFreedFromEngine(rec.CapacityFreed, rec.CapacityComplete, item.QuotaUsed)
+	// A priced zero is a real savings outcome; an unpriced/ineligible row
+	// has no cents value at all. Do not gate on > 0.
+	item.EstimatedSavings = money.FormatCentsToAmountPtr(rec.PricedSavingsCents(), rec.Currency)
 	item.Notifications = notifications.MapToKruizeFormat(rec.NotificationCodes)
 	return item
 }
@@ -236,14 +373,12 @@ func clusterQuotaListItemFromRec(base ClusterQuotaRecommendationListItem, rec en
 	item := base
 	item.RecommendationType = rec.RecommendationType
 	item.RiskLevel = rec.RiskLevel
-	item.QuotaRecommended = clusterQuotaResourceValuesFromBundle(rec.Recommended, rec.StorageRecommendedBytes, rec.PodsRecommended)
+	item.QuotaUsed = quotaUsedFromClusterSnapshot(rec.Snapshot)
+	item.QuotaRecommended = clusterQuotaResourceValuesFromBundle(rec.Recommended, rec.StorageRecommendedBytes, rec.PodsRecommended, rec.RecommendedKnown)
 	item.Utilization = clusterQuotaUtilFromEngine(rec)
-	item.CapacityFreed = quotaCapacityFreedFromEngine(rec.CapacityFreed)
-	if rec.EstimatedSavingsCents > 0 {
-		item.EstimatedSavings = money.FormatCentsToAmountPtr(&rec.EstimatedSavingsCents, currency)
-	} else {
-		item.EstimatedSavings = nil
-	}
+	item.CapacityFreed = quotaCapacityFreedFromEngine(rec.CapacityFreed, rec.CapacityComplete, item.QuotaUsed)
+	// Priced zero remains an observed result; nil is unpriced/ineligible.
+	item.EstimatedSavings = money.FormatCentsToAmountPtr(rec.PricedSavingsCents(), currency)
 	item.Notifications = notifications.MapToKruizeFormat(rec.NotificationCodes)
 	return item
 }
@@ -252,13 +387,26 @@ func quotaExplanationFromRec(rec engine.QuotaRec) *model.QuotaExplanationAPI {
 	expl := rec.Expl
 	reason := expl.RecommendationReason
 	risk := expl.RiskLevel
+	var riskPtr *string
+	if risk != "" {
+		riskPtr = &risk
+	}
+	// A synthetic repair has no observed explanation operands; its zero
+	// headroom and empty risk are absence, not public zero values. Genuine
+	// formulas keep an explicitly configured zero headroom.
+	var headroom *int32
+	if expl.HeadroomBP != 0 || expl.MaxUtilizationBP != nil ||
+		expl.ContainerCPUSumMC != nil || expl.ContainerMemSumBytes != nil ||
+		expl.SignalCCPUUsedMC != nil {
+		headroom = int32Ptr(expl.HeadroomBP)
+	}
 	return model.BuildQuotaExplanationAPI(
-		int32Ptr(expl.HeadroomBP),
-		int32Ptr(expl.MaxUtilizationBP),
-		int64Ptr(expl.ContainerCPUSumMC),
-		int64Ptr(expl.ContainerMemSumBytes),
-		int64Ptr(expl.SignalCCPUUsedMC),
-		&risk,
+		headroom,
+		expl.MaxUtilizationBP,
+		expl.ContainerCPUSumMC,
+		expl.ContainerMemSumBytes,
+		expl.SignalCCPUUsedMC,
+		riskPtr,
 		&reason,
 	)
 }
@@ -266,40 +414,68 @@ func quotaExplanationFromRec(rec engine.QuotaRec) *model.QuotaExplanationAPI {
 func clusterQuotaExplanationFromRec(rec engine.ClusterQuotaRec) *model.ClusterQuotaExplanationAPI {
 	expl := rec.Expl
 	reason := expl.RecommendationReason
+	var headroom *int32
+	if expl.HeadroomBP != 0 || expl.MaxUtilizationBP != nil ||
+		expl.NSQuotaCPUSumMC != nil || expl.NSQuotaMemSumBytes != nil || expl.BaseCPUMC != nil {
+		headroom = int32Ptr(expl.HeadroomBP)
+	}
 	return model.BuildClusterQuotaExplanationAPI(
-		int32Ptr(expl.HeadroomBP),
-		int32Ptr(expl.MaxUtilizationBP),
-		int64Ptr(expl.NSQuotaCPUSumMC),
-		int64Ptr(expl.NSQuotaMemSumBytes),
-		int64Ptr(expl.BaseCPUMC),
+		headroom,
+		expl.MaxUtilizationBP,
+		expl.NSQuotaCPUSumMC,
+		expl.NSQuotaMemSumBytes,
+		expl.BaseCPUMC,
 		&reason,
 	)
 }
 
-func quotaResourceValuesFromBundle(bundle engine.QuotaResourceBundle) *QuotaResourceValues {
-	return &QuotaResourceValues{
-		CPURequestMillicores: int64PtrAlways(bundle.CPURequestMillicores),
-		CPULimitMillicores:   int64PtrAlways(bundle.CPULimitMillicores),
-		MemoryRequestBytes:   int64PtrAlways(bundle.MemoryRequestBytes),
-		MemoryLimitBytes:     int64PtrAlways(bundle.MemoryLimitBytes),
-		StorageRequestBytes:  int64PtrAlways(bundle.StorageRequestBytes),
-		Pods:                 int64PtrAlways(bundle.Pods),
+func quotaResourceValuesFromBundle(bundle engine.QuotaResourceBundle, known libquota.UsedInputMask) *QuotaResourceValues {
+	out := &QuotaResourceValues{
+		CPURequestMillicores: quotaRecommendedPtr(bundle.CPURequestMillicores, known.Has(libquota.UsedInputCPURequest)),
+		CPULimitMillicores:   quotaRecommendedPtr(bundle.CPULimitMillicores, known.Has(libquota.UsedInputCPULimit)),
+		MemoryRequestBytes:   quotaRecommendedPtr(bundle.MemoryRequestBytes, known.Has(libquota.UsedInputMemoryRequest)),
+		MemoryLimitBytes:     quotaRecommendedPtr(bundle.MemoryLimitBytes, known.Has(libquota.UsedInputMemoryLimit)),
+		StorageRequestBytes:  quotaRecommendedPtr(bundle.StorageRequestBytes, known.Has(libquota.UsedInputStorageRequest)),
+		Pods:                 quotaRecommendedPtr(bundle.Pods, known.Has(libquota.UsedInputPods)),
 	}
+	if out.CPURequestMillicores == nil && out.CPULimitMillicores == nil &&
+		out.MemoryRequestBytes == nil && out.MemoryLimitBytes == nil &&
+		out.StorageRequestBytes == nil && out.Pods == nil {
+		return nil
+	}
+	return out
 }
 
-func clusterQuotaResourceValuesFromBundle(bundle engine.QuotaResourceBundle, storageBytes, pods int64) *ClusterQuotaResourceValues {
-	return &ClusterQuotaResourceValues{
-		CPURequestMillicores: int64PtrAlways(bundle.CPURequestMillicores),
-		CPULimitMillicores:   int64PtrAlways(bundle.CPULimitMillicores),
-		MemoryRequestBytes:   int64PtrAlways(bundle.MemoryRequestBytes),
-		MemoryLimitBytes:     int64PtrAlways(bundle.MemoryLimitBytes),
-		StorageRequestBytes:  int64PtrAlways(storageBytes),
-		Pods:                 int64PtrAlways(pods),
+func clusterQuotaResourceValuesFromBundle(bundle engine.QuotaResourceBundle, storageBytes, pods int64, known libquota.UsedInputMask) *ClusterQuotaResourceValues {
+	out := &ClusterQuotaResourceValues{
+		CPURequestMillicores: quotaRecommendedPtr(bundle.CPURequestMillicores, known.Has(libquota.UsedInputCPURequest)),
+		CPULimitMillicores:   quotaRecommendedPtr(bundle.CPULimitMillicores, known.Has(libquota.UsedInputCPULimit)),
+		MemoryRequestBytes:   quotaRecommendedPtr(bundle.MemoryRequestBytes, known.Has(libquota.UsedInputMemoryRequest)),
+		MemoryLimitBytes:     quotaRecommendedPtr(bundle.MemoryLimitBytes, known.Has(libquota.UsedInputMemoryLimit)),
+		StorageRequestBytes:  quotaRecommendedPtr(storageBytes, known.Has(libquota.UsedInputStorageRequest)),
+		Pods:                 quotaRecommendedPtr(pods, known.Has(libquota.UsedInputPods)),
 	}
+	if out.CPURequestMillicores == nil && out.CPULimitMillicores == nil &&
+		out.MemoryRequestBytes == nil && out.MemoryLimitBytes == nil &&
+		out.StorageRequestBytes == nil && out.Pods == nil {
+		return nil
+	}
+	return out
+}
+
+// A recommended resource is emitted only when the formula knows it exactly and
+// the result is non-zero. Unknown and known-zero recommendations are both
+// absent from JSON and empty in CSV; this differs from quota_used, where an
+// observed zero is public and an unknown value is explicit null.
+func quotaRecommendedPtr(value int64, known bool) *int64 {
+	if !known || value == 0 {
+		return nil
+	}
+	return &value
 }
 
 func quotaUtilFromEngineBP(util engine.QuotaUtilizationBP) *QuotaUtilizationPercents {
-	return &QuotaUtilizationPercents{
+	out := &QuotaUtilizationPercents{
 		CPURequestPercent:     bpToPercentPtrFromInt(util.CPURequestBP),
 		CPULimitPercent:       bpToPercentPtrFromInt(util.CPULimitBP),
 		MemoryRequestPercent:  bpToPercentPtrFromInt(util.MemoryRequestBP),
@@ -307,37 +483,35 @@ func quotaUtilFromEngineBP(util engine.QuotaUtilizationBP) *QuotaUtilizationPerc
 		StorageRequestPercent: bpToPercentPtrFromInt(util.StorageRequestBP),
 		PodsPercent:           bpToPercentPtrFromInt(util.PodsBP),
 	}
+	if out.CPURequestPercent == nil && out.CPULimitPercent == nil &&
+		out.MemoryRequestPercent == nil && out.MemoryLimitPercent == nil &&
+		out.StorageRequestPercent == nil && out.PodsPercent == nil {
+		return nil
+	}
+	return out
 }
 
 func clusterQuotaUtilFromEngine(rec engine.ClusterQuotaRec) *ClusterQuotaUtilizationPercents {
-	return &ClusterQuotaUtilizationPercents{
+	out := &ClusterQuotaUtilizationPercents{
 		CPURequestPercent:     intToPercentPtr(rec.UtilizationCPURequestPercent),
 		MemoryRequestPercent:  intToPercentPtr(rec.UtilizationMemoryRequestPercent),
 		StorageRequestPercent: intToPercentPtr(rec.UtilizationStorageRequestPercent),
 		PodsPercent:           intToPercentPtr(rec.UtilizationPodsPercent),
 	}
-}
-
-func quotaCapacityFreedFromEngine(freed engine.QuotaCapacityFreed) *QuotaCapacityFreedResponse {
-	return quotaCapacityFreedFromTotals(freed.CPUMillicores, freed.MemoryBytes, freed.StorageBytes, freed.PodsFreed)
-}
-
-func int64Val(v *int64) int64 {
-	if v == nil {
-		return 0
-	}
-	return *v
-}
-
-func int64PtrAlways(v int64) *int64 {
-	return &v
-}
-
-func int64Ptr(v int64) *int64 {
-	if v == 0 {
+	if out.CPURequestPercent == nil && out.MemoryRequestPercent == nil &&
+		out.StorageRequestPercent == nil && out.PodsPercent == nil {
 		return nil
 	}
-	return &v
+	return out
+}
+
+func quotaCapacityFreedFromEngine(
+	freed engine.QuotaCapacityFreed, publicComplete bool, used *QuotaUsed,
+) *QuotaCapacityFreedResponse {
+	return quotaCapacityFreedFromValues(
+		freed.CPUMillicores, freed.MemoryBytes, freed.StorageBytes, freed.PodsFreed,
+		publicComplete, used,
+	)
 }
 
 func int32Ptr(v int32) *int32 {

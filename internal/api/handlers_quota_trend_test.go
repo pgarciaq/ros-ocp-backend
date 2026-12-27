@@ -16,6 +16,7 @@ import (
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	libquota "github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 const quotaTrendTestNamespace = "quota-trend-ns"
@@ -243,4 +244,94 @@ func TestGetQuotaTrend_NoIdentity(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	app.ServeHTTP(recorder, req)
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+}
+
+// Task 10 D8/D3: a trend point must keep known zero distinct from an
+// ambiguous legacy zero. Marker-1 zero is an observation and serializes as 0;
+// marker-0 zero/NULL and marker-1 NULL serialize as null.
+func TestGetQuotaTrend_PreservesUsedNullVersusKnownZero(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	database.Pool = pool
+	t.Cleanup(func() { database.Pool = nil })
+
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO rh_accounts (id, org_id) VALUES (1, $1) ON CONFLICT DO NOTHING`, testutil.TestOrgID)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO clusters (tenant_id, cluster_uuid, cluster_alias, source_id, last_reported_at)
+		VALUES (1, $1, 'quota-trend-cluster', 'src-1', now()) ON CONFLICT DO NOTHING`, testutil.TestClusterUUID)
+	require.NoError(t, err)
+	quotaID := seedQuotaRecSet(t, ctx)
+
+	baseDate := testutil.BaseDate
+	cpuZero, memZero := int64(0), int64(0)
+	cpuPositive := int64(1234)
+	for _, row := range []testutil.NamespaceQuotaDigestRow{
+		{
+			ReportDate: baseDate, OrgID: testutil.TestOrgID,
+			ClusterUUID: testutil.TestClusterUUID, Namespace: quotaTrendTestNamespace,
+			CPURequestUsed: &cpuZero, MemoryRequestUsed: &memZero,
+		},
+		{
+			ReportDate: baseDate.AddDate(0, 0, 1), OrgID: testutil.TestOrgID,
+			ClusterUUID: testutil.TestClusterUUID, Namespace: quotaTrendTestNamespace,
+			CPURequestUsed: &cpuPositive, MemoryRequestUsed: &memZero,
+		},
+	} {
+		testutil.SeedNamespaceQuotaDigest(t, pool, row)
+	}
+
+	testutil.ActivateQuotaUsedWriterFenceForTest(t, pool)
+	for _, row := range []testutil.NamespaceQuotaDigestRow{
+		{
+			ReportDate: baseDate.AddDate(0, 0, 2), OrgID: testutil.TestOrgID,
+			ClusterUUID: testutil.TestClusterUUID, Namespace: quotaTrendTestNamespace,
+			CPURequestUsed: &cpuZero, MemoryRequestUsed: nil,
+			UsedInputMask: int16(libquota.UsedInputCPURequest),
+		},
+		{
+			ReportDate: baseDate.AddDate(0, 0, 3), OrgID: testutil.TestOrgID,
+			ClusterUUID: testutil.TestClusterUUID, Namespace: quotaTrendTestNamespace,
+			CPURequestUsed: &cpuPositive, MemoryRequestUsed: &memZero,
+			UsedInputMask: int16(libquota.UsedInputCPURequest | libquota.UsedInputMemoryRequest),
+		},
+		{
+			ReportDate: baseDate.AddDate(0, 0, 4), OrgID: testutil.TestOrgID,
+			ClusterUUID: testutil.TestClusterUUID, Namespace: quotaTrendTestNamespace,
+			CPURequestUsed: nil, MemoryRequestUsed: nil,
+		},
+	} {
+		testutil.SeedNamespaceQuotaDigestPresenceV1(t, pool, row)
+	}
+
+	app := setupQuotaTrendTestApp(t)
+	startDate := baseDate.Format("2006-01-02")
+	endDate := baseDate.AddDate(0, 0, 4).Format("2006-01-02")
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/cost-management/v1/recommendations/openshift/quota/"+quotaID+
+			"/trend?start_date="+startDate+"&end_date="+endDate, nil)
+	req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
+	recorder := httptest.NewRecorder()
+	app.ServeHTTP(recorder, req)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	var raw struct {
+		Data []map[string]json.RawMessage `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &raw))
+	require.Len(t, raw.Data, 5)
+	for i, tc := range []struct {
+		cpu string
+		mem string
+	}{
+		{cpu: `null`, mem: `null`}, // legacy zero is ambiguous
+		{cpu: `1234`, mem: `null`}, // legacy positive is known; zero stays unknown
+		{cpu: `0`, mem: `null`},    // presence-v1 observed zero
+		{cpu: `1234`, mem: `0`},    // independent known zero dimensions
+		{cpu: `null`, mem: `null`}, // presence-v1 SQL NULL is unknown
+	} {
+		assert.JSONEq(t, tc.cpu, string(raw.Data[i]["cpu_request_used_millicores"]),
+			"day %d: marker-0 zero/NULL must stay unknown, not become known zero", i)
+		assert.JSONEq(t, tc.mem, string(raw.Data[i]["memory_request_used_bytes"]),
+			"day %d: marker-0 zero/NULL must stay unknown, not become known zero", i)
+	}
 }

@@ -20,8 +20,10 @@ type namespaceWrite struct {
 }
 
 // WriteNamespaceDigests upserts already-computed namespace usage days as all_hours.
-// Hard/used quota columns on daily_namespace_digests are written as 0 (CLI DigestRow
-// does not carry them). Empty grouped is a no-op.
+// Hard quota columns on daily_namespace_digests are written as 0 (CLI DigestRow
+// does not carry them). Quota-used snapshot columns are always SQL NULL: the
+// hidden snapshot is quarantined, and the quota digest tables are the
+// authoritative used source. Empty grouped is a no-op.
 func WriteNamespaceDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[namespace.NamespaceKey][]types.DigestRow) error {
 	return WriteNamespaceDigestsWithSchedule(ctx, pool, orgID, clusterUUID, ScheduleAllHours, grouped)
 }
@@ -124,11 +126,7 @@ func queueNamespaceInsert(batch *pgx.Batch, orgID, clusterUUID, scheduleType str
 				cpu_request_hard_millicores = EXCLUDED.cpu_request_hard_millicores,
 				cpu_limit_hard_millicores = EXCLUDED.cpu_limit_hard_millicores,
 				memory_request_hard_bytes = EXCLUDED.memory_request_hard_bytes,
-				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes,
-				cpu_request_used_millicores = EXCLUDED.cpu_request_used_millicores,
-				cpu_limit_used_millicores = EXCLUDED.cpu_limit_used_millicores,
-				memory_request_used_bytes = EXCLUDED.memory_request_used_bytes,
-				memory_limit_used_bytes = EXCLUDED.memory_limit_used_bytes`,
+				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes`,
 		d.BucketDate.Format("2006-01-02"),
 		orgID, clusterUUID, w.Namespace, scheduleType,
 		d.CPURequestP50MC, d.CPURequestP60MC, d.CPURequestP95MC, d.CPURequestP98MC, d.CPURequestP99MC,
@@ -136,6 +134,8 @@ func queueNamespaceInsert(batch *pgx.Batch, orgID, clusterUUID, scheduleType str
 		d.MemRequestP50KiB, d.MemRequestP60KiB, d.MemRequestP95KiB, d.MemRequestP98KiB, d.MemRequestP99KiB,
 		d.MemUsageP50KiB, d.MemUsageP60KiB, d.MemUsageP95KiB, d.MemUsageP98KiB, d.MemUsageP99KiB, d.MemUsageMaxKiB,
 		d.CPUUsageMeanMC, d.MemUsageMeanKiB, d.SampleCount,
-		int64(0), int64(0), int64(0), int64(0), int64(0), int64(0), int64(0), int64(0),
+		int64(0), int64(0), int64(0), int64(0),
+		// #1233 quarantine: never populate the hidden used snapshot.
+		nil, nil, nil, nil,
 	)
 }

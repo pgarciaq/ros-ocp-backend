@@ -53,6 +53,11 @@ func setupRetentionLivenessListTest(t *testing.T) *echo.Echo {
 		database.Pool = nil
 	})
 
+	// Production plugins include quota retention, which is fenced by the
+	// quota-used writer attestation. These tests exercise the ordinary
+	// post-activation retention path, not the inactive-fence error path.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
+
 	app := echo.New()
 	v1 := app.Group("/api/cost-management/v1")
 	v1.Use(ros_middleware.Identity)

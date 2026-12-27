@@ -1,6 +1,6 @@
 # cluster-quota
 
-> **Last verified:** 2026-12-22
+> **Last verified:** 2026-12-27
 
 Package: [`internal/plugins/cluster-quota`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/cluster-quota)
 
@@ -75,11 +75,15 @@ each applicable public field and omits non-applicable fields. The possible field
 `memory_limit_bytes`, `storage_request_bytes`, and `pods`: `null` is
 applicable-but-unknown, while `0` is an observed zero. Missing CSV values and legacy ambiguous
 zeroes remain unknown. Unknown `max` operands are suppressed; affected
-utilization/capacity/savings/grouped totals are not fabricated, and unknown
-utilization/savings/risk sorts last in both directions. An independently observed
-high signal still yields `raise`/`high`. If only object-count usage is unknown, the
-final verdict/reason remain `unknown`/`object_count_used_unknown` while complete public
-capacity/savings survive.
+utilization/capacity/savings/grouped totals are not fabricated. `order_by=utilization` uses the
+greatest **known public** value across CPU, memory, storage request, and pods, never object
+count; only no-known-value rows get a null key. Unknown utilization/savings/risk sorts last in
+both directions. An independently observed high signal still yields `raise`/`high`. If only
+object-count usage is unknown, the final verdict/reason remain
+`unknown`/`object_count_used_unknown` while complete public capacity/savings survive.
+Observation provenance, not numeric zero alone, distinguishes an observed zero from legacy
+ambiguity. New server/CLI PostgreSQL writers are enabled only by the coordinated cutover, not
+by applying the additive schema migration.
 
 ### Detail
 

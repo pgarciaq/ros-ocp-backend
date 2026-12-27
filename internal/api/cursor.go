@@ -167,6 +167,11 @@ func EncodeGPUMIGCursor(c GPUMIGCursor) string { return encodeCursor(c) }
 func DecodeGPUMIGCursor(s string) (GPUMIGCursor, error) { return decodeCursor[GPUMIGCursor](s) }
 
 // QuotaCursor is the decoded keyset position for quota list pagination.
+//
+// SortState, OrderHow, and Mode are explicit because a missing sort value is
+// ambiguous on the wire: it could mean known zero, SQL NULL, or a legacy cursor
+// written before nullable ordering. The metadata makes those states distinct
+// and lets a direction or flat/grouped mode change restart at page 1.
 type QuotaCursor struct {
 	ClusterUUID string          `json:"cu"`
 	Namespace   string          `json:"ns"`
@@ -174,6 +179,9 @@ type QuotaCursor struct {
 	GroupKey    string          `json:"gk,omitempty"`
 	SortValue   json.RawMessage `json:"sv,omitempty"`
 	OrderBy     string          `json:"ob,omitempty"`
+	SortState   string          `json:"sort_state"`
+	OrderHow    string          `json:"order_how"`
+	Mode        string          `json:"mode"`
 }
 
 // ClusterQuotaCursor is the decoded keyset position for cluster-quota list pagination.
@@ -183,6 +191,9 @@ type ClusterQuotaCursor struct {
 	GroupKey         string          `json:"gk,omitempty"`
 	SortValue        json.RawMessage `json:"sv,omitempty"`
 	OrderBy          string          `json:"ob,omitempty"`
+	SortState        string          `json:"sort_state"`
+	OrderHow         string          `json:"order_how"`
+	Mode             string          `json:"mode"`
 }
 
 // VMCursor is the decoded keyset position for VM list pagination.

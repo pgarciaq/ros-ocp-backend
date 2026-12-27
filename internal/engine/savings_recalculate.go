@@ -326,7 +326,11 @@ func recalculatePVCSavings(ctx context.Context, pool *pgxpool.Pool, orgID, clust
 }
 
 func recalculateQuotaSavings(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, costData *costdata.ClusterCostData) error {
-	recs, err := loadQuotaRecsForSavingsRecalc(ctx, pool, orgID, clusterUUID)
+	cfg, err := ResolveQuotaRecConfig(ctx, pool, orgID)
+	if err != nil {
+		return fmt.Errorf("resolve quota settings: %w", err)
+	}
+	recs, guards, err := loadQuotaRecsForSavingsRecalcWithGuards(ctx, pool, orgID, clusterUUID, cfg)
 	if err != nil {
 		return fmt.Errorf("load quota recommendations: %w", err)
 	}
@@ -334,12 +338,16 @@ func recalculateQuotaSavings(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 		return nil
 	}
 	now := time.Now().UTC()
-	quota.ApplyQuotaSavings(recs, costData, HoursInMonth(now.Year(), now.Month()))
-	return updateQuotaSavings(ctx, pool, recs)
+	quota.ApplyQuotaSavings(recs, costData, HoursInMonth(now.UTC().Year(), now.UTC().Month()))
+	return updateQuotaSavings(ctx, pool, recs, guards)
 }
 
 func recalculateClusterQuotaSavings(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, costData *costdata.ClusterCostData) error {
-	recs, err := loadClusterQuotaRecsForSavingsRecalc(ctx, pool, orgID, clusterUUID)
+	cfg, err := ResolveClusterQuotaRecConfig(ctx, pool, orgID)
+	if err != nil {
+		return fmt.Errorf("resolve cluster-quota settings: %w", err)
+	}
+	recs, guards, err := loadClusterQuotaRecsForSavingsRecalcWithGuards(ctx, pool, orgID, clusterUUID, cfg)
 	if err != nil {
 		return fmt.Errorf("load cluster-quota recommendations: %w", err)
 	}
@@ -347,8 +355,8 @@ func recalculateClusterQuotaSavings(ctx context.Context, pool *pgxpool.Pool, org
 		return nil
 	}
 	now := time.Now().UTC()
-	quota.ApplyClusterQuotaSavings(recs, costData, HoursInMonth(now.Year(), now.Month()))
-	return updateClusterQuotaSavings(ctx, pool, recs)
+	quota.ApplyClusterQuotaSavings(recs, costData, HoursInMonth(now.UTC().Year(), now.UTC().Month()))
+	return updateClusterQuotaSavings(ctx, pool, recs, guards)
 }
 
 func loadContainerRecsForSavingsRecalc(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) ([]ContainerRec, error) {
@@ -461,64 +469,439 @@ func loadPVCRecsForSavingsRecalc(ctx context.Context, pool *pgxpool.Pool, orgID,
 	return recs, rows.Err()
 }
 
-func loadQuotaRecsForSavingsRecalc(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) ([]quota.QuotaRec, error) {
+// loadQuotaRecsForSavingsRecalcWithGuards loads the full public savings
+// population and the exact raw stored state from which each price will be
+// derived. The guards let writers verify the stored state before updating it.
+func loadQuotaRecsForSavingsRecalcWithGuards(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID, clusterUUID string,
+	cfg quota.QuotaRecConfig,
+) ([]quota.QuotaRec, []quota.SavingsWriteGuard, error) {
 	rows, err := pool.Query(ctx, `
 		SELECT org_id, cluster_uuid::text, namespace, COALESCE(quota_name, ''),
-			recommendation_type,
-			COALESCE(cpu_freed_millicores, 0), COALESCE(memory_freed_bytes, 0),
-			COALESCE(storage_freed_bytes, 0), COALESCE(pods_freed, 0)
+			recommendation_type, capacity_complete, used_semantics, used_input_mask,
+			cpu_request_hard_millicores, cpu_limit_hard_millicores,
+			memory_request_hard_bytes, memory_limit_hard_bytes,
+			cpu_request_used_millicores, cpu_limit_used_millicores,
+			memory_request_used_bytes, memory_limit_used_bytes,
+			storage_request_hard_bytes, storage_request_used_bytes,
+			pods_hard, pods_used, object_count_hard, object_count_used,
+			cpu_request_recommended_millicores, cpu_limit_recommended_millicores,
+			memory_request_recommended_bytes, memory_limit_recommended_bytes,
+			storage_request_recommended_bytes, pods_recommended,
+			cpu_request_utilization_bp, cpu_limit_utilization_bp,
+			memory_request_utilization_bp, memory_limit_utilization_bp,
+			utilization_storage_request_bp, utilization_pods_bp,
+			cpu_freed_millicores, memory_freed_bytes,
+			storage_freed_bytes, pods_freed,
+			expl_container_cpu_sum_mc, expl_container_mem_sum_bytes,
+			estimated_savings_cents
 		FROM quota_recommendation_sets
-		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND recommendation_type = $3`,
-		orgID, clusterUUID, quota.QuotaRecTypeTighten)
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid`,
+		orgID, clusterUUID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var recs []quota.QuotaRec
+	var guards []quota.SavingsWriteGuard
 	for rows.Next() {
 		var r quota.QuotaRec
+		var semantics, inputMask int16
+		var storedCapacityComplete bool
+		var (
+			cpuReqHard, cpuLimHard, memReqHard, memLimHard *int64
+			cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed *int64
+			storageHard, storageUsed, podsHard, podsUsed   *int64
+			objectHard, objectUsed                         *int64
+			cpuReqRec, cpuLimRec, memReqRec, memLimRec     *int64
+			storageRec, podsRec                            *int64
+			cpuReqUtil, cpuLimUtil, memReqUtil, memLimUtil *int64
+			storageUtil, podsUtil                          *int64
+			cpuFreed, memFreed, storageFreed, podsFreed    *int64
+			explContainerCPU, explContainerMem             *int64
+			oldSavings                                     *int64
+		)
 		if err := rows.Scan(
 			&r.OrgID, &r.ClusterUUID, &r.Namespace, &r.QuotaName,
-			&r.RecommendationType,
-			&r.CapacityFreed.CPUMillicores, &r.CapacityFreed.MemoryBytes,
-			&r.CapacityFreed.StorageBytes, &r.CapacityFreed.PodsFreed,
+			&r.RecommendationType, &storedCapacityComplete, &semantics, &inputMask,
+			&cpuReqHard, &cpuLimHard, &memReqHard, &memLimHard,
+			&cpuReqUsed, &cpuLimUsed, &memReqUsed, &memLimUsed,
+			&storageHard, &storageUsed, &podsHard, &podsUsed, &objectHard, &objectUsed,
+			&cpuReqRec, &cpuLimRec, &memReqRec, &memLimRec, &storageRec, &podsRec,
+			&cpuReqUtil, &cpuLimUtil, &memReqUtil, &memLimUtil, &storageUtil, &podsUtil,
+			&cpuFreed, &memFreed, &storageFreed, &podsFreed,
+			&explContainerCPU, &explContainerMem,
+			&oldSavings,
 		); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+
+		sem := quota.UsedSemantics(semantics)
+		r.CapacityComplete = storedCapacityComplete
+		r.Snapshot = quota.NamespaceQuotaSnapshot{
+			Namespace:               r.Namespace,
+			QuotaName:               r.QuotaName,
+			CPURequestHardMC:        int64Value(cpuReqHard),
+			CPULimitHardMC:          int64Value(cpuLimHard),
+			MemoryRequestHardBytes:  int64Value(memReqHard),
+			MemoryLimitHardBytes:    int64Value(memLimHard),
+			CPURequestUsedMC:        quota.UsedFromStored(cpuReqUsed, sem),
+			CPULimitUsedMC:          quota.UsedFromStored(cpuLimUsed, sem),
+			MemoryRequestUsedBytes:  quota.UsedFromStored(memReqUsed, sem),
+			MemoryLimitUsedBytes:    quota.UsedFromStored(memLimUsed, sem),
+			StorageRequestHardBytes: int64Value(storageHard),
+			StorageRequestUsedBytes: quota.UsedFromStored(storageUsed, sem),
+			PodsHard:                int64Value(podsHard),
+			PodsUsed:                quota.UsedFromStored(podsUsed, sem),
+			ObjectCountHard:         int64Value(objectHard),
+			ObjectCountUsed:         quota.UsedFromStored(objectUsed, sem),
+			UsedSemantics:           sem,
+			UsedInput:               quota.UsedInputMaskFromInt16(inputMask),
+		}
+		if sem == quota.UsedSemanticsLegacy {
+			// capacity_complete was added with the presence migration, so its
+			// default FALSE says nothing about a legacy row. Reconstruct the
+			// public-capacity gate from D3: positive used is known, zero/NULL is
+			// ambiguous, and hard-zero resources do not participate.
+			r.CapacityComplete = legacyNamespacePublicCapacityComplete(r.Snapshot)
+		}
+		r.Recommended = quota.QuotaResourceBundle{
+			CPURequestMillicores: int64Value(cpuReqRec),
+			CPULimitMillicores:   int64Value(cpuLimRec),
+			MemoryRequestBytes:   int64Value(memReqRec),
+			MemoryLimitBytes:     int64Value(memLimRec),
+			StorageRequestBytes:  int64Value(storageRec),
+			Pods:                 int64Value(podsRec),
+		}
+		r.Utilization = quota.QuotaUtilizationBP{
+			CPURequestBP:     intPtrValue(cpuReqUtil),
+			CPULimitBP:       intPtrValue(cpuLimUtil),
+			MemoryRequestBP:  intPtrValue(memReqUtil),
+			MemoryLimitBP:    intPtrValue(memLimUtil),
+			StorageRequestBP: intPtrValue(storageUtil),
+			PodsBP:           intPtrValue(podsUtil),
+		}
+		// Object count has no utilization column. Rebuild its verdict-only BP
+		// from the marker-aware observation, exactly as the formula does.
+		if r.Snapshot.ObjectCountHard > 0 && r.Snapshot.ObjectCountUsed.Known {
+			bp := int((r.Snapshot.ObjectCountUsed.Value * 10000) / r.Snapshot.ObjectCountHard)
+			r.Utilization.ObjectCountBP = &bp
+		}
+		r.CapacityFreed = quota.QuotaCapacityFreed{
+			CPUMillicores: int64Value(cpuFreed),
+			MemoryBytes:   int64Value(memFreed),
+			StorageBytes:  int64Value(storageFreed),
+			PodsFreed:     int64Value(podsFreed),
+		}
+
+		if sem == quota.UsedSemanticsPresenceV1 {
+			// RecommendedKnown is transient. The nullable expl_* operands are
+			// the authoritative persisted evidence of aggregate completeness;
+			// storage/pods recommendations are known exactly when their used
+			// observation is known.
+			if explContainerCPU != nil {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputCPURequest)
+			}
+			if explContainerMem != nil {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputMemoryRequest)
+			}
+			if r.Snapshot.StorageRequestUsedBytes.Known {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputStorageRequest)
+			}
+			if r.Snapshot.PodsUsed.Known {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputPods)
+			}
+			r.PublicRecommendationType = r.ResolvePublicRecommendationType(cfg)
+		}
+		// ApplyQuotaSavings overwrites eligible rows. Starting every loaded row
+		// at zero is what clears stale money from newly ineligible rows.
+		r.EstimatedSavingsCents = 0
+
+		guards = append(guards, quota.SavingsWriteGuard{
+			OrgID:                     r.OrgID,
+			ClusterUUID:               r.ClusterUUID,
+			Namespace:                 r.Namespace,
+			QuotaName:                 r.QuotaName,
+			RecommendationType:        r.RecommendationType,
+			CapacityComplete:          storedCapacityComplete,
+			UsedSemantics:             semantics,
+			UsedInputMask:             inputMask,
+			CPURequestHard:            cpuReqHard,
+			CPULimitHard:              cpuLimHard,
+			MemoryRequestHard:         memReqHard,
+			MemoryLimitHard:           memLimHard,
+			CPURequestUsed:            cpuReqUsed,
+			CPULimitUsed:              cpuLimUsed,
+			MemoryRequestUsed:         memReqUsed,
+			MemoryLimitUsed:           memLimUsed,
+			StorageRequestHard:        storageHard,
+			StorageRequestUsed:        storageUsed,
+			PodsHard:                  podsHard,
+			PodsUsed:                  podsUsed,
+			ObjectCountHard:           objectHard,
+			ObjectCountUsed:           objectUsed,
+			CPURequestRecommended:     cpuReqRec,
+			CPULimitRecommended:       cpuLimRec,
+			MemoryRequestRecommended:  memReqRec,
+			MemoryLimitRecommended:    memLimRec,
+			StorageRequestRecommended: storageRec,
+			PodsRecommended:           podsRec,
+			CPURequestUtilization:     cpuReqUtil,
+			CPULimitUtilization:       cpuLimUtil,
+			MemoryRequestUtilization:  memReqUtil,
+			MemoryLimitUtilization:    memLimUtil,
+			StorageRequestUtilization: storageUtil,
+			PodsUtilization:           podsUtil,
+			CPUFreed:                  cpuFreed,
+			MemoryFreed:               memFreed,
+			StorageFreed:              storageFreed,
+			PodsFreed:                 podsFreed,
+			ExplContainerCPU:          explContainerCPU,
+			ExplContainerMemory:       explContainerMem,
+			OldEstimatedSavingsCents:  oldSavings,
+		})
 		recs = append(recs, r)
 	}
-	return recs, rows.Err()
+	return recs, guards, rows.Err()
 }
 
-func loadClusterQuotaRecsForSavingsRecalc(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) ([]quota.ClusterQuotaRec, error) {
+func loadClusterQuotaRecsForSavingsRecalcWithGuards(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	orgID, clusterUUID string,
+	cfg quota.QuotaRecConfig,
+) ([]quota.ClusterQuotaRec, []quota.SavingsWriteGuard, error) {
 	rows, err := pool.Query(ctx, `
 		SELECT org_id, cluster_uuid::text, cluster_quota_name,
-			recommendation_type,
-			COALESCE(savings_cpu_millicores_freed, 0), COALESCE(savings_memory_bytes_freed, 0),
-			COALESCE(savings_storage_bytes_freed, 0), COALESCE(savings_pods_freed, 0)
+			recommendation_type, capacity_complete, used_semantics, used_input_mask,
+			cpu_request_hard, cpu_request_used, cpu_request_recommended,
+			cpu_limit_hard, cpu_limit_used, cpu_limit_recommended,
+			memory_request_hard, memory_request_used, memory_request_recommended,
+			memory_limit_hard, memory_limit_used, memory_limit_recommended,
+			storage_request_hard, storage_request_used, storage_request_recommended,
+			pods_hard, pods_used, pods_recommended,
+			object_count_hard, object_count_used,
+			utilization_cpu_request_percent, utilization_memory_request_percent,
+			utilization_storage_request_percent, utilization_pods_percent,
+			expl_ns_quota_cpu_sum_mc, expl_ns_quota_mem_sum_bytes, expl_base_cpu_mc,
+			savings_cpu_millicores_freed, savings_memory_bytes_freed,
+			savings_storage_bytes_freed, savings_pods_freed,
+			estimated_savings_cents
 		FROM cluster_quota_recommendation_sets
-		WHERE org_id = $1 AND cluster_uuid = $2::uuid AND recommendation_type = $3`,
-		orgID, clusterUUID, quota.QuotaRecTypeTighten)
+		WHERE org_id = $1 AND cluster_uuid = $2::uuid`,
+		orgID, clusterUUID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var recs []quota.ClusterQuotaRec
+	var guards []quota.SavingsWriteGuard
 	for rows.Next() {
 		var r quota.ClusterQuotaRec
+		var semantics, inputMask int16
+		var storedCapacityComplete bool
+		var (
+			cpuReqHard, cpuReqUsed, cpuReqRec    *int64
+			cpuLimHard, cpuLimUsed, cpuLimRec    *int64
+			memReqHard, memReqUsed, memReqRec    *int64
+			memLimHard, memLimUsed, memLimRec    *int64
+			storageHard, storageUsed, storageRec *int64
+			podsHard, podsUsed, podsRec          *int64
+			objectHard, objectUsed               *int64
+			cpuReqUtil, memReqUtil, storageUtil  *int64
+			podsUtil                             *int64
+			explNSCPU, explNSMem, explBaseCPU    *int64
+			cpuFreed, memFreed, storageFreed     *int64
+			podsFreed                            *int64
+			oldSavings                           *int64
+		)
 		if err := rows.Scan(
 			&r.OrgID, &r.ClusterUUID, &r.ClusterQuotaName,
-			&r.RecommendationType,
-			&r.CapacityFreed.CPUMillicores, &r.CapacityFreed.MemoryBytes,
-			&r.CapacityFreed.StorageBytes, &r.CapacityFreed.PodsFreed,
+			&r.RecommendationType, &storedCapacityComplete, &semantics, &inputMask,
+			&cpuReqHard, &cpuReqUsed, &cpuReqRec,
+			&cpuLimHard, &cpuLimUsed, &cpuLimRec,
+			&memReqHard, &memReqUsed, &memReqRec,
+			&memLimHard, &memLimUsed, &memLimRec,
+			&storageHard, &storageUsed, &storageRec,
+			&podsHard, &podsUsed, &podsRec,
+			&objectHard, &objectUsed,
+			&cpuReqUtil, &memReqUtil, &storageUtil, &podsUtil,
+			&explNSCPU, &explNSMem, &explBaseCPU,
+			&cpuFreed, &memFreed, &storageFreed, &podsFreed,
+			&oldSavings,
 		); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+
+		sem := quota.UsedSemantics(semantics)
+		r.CapacityComplete = storedCapacityComplete
+		r.Snapshot = quota.ClusterQuotaSnapshot{
+			ClusterQuotaName:        r.ClusterQuotaName,
+			CPURequestHardMC:        int64Value(cpuReqHard),
+			CPULimitHardMC:          int64Value(cpuLimHard),
+			MemoryRequestHardBytes:  int64Value(memReqHard),
+			MemoryLimitHardBytes:    int64Value(memLimHard),
+			CPURequestUsedMC:        quota.UsedFromStored(cpuReqUsed, sem),
+			CPULimitUsedMC:          quota.UsedFromStored(cpuLimUsed, sem),
+			MemoryRequestUsedBytes:  quota.UsedFromStored(memReqUsed, sem),
+			MemoryLimitUsedBytes:    quota.UsedFromStored(memLimUsed, sem),
+			StorageRequestHardBytes: int64Value(storageHard),
+			StorageRequestUsedBytes: quota.UsedFromStored(storageUsed, sem),
+			PodsHard:                int64Value(podsHard),
+			PodsUsed:                quota.UsedFromStored(podsUsed, sem),
+			ObjectCountHard:         int64Value(objectHard),
+			ObjectCountUsed:         quota.UsedFromStored(objectUsed, sem),
+			UsedSemantics:           sem,
+			UsedInput:               quota.UsedInputMaskFromInt16(inputMask),
+		}
+		if sem == quota.UsedSemanticsLegacy {
+			r.CapacityComplete = legacyClusterPublicCapacityComplete(r.Snapshot)
+		}
+		r.Recommended = quota.QuotaResourceBundle{
+			CPURequestMillicores: int64Value(cpuReqRec),
+			CPULimitMillicores:   int64Value(cpuLimRec),
+			MemoryRequestBytes:   int64Value(memReqRec),
+			MemoryLimitBytes:     int64Value(memLimRec),
+		}
+		r.StorageRecommendedBytes = int64Value(storageRec)
+		r.PodsRecommended = int64Value(podsRec)
+		r.UtilizationCPURequestPercent = intPtrValue(cpuReqUtil)
+		r.UtilizationMemoryRequestPercent = intPtrValue(memReqUtil)
+		r.UtilizationStorageRequestPercent = intPtrValue(storageUtil)
+		r.UtilizationPodsPercent = intPtrValue(podsUtil)
+		r.CapacityFreed = quota.QuotaCapacityFreed{
+			CPUMillicores: int64Value(cpuFreed),
+			MemoryBytes:   int64Value(memFreed),
+			StorageBytes:  int64Value(storageFreed),
+			PodsFreed:     int64Value(podsFreed),
+		}
+		r.Expl.NSQuotaCPUSumMC = explNSCPU
+		r.Expl.NSQuotaMemSumBytes = explNSMem
+		r.Expl.BaseCPUMC = explBaseCPU
+
+		if sem == quota.UsedSemanticsPresenceV1 {
+			// BaseCPUMC is present only when both the quota observation and the
+			// namespace aggregate were known. Memory's base is rebuilt from its
+			// persisted namespace aggregate plus the quota observation.
+			if explBaseCPU != nil {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputCPURequest)
+			}
+			if explNSMem != nil && r.Snapshot.MemoryRequestUsedBytes.Known {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputMemoryRequest)
+			}
+			if r.Snapshot.StorageRequestUsedBytes.Known {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputStorageRequest)
+			}
+			if r.Snapshot.PodsUsed.Known {
+				r.RecommendedKnown = r.RecommendedKnown.With(quota.UsedInputPods)
+			}
+			r.PublicRecommendationType = r.ResolvePublicRecommendationType(cfg)
+		}
+		r.EstimatedSavingsCents = 0
+
+		guards = append(guards, quota.SavingsWriteGuard{
+			OrgID:                     r.OrgID,
+			ClusterUUID:               r.ClusterUUID,
+			ClusterQuotaName:          r.ClusterQuotaName,
+			RecommendationType:        r.RecommendationType,
+			CapacityComplete:          storedCapacityComplete,
+			UsedSemantics:             semantics,
+			UsedInputMask:             inputMask,
+			CPURequestHard:            cpuReqHard,
+			CPULimitHard:              cpuLimHard,
+			MemoryRequestHard:         memReqHard,
+			MemoryLimitHard:           memLimHard,
+			CPURequestUsed:            cpuReqUsed,
+			CPULimitUsed:              cpuLimUsed,
+			MemoryRequestUsed:         memReqUsed,
+			MemoryLimitUsed:           memLimUsed,
+			StorageRequestHard:        storageHard,
+			StorageRequestUsed:        storageUsed,
+			PodsHard:                  podsHard,
+			PodsUsed:                  podsUsed,
+			ObjectCountHard:           objectHard,
+			ObjectCountUsed:           objectUsed,
+			CPURequestRecommended:     cpuReqRec,
+			CPULimitRecommended:       cpuLimRec,
+			MemoryRequestRecommended:  memReqRec,
+			MemoryLimitRecommended:    memLimRec,
+			StorageRequestRecommended: storageRec,
+			PodsRecommended:           podsRec,
+			CPURequestUtilization:     cpuReqUtil,
+			MemoryRequestUtilization:  memReqUtil,
+			StorageRequestUtilization: storageUtil,
+			PodsUtilization:           podsUtil,
+			CPUFreed:                  cpuFreed,
+			MemoryFreed:               memFreed,
+			StorageFreed:              storageFreed,
+			PodsFreed:                 podsFreed,
+			ExplNamespaceCPU:          explNSCPU,
+			ExplNamespaceMemory:       explNSMem,
+			ExplBaseCPU:               explBaseCPU,
+			OldEstimatedSavingsCents:  oldSavings,
+		})
 		recs = append(recs, r)
 	}
-	return recs, rows.Err()
+	return recs, guards, rows.Err()
+}
+
+// legacyNamespacePublicCapacityComplete reconstructs the public savings gate
+// for a marker-0 row. The presence-era capacity_complete column is not
+// authoritative for legacy rows; D3 is: hard-zero does not participate, a
+// positive stored used value is known, and zero/NULL stays ambiguous.
+func legacyNamespacePublicCapacityComplete(s quota.NamespaceQuotaSnapshot) bool {
+	for _, operand := range []struct {
+		hard int64
+		used quota.UsedValue
+	}{
+		{s.CPURequestHardMC, s.CPURequestUsedMC},
+		{s.CPULimitHardMC, s.CPULimitUsedMC},
+		{s.MemoryRequestHardBytes, s.MemoryRequestUsedBytes},
+		{s.MemoryLimitHardBytes, s.MemoryLimitUsedBytes},
+		{s.StorageRequestHardBytes, s.StorageRequestUsedBytes},
+		{s.PodsHard, s.PodsUsed},
+	} {
+		if operand.hard > 0 && !operand.used.Known {
+			return false
+		}
+	}
+	return true
+}
+
+func legacyClusterPublicCapacityComplete(s quota.ClusterQuotaSnapshot) bool {
+	for _, operand := range []struct {
+		hard int64
+		used quota.UsedValue
+	}{
+		{s.CPURequestHardMC, s.CPURequestUsedMC},
+		{s.MemoryRequestHardBytes, s.MemoryRequestUsedBytes},
+		{s.StorageRequestHardBytes, s.StorageRequestUsedBytes},
+		{s.PodsHard, s.PodsUsed},
+	} {
+		if operand.hard > 0 && !operand.used.Known {
+			return false
+		}
+	}
+	return true
+}
+
+func int64Value(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+func intPtrValue(v *int64) *int {
+	if v == nil {
+		return nil
+	}
+	n := int(*v)
+	return &n
 }
 
 const containerSavingsUpdateSQL = `
@@ -634,72 +1017,22 @@ func updatePVCSavings(ctx context.Context, pool *pgxpool.Pool, recs []PVCRec) er
 	return tx.Commit(ctx)
 }
 
-const quotaSavingsUpdateSQL = `
-	UPDATE quota_recommendation_sets
-	SET estimated_savings_cents = $1,
-	    updated_at = now()
-	WHERE org_id = $2 AND cluster_uuid = $3::uuid
-	  AND namespace = $4 AND quota_name = $5`
-
-func updateQuotaSavings(ctx context.Context, pool *pgxpool.Pool, recs []quota.QuotaRec) error {
-	if len(recs) == 0 {
-		return nil
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	for chunkStart := 0; chunkStart < len(recs); chunkStart += db.MaxPgxBatchQueue {
-		chunkEnd := min(chunkStart+db.MaxPgxBatchQueue, len(recs))
-		chunk := recs[chunkStart:chunkEnd]
-		batch := &pgx.Batch{}
-		for _, r := range chunk {
-			batch.Queue(quotaSavingsUpdateSQL,
-				r.EstimatedSavingsCents,
-				r.OrgID, r.ClusterUUID, r.Namespace, r.QuotaName,
-			)
-		}
-		if err := FlushRecommendationBatch(ctx, tx, batch); err != nil {
-			return fmt.Errorf("update quota savings: %w", err)
-		}
-	}
-	return tx.Commit(ctx)
+func updateQuotaSavings(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	recs []quota.QuotaRec,
+	guards []quota.SavingsWriteGuard,
+) error {
+	return quota.UpdateQuotaSavings(ctx, pool, recs, guards)
 }
 
-const clusterQuotaSavingsUpdateSQL = `
-	UPDATE cluster_quota_recommendation_sets
-	SET estimated_savings_cents = $1,
-	    updated_at = now()
-	WHERE org_id = $2 AND cluster_uuid = $3::uuid
-	  AND cluster_quota_name = $4`
-
-func updateClusterQuotaSavings(ctx context.Context, pool *pgxpool.Pool, recs []quota.ClusterQuotaRec) error {
-	if len(recs) == 0 {
-		return nil
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	for chunkStart := 0; chunkStart < len(recs); chunkStart += db.MaxPgxBatchQueue {
-		chunkEnd := min(chunkStart+db.MaxPgxBatchQueue, len(recs))
-		chunk := recs[chunkStart:chunkEnd]
-		batch := &pgx.Batch{}
-		for _, r := range chunk {
-			batch.Queue(clusterQuotaSavingsUpdateSQL,
-				r.EstimatedSavingsCents,
-				r.OrgID, r.ClusterUUID, r.ClusterQuotaName,
-			)
-		}
-		if err := FlushRecommendationBatch(ctx, tx, batch); err != nil {
-			return fmt.Errorf("update cluster-quota savings: %w", err)
-		}
-	}
-	return tx.Commit(ctx)
+func updateClusterQuotaSavings(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	recs []quota.ClusterQuotaRec,
+	guards []quota.SavingsWriteGuard,
+) error {
+	return quota.UpdateClusterQuotaSavings(ctx, pool, recs, guards)
 }
 
 // NormalizeSavingsRecTypesForAPI validates recommendation type names for the internal API.

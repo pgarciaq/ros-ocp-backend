@@ -21,6 +21,7 @@ func TestAppendQuotaRecommendationHistory_ZeroUsageIsPersisted(t *testing.T) {
 	cluster := "cdcdcdcd-1070-1070-1070-cdcdcdcdcdcd"
 	const ns, quotaName = "ns-zero", "zero-quota"
 
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	rec := QuotaRec{
 		OrgID:              orgID,
 		ClusterUUID:        cluster,
@@ -30,7 +31,7 @@ func TestAppendQuotaRecommendationHistory_ZeroUsageIsPersisted(t *testing.T) {
 		RiskLevel:          QuotaRiskMedium,
 		Snapshot: NamespaceQuotaSnapshot{
 			PodsHard: 8,
-			PodsUsed: 0, // observed: the namespace has no pods
+			PodsUsed: KnownUsed(0), // observed: the namespace has no pods
 		},
 	}
 	require.NoError(t, AppendQuotaRecommendationHistory(ctx, pool, []QuotaRec{rec}))
@@ -86,6 +87,7 @@ func TestAppendClusterQuotaRecommendationHistory_ZeroUsageIsPersisted(t *testing
 	cluster := "efefefef-1070-1070-1070-efefefefefef"
 	const quotaName = "crq-zero"
 
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	rec := ClusterQuotaRec{
 		OrgID:              orgID,
 		ClusterUUID:        cluster,
@@ -94,7 +96,7 @@ func TestAppendClusterQuotaRecommendationHistory_ZeroUsageIsPersisted(t *testing
 		RiskLevel:          QuotaRiskMedium,
 		Snapshot: ClusterQuotaSnapshot{
 			PodsHard: 12,
-			PodsUsed: 0,
+			PodsUsed: KnownUsed(0),
 		},
 	}
 	require.NoError(t, AppendClusterQuotaRecommendationHistory(ctx, pool, []ClusterQuotaRec{rec}))

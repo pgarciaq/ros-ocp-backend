@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Quota used presence preserves `omitted`, `null`, and observed zero
+  ([#1233](https://github.com/pgarciaq/ros-ocp-backend/issues/1233)):**
+  namespace ResourceQuota and ClusterResourceQuota reads, reprojection, grouping,
+  history, trends, CSV, and the `robne` CLI now distinguish a resource that does
+  not apply from an applicable-but-unknown observation and an explicit zero.
+  Unknown participating evidence fails closed (`recommendation_type` and
+  `risk_level` gain `unknown`) instead of fabricating utilization, capacity,
+  savings, notifications, or an `optimal` verdict. Object count remains internal:
+  it can provide an independent high-risk signal, but it cannot create the
+  public `quota_used` object, enter public utilization/savings maxima or
+  ordering, or be emitted as a public field. Nullable known-max ordering keeps
+  unknown utilization/risk/savings last in both directions, keyset cursors carry
+  exact integer keys above `2^53` plus null/order/mode metadata, and quota
+  savings use one shared integer implementation for API and CLI parity. The
+  additive migration `000243` records observation provenance and separates
+  schema expansion/validation from the operational writer cutover.
+
 - **Per-cluster views: `GET /clusters` and `GET /clusters/{cluster}
   ([#978](https://github.com/pgarciaq/ros-ocp-backend/issues/978)):** the
   cluster dimension could only be assembled client-side from the container,

@@ -151,6 +151,14 @@ backends always emit history `current_used`, using JSON `null` where the value i
 (including legacy ambiguity). Pre-#1233 backends may omit `current_used`; consumers must
 treat that legacy omission as unknown too.
 
+Provenance, not the numeric value alone, makes a zero known: `used_semantics=1` owns an
+observed zero, while marker-0 zero/NULL remains ambiguous and marker-0 positive remains usable.
+`order_by=utilization` takes the greatest **known public** CPU/memory/storage/pods value and
+excludes object count; only an all-public-unknown row receives a NULL key. Risk and savings
+keys are likewise NULL when unknown/non-computable, and all three sort NULLS LAST in both
+directions. Migration 243's expand/validation phases do not activate the new server/`robne`
+PostgreSQL writers; that transition belongs to the coordinated cutover.
+
 Per-formula presence prevents fabrication: an affected utilization is null/empty, while
 independently complete namespace CPU/memory container aggregates survive. Namespace
 storage/pods formulas do not. Cluster `max`-base formulas suppress the unknown operand.

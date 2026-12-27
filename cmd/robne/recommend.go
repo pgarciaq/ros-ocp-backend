@@ -261,6 +261,10 @@ func executePathA(ctx context.Context, f commonFlags) (recommendResult, error) {
 	if err != nil {
 		return out, err
 	}
+	cardFile, err := loadInvocationRateCard(f)
+	if err != nil {
+		return out, err
+	}
 	plugins := resolvedPlugins(loaded.cfg, f.plugins)
 	explicit := pluginsExplicit(loaded.cfg, f.plugins)
 	if pluginEnabled(plugins, "snapshot") && explicit {
@@ -318,7 +322,7 @@ func executePathA(ctx context.Context, f commonFlags) (recommendResult, error) {
 		if len(fl.containerDigests) == 0 {
 			return out, fmt.Errorf("no digest rows for org_id=%s cluster_uuid=%s", loaded.cfg.OrgID, loaded.cfg.ClusterUUID)
 		}
-		out, err = recommendFromDigests(f, loaded.cfg, loaded.cfg.OrgID, loaded.cfg.ClusterUUID, now, fl.containerDigests, nil, 0, fl.manifest)
+		out, err = recommendFromDigests(loaded.cfg, loaded.cfg.OrgID, loaded.cfg.ClusterUUID, now, fl.containerDigests, nil, 0, fl.manifest, cardFile)
 		if err != nil {
 			return out, err
 		}
@@ -331,7 +335,10 @@ func executePathA(ctx context.Context, f commonFlags) (recommendResult, error) {
 	if err := attachFileOnlyRecs(&out, fl); err != nil {
 		return out, err
 	}
-	if err := attachBusinessHoursRecs(&out, fl, f); err != nil {
+	if err := attachBusinessHoursRecs(&out, fl, cardFile); err != nil {
+		return out, err
+	}
+	if err := applyQuotaSavingsForInvocation(&out, cardFile, fl.clusterID, out.Now); err != nil {
 		return out, err
 	}
 	out.ValidTerms = termNamesFromFile(loaded.cfg, loaded.cfg.OrgID, loaded.cfg.ClusterUUID, now)
@@ -559,6 +566,10 @@ func executePathB(ctx context.Context, f commonFlags) (recommendResult, error) {
 	if err != nil {
 		return out, err
 	}
+	cardFile, err := loadInvocationRateCard(f)
+	if err != nil {
+		return out, err
+	}
 	if err := requirePostgresIdentity(fl.orgID, fl.clusterID); err != nil {
 		return out, err
 	}
@@ -593,7 +604,7 @@ func executePathB(ctx context.Context, f commonFlags) (recommendResult, error) {
 		if len(digests) == 0 {
 			return out, fmt.Errorf("no digest rows for org_id=%s cluster_uuid=%s", fl.orgID, fl.clusterID)
 		}
-		out, err = recommendFromDigests(f, fl.cfg, fl.orgID, fl.clusterID, now, digests, fl.containerMeta, fl.skipped, fl.manifest)
+		out, err = recommendFromDigests(fl.cfg, fl.orgID, fl.clusterID, now, digests, fl.containerMeta, fl.skipped, fl.manifest, cardFile)
 		if err != nil {
 			return out, err
 		}
@@ -672,7 +683,10 @@ func executePathB(ctx context.Context, f commonFlags) (recommendResult, error) {
 	if err := attachFileOnlyRecs(&out, fl); err != nil {
 		return out, err
 	}
-	if err := attachBusinessHoursRecs(&out, fl, f); err != nil {
+	if err := attachBusinessHoursRecs(&out, fl, cardFile); err != nil {
+		return out, err
+	}
+	if err := applyQuotaSavingsForInvocation(&out, cardFile, fl.clusterID, out.Now); err != nil {
 		return out, err
 	}
 	out.ValidTerms = termNamesFromFile(fl.cfg, fl.orgID, fl.clusterID, out.Now)
@@ -1048,8 +1062,35 @@ func digestResultFromLoad(fl fileLoad) recommendResult {
 	}
 }
 
+// loadInvocationRateCard loads the rate card exactly once per top-level
+// command invocation. A nil card means no pricing outcome; an explicitly
+// supplied malformed card fails here.
+func loadInvocationRateCard(f commonFlags) (*rateCardFile, error) {
+	env, err := overlayEnvFromOS(f.noUserConfig)
+	if err != nil {
+		return nil, err
+	}
+	return loadRateCardFile(env, f.rateCardPath)
+}
+
+// applyQuotaSavingsForInvocation prices both quota grains with the shared
+// librobne algebra. Quota-only runs reach this path too. UTC month selection
+// keeps server/CLI parity independent of the host timezone.
+func applyQuotaSavingsForInvocation(out *recommendResult, cardFile *rateCardFile, clusterID string, now time.Time) error {
+	if cardFile == nil {
+		return nil
+	}
+	rates, err := quotaSavingsRatesForCluster(cardFile, clusterID)
+	if err != nil {
+		return err
+	}
+	hours := types.HoursInMonth(now.UTC().Year(), now.UTC().Month())
+	quota.ApplyQuotaSavings(out.QuotaRecs, rates, hours)
+	quota.ApplyClusterQuotaSavings(out.ClusterQuotaRecs, rates, hours)
+	return nil
+}
+
 func recommendFromDigests(
-	f commonFlags,
 	cfg fileConfig,
 	orgID, clusterID string,
 	now time.Time,
@@ -1057,6 +1098,7 @@ func recommendFromDigests(
 	meta map[types.ContainerKey]csv.RowMeta,
 	skipped int,
 	manifest *csv.Manifest,
+	cardFile *rateCardFile,
 ) (recommendResult, error) {
 	var out recommendResult
 	ec := engineConfigFromFile(cfg, orgID, clusterID, now)
@@ -1081,14 +1123,6 @@ func recommendFromDigests(
 	if err != nil {
 		return out, err
 	}
-	env, err := overlayEnvFromOS(f.noUserConfig)
-	if err != nil {
-		return out, err
-	}
-	cardFile, err := loadRateCardFile(env, f.rateCardPath)
-	if err != nil {
-		return out, err
-	}
 	hours := types.HoursInMonth(now.Year(), now.Month())
 	if err := applySavings(recs, cardFile, clusterID, meta, hours); err != nil {
 		return out, err
@@ -1109,8 +1143,12 @@ func computeRecommendations(f commonFlags) (recommendResult, error) {
 	if err != nil {
 		return out, err
 	}
+	cardFile, err := loadInvocationRateCard(f)
+	if err != nil {
+		return out, err
+	}
 	if pluginEnabled(fl.plugins, "container") {
-		out, err = recommendFromDigests(f, fl.cfg, fl.orgID, fl.clusterID, fl.now, fl.containerDigests, fl.containerMeta, fl.skipped, fl.manifest)
+		out, err = recommendFromDigests(fl.cfg, fl.orgID, fl.clusterID, fl.now, fl.containerDigests, fl.containerMeta, fl.skipped, fl.manifest, cardFile)
 		if err != nil {
 			return out, err
 		}
@@ -1155,7 +1193,10 @@ func computeRecommendations(f commonFlags) (recommendResult, error) {
 	if err := attachFileOnlyRecs(&out, fl); err != nil {
 		return out, err
 	}
-	if err := attachBusinessHoursRecs(&out, fl, f); err != nil {
+	if err := attachBusinessHoursRecs(&out, fl, cardFile); err != nil {
+		return out, err
+	}
+	if err := applyQuotaSavingsForInvocation(&out, cardFile, fl.clusterID, out.Now); err != nil {
 		return out, err
 	}
 	out.ValidTerms = termNamesFromFile(fl.cfg, fl.orgID, fl.clusterID, out.Now)
@@ -1318,7 +1359,7 @@ func namespaceDaysEmpty(m map[namespace.NamespaceKey][]types.DigestRow) bool {
 	return true
 }
 
-func attachBusinessHoursRecs(out *recommendResult, fl fileLoad, f commonFlags) error {
+func attachBusinessHoursRecs(out *recommendResult, fl fileLoad, cardFile *rateCardFile) error {
 	if !fl.bhEnabled {
 		return nil
 	}
@@ -1326,7 +1367,7 @@ func attachBusinessHoursRecs(out *recommendResult, fl fileLoad, f commonFlags) e
 	out.BHDigests = fl.containerBHDigests
 	out.BHNamespaceDigests = fl.namespaceBHGrouped
 	if pluginEnabled(fl.plugins, "container") {
-		bhOut, err := recommendFromDigests(f, fl.cfg, fl.orgID, fl.clusterID, fl.now, fl.containerBHDigests, fl.containerMeta, 0, fl.manifest)
+		bhOut, err := recommendFromDigests(fl.cfg, fl.orgID, fl.clusterID, fl.now, fl.containerBHDigests, fl.containerMeta, 0, fl.manifest, cardFile)
 		if err != nil {
 			return err
 		}
@@ -1392,23 +1433,40 @@ func attachFileOnlyRecs(out *recommendResult, fl fileLoad) error {
 		}
 		out.VMRecs = recs
 	}
+	// Container recommendations feed both quota grains. Resolve their
+	// per-namespace aggregates once per invocation, including the quota-only
+	// no-savings path, and reuse the same map for every roster.
+	var containerAggs map[string]quota.ContainerQuotaAggregate
+	containerAggsResolved := false
+	resolveContainerAggs := func() (map[string]quota.ContainerQuotaAggregate, error) {
+		if containerAggsResolved {
+			return containerAggs, nil
+		}
+		containerRecs := out.Recs
+		if len(containerRecs) == 0 && len(fl.containerDigests) > 0 {
+			computed, err := recommendContainerRecsNoSavings(fl)
+			if err != nil {
+				return nil, err
+			}
+			containerRecs = computed
+		}
+		containerAggs = containerQuotaAggregates(containerRecs)
+		containerAggsResolved = true
+		return containerAggs, nil
+	}
 	if pluginEnabled(fl.plugins, "quota") {
-		recs, err := recommendQuotas(fl, out.Recs)
+		aggs, err := resolveContainerAggs()
 		if err != nil {
 			return err
 		}
-		out.QuotaRecs = recs
+		out.QuotaRecs = recommendQuotas(fl, aggs)
 	}
 	if pluginEnabled(fl.plugins, "cluster-quota") {
-		quotaRecs := out.QuotaRecs
-		if !pluginEnabled(fl.plugins, "quota") {
-			recs, err := recommendQuotas(fl, out.Recs)
-			if err != nil {
-				return err
-			}
-			quotaRecs = recs
+		aggs, err := resolveContainerAggs()
+		if err != nil {
+			return err
 		}
-		out.ClusterQuotaRecs = recommendClusterQuotas(fl, quotaRecs)
+		out.ClusterQuotaRecs = recommendClusterQuotas(fl, aggs)
 	}
 	if pluginEnabled(fl.plugins, "snapshot") {
 		inv := csv.LatestSnapshotInventory(fl.snapshotRows)
@@ -1605,18 +1663,13 @@ func recommendVMsFrom(fl fileLoad, digests []vm.DailyVMDigest) ([]vm.VMRecommend
 	return recs, nil
 }
 
-func recommendQuotas(fl fileLoad, containerRecs []types.ContainerRec) ([]quota.QuotaRec, error) {
-	recs := containerRecs
-	if len(recs) == 0 && len(fl.containerDigests) > 0 {
-		computed, err := recommendContainerRecsNoSavings(fl)
-		if err != nil {
-			return nil, err
-		}
-		recs = computed
-	}
+func recommendQuotas(
+	fl fileLoad,
+	containerAggs map[string]quota.ContainerQuotaAggregate,
+) []quota.QuotaRec {
 	out := quota.RecommendQuotas(
 		fl.quotaSnapshots,
-		containerQuotaAggregates(recs),
+		containerAggs,
 		fl.orgID,
 		fl.clusterID,
 		quota.DefaultQuotaRecConfig(),
@@ -1627,7 +1680,7 @@ func recommendQuotas(fl fileLoad, containerRecs []types.ContainerRec) ([]quota.Q
 		}
 		return out[i].QuotaName < out[j].QuotaName
 	})
-	return out, nil
+	return out
 }
 
 func recommendContainerRecsNoSavings(fl fileLoad) ([]types.ContainerRec, error) {
@@ -1650,61 +1703,38 @@ func recommendContainerRecsNoSavings(fl fileLoad) ([]types.ContainerRec, error) 
 	return recs, err
 }
 
-func recommendClusterQuotas(fl fileLoad, quotaRecs []quota.QuotaRec) []quota.ClusterQuotaRec {
+func recommendClusterQuotas(
+	fl fileLoad,
+	containerAggs map[string]quota.ContainerQuotaAggregate,
+) []quota.ClusterQuotaRec {
+	cfg := quota.DefaultQuotaRecConfig()
+	snapshotIndex := quota.IndexNamespaceQuotaSnapshots(fl.quotaSnapshots)
 	nsAggs := make(map[string]quota.NamespaceQuotaClusterAggregate, len(fl.clusterQuotaSnapshots))
 	for _, snap := range fl.clusterQuotaSnapshots {
 		if !snap.HasHardLimits() {
 			continue
 		}
-		nsAggs[snap.ClusterQuotaName] = namespaceQuotaClusterAggregates(quotaRecs, parseClusterQuotaNamespaces(snap.Namespaces))
+		nsAggs[snap.ClusterQuotaName] = quota.AggregateNamespaceQuotaForRosterIndexed(
+			fl.orgID,
+			fl.clusterID,
+			quota.ParseNamespaceRoster(snap.Namespaces),
+			fl.quotaSnapshots,
+			snapshotIndex,
+			containerAggs,
+			cfg,
+		)
 	}
 	out := quota.RecommendClusterQuotas(
 		fl.clusterQuotaSnapshots,
 		nsAggs,
 		fl.orgID,
 		fl.clusterID,
-		quota.DefaultQuotaRecConfig(),
+		cfg,
 	)
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].ClusterQuotaName < out[j].ClusterQuotaName
 	})
 	return out
-}
-
-func parseClusterQuotaNamespaces(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func namespaceQuotaClusterAggregates(recs []quota.QuotaRec, namespaces []string) quota.NamespaceQuotaClusterAggregate {
-	var agg quota.NamespaceQuotaClusterAggregate
-	filter := map[string]struct{}{}
-	for _, ns := range namespaces {
-		filter[ns] = struct{}{}
-	}
-	for _, r := range recs {
-		if len(filter) > 0 {
-			if _, ok := filter[r.Namespace]; !ok {
-				continue
-			}
-		}
-		agg.CPURequestRecommendedMC += r.Recommended.CPURequestMillicores
-		agg.CPULimitRecommendedMC += r.Recommended.CPULimitMillicores
-		agg.MemoryRequestRecommendedBytes += r.Recommended.MemoryRequestBytes
-		agg.MemoryLimitRecommendedBytes += r.Recommended.MemoryLimitBytes
-	}
-	return agg
 }
 
 func containerQuotaAggregates(recs []types.ContainerRec) map[string]quota.ContainerQuotaAggregate {
@@ -1714,6 +1744,12 @@ func containerQuotaAggregates(recs []types.ContainerRec) map[string]quota.Contai
 			continue
 		}
 		a := aggs[r.Namespace]
+		a.Initialized = true
+		a.Known = a.Known.
+			With(quota.UsedInputCPURequest).
+			With(quota.UsedInputCPULimit).
+			With(quota.UsedInputMemoryRequest).
+			With(quota.UsedInputMemoryLimit)
 		a.CPURequestSumMC += r.RecCPURequestMC
 		a.CPULimitSumMC += r.RecCPULimitMC
 		a.MemoryRequestSumBytes += r.RecMemRequestKiB * 1024

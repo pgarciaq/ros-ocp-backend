@@ -16,6 +16,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 // #1005 (V20-LEG1-S17-01): a manifest's namespace files must contribute to ONE
@@ -164,11 +165,10 @@ func (b *NamespaceDigestBatch) AddFile(ctx context.Context, r io.Reader) ([]Metr
 // losslessly at finalize. A failure mid-way deletes THIS run's partial rows so
 // the in-memory maps stay the single copy (no double count at finalize).
 func (b *NamespaceDigestBatch) stageDigestGroups(ctx context.Context) error {
-	// #1171 (S17-05): the quota aggregate is a per-key MAX, exact under the
-	// writer's GREATEST(existing, EXCLUDED), so it flushes at every staging
-	// boundary instead of growing for the whole run. If a later Flush fails,
-	// the snapshot left behind is self-healing: the retry re-derives from
-	// scratch and the upsert keeps the larger value.
+	// The quota aggregate is associative under the unknown-absorbing merge, so
+	// it flushes at every staging boundary instead of growing for the whole
+	// run. Unknown stays unknown across the boundary; a later known value
+	// cannot heal it. The persisted aggregate is the only copy of this snapshot.
 	if len(b.quotaAggs) > 0 {
 		if err := upsertNamespaceQuotaDigestsFromAggs(ctx, b.pool, b.quotaAggs); err != nil {
 			return fmt.Errorf("flush namespace quota digests at staging boundary: %w", err)
@@ -179,10 +179,17 @@ func (b *NamespaceDigestBatch) stageDigestGroups(ctx context.Context) error {
 		return nil
 	}
 	grouped := mergeNamespaceDigestGroups(b.groupedAll, b.groupedBH)
-	batch := &pgx.Batch{}
-	queued := 0
 	staged := 0
-	stageErr := func() error {
+	stageErr := WithDeadlockRetry("flush_namespace_sample_staging", func() error {
+		tx, err := beginQuotaUsedWriteTx(ctx, b.pool)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		batch := &pgx.Batch{}
+		queued := 0
+		attemptStaged := 0
 		for key, rows := range grouped {
 			for _, row := range rows {
 				batch.Queue(`
@@ -196,22 +203,24 @@ func (b *NamespaceDigestBatch) stageDigestGroups(ctx context.Context) error {
 					cpu_request_used_mc, cpu_limit_used_mc,
 					memory_request_used_bytes, memory_limit_used_bytes,
 					storage_request_hard_bytes, storage_request_used_bytes,
-					pods_hard, pods_used, object_count_hard, object_count_used
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+					pods_hard, pods_used, object_count_hard, object_count_used,
+					used_input_mask
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
 					b.runID, b.manifestID, key.OrgID, key.ClusterUUID, key.Namespace, key.BucketDate,
 					string(key.ScheduleType), row.IntervalStart,
 					row.CPURequestMC, row.CPUUsageMC, row.MemRequestKiB, row.MemUsageKiB,
 					row.QuotaName,
 					row.CPURequestHardMC, row.CPULimitHardMC,
 					row.MemoryRequestHardBytes, row.MemoryLimitHardBytes,
-					row.CPURequestUsedMC, row.CPULimitUsedMC,
-					row.MemoryRequestUsedBytes, row.MemoryLimitUsedBytes,
-					row.StorageRequestHardBytes, row.StorageRequestUsedBytes,
-					row.PodsHard, row.PodsUsed, row.ObjectCountHard, row.ObjectCountUsed)
+					row.CPURequestUsedMC.Ptr(), row.CPULimitUsedMC.Ptr(),
+					row.MemoryRequestUsedBytes.Ptr(), row.MemoryLimitUsedBytes.Ptr(),
+					row.StorageRequestHardBytes, row.StorageRequestUsedBytes.Ptr(),
+					row.PodsHard, row.PodsUsed.Ptr(), row.ObjectCountHard, row.ObjectCountUsed.Ptr(),
+					row.UsedInput.Int16())
 				queued++
-				staged++
+				attemptStaged++
 				if queued >= 1000 {
-					if err := flushQueuedBatch(ctx, b.pool, batch, queued); err != nil {
+					if err := flushQueuedBatch(ctx, tx, batch, queued); err != nil {
 						return err
 					}
 					batch = &pgx.Batch{}
@@ -219,8 +228,15 @@ func (b *NamespaceDigestBatch) stageDigestGroups(ctx context.Context) error {
 				}
 			}
 		}
-		return flushQueuedBatch(ctx, b.pool, batch, queued)
-	}()
+		if err := flushQueuedBatch(ctx, tx, batch, queued); err != nil {
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit staged namespace samples: %w", err)
+		}
+		staged = attemptStaged
+		return nil
+	})
 	if stageErr != nil {
 		if delErr := deleteStagedNamespaceRun(ctx, b.pool, b.runID); delErr != nil {
 			logging.ForOrg(b.orgID, b.clusterUUID).Errorf(
@@ -343,6 +359,56 @@ func (b *NamespaceDigestBatch) cleanupStagedRun(ctx context.Context) {
 	}
 }
 
+const stagedNamespaceSampleColumns = `org_id, cluster_uuid, namespace, bucket_date, schedule_type, interval_start,
+			cpu_request_mc, cpu_usage_mc, mem_request_kib, mem_usage_kib,
+			quota_name,
+			cpu_request_hard_mc, cpu_limit_hard_mc,
+			memory_request_hard_bytes, memory_limit_hard_bytes,
+			cpu_request_used_mc, cpu_limit_used_mc,
+			memory_request_used_bytes, memory_limit_used_bytes,
+			storage_request_hard_bytes, storage_request_used_bytes,
+			pods_hard, pods_used, object_count_hard, object_count_used,
+			used_input_mask`
+
+// scanStagedNamespaceSample scans one staged row. Used values go through
+// *int64 plus presence-v1 semantics so SQL NULL stays unknown and non-NULL
+// zero stays a known observation; the mask is independent of the values.
+func scanStagedNamespaceSample(rows pgx.Rows) (NamespaceDigestKey, NamespaceMetricRow, error) {
+	var key NamespaceDigestKey
+	var scheduleType string
+	var row NamespaceMetricRow
+	var cpuRequestUsed, cpuLimitUsed *int64
+	var memoryRequestUsed, memoryLimitUsed *int64
+	var storageRequestUsed, podsUsed, objectCountUsed *int64
+	var usedInput int16
+	if err := rows.Scan(&key.OrgID, &key.ClusterUUID, &key.Namespace, &key.BucketDate, &scheduleType,
+		&row.IntervalStart, &row.CPURequestMC, &row.CPUUsageMC, &row.MemRequestKiB, &row.MemUsageKiB,
+		&row.QuotaName,
+		&row.CPURequestHardMC, &row.CPULimitHardMC,
+		&row.MemoryRequestHardBytes, &row.MemoryLimitHardBytes,
+		&cpuRequestUsed, &cpuLimitUsed,
+		&memoryRequestUsed, &memoryLimitUsed,
+		&row.StorageRequestHardBytes, &storageRequestUsed,
+		&row.PodsHard, &podsUsed, &row.ObjectCountHard, &objectCountUsed,
+		&usedInput); err != nil {
+		return key, row, fmt.Errorf("scan staged namespace sample: %w", err)
+	}
+	// Staging has no marker: every staged used value is already in
+	// presence-v1 form. NULL stays unknown and non-NULL zero is known.
+	row.CPURequestUsedMC = quota.UsedFromStored(cpuRequestUsed, quota.UsedSemanticsPresenceV1)
+	row.CPULimitUsedMC = quota.UsedFromStored(cpuLimitUsed, quota.UsedSemanticsPresenceV1)
+	row.MemoryRequestUsedBytes = quota.UsedFromStored(memoryRequestUsed, quota.UsedSemanticsPresenceV1)
+	row.MemoryLimitUsedBytes = quota.UsedFromStored(memoryLimitUsed, quota.UsedSemanticsPresenceV1)
+	row.StorageRequestUsedBytes = quota.UsedFromStored(storageRequestUsed, quota.UsedSemanticsPresenceV1)
+	row.PodsUsed = quota.UsedFromStored(podsUsed, quota.UsedSemanticsPresenceV1)
+	row.ObjectCountUsed = quota.UsedFromStored(objectCountUsed, quota.UsedSemanticsPresenceV1)
+	row.UsedInput = quota.UsedInputMaskFromInt16(usedInput)
+	key.ScheduleType = ScheduleType(scheduleType)
+	row.Namespace = key.Namespace
+	row.ClusterID = key.ClusterUUID
+	return key, row, nil
+}
+
 // finalizeStagedGroups streams the staged samples per key (ORDER BY key),
 // merging each key's in-memory remainder, and upserts digests in key chunks.
 // Chunks flush only on KEY TRANSITIONS: a key's rows are contiguous under the
@@ -361,15 +427,7 @@ func (b *NamespaceDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 	}
 
 	rows, err := b.pool.Query(ctx, `
-		SELECT org_id, cluster_uuid, namespace, bucket_date, schedule_type, interval_start,
-			cpu_request_mc, cpu_usage_mc, mem_request_kib, mem_usage_kib,
-			quota_name,
-			cpu_request_hard_mc, cpu_limit_hard_mc,
-			memory_request_hard_bytes, memory_limit_hard_bytes,
-			cpu_request_used_mc, cpu_limit_used_mc,
-			memory_request_used_bytes, memory_limit_used_bytes,
-			storage_request_hard_bytes, storage_request_used_bytes,
-			pods_hard, pods_used, object_count_hard, object_count_used
+		SELECT `+stagedNamespaceSampleColumns+`
 		FROM namespace_metric_samples_staging
 		WHERE manifest_id = $1 AND run_id = $2
 		ORDER BY namespace, bucket_date, schedule_type, interval_start`,
@@ -401,23 +459,10 @@ func (b *NamespaceDigestBatch) finalizeStagedGroups(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var key NamespaceDigestKey
-		var scheduleType string
-		var row NamespaceMetricRow
-		if err := rows.Scan(&key.OrgID, &key.ClusterUUID, &key.Namespace, &key.BucketDate, &scheduleType,
-			&row.IntervalStart, &row.CPURequestMC, &row.CPUUsageMC, &row.MemRequestKiB, &row.MemUsageKiB,
-			&row.QuotaName,
-			&row.CPURequestHardMC, &row.CPULimitHardMC,
-			&row.MemoryRequestHardBytes, &row.MemoryLimitHardBytes,
-			&row.CPURequestUsedMC, &row.CPULimitUsedMC,
-			&row.MemoryRequestUsedBytes, &row.MemoryLimitUsedBytes,
-			&row.StorageRequestHardBytes, &row.StorageRequestUsedBytes,
-			&row.PodsHard, &row.PodsUsed, &row.ObjectCountHard, &row.ObjectCountUsed); err != nil {
-			return fmt.Errorf("scan staged namespace sample: %w", err)
+		key, row, err := scanStagedNamespaceSample(rows)
+		if err != nil {
+			return err
 		}
-		key.ScheduleType = ScheduleType(scheduleType)
-		row.Namespace = key.Namespace
-		row.ClusterID = key.ClusterUUID
 		read++
 		if haveCurrent && key != currentKey && len(chunk) >= stagedChunkKeys {
 			// Key transition: safe to flush without splitting a key's
@@ -499,9 +544,11 @@ func deleteStagedNamespaceRun(ctx context.Context, pool *pgxpool.Pool, runID str
 	if runID == "" {
 		return nil
 	}
-	_, err := pool.Exec(ctx,
-		`DELETE FROM namespace_metric_samples_staging WHERE run_id = $1`, runID)
-	return err
+	return withFencedNamespaceStagingWrite(ctx, pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`DELETE FROM namespace_metric_samples_staging WHERE run_id = $1`, runID)
+		return err
+	})
 }
 
 // namespaceStagingRetention bounds crash residue. A run deletes its own rows on
@@ -510,7 +557,27 @@ func deleteStagedNamespaceRun(ctx context.Context, pool *pgxpool.Pool, runID str
 const namespaceStagingRetention = "24 hours"
 
 func sweepStaleNamespaceSamples(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx,
-		`DELETE FROM namespace_metric_samples_staging WHERE created_at < now() - interval '`+namespaceStagingRetention+`'`)
-	return err
+	return withFencedNamespaceStagingWrite(ctx, pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`DELETE FROM namespace_metric_samples_staging WHERE created_at < now() - interval '`+namespaceStagingRetention+`'`)
+		return err
+	})
+}
+
+// withFencedNamespaceStagingWrite runs one staging cleanup/sweep statement in
+// a transaction that has proved the quota-used writer fence. The attestation
+// is transaction-local; callers must not use the pool for fenced staging DML.
+func withFencedNamespaceStagingWrite(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
+	tx, err := beginQuotaUsedWriteTx(ctx, pool)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit namespace staging cleanup: %w", err)
+	}
+	return nil
 }

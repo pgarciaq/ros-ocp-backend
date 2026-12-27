@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 func TestParseNamespaceCSVRows_ValidRows(t *testing.T) {
@@ -163,9 +165,14 @@ func TestParseNamespaceCSVRows_OptionalColumnsAbsent(t *testing.T) {
 	if r.MemRSSKiB != 0 {
 		t.Errorf("expected MemRSSKiB=0 (absent), got %d", r.MemRSSKiB)
 	}
-	if r.CPURequestUsedMC != 0 || r.CPULimitUsedMC != 0 || r.MemoryRequestUsedBytes != 0 || r.MemoryLimitUsedBytes != 0 {
-		t.Errorf("expected quota used fields 0 when columns absent, got used=%d/%d mem=%d/%d",
+	if r.CPURequestUsedMC.Known || r.CPULimitUsedMC.Known ||
+		r.MemoryRequestUsedBytes.Known || r.MemoryLimitUsedBytes.Known {
+		t.Errorf("absent quota-used columns must be unknown, got cpu=%+v/%+v memory=%+v/%+v",
 			r.CPURequestUsedMC, r.CPULimitUsedMC, r.MemoryRequestUsedBytes, r.MemoryLimitUsedBytes)
+	}
+	if r.UsedInput.Has(quota.UsedInputCPURequest) || r.UsedInput.Has(quota.UsedInputCPULimit) ||
+		r.UsedInput.Has(quota.UsedInputMemoryRequest) || r.UsedInput.Has(quota.UsedInputMemoryLimit) {
+		t.Errorf("absent quota-used columns must not set presence bits: mask=%08b", r.UsedInput)
 	}
 }
 
@@ -183,17 +190,22 @@ func TestParseNamespaceCSVRows_QuotaUsedColumns(t *testing.T) {
 		t.Fatalf("expected 1 row, got %d", len(rows))
 	}
 	r := rows[0]
-	if r.CPURequestUsedMC != 1500 {
-		t.Errorf("CPURequestUsedMC: want 1500, got %d", r.CPURequestUsedMC)
+	if r.CPURequestUsedMC != quota.KnownUsed(1500) {
+		t.Errorf("CPURequestUsedMC: want known 1500, got %+v", r.CPURequestUsedMC)
 	}
-	if r.CPULimitUsedMC != 3000 {
-		t.Errorf("CPULimitUsedMC: want 3000, got %d", r.CPULimitUsedMC)
+	if r.CPULimitUsedMC != quota.KnownUsed(3000) {
+		t.Errorf("CPULimitUsedMC: want known 3000, got %+v", r.CPULimitUsedMC)
 	}
-	if r.MemoryRequestUsedBytes != 1073741824 {
-		t.Errorf("MemoryRequestUsedBytes: want 1073741824, got %d", r.MemoryRequestUsedBytes)
+	if r.MemoryRequestUsedBytes != quota.KnownUsed(1073741824) {
+		t.Errorf("MemoryRequestUsedBytes: want known 1073741824, got %+v", r.MemoryRequestUsedBytes)
 	}
-	if r.MemoryLimitUsedBytes != 2147483648 {
-		t.Errorf("MemoryLimitUsedBytes: want 2147483648, got %d", r.MemoryLimitUsedBytes)
+	if r.MemoryLimitUsedBytes != quota.KnownUsed(2147483648) {
+		t.Errorf("MemoryLimitUsedBytes: want known 2147483648, got %+v", r.MemoryLimitUsedBytes)
+	}
+	wantMask := quota.UsedInputCPURequest | quota.UsedInputCPULimit |
+		quota.UsedInputMemoryRequest | quota.UsedInputMemoryLimit
+	if r.UsedInput != wantMask {
+		t.Errorf("UsedInput mask: want %08b, got %08b", wantMask, r.UsedInput)
 	}
 }
 
@@ -203,18 +215,50 @@ func TestComputeNamespaceDigest_QuotaUsedMaxPerDay(t *testing.T) {
 		BucketDate: time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC),
 	}
 	rows := []NamespaceMetricRow{
-		{CPURequestHardMC: 1000, CPURequestUsedMC: 400, MemoryRequestHardBytes: 2048, MemoryRequestUsedBytes: 512},
-		{CPURequestHardMC: 2000, CPURequestUsedMC: 900, MemoryRequestHardBytes: 4096, MemoryRequestUsedBytes: 1024},
+		{CPURequestHardMC: 1000, CPURequestUsedMC: quota.KnownUsed(400), MemoryRequestHardBytes: 2048, MemoryRequestUsedBytes: quota.KnownUsed(512)},
+		{CPURequestHardMC: 2000, CPURequestUsedMC: quota.KnownUsed(900), MemoryRequestHardBytes: 4096, MemoryRequestUsedBytes: quota.KnownUsed(1024)},
 	}
 	d := ComputeNamespaceDigest(key, rows)
 	if d.CPURequestHardMC != 2000 {
 		t.Errorf("CPURequestHardMC max: want 2000, got %d", d.CPURequestHardMC)
 	}
-	if d.CPURequestUsedMC != 900 {
-		t.Errorf("CPURequestUsedMC max: want 900, got %d", d.CPURequestUsedMC)
+	if d.CPURequestUsedMC != quota.KnownUsed(900) {
+		t.Errorf("CPURequestUsedMC max: want known 900, got %+v", d.CPURequestUsedMC)
 	}
-	if d.MemoryRequestUsedBytes != 1024 {
-		t.Errorf("MemoryRequestUsedBytes max: want 1024, got %d", d.MemoryRequestUsedBytes)
+	if d.MemoryRequestUsedBytes != quota.KnownUsed(1024) {
+		t.Errorf("MemoryRequestUsedBytes max: want known 1024, got %+v", d.MemoryRequestUsedBytes)
+	}
+}
+
+func TestComputeNamespaceDigest_QuotaUsedUnknownAbsorbsInBothOrders(t *testing.T) {
+	key := NamespaceDigestKey{
+		OrgID: "org1", ClusterUUID: "cluster-1", Namespace: "app",
+		BucketDate: time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC),
+	}
+	known := NamespaceMetricRow{
+		CPURequestHardMC: 1000, CPURequestUsedMC: quota.KnownUsed(400),
+		UsedInput: quota.UsedInputCPURequest,
+	}
+	unknown := NamespaceMetricRow{
+		CPURequestHardMC: 2000, CPURequestUsedMC: quota.UnknownUsed(),
+		UsedInput: quota.UsedInputCPURequest,
+	}
+	for _, tc := range []struct {
+		name string
+		rows []NamespaceMetricRow
+	}{
+		{name: "known then unknown", rows: []NamespaceMetricRow{known, unknown}},
+		{name: "unknown then known", rows: []NamespaceMetricRow{unknown, known}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := ComputeNamespaceDigest(key, tc.rows)
+			if d.CPURequestUsedMC.Known {
+				t.Fatalf("unknown must absorb known in both orders, got %+v", d.CPURequestUsedMC)
+			}
+			if d.CPURequestHardMC != 2000 {
+				t.Fatalf("hard max remains independent: want 2000, got %d", d.CPURequestHardMC)
+			}
+		})
 	}
 }
 

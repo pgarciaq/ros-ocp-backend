@@ -18,19 +18,28 @@ func (item ClusterQuotaRecommendationListItem) persistedRiskLevel() string {
 }
 
 func clusterQuotaSortValue(item ClusterQuotaRecommendationListItem, orderCol string) interface{} {
-	switch orderCol {
-	case "estimated_savings_cents":
+	switch {
+	case isQuotaSavingsOrder(orderCol):
+		// Same computed-key rule as /quota; valid zero is a known key.
+		if item.rawSavingsSortKey == nil {
+			return nil
+		}
+		return *item.rawSavingsSortKey
+	case orderCol == "estimated_savings_cents":
 		if item.rawSavingsCents != nil {
 			return *item.rawSavingsCents
 		}
 		return nil
-	case `CASE risk_level WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`:
+	case isQuotaRiskOrder(orderCol):
 		// Same rank mapping as /quota: the cursor must round-trip the integer
 		// the seek SQL compares, not the risk_level label (#1023) — and, since
 		// #1172, not a projected label either.
-		return quotaRiskLevelRank(item.persistedRiskLevel())
-	case `GREATEST(COALESCE(utilization_cpu_request_percent,0), COALESCE(utilization_memory_request_percent,0), COALESCE(utilization_storage_request_percent,0), COALESCE(utilization_pods_percent,0))`:
-		return item.rawMaxUtilPercent
+		return quotaRiskLevelSortValue(item.persistedRiskLevel())
+	case isQuotaUtilizationOrder(orderCol):
+		if item.rawMaxUtilPercent == nil {
+			return nil
+		}
+		return *item.rawMaxUtilPercent
 	default:
 		return item.ClusterQuotaName
 	}
@@ -64,15 +73,23 @@ func clusterQuotaOrderNulls(orderCol, orderDir string) string {
 	return orderCol + " ASC NULLS LAST"
 }
 
-func clusterQuotaNextCursor(orderCol string, last ClusterQuotaRecommendationListItem, sortValue interface{}) string {
+func clusterQuotaNextCursor(orderCol, orderHow string, last ClusterQuotaRecommendationListItem, sortValue interface{}) string {
 	return EncodeClusterQuotaCursor(ClusterQuotaCursor{
 		ClusterUUID:      last.ClusterUUID,
 		ClusterQuotaName: last.ClusterQuotaName,
 		SortValue:        model.PaginationSortValueJSON(sortValue),
 		OrderBy:          orderCol,
+		SortState:        quotaCursorSortState(sortValue),
+		OrderHow:         orderHow,
+		Mode:             "flat",
 	})
 }
 
 func clusterQuotaGroupNextCursor(groupKey string) string {
-	return EncodeClusterQuotaCursor(ClusterQuotaCursor{GroupKey: groupKey})
+	return EncodeClusterQuotaCursor(ClusterQuotaCursor{
+		GroupKey:  groupKey,
+		SortState: "known",
+		OrderHow:  "asc",
+		Mode:      "grouped",
+	})
 }

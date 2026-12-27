@@ -150,6 +150,29 @@ func ResolveClusterQuotaRecConfig(ctx context.Context, pool *pgxpool.Pool, orgID
 	return clusterQuotaRecConfigFromSettings(settings), nil
 }
 
+// ResolveClusterQuotaSettingsTx resolves cluster-quota settings through the
+// supplied transaction and bypasses the process cache.
+func ResolveClusterQuotaSettingsTx(ctx context.Context, tx pgx.Tx, orgID string) (ClusterQuotaSettings, error) {
+	result := clusterQuotaSettingsFromConfig(config.GetConfig())
+	if !IsSettingsLocked(clusterQuotaRecommendationType) {
+		overlay, err := loadClusterQuotaSettingsStoredQ(ctx, tx, orgID)
+		if err != nil {
+			return result, err
+		}
+		applyClusterQuotaStoredOverlay(&result, overlay)
+	}
+	return applyClusterQuotaEnvLocks(result, config.GetConfig()), nil
+}
+
+// ResolveClusterQuotaRecConfigTx is the transaction-scoped basis-point adapter.
+func ResolveClusterQuotaRecConfigTx(ctx context.Context, tx pgx.Tx, orgID string) (quota.QuotaRecConfig, error) {
+	settings, err := ResolveClusterQuotaSettingsTx(ctx, tx, orgID)
+	if err != nil {
+		return quota.QuotaRecConfig{}, err
+	}
+	return clusterQuotaRecConfigFromSettings(settings), nil
+}
+
 // GetClusterQuotaSettingsForAPI returns merged settings for GET.
 func GetClusterQuotaSettingsForAPI(ctx context.Context, pool *pgxpool.Pool, orgID string) (ClusterQuotaSettingsResponse, error) {
 	settings, err := ResolveClusterQuotaSettings(ctx, pool, orgID)
@@ -165,12 +188,9 @@ func GetClusterQuotaSettingsForAPI(ctx context.Context, pool *pgxpool.Pool, orgI
 	}, nil
 }
 
-func loadClusterQuotaSettingsStored(ctx context.Context, pool *pgxpool.Pool, orgID string) (*clusterQuotaSettingsStored, error) {
-	if pool == nil {
-		return nil, nil
-	}
+func loadClusterQuotaSettingsStoredQ(ctx context.Context, q quotaSettingsQueryRower, orgID string) (*clusterQuotaSettingsStored, error) {
 	var raw []byte
-	err := pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT thresholds FROM recommendation_thresholds
 		WHERE org_id = $1 AND recommendation_type = $2`, orgID, clusterQuotaRecommendationType,
 	).Scan(&raw)
@@ -188,6 +208,13 @@ func loadClusterQuotaSettingsStored(ctx context.Context, pool *pgxpool.Pool, org
 		return nil, fmt.Errorf("decode cluster-quota settings: %w", err)
 	}
 	return &stored, nil
+}
+
+func loadClusterQuotaSettingsStored(ctx context.Context, pool *pgxpool.Pool, orgID string) (*clusterQuotaSettingsStored, error) {
+	if pool == nil {
+		return nil, nil
+	}
+	return loadClusterQuotaSettingsStoredQ(ctx, pool, orgID)
 }
 
 func applyClusterQuotaStoredOverlay(dest *ClusterQuotaSettings, stored *clusterQuotaSettingsStored) {

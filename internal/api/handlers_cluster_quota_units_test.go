@@ -192,13 +192,19 @@ func TestQuotaCapacityFreedFromEngine_ServesMillicores(t *testing.T) {
 		MemoryBytes:   1024,
 		StorageBytes:  2048,
 		PodsFreed:     3,
-	})
+	}, true, nil)
 	require.NotNil(t, freed)
 	assert.Equal(t, int64(1201), freed.CPUMillicores)
 	assert.Equal(t, int64(1024), freed.MemoryBytes)
 	assert.Equal(t, int64(2048), freed.StorageRequestBytes)
 	assert.Equal(t, int64(3), freed.PodsFreed)
 
-	assert.Nil(t, quotaCapacityFreedFromEngine(engine.QuotaCapacityFreed{}),
+	// D7: incomplete public inputs suppress the whole object even if a stale
+	// non-zero tuple is supplied.
+	assert.Nil(t, quotaCapacityFreedFromEngine(engine.QuotaCapacityFreed{
+		CPUMillicores: 1201,
+	}, false, nil))
+
+	assert.Nil(t, quotaCapacityFreedFromEngine(engine.QuotaCapacityFreed{}, false, nil),
 		"an engine that frees nothing must not produce an all-zero object")
 }

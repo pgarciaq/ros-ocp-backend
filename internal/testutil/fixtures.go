@@ -417,41 +417,81 @@ func SeedOrgContainerKey(t *testing.T, pool *pgxpool.Pool, orgID, clusterUUID, n
 }
 
 // NamespaceQuotaDigestRow holds the fields for a single daily_namespace_quota_digests row.
+// UsedSemantics/UsedInputMask are honored only by the presence-v1 fixture;
+// SeedNamespaceQuotaDigest always pins legacy marker/mask 0.
 type NamespaceQuotaDigestRow struct {
-	ReportDate        time.Time
-	OrgID             string
-	ClusterUUID       string
-	Namespace         string
-	QuotaName         string
-	CPURequestHard    *int64
-	CPURequestUsed    *int64
-	MemoryRequestHard *int64
-	MemoryRequestUsed *int64
+	ReportDate         time.Time
+	OrgID              string
+	ClusterUUID        string
+	Namespace          string
+	QuotaName          string
+	CPURequestHard     *int64
+	CPURequestUsed     *int64
+	CPULimitHard       *int64
+	CPULimitUsed       *int64
+	MemoryRequestHard  *int64
+	MemoryRequestUsed  *int64
+	MemoryLimitHard    *int64
+	MemoryLimitUsed    *int64
+	StorageRequestHard *int64
+	StorageRequestUsed *int64
+	PodsHard           *int64
+	PodsUsed           *int64
+	ObjectCountHard    *int64
+	ObjectCountUsed    *int64
+	UsedSemantics      int16
+	UsedInputMask      int16
 }
 
-// SeedNamespaceQuotaDigest inserts a single row into daily_namespace_quota_digests.
+// SeedNamespaceQuotaDigest inserts a legacy (marker 0, mask 0) row into
+// daily_namespace_quota_digests. It intentionally ignores UsedSemantics and
+// UsedInputMask so an ordinary test cannot accidentally mint presence-v1
+// state; use SeedNamespaceQuotaDigestPresenceV1 for that.
 func SeedNamespaceQuotaDigest(t *testing.T, pool *pgxpool.Pool, row NamespaceQuotaDigestRow) {
 	t.Helper()
 	ctx := context.Background()
-	quotaName := row.QuotaName
-	if quotaName == "" {
-		quotaName = ""
-	}
 	_, err := pool.Exec(ctx, `
 		INSERT INTO daily_namespace_quota_digests (
 			org_id, cluster_uuid, namespace, quota_name, report_date,
 			cpu_request_hard, cpu_request_used,
-			memory_request_hard, memory_request_used
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			cpu_limit_hard, cpu_limit_used,
+			memory_request_hard, memory_request_used,
+			memory_limit_hard, memory_limit_used,
+			storage_request_hard, storage_request_used,
+			pods_hard, pods_used,
+			object_count_hard, object_count_used,
+			used_semantics, used_input_mask
+		) VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9, $10, $11, $12, $13,
+			$14, $15, $16, $17, $18, $19, 0, 0
+		)
 		ON CONFLICT (org_id, cluster_uuid, namespace, quota_name, report_date)
 		DO UPDATE SET
 			cpu_request_hard = EXCLUDED.cpu_request_hard,
 			cpu_request_used = EXCLUDED.cpu_request_used,
+			cpu_limit_hard = EXCLUDED.cpu_limit_hard,
+			cpu_limit_used = EXCLUDED.cpu_limit_used,
 			memory_request_hard = EXCLUDED.memory_request_hard,
-			memory_request_used = EXCLUDED.memory_request_used`,
-		row.OrgID, row.ClusterUUID, row.Namespace, quotaName, row.ReportDate,
+			memory_request_used = EXCLUDED.memory_request_used,
+			memory_limit_hard = EXCLUDED.memory_limit_hard,
+			memory_limit_used = EXCLUDED.memory_limit_used,
+			storage_request_hard = EXCLUDED.storage_request_hard,
+			storage_request_used = EXCLUDED.storage_request_used,
+			pods_hard = EXCLUDED.pods_hard,
+			pods_used = EXCLUDED.pods_used,
+			object_count_hard = EXCLUDED.object_count_hard,
+			object_count_used = EXCLUDED.object_count_used,
+			used_semantics = 0,
+			used_input_mask = 0`,
+		row.OrgID, row.ClusterUUID, row.Namespace, row.QuotaName, row.ReportDate,
 		row.CPURequestHard, row.CPURequestUsed,
+		row.CPULimitHard, row.CPULimitUsed,
 		row.MemoryRequestHard, row.MemoryRequestUsed,
+		row.MemoryLimitHard, row.MemoryLimitUsed,
+		row.StorageRequestHard, row.StorageRequestUsed,
+		row.PodsHard, row.PodsUsed,
+		row.ObjectCountHard, row.ObjectCountUsed,
 	)
 	if err != nil {
 		t.Fatalf("SeedNamespaceQuotaDigest: %v", err)

@@ -317,64 +317,92 @@ var vmOutCSVHeader = []string{
 
 // quotaOut is the snake_case quota row DTO. Do not add json tags on quota.QuotaRec.
 type quotaOut struct {
-	Namespace                      string `json:"namespace"`
-	QuotaName                      string `json:"quota_name"`
-	RecommendationType             string `json:"recommendation_type"`
-	RiskLevel                      string `json:"risk_level"`
-	CPURequestHardMC               int64  `json:"cpu_request_hard_mc"`
-	CPULimitHardMC                 int64  `json:"cpu_limit_hard_mc"`
-	MemoryRequestHardBytes         int64  `json:"memory_request_hard_bytes"`
-	MemoryLimitHardBytes           int64  `json:"memory_limit_hard_bytes"`
-	CPURequestRecommendedMC        int64  `json:"cpu_request_recommended_mc"`
-	CPULimitRecommendedMC          int64  `json:"cpu_limit_recommended_mc"`
-	MemoryRequestRecommendedBytes  int64  `json:"memory_request_recommended_bytes"`
-	MemoryLimitRecommendedBytes    int64  `json:"memory_limit_recommended_bytes"`
-	StorageRequestHardBytes        int64  `json:"storage_request_hard_bytes"`
-	StorageRequestRecommendedBytes int64  `json:"storage_request_recommended_bytes"`
-	PodsHard                       int64  `json:"pods_hard"`
-	PodsRecommended                int64  `json:"pods_recommended"`
-	EstimatedSavingsCents          *int64 `json:"estimated_savings_cents"`
+	Namespace                      string           `json:"namespace"`
+	QuotaName                      string           `json:"quota_name"`
+	RecommendationType             string           `json:"recommendation_type"`
+	RiskLevel                      string           `json:"risk_level"`
+	CPURequestHardMC               int64            `json:"cpu_request_hard_mc"`
+	CPURequestUsedMC               *quota.UsedValue `json:"cpu_request_used_mc,omitempty"`
+	CPULimitHardMC                 int64            `json:"cpu_limit_hard_mc"`
+	CPULimitUsedMC                 *quota.UsedValue `json:"cpu_limit_used_mc,omitempty"`
+	MemoryRequestHardBytes         int64            `json:"memory_request_hard_bytes"`
+	MemoryRequestUsedBytes         *quota.UsedValue `json:"memory_request_used_bytes,omitempty"`
+	MemoryLimitHardBytes           int64            `json:"memory_limit_hard_bytes"`
+	MemoryLimitUsedBytes           *quota.UsedValue `json:"memory_limit_used_bytes,omitempty"`
+	CPURequestRecommendedMC        int64            `json:"cpu_request_recommended_mc"`
+	CPULimitRecommendedMC          int64            `json:"cpu_limit_recommended_mc"`
+	MemoryRequestRecommendedBytes  int64            `json:"memory_request_recommended_bytes"`
+	MemoryLimitRecommendedBytes    int64            `json:"memory_limit_recommended_bytes"`
+	StorageRequestHardBytes        int64            `json:"storage_request_hard_bytes"`
+	StorageRequestUsedBytes        *quota.UsedValue `json:"storage_request_used_bytes,omitempty"`
+	StorageRequestRecommendedBytes int64            `json:"storage_request_recommended_bytes"`
+	PodsHard                       int64            `json:"pods_hard"`
+	PodsUsed                       *quota.UsedValue `json:"pods_used,omitempty"`
+	PodsRecommended                int64            `json:"pods_recommended"`
+	EstimatedSavingsCents          *int64           `json:"estimated_savings_cents"`
+
+	// rawFields is populated only when loading an envelope for diff, so
+	// omitted and explicit-null keys stay distinguishable.
+	rawFields map[string]json.RawMessage `json:"-"`
 }
 
 var quotaOutCSVHeader = []string{
 	"namespace", "quota_name", "recommendation_type", "risk_level",
-	"cpu_request_hard_mc", "cpu_limit_hard_mc",
-	"memory_request_hard_bytes", "memory_limit_hard_bytes",
+	"cpu_request_hard_mc", "cpu_request_used_mc",
+	"cpu_limit_hard_mc", "cpu_limit_used_mc",
+	"memory_request_hard_bytes", "memory_request_used_bytes",
+	"memory_limit_hard_bytes", "memory_limit_used_bytes",
 	"cpu_request_recommended_mc", "cpu_limit_recommended_mc",
 	"memory_request_recommended_bytes", "memory_limit_recommended_bytes",
-	"storage_request_hard_bytes", "storage_request_recommended_bytes",
-	"pods_hard", "pods_recommended", "estimated_savings_cents",
+	"storage_request_hard_bytes", "storage_request_used_bytes",
+	"storage_request_recommended_bytes",
+	"pods_hard", "pods_used", "pods_recommended",
+	"estimated_savings_cents",
 }
 
 // clusterQuotaOut is the snake_case CRQ row DTO. Do not add json tags on quota.ClusterQuotaRec.
 type clusterQuotaOut struct {
-	ClusterQuotaName               string `json:"cluster_quota_name"`
-	Namespaces                     string `json:"namespaces"`
-	RecommendationType             string `json:"recommendation_type"`
-	RiskLevel                      string `json:"risk_level"`
-	CPURequestHardMC               int64  `json:"cpu_request_hard_mc"`
-	CPULimitHardMC                 int64  `json:"cpu_limit_hard_mc"`
-	MemoryRequestHardBytes         int64  `json:"memory_request_hard_bytes"`
-	MemoryLimitHardBytes           int64  `json:"memory_limit_hard_bytes"`
-	CPURequestRecommendedMC        int64  `json:"cpu_request_recommended_mc"`
-	CPULimitRecommendedMC          int64  `json:"cpu_limit_recommended_mc"`
-	MemoryRequestRecommendedBytes  int64  `json:"memory_request_recommended_bytes"`
-	MemoryLimitRecommendedBytes    int64  `json:"memory_limit_recommended_bytes"`
-	StorageRequestHardBytes        int64  `json:"storage_request_hard_bytes"`
-	StorageRequestRecommendedBytes int64  `json:"storage_request_recommended_bytes"`
-	PodsHard                       int64  `json:"pods_hard"`
-	PodsRecommended                int64  `json:"pods_recommended"`
-	EstimatedSavingsCents          *int64 `json:"estimated_savings_cents"`
+	ClusterQuotaName               string           `json:"cluster_quota_name"`
+	Namespaces                     string           `json:"namespaces"`
+	RecommendationType             string           `json:"recommendation_type"`
+	RiskLevel                      string           `json:"risk_level"`
+	CPURequestHardMC               int64            `json:"cpu_request_hard_mc"`
+	CPURequestUsedMC               *quota.UsedValue `json:"cpu_request_used_mc,omitempty"`
+	CPULimitHardMC                 int64            `json:"cpu_limit_hard_mc"`
+	CPULimitUsedMC                 *quota.UsedValue `json:"cpu_limit_used_mc,omitempty"`
+	MemoryRequestHardBytes         int64            `json:"memory_request_hard_bytes"`
+	MemoryRequestUsedBytes         *quota.UsedValue `json:"memory_request_used_bytes,omitempty"`
+	MemoryLimitHardBytes           int64            `json:"memory_limit_hard_bytes"`
+	MemoryLimitUsedBytes           *quota.UsedValue `json:"memory_limit_used_bytes,omitempty"`
+	CPURequestRecommendedMC        int64            `json:"cpu_request_recommended_mc"`
+	CPULimitRecommendedMC          int64            `json:"cpu_limit_recommended_mc"`
+	MemoryRequestRecommendedBytes  int64            `json:"memory_request_recommended_bytes"`
+	MemoryLimitRecommendedBytes    int64            `json:"memory_limit_recommended_bytes"`
+	StorageRequestHardBytes        int64            `json:"storage_request_hard_bytes"`
+	StorageRequestUsedBytes        *quota.UsedValue `json:"storage_request_used_bytes,omitempty"`
+	StorageRequestRecommendedBytes int64            `json:"storage_request_recommended_bytes"`
+	PodsHard                       int64            `json:"pods_hard"`
+	PodsUsed                       *quota.UsedValue `json:"pods_used,omitempty"`
+	PodsRecommended                int64            `json:"pods_recommended"`
+	EstimatedSavingsCents          *int64           `json:"estimated_savings_cents"`
+
+	// rawFields is populated only when loading an envelope for diff, so
+	// omitted and explicit-null keys stay distinguishable.
+	rawFields map[string]json.RawMessage `json:"-"`
 }
 
 var clusterQuotaOutCSVHeader = []string{
 	"cluster_quota_name", "namespaces", "recommendation_type", "risk_level",
-	"cpu_request_hard_mc", "cpu_limit_hard_mc",
-	"memory_request_hard_bytes", "memory_limit_hard_bytes",
+	"cpu_request_hard_mc", "cpu_request_used_mc",
+	"cpu_limit_hard_mc", "cpu_limit_used_mc",
+	"memory_request_hard_bytes", "memory_request_used_bytes",
+	"memory_limit_hard_bytes", "memory_limit_used_bytes",
 	"cpu_request_recommended_mc", "cpu_limit_recommended_mc",
 	"memory_request_recommended_bytes", "memory_limit_recommended_bytes",
-	"storage_request_hard_bytes", "storage_request_recommended_bytes",
-	"pods_hard", "pods_recommended", "estimated_savings_cents",
+	"storage_request_hard_bytes", "storage_request_used_bytes",
+	"storage_request_recommended_bytes",
+	"pods_hard", "pods_used", "pods_recommended",
+	"estimated_savings_cents",
 }
 
 // snapshotOut is the snake_case snapshot row DTO. Do not add json tags on snapshot.SnapshotRec.
@@ -1090,24 +1118,62 @@ func writeVMTable(w io.Writer, recs []vm.VMRecommendation) error {
 	return tw.Flush()
 }
 
+// publicUsedField applies D4 to one public resource. A nil owner is
+// not-applicable and omitted; a non-nil unknown value serializes as JSON null
+// (or an empty CSV cell); a known zero remains a real observation.
+func publicUsedField(used quota.UsedValue, hard int64, bit quota.UsedInputMask, mask quota.UsedInputMask) *quota.UsedValue {
+	if hard <= 0 && !mask.Has(bit) && !used.Known {
+		return nil
+	}
+	v := used
+	return &v
+}
+
+// formatUsedCell is the one CLI CSV used-value formatter. It must never format
+// UsedValue.Value directly: unknown and not-applicable are both empty cells,
+// while an observed zero is the literal "0".
+func formatUsedCell(v *quota.UsedValue) string {
+	if v == nil || !v.Known {
+		return ""
+	}
+	return strconv.FormatInt(v.Value, 10)
+}
+
+// formatSavingsCell is the CLI CSV savings formatter. Unpriced/ineligible rows
+// are empty; a priced zero is the literal "0".
+func formatSavingsCell(v *int64) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatInt(*v, 10)
+}
+
 func toQuotaOut(r quota.QuotaRec) quotaOut {
+	s := r.Snapshot
 	return quotaOut{
 		Namespace:                      r.Namespace,
 		QuotaName:                      r.QuotaName,
 		RecommendationType:             r.RecommendationType,
 		RiskLevel:                      r.RiskLevel,
-		CPURequestHardMC:               r.Snapshot.CPURequestHardMC,
-		CPULimitHardMC:                 r.Snapshot.CPULimitHardMC,
-		MemoryRequestHardBytes:         r.Snapshot.MemoryRequestHardBytes,
-		MemoryLimitHardBytes:           r.Snapshot.MemoryLimitHardBytes,
+		CPURequestHardMC:               s.CPURequestHardMC,
+		CPURequestUsedMC:               publicUsedField(s.CPURequestUsedMC, s.CPURequestHardMC, quota.UsedInputCPURequest, s.UsedInput),
+		CPULimitHardMC:                 s.CPULimitHardMC,
+		CPULimitUsedMC:                 publicUsedField(s.CPULimitUsedMC, s.CPULimitHardMC, quota.UsedInputCPULimit, s.UsedInput),
+		MemoryRequestHardBytes:         s.MemoryRequestHardBytes,
+		MemoryRequestUsedBytes:         publicUsedField(s.MemoryRequestUsedBytes, s.MemoryRequestHardBytes, quota.UsedInputMemoryRequest, s.UsedInput),
+		MemoryLimitHardBytes:           s.MemoryLimitHardBytes,
+		MemoryLimitUsedBytes:           publicUsedField(s.MemoryLimitUsedBytes, s.MemoryLimitHardBytes, quota.UsedInputMemoryLimit, s.UsedInput),
 		CPURequestRecommendedMC:        r.Recommended.CPURequestMillicores,
 		CPULimitRecommendedMC:          r.Recommended.CPULimitMillicores,
 		MemoryRequestRecommendedBytes:  r.Recommended.MemoryRequestBytes,
 		MemoryLimitRecommendedBytes:    r.Recommended.MemoryLimitBytes,
-		StorageRequestHardBytes:        r.Snapshot.StorageRequestHardBytes,
+		StorageRequestHardBytes:        s.StorageRequestHardBytes,
+		StorageRequestUsedBytes:        publicUsedField(s.StorageRequestUsedBytes, s.StorageRequestHardBytes, quota.UsedInputStorageRequest, s.UsedInput),
 		StorageRequestRecommendedBytes: r.Recommended.StorageRequestBytes,
-		PodsHard:                       r.Snapshot.PodsHard,
+		PodsHard:                       s.PodsHard,
+		PodsUsed:                       publicUsedField(s.PodsUsed, s.PodsHard, quota.UsedInputPods, s.UsedInput),
 		PodsRecommended:                r.Recommended.Pods,
+		EstimatedSavingsCents:          r.PricedSavingsCents(),
 	}
 }
 
@@ -1121,18 +1187,24 @@ func writeQuotaCSV(w io.Writer, recs []quota.QuotaRec) error {
 		if err := cw.Write([]string{
 			row.Namespace, row.QuotaName, row.RecommendationType, row.RiskLevel,
 			strconv.FormatInt(row.CPURequestHardMC, 10),
+			formatUsedCell(row.CPURequestUsedMC),
 			strconv.FormatInt(row.CPULimitHardMC, 10),
+			formatUsedCell(row.CPULimitUsedMC),
 			strconv.FormatInt(row.MemoryRequestHardBytes, 10),
+			formatUsedCell(row.MemoryRequestUsedBytes),
 			strconv.FormatInt(row.MemoryLimitHardBytes, 10),
+			formatUsedCell(row.MemoryLimitUsedBytes),
 			strconv.FormatInt(row.CPURequestRecommendedMC, 10),
 			strconv.FormatInt(row.CPULimitRecommendedMC, 10),
 			strconv.FormatInt(row.MemoryRequestRecommendedBytes, 10),
 			strconv.FormatInt(row.MemoryLimitRecommendedBytes, 10),
 			strconv.FormatInt(row.StorageRequestHardBytes, 10),
+			formatUsedCell(row.StorageRequestUsedBytes),
 			strconv.FormatInt(row.StorageRequestRecommendedBytes, 10),
 			strconv.FormatInt(row.PodsHard, 10),
+			formatUsedCell(row.PodsUsed),
 			strconv.FormatInt(row.PodsRecommended, 10),
-			"",
+			formatSavingsCell(row.EstimatedSavingsCents),
 		}); err != nil {
 			return err
 		}
@@ -1156,23 +1228,31 @@ func writeQuotaTable(w io.Writer, recs []quota.QuotaRec) error {
 }
 
 func toClusterQuotaOut(r quota.ClusterQuotaRec) clusterQuotaOut {
+	s := r.Snapshot
 	return clusterQuotaOut{
 		ClusterQuotaName:               r.ClusterQuotaName,
 		Namespaces:                     r.Namespaces,
 		RecommendationType:             r.RecommendationType,
 		RiskLevel:                      r.RiskLevel,
-		CPURequestHardMC:               r.Snapshot.CPURequestHardMC,
-		CPULimitHardMC:                 r.Snapshot.CPULimitHardMC,
-		MemoryRequestHardBytes:         r.Snapshot.MemoryRequestHardBytes,
-		MemoryLimitHardBytes:           r.Snapshot.MemoryLimitHardBytes,
+		CPURequestHardMC:               s.CPURequestHardMC,
+		CPURequestUsedMC:               publicUsedField(s.CPURequestUsedMC, s.CPURequestHardMC, quota.UsedInputCPURequest, s.UsedInput),
+		CPULimitHardMC:                 s.CPULimitHardMC,
+		CPULimitUsedMC:                 publicUsedField(s.CPULimitUsedMC, s.CPULimitHardMC, quota.UsedInputCPULimit, s.UsedInput),
+		MemoryRequestHardBytes:         s.MemoryRequestHardBytes,
+		MemoryRequestUsedBytes:         publicUsedField(s.MemoryRequestUsedBytes, s.MemoryRequestHardBytes, quota.UsedInputMemoryRequest, s.UsedInput),
+		MemoryLimitHardBytes:           s.MemoryLimitHardBytes,
+		MemoryLimitUsedBytes:           publicUsedField(s.MemoryLimitUsedBytes, s.MemoryLimitHardBytes, quota.UsedInputMemoryLimit, s.UsedInput),
 		CPURequestRecommendedMC:        r.Recommended.CPURequestMillicores,
 		CPULimitRecommendedMC:          r.Recommended.CPULimitMillicores,
 		MemoryRequestRecommendedBytes:  r.Recommended.MemoryRequestBytes,
 		MemoryLimitRecommendedBytes:    r.Recommended.MemoryLimitBytes,
-		StorageRequestHardBytes:        r.Snapshot.StorageRequestHardBytes,
+		StorageRequestHardBytes:        s.StorageRequestHardBytes,
+		StorageRequestUsedBytes:        publicUsedField(s.StorageRequestUsedBytes, s.StorageRequestHardBytes, quota.UsedInputStorageRequest, s.UsedInput),
 		StorageRequestRecommendedBytes: r.StorageRecommendedBytes,
-		PodsHard:                       r.Snapshot.PodsHard,
+		PodsHard:                       s.PodsHard,
+		PodsUsed:                       publicUsedField(s.PodsUsed, s.PodsHard, quota.UsedInputPods, s.UsedInput),
 		PodsRecommended:                r.PodsRecommended,
+		EstimatedSavingsCents:          r.PricedSavingsCents(),
 	}
 }
 
@@ -1186,18 +1266,24 @@ func writeClusterQuotaCSV(w io.Writer, recs []quota.ClusterQuotaRec) error {
 		if err := cw.Write([]string{
 			row.ClusterQuotaName, row.Namespaces, row.RecommendationType, row.RiskLevel,
 			strconv.FormatInt(row.CPURequestHardMC, 10),
+			formatUsedCell(row.CPURequestUsedMC),
 			strconv.FormatInt(row.CPULimitHardMC, 10),
+			formatUsedCell(row.CPULimitUsedMC),
 			strconv.FormatInt(row.MemoryRequestHardBytes, 10),
+			formatUsedCell(row.MemoryRequestUsedBytes),
 			strconv.FormatInt(row.MemoryLimitHardBytes, 10),
+			formatUsedCell(row.MemoryLimitUsedBytes),
 			strconv.FormatInt(row.CPURequestRecommendedMC, 10),
 			strconv.FormatInt(row.CPULimitRecommendedMC, 10),
 			strconv.FormatInt(row.MemoryRequestRecommendedBytes, 10),
 			strconv.FormatInt(row.MemoryLimitRecommendedBytes, 10),
 			strconv.FormatInt(row.StorageRequestHardBytes, 10),
+			formatUsedCell(row.StorageRequestUsedBytes),
 			strconv.FormatInt(row.StorageRequestRecommendedBytes, 10),
 			strconv.FormatInt(row.PodsHard, 10),
+			formatUsedCell(row.PodsUsed),
 			strconv.FormatInt(row.PodsRecommended, 10),
-			"",
+			formatSavingsCell(row.EstimatedSavingsCents),
 		}); err != nil {
 			return err
 		}

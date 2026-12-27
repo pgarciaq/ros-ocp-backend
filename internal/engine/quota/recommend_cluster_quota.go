@@ -3,12 +3,11 @@ package quota
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
-	"github.com/redhatinsights/ros-ocp-backend/internal/engine/core"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
 	libquota "github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
@@ -28,7 +27,8 @@ func RecommendClusterQuotas(ctx context.Context, pool *pgxpool.Pool, orgID, clus
 		if !snap.HasHardLimits() {
 			continue
 		}
-		nsAgg, err := QueryNamespaceQuotaAggregateForNamespaces(ctx, pool, orgID, clusterUUID, parseClusterQuotaNamespaces(snap.Namespaces))
+		roster := libquota.ParseNamespaceRoster(snap.Namespaces)
+		nsAgg, err := QueryNamespaceQuotaAggregateForNamespaces(ctx, pool, orgID, clusterUUID, roster)
 		if err != nil {
 			return nil, err
 		}
@@ -36,22 +36,6 @@ func RecommendClusterQuotas(ctx context.Context, pool *pgxpool.Pool, orgID, clus
 	}
 
 	return libquota.RecommendClusterQuotas(snapshots, nsAggs, orgID, clusterUUID, cfg), nil
-}
-
-func parseClusterQuotaNamespaces(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // ApplyClusterQuotaSavings computes estimated monthly savings in cents.
@@ -62,29 +46,20 @@ func ApplyClusterQuotaSavings(recs []ClusterQuotaRec, costData *costdata.Cluster
 	if costData == nil {
 		return
 	}
-	// Koku money is micro-cents per core-hour / GiB-hour / GiB-month (#461); only
-	// the CPU rate needs the per-core -> per-millicore division.
-	cpuRate := core.RateMicroCentsPerMCHourFromCoreHour(costdata.CPUCoreHourlyRate(costData))
-	memRate := costdata.MemoryGBHourlyRate(costData)
-	storageRate := costdata.StorageRequestPerMonth(costData)
-
-	for i := range recs {
-		if recs[i].RecommendationType != QuotaRecTypeTighten {
-			continue
-		}
-		cpuDeltaMC := recs[i].CapacityFreed.CPUMillicores
-		memDeltaBytes := recs[i].CapacityFreed.MemoryBytes
-		storageDeltaBytes := recs[i].CapacityFreed.StorageBytes
-
-		savingsMicroCents := core.QuotaTightenSavingsMicroCents(
-			cpuDeltaMC, memDeltaBytes, storageDeltaBytes, cpuRate, memRate, storageRate, hoursPerMonth,
-		)
-		recs[i].EstimatedSavingsCents = core.MicroCentsToCents(savingsMicroCents)
-	}
+	libquota.ApplyClusterQuotaSavings(recs, quotaSavingsRates(costData), hoursPerMonth)
 }
 
 // QueryLatestClusterQuotaSnapshots returns the newest digest row per CRQ name.
 func QueryLatestClusterQuotaSnapshots(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) ([]ClusterQuotaSnapshot, error) {
+	return queryLatestClusterQuotaSnapshots(ctx, pool, orgID, clusterUUID)
+}
+
+// QueryLatestClusterQuotaSnapshotsTx is the transaction-scoped variant.
+func QueryLatestClusterQuotaSnapshotsTx(ctx context.Context, tx pgx.Tx, orgID, clusterUUID string) ([]ClusterQuotaSnapshot, error) {
+	return queryLatestClusterQuotaSnapshots(ctx, tx, orgID, clusterUUID)
+}
+
+func queryLatestClusterQuotaSnapshots(ctx context.Context, q rowQueryer, orgID, clusterUUID string) ([]ClusterQuotaSnapshot, error) {
 	query := `
 		SELECT DISTINCT ON (cluster_quota_name)
 			cluster_quota_name, COALESCE(namespaces, ''),
@@ -95,18 +70,12 @@ func QueryLatestClusterQuotaSnapshots(ctx context.Context, pool *pgxpool.Pool, o
 			storage_request_hard, storage_request_used,
 			pods_hard, pods_used,
 			object_count_hard, object_count_used,
-			report_date
+			used_semantics, used_input_mask, report_date
 		FROM daily_cluster_quota_digests
 		WHERE org_id = $1 AND cluster_uuid = $2::uuid
-			AND (
-				cpu_request_hard IS NOT NULL OR cpu_limit_hard IS NOT NULL OR
-				memory_request_hard IS NOT NULL OR memory_limit_hard IS NOT NULL OR
-				storage_request_hard IS NOT NULL OR pods_hard IS NOT NULL OR
-				object_count_hard IS NOT NULL
-			)
 		ORDER BY cluster_quota_name, report_date DESC`
 
-	rows, err := pool.Query(ctx, query, orgID, clusterUUID)
+	rows, err := q.Query(ctx, query, orgID, clusterUUID)
 	if err != nil {
 		return nil, fmt.Errorf("query cluster quota snapshots: %w", err)
 	}
@@ -119,82 +88,52 @@ func QueryLatestClusterQuotaSnapshots(ctx context.Context, pool *pgxpool.Pool, o
 		var cpuReqHard, cpuLimHard, memReqHard, memLimHard *int64
 		var cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed *int64
 		var storageHard, storageUsed, podsHard, podsUsed, objHard, objUsed *int64
+		var semantics, inputMask int16
 		if err := rows.Scan(
 			&s.ClusterQuotaName, &s.Namespaces,
 			&cpuReqHard, &cpuLimHard, &memReqHard, &memLimHard,
 			&cpuReqUsed, &cpuLimUsed, &memReqUsed, &memLimUsed,
 			&storageHard, &storageUsed, &podsHard, &podsUsed, &objHard, &objUsed,
-			&reportDate,
+			&semantics, &inputMask, &reportDate,
 		); err != nil {
 			return nil, fmt.Errorf("scan cluster quota snapshot: %w", err)
 		}
+		sem := libquota.UsedSemantics(semantics)
 		s.CPURequestHardMC = derefInt64(cpuReqHard)
 		s.CPULimitHardMC = derefInt64(cpuLimHard)
 		s.MemoryRequestHardBytes = derefInt64(memReqHard)
 		s.MemoryLimitHardBytes = derefInt64(memLimHard)
-		s.CPURequestUsedMC = derefInt64(cpuReqUsed)
-		s.CPULimitUsedMC = derefInt64(cpuLimUsed)
-		s.MemoryRequestUsedBytes = derefInt64(memReqUsed)
-		s.MemoryLimitUsedBytes = derefInt64(memLimUsed)
+		s.CPURequestUsedMC = libquota.UsedFromStored(cpuReqUsed, sem)
+		s.CPULimitUsedMC = libquota.UsedFromStored(cpuLimUsed, sem)
+		s.MemoryRequestUsedBytes = libquota.UsedFromStored(memReqUsed, sem)
+		s.MemoryLimitUsedBytes = libquota.UsedFromStored(memLimUsed, sem)
 		s.StorageRequestHardBytes = derefInt64(storageHard)
-		s.StorageRequestUsedBytes = derefInt64(storageUsed)
+		s.StorageRequestUsedBytes = libquota.UsedFromStored(storageUsed, sem)
 		s.PodsHard = derefInt64(podsHard)
-		s.PodsUsed = derefInt64(podsUsed)
+		s.PodsUsed = libquota.UsedFromStored(podsUsed, sem)
 		s.ObjectCountHard = derefInt64(objHard)
-		s.ObjectCountUsed = derefInt64(objUsed)
+		s.ObjectCountUsed = libquota.UsedFromStored(objUsed, sem)
+		s.UsedSemantics = sem
+		s.UsedInput = libquota.UsedInputMaskFromInt16(inputMask)
 		s.LastObservedAt = reportDate
 		out = append(out, s)
 	}
 	return out, rows.Err()
 }
 
-// QueryNamespaceQuotaAggregateForNamespaces sums namespace quota recommendations.
-// When namespaces is empty, aggregates across the whole cluster (legacy behavior).
+// QueryNamespaceQuotaAggregateForNamespaces recomputes authoritative namespace
+// recommendations for the roster and aggregates them without treating a
+// partial SUM as complete. Explicit missing members clear all four resources.
 func QueryNamespaceQuotaAggregateForNamespaces(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	orgID, clusterUUID string,
-	namespaces []string,
+	roster libquota.NamespaceRoster,
 ) (NamespaceQuotaClusterAggregate, error) {
-	var agg NamespaceQuotaClusterAggregate
-	var err error
-	if len(namespaces) == 0 {
-		err = pool.QueryRow(ctx, `
-			SELECT
-				COALESCE(SUM(cpu_request_recommended_millicores), 0),
-				COALESCE(SUM(cpu_limit_recommended_millicores), 0),
-				COALESCE(SUM(memory_request_recommended_bytes), 0),
-				COALESCE(SUM(memory_limit_recommended_bytes), 0)
-			FROM quota_recommendation_sets
-			WHERE org_id = $1 AND cluster_uuid = $2::uuid`,
-			orgID, clusterUUID,
-		).Scan(
-			&agg.CPURequestRecommendedMC,
-			&agg.CPULimitRecommendedMC,
-			&agg.MemoryRequestRecommendedBytes,
-			&agg.MemoryLimitRecommendedBytes,
-		)
-	} else {
-		err = pool.QueryRow(ctx, `
-			SELECT
-				COALESCE(SUM(cpu_request_recommended_millicores), 0),
-				COALESCE(SUM(cpu_limit_recommended_millicores), 0),
-				COALESCE(SUM(memory_request_recommended_bytes), 0),
-				COALESCE(SUM(memory_limit_recommended_bytes), 0)
-			FROM quota_recommendation_sets
-			WHERE org_id = $1 AND cluster_uuid = $2::uuid AND namespace = ANY($3::text[])`,
-			orgID, clusterUUID, namespaces,
-		).Scan(
-			&agg.CPURequestRecommendedMC,
-			&agg.CPULimitRecommendedMC,
-			&agg.MemoryRequestRecommendedBytes,
-			&agg.MemoryLimitRecommendedBytes,
-		)
-	}
-	if err != nil {
-		return agg, fmt.Errorf("query namespace quota aggregate: %w", err)
-	}
-	return agg, nil
+	return queryNamespaceQuotaAggregateForRoster(
+		ctx, pool, orgID, clusterUUID, roster,
+		QuotaContainerTerm, QuotaContainerEngine, DefaultQuotaRecConfig(),
+	)
 }
 
 // WriteClusterQuotaRecommendations upserts cluster-quota recommendations.

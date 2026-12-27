@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 func TestParseClusterQuotaCSVRows_OperatorColumns(t *testing.T) {
@@ -18,9 +20,9 @@ func TestParseClusterQuotaCSVRows_OperatorColumns(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "team-payments", rows[0].ClusterQuotaName)
 	assert.Equal(t, int64(10000), rows[0].CPURequestHardMC)
-	assert.Equal(t, int64(4000), rows[0].CPURequestUsedMC)
+	assert.Equal(t, quota.KnownUsed(4000), rows[0].CPURequestUsedMC)
 	assert.Equal(t, int64(1073741824), rows[0].MemoryRequestHardBytes)
-	assert.Equal(t, int64(536870912), rows[0].MemoryRequestUsedBytes)
+	assert.Equal(t, quota.KnownUsed(536870912), rows[0].MemoryRequestUsedBytes)
 }
 
 func TestParseClusterQuotaCSVRows_NiseColumnNames(t *testing.T) {
@@ -31,7 +33,7 @@ func TestParseClusterQuotaCSVRows_NiseColumnNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(2500), rows[0].CPURequestHardMC)
-	assert.Equal(t, int64(1000), rows[0].CPURequestUsedMC)
+	assert.Equal(t, quota.KnownUsed(1000), rows[0].CPURequestUsedMC)
 }
 
 func TestParseClusterQuotaCSVRows_SpecialCharactersInName(t *testing.T) {
@@ -52,7 +54,9 @@ func TestParseClusterQuotaCSVRows_MissingUsedColumns(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(1000), rows[0].CPURequestHardMC)
-	assert.Equal(t, int64(0), rows[0].CPURequestUsedMC)
+	assert.Equal(t, quota.UnknownUsed(), rows[0].CPURequestUsedMC)
+	assert.False(t, rows[0].UsedInput.Has(quota.UsedInputCPURequest),
+		"an absent used column must not look present")
 }
 
 func TestParseClusterQuotaCSVRows_MissingRequiredColumns(t *testing.T) {
@@ -88,20 +92,19 @@ func TestClusterQuotaDigestKeepsStoragePodsObjectsAndNamespaces(t *testing.T) {
 		// Distinct values per interval: a last-wins or min aggregation fails here,
 		// while equal values would pass under either.
 		assert.Equal(t, int64(1000000), agg.storageRequestHard)
-		assert.Equal(t, int64(990000), agg.storageRequestUsed)
+		assert.Equal(t, quota.KnownUsed(990000), agg.storageRequestUsed)
 		assert.Equal(t, int64(1000), agg.podsHard)
-		assert.Equal(t, int64(990), agg.podsUsed)
+		assert.Equal(t, quota.KnownUsed(990), agg.podsUsed)
 		assert.Equal(t, int64(2000), agg.objectCountHard)
-		assert.Equal(t, int64(1980), agg.objectCountUsed)
+		assert.Equal(t, quota.KnownUsed(1980), agg.objectCountUsed)
 		assert.Equal(t, "demo", agg.namespaces, "a later blank cell must not erase membership")
 	}
 }
 
-func TestClusterQuotaDigestStoresExplicitZeroAsNull(t *testing.T) {
-	// A supplied 0 means "no quota of this kind". It reaches the digest as NULL,
-	// which the snapshot reader dereferences back to 0
-	// (internal/engine/quota/recommend_cluster_quota.go derefInt64), so the
-	// recommendation stays suppressed instead of synthesizing a default.
+func TestClusterQuotaDigestStoresExplicitZeroAsKnownZero(t *testing.T) {
+	// Hard zero keeps its historical zero-to-NULL storage behavior. Used zero
+	// is an observation and must stay distinguishable from an absent column:
+	// it is KnownUsed(0), non-NULL at the SQL boundary.
 	csvText := `interval_start,interval_end,cluster_quota_name,cpu_request_hard,object_count_hard,object_count_used
 2026-05-01T00:00:00Z,2026-05-01T01:00:00Z,no-objects-crq,20,0,0
 `
@@ -115,8 +118,12 @@ func TestClusterQuotaDigestStoresExplicitZeroAsNull(t *testing.T) {
 
 	for _, agg := range groups {
 		assert.Equal(t, int64(0), agg.objectCountHard)
-		assert.Nil(t, nullableInt64Digest(agg.objectCountHard))
-		assert.Nil(t, nullableInt64Digest(agg.objectCountUsed))
+		assert.Nil(t, nullableInt64Digest(agg.objectCountHard), "hard zero remains NULL")
+		assert.Equal(t, quota.KnownUsed(0), agg.objectCountUsed)
+		require.NotNil(t, agg.objectCountUsed.Ptr(), "observed used zero must bind non-NULL")
+		assert.Equal(t, int64(0), *agg.objectCountUsed.Ptr())
+		assert.True(t, agg.usedInput.Has(quota.UsedInputObjectCount),
+			"an explicit zero used cell is present input")
 	}
 }
 

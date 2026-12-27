@@ -32,6 +32,7 @@ func quotaTestAgg(orgID, clusterUUID, ns, quota string, day time.Time, podsHard 
 // index and retries the loop.
 func TestUpsertNamespaceQuotaDigests_RetriesDeadlock(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-quota-retry-" + uuid.NewString()[:8]
 	clusterUUID := uuid.NewString()
@@ -87,6 +88,7 @@ func TestUpsertNamespaceQuotaDigests_RetriesDeadlock(t *testing.T) {
 // a 1-in-40320 chance of landing in index order.
 func TestUpsertNamespaceQuotaDigests_WritesInIndexOrder(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-quota-order-" + uuid.NewString()[:8]
 	clusterUUID := uuid.NewString()

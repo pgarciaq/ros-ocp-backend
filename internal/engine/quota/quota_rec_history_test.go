@@ -18,13 +18,13 @@ func TestQuotaHistoryEntries_PerResource(t *testing.T) {
 		RiskLevel:          QuotaRiskMedium,
 		Snapshot: NamespaceQuotaSnapshot{
 			CPURequestHardMC:        100000,
-			CPURequestUsedMC:        50000,
+			CPURequestUsedMC:        KnownUsed(50000),
 			MemoryRequestHardBytes:  2 * gib,
-			MemoryRequestUsedBytes:  gib,
+			MemoryRequestUsedBytes:  KnownUsed(gib),
 			StorageRequestHardBytes: 10 * gib,
-			StorageRequestUsedBytes: 3 * gib,
+			StorageRequestUsedBytes: KnownUsed(3 * gib),
 			PodsHard:                100,
-			PodsUsed:                80,
+			PodsUsed:                KnownUsed(80),
 		},
 		Recommended: QuotaResourceBundle{
 			CPURequestMillicores: 60000,

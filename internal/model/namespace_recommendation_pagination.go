@@ -275,6 +275,11 @@ func nativeNSParseSortText(sortExpr string, text *string) interface{} {
 }
 
 // DecodePaginationSortValue decodes a cursor sort key for SQL binding.
+//
+// Integer JSON literals are decoded as int64 first. Decoding through float64
+// rounds values above 2^53 and can move a keyset seek to a different row. Only
+// decimal/exponent forms retain the historical float64 behavior; an integer
+// outside int64 is rejected rather than silently rounded into a float.
 func DecodePaginationSortValue(raw json.RawMessage) (interface{}, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -286,13 +291,28 @@ func DecodePaginationSortValue(raw json.RawMessage) (interface{}, error) {
 		}
 		return s, nil
 	}
-	var f float64
-	if err := json.Unmarshal(raw, &f); err == nil {
-		return f, nil
+
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, fmt.Errorf("unsupported cursor sort value: %w", err)
 	}
-	var i int64
-	if err := json.Unmarshal(raw, &i); err == nil {
-		return i, nil
+	number, ok := decoded.(json.Number)
+	if !ok {
+		return nil, fmt.Errorf("unsupported cursor sort value")
 	}
-	return nil, fmt.Errorf("unsupported cursor sort value")
+	literal := number.String()
+	if !strings.ContainsAny(literal, ".eE") {
+		integer, err := strconv.ParseInt(literal, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid integer cursor sort value %q: %w", literal, err)
+		}
+		return integer, nil
+	}
+	floating, err := strconv.ParseFloat(literal, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid numeric cursor sort value %q: %w", literal, err)
+	}
+	return floating, nil
 }

@@ -48,6 +48,15 @@ type QuotaCapacityFreedResponse struct {
 	MemoryBytes         int64 `json:"memory_bytes"`
 	StorageRequestBytes int64 `json:"storage_request_bytes,omitempty"`
 	PodsFreed           int64 `json:"pods_freed,omitempty"`
+
+	// Grouped responses set presenceSet to distinguish a complete zero from a
+	// dimension suppressed by an incomplete member. Other constructors keep
+	// the legacy shape, and CSV reads the same presence bits.
+	presenceSet    bool
+	cpuPresent     bool
+	memoryPresent  bool
+	storagePresent bool
+	podsPresent    bool
 }
 
 // QuotaRecommendationListResponse wraps quota recommendation list output.
@@ -75,7 +84,7 @@ type QuotaRecommendationListItem struct {
 	Category           string                                     `json:"category,omitempty"`
 	RiskLevel          string                                     `json:"risk_level,omitempty"`
 	QuotaHard          *QuotaResourceValues                       `json:"quota_hard,omitempty"`
-	QuotaUsed          *QuotaResourceValues                       `json:"quota_used,omitempty"`
+	QuotaUsed          *QuotaUsed                                 `json:"quota_used,omitempty"`
 	QuotaRecommended   *QuotaResourceValues                       `json:"quota_recommended,omitempty"`
 	Utilization        *QuotaUtilizationPercents                  `json:"utilization,omitempty"`
 	CapacityFreed      *QuotaCapacityFreedResponse                `json:"capacity_freed,omitempty"`
@@ -84,8 +93,14 @@ type QuotaRecommendationListItem struct {
 	Notifications      map[string]notifications.NotificationEntry `json:"notifications,omitempty"`
 	Count              int                                        `json:"count,omitempty"`
 
-	rawSavingsCents *int64 // raw DB value for cursor pagination; not serialized
-	rawMaxUtilBP    int64  // GREATEST of all _bp columns for cursor pagination; not serialized
+	rawSavingsCents   *int64 // raw DB value for cursor pagination; not serialized
+	rawSavingsSortKey *int64 // computed D8 savings key; nil means non-computable
+	rawMaxUtilBP      *int64 // nullable GREATEST of public _bp columns; not serialized
+	// Stored presence state is kept for reprojection: a missing authoritative
+	// digest must be repaired from the current row, not from a zero snapshot.
+	rawUsedSemantics    int16
+	rawUsedInputMask    int16
+	rawCapacityComplete bool
 	// rawRiskLevel is the persisted risk_level, kept because a projection can
 	// lower RiskLevel below the value the SQL ordered on (#1172). The cursor
 	// seeks on the persisted rank, so it must be encoded from this field.
@@ -120,14 +135,6 @@ func GetQuotaRecommendations(c echo.Context) error {
 	orderCol, orderDir, orderErr := queryparams.ParseOrderBy(c, quotaAllowedOrderBy, quotaDefaultOrderBy, quotaDefaultOrderHow)
 	if orderErr != nil {
 		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": orderErr.Error()})
-	}
-
-	cursor, hasCursor, cursorErr := applyQuotaCursor(c, orderCol)
-	if cursorErr != nil {
-		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": cursorErr.Error()})
-	}
-	if hasCursor {
-		offset = 0
 	}
 
 	responseFormat, formatErr := listoptions.ResolveResponseFormat(c.Request().Header.Get("Accept"), c.QueryParam("format"))
@@ -166,6 +173,16 @@ func GetQuotaRecommendations(c echo.Context) error {
 			"status":  "error",
 			"message": "group_by[cluster] and group_by[project] cannot be used together",
 		})
+	}
+
+	cursor, hasCursor, cursorErr := applyQuotaCursor(c, orderCol, orderDir, groupByCluster || groupByProject)
+	if cursorErr != nil {
+		return c.JSON(http.StatusBadRequest, echo.Map{"status": "error", "message": cursorErr.Error()})
+	}
+	// A cursor that decodes but does not apply to this order/mode restarts at
+	// page 1; it must not leave the caller's offset pagination in force.
+	if hasCursor || c.QueryParam("after") != "" {
+		offset = 0
 	}
 
 	ctx := c.Request().Context()
@@ -276,7 +293,9 @@ func GetQuotaRecommendations(c echo.Context) error {
 			utilization_storage_request_bp, utilization_pods_bp,
 			cpu_freed_millicores, memory_freed_bytes,
 			storage_freed_bytes, pods_freed,
-			estimated_savings_cents, currency, notification_codes, last_observed_at
+			estimated_savings_cents, currency, notification_codes, last_observed_at,
+			used_semantics, used_input_mask, capacity_complete,
+			` + quotaNamespaceSavingsSortKeySQL() + ` AS savings_sort_key
 		FROM quota_recommendation_sets
 		WHERE org_id = $1` + filterSQL
 
@@ -327,7 +346,22 @@ func GetQuotaRecommendations(c echo.Context) error {
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to fetch quota recommendations"})
 	}
 
-	storedCurrency := fetchClusterCurrency(ctx, orgID, resolveClusterFilterUUID(ctx, pool, orgID, clusterFilter))
+	currencyCluster := resolveClusterFilterUUID(ctx, pool, orgID, clusterFilter)
+	storedCurrency := costdata.DefaultCurrency
+	currencyLoaded := false
+	var loadCurrency quotaCurrencyLoader
+	if projection.reproject {
+		loadCurrency = func() string {
+			if !currencyLoaded {
+				storedCurrency = fetchClusterCurrency(ctx, orgID, currencyCluster)
+				currencyLoaded = true
+			}
+			return storedCurrency
+		}
+	} else {
+		storedCurrency = fetchClusterCurrency(ctx, orgID, currencyCluster)
+		currencyLoaded = true
+	}
 
 	if projection.reproject {
 		cfg, cfgErr := engine.ResolveQuotaRecConfig(ctx, pool, orgID)
@@ -336,7 +370,7 @@ func GetQuotaRecommendations(c echo.Context) error {
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to resolve quota settings"})
 		}
 		var reprojErr error
-		data, reprojErr = applyQuotaListReprojection(ctx, pool, orgID, cfg, projection, data, storedCurrency)
+		data, reprojErr = applyQuotaListReprojection(ctx, pool, orgID, cfg, projection, data, storedCurrency, loadCurrency)
 		if reprojErr != nil {
 			hlog.Errorf("quota list reprojection failed: %v", reprojErr)
 			return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to project quota recommendations"})
@@ -358,7 +392,7 @@ func GetQuotaRecommendations(c echo.Context) error {
 	if limit > 0 && len(data) > limit {
 		hasNext = true
 		last := data[limit-1]
-		nextCursor = quotaNextCursor(orderCol, last, quotaSortValue(last, orderCol))
+		nextCursor = quotaNextCursor(orderCol, orderDir, last, quotaSortValue(last, orderCol))
 		data = data[:limit]
 	}
 
@@ -409,19 +443,7 @@ func getQuotaRecommendationsGrouped(
 		return c.JSON(http.StatusServiceUnavailable, echo.Map{"status": "error", "message": "unable to count quota recommendation groups"})
 	}
 
-	innerQuery := `
-		SELECT ` + groupCol + ` AS group_key,
-			COUNT(*) AS row_count,
-			COALESCE(SUM(cpu_freed_millicores), 0) AS cpu_freed,
-			COALESCE(SUM(memory_freed_bytes), 0) AS mem_freed,
-			COALESCE(SUM(storage_freed_bytes), 0) AS storage_freed,
-			COALESCE(SUM(pods_freed), 0) AS pods_freed,
-			COALESCE(SUM(estimated_savings_cents), 0) AS savings_cents,
-			MAX(currency) AS currency,
-			MAX(last_observed_at) AS last_observed_at
-		FROM quota_recommendation_sets
-		WHERE org_id = $1` + filterSQL + `
-		GROUP BY ` + groupCol
+	innerQuery := quotaNamespaceGroupedInnerQuery(groupCol, filterSQL)
 
 	query := `SELECT group_key, row_count, cpu_freed, mem_freed, storage_freed, pods_freed, savings_cents, currency, last_observed_at
 		FROM (` + innerQuery + `) quota_groups`
@@ -466,7 +488,7 @@ func getQuotaRecommendationsGrouped(
 	for rows.Next() {
 		var groupKey string
 		var count int
-		var cpuFreed, memFreed, storageFreed, podsFreed, savingsCents int64
+		var cpuFreed, memFreed, storageFreed, podsFreed, savingsCents sql.NullInt64
 		var rowCurrency string
 		var lastObserved sql.NullTime
 		if err := rows.Scan(&groupKey, &count, &cpuFreed, &memFreed, &storageFreed, &podsFreed, &savingsCents, &rowCurrency, &lastObserved); err != nil {
@@ -474,7 +496,7 @@ func getQuotaRecommendationsGrouped(
 		}
 		item := QuotaRecommendationListItem{
 			Count:          count,
-			CapacityFreed:  quotaCapacityFreedFromTotals(cpuFreed, memFreed, storageFreed, podsFreed),
+			CapacityFreed:  quotaCapacityFreedFromGroupedTotals(cpuFreed, memFreed, storageFreed, podsFreed),
 			LastObservedAt: lastObserved.Time.UTC().Format(time.RFC3339),
 		}
 		if groupByCluster {
@@ -482,8 +504,9 @@ func getQuotaRecommendationsGrouped(
 		} else {
 			item.Namespace = groupKey
 		}
-		if savingsCents > 0 {
-			item.EstimatedSavings = money.FormatCentsToAmountPtr(&savingsCents, storedCurrency)
+		if savingsCents.Valid {
+			cents := savingsCents.Int64
+			item.EstimatedSavings = money.FormatCentsToAmountPtr(&cents, storedCurrency)
 			convertAndPatchAmount(item.EstimatedSavings, rate, displayCurrency)
 		}
 		data = append(data, item)
@@ -538,9 +561,12 @@ func scanQuotaListItem(rows quotaRowScanner) (QuotaRecommendationListItem, error
 	var storageUtil, podsUtil sql.NullInt64
 	var cpuFreed, memFreed, storageFreed, podsFreed sql.NullInt64
 	var savings sql.NullInt64
+	var savingsSortKey sql.NullInt64
 	var currency string
 	var notifCodes []int16
 	var lastObserved sql.NullTime
+	var usedSemantics, usedInputMask int16
+	var capacityComplete bool
 
 	err := rows.Scan(
 		&item.ClusterUUID, &item.Namespace, &item.QuotaName, &item.RecommendationType, &item.RiskLevel,
@@ -553,6 +579,7 @@ func scanQuotaListItem(rows quotaRowScanner) (QuotaRecommendationListItem, error
 		&storageUtil, &podsUtil,
 		&cpuFreed, &memFreed, &storageFreed, &podsFreed,
 		&savings, &currency, &notifCodes, &lastObserved,
+		&usedSemantics, &usedInputMask, &capacityComplete, &savingsSortKey,
 	)
 	if err != nil {
 		return item, err
@@ -561,16 +588,30 @@ func scanQuotaListItem(rows quotaRowScanner) (QuotaRecommendationListItem, error
 	// #1172: the SQL ordered on the persisted risk_level, so the cursor must
 	// encode its rank even after a projection rewrites RiskLevel.
 	item.rawRiskLevel = item.RiskLevel
+	item.rawUsedSemantics = usedSemantics
+	item.rawUsedInputMask = usedInputMask
+	item.rawCapacityComplete = capacityComplete
 	item.QuotaHard = quotaValuesFromNullExtended(cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard)
-	item.QuotaUsed = quotaValuesFromNullExtended(cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed)
+	item.QuotaUsed = quotaUsedFromStored(usedSemantics, usedInputMask,
+		[6]sql.NullInt64{cpuReqHard, cpuLimHard, memReqHard, memLimHard, storageHard, podsHard},
+		[6]sql.NullInt64{cpuReqUsed, cpuLimUsed, memReqUsed, memLimUsed, storageUsed, podsUsed},
+	)
 	item.QuotaRecommended = quotaValuesFromNullExtended(cpuReqRec, cpuLimRec, memReqRec, memLimRec, storageRec, podsRec)
 	item.Utilization = quotaUtilFromNullBP(cpuReqUtil, cpuLimUtil, memReqUtil, memLimUtil, storageUtil, podsUtil)
 	item.rawMaxUtilBP = maxNullInt64(cpuReqUtil, cpuLimUtil, memReqUtil, memLimUtil, storageUtil, podsUtil)
-	item.CapacityFreed = quotaCapacityFreedFromNull(cpuFreed, memFreed, storageFreed, podsFreed)
+	publicComplete := quotaPublicCompleteFromStored(usedSemantics, capacityComplete, item.QuotaUsed)
+	item.CapacityFreed = quotaCapacityFreedFromStored(
+		usedSemantics, cpuFreed, memFreed, storageFreed, podsFreed, capacityComplete, item.QuotaUsed,
+	)
+	item.rawSavingsSortKey = nullInt64Ptr(savingsSortKey)
 	if savings.Valid {
 		v := savings.Int64
 		item.rawSavingsCents = &v
-		item.EstimatedSavings = money.FormatCentsToAmountPtr(&v, currency)
+		// D7: incomplete public inputs make a recalculated zero unknown, not
+		// an observed zero. Legacy rows need the marker-aware gate too.
+		if publicComplete {
+			item.EstimatedSavings = money.FormatCentsToAmountPtr(&v, currency)
+		}
 	}
 	if lastObserved.Valid {
 		item.LastObservedAt = lastObserved.Time.UTC().Format(time.RFC3339)
@@ -610,31 +651,53 @@ func quotaValuesFromNullExtended(cpuReq, cpuLim, memReq, memLim, storage, pods s
 	}
 }
 
-func quotaCapacityFreedFromNull(cpuFreed, memFreed, storageFreed, podsFreed sql.NullInt64) *QuotaCapacityFreedResponse {
-	if !cpuFreed.Valid && !memFreed.Valid && !storageFreed.Valid && !podsFreed.Valid {
-		return nil
-	}
-	return quotaCapacityFreedFromTotals(
+// quotaCapacityFreedFromStored preserves the pre-existing parent-presence rule
+// (an all-zero tuple emits no capacity_freed object) while recording whether
+// the optional dimensions are applicable. pgrec writes a complete zero as SQL
+// NULL, so a zero optional member can only be distinguished from an
+// inapplicable/incomplete one through public completeness plus quota_used's
+// per-resource applicability bits. Incomplete dimensions stay omitted.
+func quotaCapacityFreedFromStored(
+	usedSemantics int16, cpuFreed, memFreed, storageFreed, podsFreed sql.NullInt64,
+	capacityComplete bool, used *QuotaUsed,
+) *QuotaCapacityFreedResponse {
+	return quotaCapacityFreedFromValues(
 		nullInt64Val(cpuFreed), nullInt64Val(memFreed),
 		nullInt64Val(storageFreed), nullInt64Val(podsFreed),
+		quotaPublicCompleteFromStored(usedSemantics, capacityComplete, used), used,
 	)
 }
 
-func quotaCapacityFreedFromTotals(cpuFreed, memFreed, storageFreed, podsFreed int64) *QuotaCapacityFreedResponse {
+func quotaCapacityFreedFromValues(
+	cpuFreed, memFreed, storageFreed, podsFreed int64,
+	publicComplete bool, used *QuotaUsed,
+) *QuotaCapacityFreedResponse {
+	// D7: a partial capacity claim is not a claim. Legacy rows can carry a
+	// stale non-zero tuple while their public inputs are ambiguous, so gate
+	// the whole object rather than only the optional dimensions.
+	if !publicComplete {
+		return nil
+	}
 	if cpuFreed == 0 && memFreed == 0 && storageFreed == 0 && podsFreed == 0 {
 		return nil
 	}
-	resp := &QuotaCapacityFreedResponse{
-		CPUMillicores: cpuFreed,
-		MemoryBytes:   memFreed,
+	storagePresent := storageFreed > 0
+	podsPresent := podsFreed > 0
+	if used != nil {
+		storagePresent = storagePresent || used.applicable&quotaUsedStorageRequestApplicable != 0
+		podsPresent = podsPresent || used.applicable&quotaUsedPodsApplicable != 0
 	}
-	if storageFreed > 0 {
-		resp.StorageRequestBytes = storageFreed
+	return &QuotaCapacityFreedResponse{
+		CPUMillicores:       cpuFreed,
+		MemoryBytes:         memFreed,
+		StorageRequestBytes: storageFreed,
+		PodsFreed:           podsFreed,
+		presenceSet:         true,
+		cpuPresent:          true,
+		memoryPresent:       true,
+		storagePresent:      storagePresent,
+		podsPresent:         podsPresent,
 	}
-	if podsFreed > 0 {
-		resp.PodsFreed = podsFreed
-	}
-	return resp
 }
 
 func quotaUtilFromNullBP(cpuReq, cpuLim, memReq, memLim, storage, pods sql.NullInt64) *QuotaUtilizationPercents {
@@ -673,12 +736,20 @@ func bpToPercentPtr(v sql.NullInt64) *float64 {
 	return &pct
 }
 
-func maxNullInt64(vals ...sql.NullInt64) int64 {
-	var m int64
+// maxNullInt64 mirrors PostgreSQL GREATEST over nullable columns: NULL inputs
+// are ignored, all-NULL is unknown, and a known zero or negative value is not
+// replaced by an implicit zero floor.
+func maxNullInt64(vals ...sql.NullInt64) *int64 {
+	var max int64
+	known := false
 	for _, v := range vals {
-		if v.Valid && v.Int64 > m {
-			m = v.Int64
+		if v.Valid && (!known || v.Int64 > max) {
+			max = v.Int64
+			known = true
 		}
 	}
-	return m
+	if !known {
+		return nil
+	}
+	return &max
 }

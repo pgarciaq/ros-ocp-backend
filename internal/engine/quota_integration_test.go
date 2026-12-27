@@ -11,10 +11,12 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/quota"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
+	libquota "github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 func TestWriteQuotaRecommendations_PersistsQuotaID(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	testutil.ActivateQuotaUsedWriterFenceForTest(t, pool)
 	ctx := context.Background()
 
 	const (
@@ -36,7 +38,7 @@ func TestWriteQuotaRecommendations_PersistsQuotaID(t *testing.T) {
 		NotificationCodes:  []int16{},
 		Snapshot: quota.NamespaceQuotaSnapshot{
 			CPURequestHardMC: 100000,
-			CPURequestUsedMC: 25000,
+			CPURequestUsedMC: libquota.KnownUsed(25000),
 			LastObservedAt:   time.Now().UTC().Truncate(time.Second),
 		},
 		Recommended: quota.QuotaResourceBundle{
@@ -90,6 +92,10 @@ func TestWriteQuotaRecommendations_UpsertUpdatesQuotaID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, preID, "quota_id should be NULL before UPSERT")
 
+	// The seed row is a legacy marker-0 row written while the fence is still
+	// inactive. Only the production upsert under test needs attestation.
+	testutil.ActivateQuotaUsedWriterFenceForTest(t, pool)
+
 	rec := quota.QuotaRec{
 		OrgID:              org,
 		ClusterUUID:        cluster,
@@ -102,7 +108,7 @@ func TestWriteQuotaRecommendations_UpsertUpdatesQuotaID(t *testing.T) {
 		NotificationCodes:  []int16{},
 		Snapshot: quota.NamespaceQuotaSnapshot{
 			CPURequestHardMC: 100000,
-			CPURequestUsedMC: 25000,
+			CPURequestUsedMC: libquota.KnownUsed(25000),
 			LastObservedAt:   time.Now().UTC().Truncate(time.Second),
 		},
 		Recommended:   quota.QuotaResourceBundle{CPURequestMillicores: 36000},

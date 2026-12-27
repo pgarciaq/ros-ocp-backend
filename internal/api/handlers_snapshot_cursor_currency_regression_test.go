@@ -49,9 +49,9 @@ func TestSnapshotFinalizePage_CursorUsesStoredCents(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sortValue, "the cursor must carry the boundary row's sort value")
 
-	boundary, ok := sortValue.(float64)
-	require.True(t, ok, "a cents boundary decodes as a number, got %T", sortValue)
-	if int64(boundary) != 500 {
+	boundary, ok := sortValue.(int64)
+	require.True(t, ok, "an integer cents boundary decodes exactly as int64, got %T", sortValue)
+	if boundary != 500 {
 		t.Fatalf("cursor boundary %v: the seek compares estimated_cost_cents, so the cursor must carry the stored cents 500 — display-currency cents (1000 at a 2.0 rate) make the page boundary depend on the exchange rate",
 			boundary)
 	}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 )
 
 type nsColumnIndex struct {
@@ -26,6 +28,7 @@ type nsColumnIndex struct {
 	storageHard, storageUsed         int
 	podsHard, podsUsed               int
 	objectCountHard, objectCountUsed int
+	usedInput                        quota.UsedInputMask
 }
 
 func newNSColumnIndex() nsColumnIndex {
@@ -128,7 +131,37 @@ func buildNSColumnIndex(header []string) (nsColumnIndex, error) {
 	if len(missing) > 0 {
 		return idx, &MissingNamespaceColumnsError{Columns: missing}
 	}
+	idx.usedInput = nsUsedInputMask(idx)
 	return idx, nil
+}
+
+// nsUsedInputMask records used-column presence per resource. A missing column
+// and a present-but-empty column both yield unknown values, but only the
+// latter is applicable input; the mask keeps those cases distinguishable.
+func nsUsedInputMask(idx nsColumnIndex) quota.UsedInputMask {
+	var mask quota.UsedInputMask
+	if idx.cpuRequestUsed >= 0 {
+		mask = mask.With(quota.UsedInputCPURequest)
+	}
+	if idx.cpuLimitUsed >= 0 {
+		mask = mask.With(quota.UsedInputCPULimit)
+	}
+	if idx.memRequestUsed >= 0 {
+		mask = mask.With(quota.UsedInputMemoryRequest)
+	}
+	if idx.memLimitUsed >= 0 {
+		mask = mask.With(quota.UsedInputMemoryLimit)
+	}
+	if idx.storageUsed >= 0 {
+		mask = mask.With(quota.UsedInputStorageRequest)
+	}
+	if idx.podsUsed >= 0 {
+		mask = mask.With(quota.UsedInputPods)
+	}
+	if idx.objectCountUsed >= 0 {
+		mask = mask.With(quota.UsedInputObjectCount)
+	}
+	return mask
 }
 
 // ForEachNamespace parses a ROS namespace CSV one record at a time without
@@ -304,31 +337,24 @@ func parseNSRecord(record []string, idx nsColumnIndex) (NamespaceRow, error) {
 		}
 	}
 	row.QuotaName = cell(record, idx.quotaName)
-	if s := cell(record, idx.cpuRequestUsed); s != "" {
-		row.CPURequestUsedMC, err = coreToMillicores(s)
-		if err != nil {
-			return row, err
-		}
+	row.UsedInput = idx.usedInput
+	if row.CPURequestUsedMC, err = parseUsedCell(cell(record, idx.cpuRequestUsed), coreToMillicores); err != nil {
+		return row, err
 	}
-	if s := cell(record, idx.cpuLimitUsed); s != "" {
-		row.CPULimitUsedMC, err = coreToMillicores(s)
-		if err != nil {
-			return row, err
-		}
+	if row.CPULimitUsedMC, err = parseUsedCell(cell(record, idx.cpuLimitUsed), coreToMillicores); err != nil {
+		return row, err
 	}
-	if s := cell(record, idx.memRequestUsed); s != "" {
-		usedKiB, err := bytesToKiB(s)
-		if err != nil {
-			return row, err
-		}
-		row.MemoryRequestUsedBytes = usedKiB * 1024
+	if row.MemoryRequestUsedBytes, err = parseUsedCell(cell(record, idx.memRequestUsed), bytesToKiB); err != nil {
+		return row, err
 	}
-	if s := cell(record, idx.memLimitUsed); s != "" {
-		usedKiB, err := bytesToKiB(s)
-		if err != nil {
-			return row, err
-		}
-		row.MemoryLimitUsedBytes = usedKiB * 1024
+	if row.MemoryRequestUsedBytes.Known {
+		row.MemoryRequestUsedBytes = quota.KnownUsed(row.MemoryRequestUsedBytes.Value * 1024)
+	}
+	if row.MemoryLimitUsedBytes, err = parseUsedCell(cell(record, idx.memLimitUsed), bytesToKiB); err != nil {
+		return row, err
+	}
+	if row.MemoryLimitUsedBytes.Known {
+		row.MemoryLimitUsedBytes = quota.KnownUsed(row.MemoryLimitUsedBytes.Value * 1024)
 	}
 	if s := cell(record, idx.storageHard); s != "" {
 		row.StorageRequestHardBytes, err = parseInt64Field(s)
@@ -336,11 +362,8 @@ func parseNSRecord(record []string, idx nsColumnIndex) (NamespaceRow, error) {
 			return row, err
 		}
 	}
-	if s := cell(record, idx.storageUsed); s != "" {
-		row.StorageRequestUsedBytes, err = parseInt64Field(s)
-		if err != nil {
-			return row, err
-		}
+	if row.StorageRequestUsedBytes, err = parseUsedCell(cell(record, idx.storageUsed), parseInt64Field); err != nil {
+		return row, err
 	}
 	if s := cell(record, idx.podsHard); s != "" {
 		row.PodsHard, err = parseInt64Field(s)
@@ -348,11 +371,8 @@ func parseNSRecord(record []string, idx nsColumnIndex) (NamespaceRow, error) {
 			return row, err
 		}
 	}
-	if s := cell(record, idx.podsUsed); s != "" {
-		row.PodsUsed, err = parseInt64Field(s)
-		if err != nil {
-			return row, err
-		}
+	if row.PodsUsed, err = parseUsedCell(cell(record, idx.podsUsed), parseInt64Field); err != nil {
+		return row, err
 	}
 	if s := cell(record, idx.objectCountHard); s != "" {
 		row.ObjectCountHard, err = parseInt64Field(s)
@@ -360,11 +380,8 @@ func parseNSRecord(record []string, idx nsColumnIndex) (NamespaceRow, error) {
 			return row, err
 		}
 	}
-	if s := cell(record, idx.objectCountUsed); s != "" {
-		row.ObjectCountUsed, err = parseInt64Field(s)
-		if err != nil {
-			return row, err
-		}
+	if row.ObjectCountUsed, err = parseUsedCell(cell(record, idx.objectCountUsed), parseInt64Field); err != nil {
+		return row, err
 	}
 	return row, nil
 }

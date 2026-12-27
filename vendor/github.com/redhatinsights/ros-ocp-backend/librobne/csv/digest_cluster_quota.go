@@ -14,21 +14,29 @@ type clusterQuotaDigestKey struct {
 }
 
 type clusterQuotaDigestAgg struct {
+	initialized        bool
 	cpuRequestHard     int64
-	cpuRequestUsed     int64
+	cpuRequestUsed     quota.UsedValue
 	cpuLimitHard       int64
-	cpuLimitUsed       int64
+	cpuLimitUsed       quota.UsedValue
 	memoryRequestHard  int64
-	memoryRequestUsed  int64
+	memoryRequestUsed  quota.UsedValue
 	memoryLimitHard    int64
-	memoryLimitUsed    int64
+	memoryLimitUsed    quota.UsedValue
 	storageRequestHard int64
-	storageRequestUsed int64
+	storageRequestUsed quota.UsedValue
 	podsHard           int64
-	podsUsed           int64
+	podsUsed           quota.UsedValue
 	objectCountHard    int64
-	objectCountUsed    int64
+	objectCountUsed    quota.UsedValue
+	usedInput          quota.UsedInputMask
 	namespaces         string
+}
+
+// HasQuotaUsedInput reports whether any used input contributed to the
+// aggregate.
+func (a *clusterQuotaDigestAgg) HasQuotaUsedInput() bool {
+	return a.usedInput.Any()
 }
 
 func (a clusterQuotaDigestAgg) snapshot(name string, date time.Time) quota.ClusterQuotaSnapshot {
@@ -49,7 +57,12 @@ func (a clusterQuotaDigestAgg) snapshot(name string, date time.Time) quota.Clust
 		PodsUsed:                a.podsUsed,
 		ObjectCountHard:         a.objectCountHard,
 		ObjectCountUsed:         a.objectCountUsed,
-		LastObservedAt:          date,
+		// CSV parsing records explicit presence, so these snapshots are
+		// presence-v1. Legacy semantics arise only when reading stored rows;
+		// no CSV-derived snapshot is intentionally legacy.
+		UsedSemantics:  quota.UsedSemanticsPresenceV1,
+		UsedInput:      a.usedInput,
+		LastObservedAt: date,
 	}
 }
 
@@ -67,23 +80,46 @@ func aggregateClusterQuotaDays(rows []ClusterQuotaRow) map[clusterQuotaDigestKey
 		key := clusterQuotaDigestKey{Name: row.ClusterQuotaName, Date: date}
 		agg, ok := daily[key]
 		if !ok {
-			agg = &clusterQuotaDigestAgg{}
+			// First row is a complete observation, including unknown used
+			// values. Initialize directly: merging into a zero-value
+			// aggregate would treat unknown as an identity and could
+			// fabricate a known value from an all-unknown first row.
+			agg = &clusterQuotaDigestAgg{
+				initialized:        true,
+				cpuRequestHard:     row.CPURequestHardMC,
+				cpuRequestUsed:     row.CPURequestUsedMC,
+				cpuLimitHard:       row.CPULimitHardMC,
+				cpuLimitUsed:       row.CPULimitUsedMC,
+				memoryRequestHard:  row.MemoryRequestHardBytes,
+				memoryRequestUsed:  row.MemoryRequestUsedBytes,
+				memoryLimitHard:    row.MemoryLimitHardBytes,
+				memoryLimitUsed:    row.MemoryLimitUsedBytes,
+				storageRequestHard: row.StorageRequestHardBytes,
+				storageRequestUsed: row.StorageRequestUsedBytes,
+				podsHard:           row.PodsHard,
+				podsUsed:           row.PodsUsed,
+				objectCountHard:    row.ObjectCountHard,
+				objectCountUsed:    row.ObjectCountUsed,
+				usedInput:          row.UsedInput,
+			}
 			daily[key] = agg
+		} else {
+			agg.cpuRequestHard = max(agg.cpuRequestHard, row.CPURequestHardMC)
+			agg.cpuRequestUsed = quota.MergeUsed(agg.cpuRequestUsed, row.CPURequestUsedMC)
+			agg.cpuLimitHard = max(agg.cpuLimitHard, row.CPULimitHardMC)
+			agg.cpuLimitUsed = quota.MergeUsed(agg.cpuLimitUsed, row.CPULimitUsedMC)
+			agg.memoryRequestHard = max(agg.memoryRequestHard, row.MemoryRequestHardBytes)
+			agg.memoryRequestUsed = quota.MergeUsed(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
+			agg.memoryLimitHard = max(agg.memoryLimitHard, row.MemoryLimitHardBytes)
+			agg.memoryLimitUsed = quota.MergeUsed(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
+			agg.storageRequestHard = max(agg.storageRequestHard, row.StorageRequestHardBytes)
+			agg.storageRequestUsed = quota.MergeUsed(agg.storageRequestUsed, row.StorageRequestUsedBytes)
+			agg.podsHard = max(agg.podsHard, row.PodsHard)
+			agg.podsUsed = quota.MergeUsed(agg.podsUsed, row.PodsUsed)
+			agg.objectCountHard = max(agg.objectCountHard, row.ObjectCountHard)
+			agg.objectCountUsed = quota.MergeUsed(agg.objectCountUsed, row.ObjectCountUsed)
+			agg.usedInput |= row.UsedInput
 		}
-		agg.cpuRequestHard = max(agg.cpuRequestHard, row.CPURequestHardMC)
-		agg.cpuRequestUsed = max(agg.cpuRequestUsed, row.CPURequestUsedMC)
-		agg.cpuLimitHard = max(agg.cpuLimitHard, row.CPULimitHardMC)
-		agg.cpuLimitUsed = max(agg.cpuLimitUsed, row.CPULimitUsedMC)
-		agg.memoryRequestHard = max(agg.memoryRequestHard, row.MemoryRequestHardBytes)
-		agg.memoryRequestUsed = max(agg.memoryRequestUsed, row.MemoryRequestUsedBytes)
-		agg.memoryLimitHard = max(agg.memoryLimitHard, row.MemoryLimitHardBytes)
-		agg.memoryLimitUsed = max(agg.memoryLimitUsed, row.MemoryLimitUsedBytes)
-		agg.storageRequestHard = max(agg.storageRequestHard, row.StorageRequestHardBytes)
-		agg.storageRequestUsed = max(agg.storageRequestUsed, row.StorageRequestUsedBytes)
-		agg.podsHard = max(agg.podsHard, row.PodsHard)
-		agg.podsUsed = max(agg.podsUsed, row.PodsUsed)
-		agg.objectCountHard = max(agg.objectCountHard, row.ObjectCountHard)
-		agg.objectCountUsed = max(agg.objectCountUsed, row.ObjectCountUsed)
 		if row.Namespaces != "" {
 			agg.namespaces = row.Namespaces
 		}
@@ -91,10 +127,10 @@ func aggregateClusterQuotaDays(rows []ClusterQuotaRow) map[clusterQuotaDigestKey
 	return daily
 }
 
-// DailyClusterQuotaDigests aggregates CRQ rows by day (max of each hard/used
-// field, last non-empty namespaces). One row per cluster_quota_name×day,
-// including days with no hard limits. LastObservedAt is that day's date
-// (interval end).
+// DailyClusterQuotaDigests aggregates CRQ rows by day (max of each hard
+// field, unknown-absorbing MergeUsed for used fields, last non-empty
+// namespaces). One row per cluster_quota_name×day, including days with no hard
+// limits. LastObservedAt is that day's date (interval end).
 func DailyClusterQuotaDigests(rows []ClusterQuotaRow) []quota.ClusterQuotaSnapshot {
 	daily := aggregateClusterQuotaDays(rows)
 	out := make([]quota.ClusterQuotaSnapshot, 0, len(daily))

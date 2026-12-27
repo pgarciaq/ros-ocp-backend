@@ -9,6 +9,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/librobne/gpu"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pvc"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/quota"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/vm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -231,7 +232,9 @@ func TestParseNamespaceRows_OptionalColumnsAbsent(t *testing.T) {
 	assert.Equal(t, int64(0), rows[0].CPUUsageMaxMC)
 	assert.Equal(t, int64(0), rows[0].MemRSSKiB)
 	assert.Empty(t, rows[0].QuotaName)
-	assert.Zero(t, rows[0].CPURequestUsedMC)
+	assert.Equal(t, quota.UnknownUsed(), rows[0].CPURequestUsedMC)
+	assert.Equal(t, quota.UsedInputMask(0), rows[0].UsedInput)
+	assert.False(t, rows[0].HasQuotaUsedInput())
 	assert.Zero(t, rows[0].StorageRequestHardBytes)
 	assert.Zero(t, rows[0].PodsHard)
 }
@@ -251,16 +254,17 @@ func TestParseNamespaceRows_OptionalQuotaColumns(t *testing.T) {
 	assert.Equal(t, "compute-resources", r.QuotaName)
 	assert.Equal(t, int64(2000), r.CPURequestMC)
 	assert.Equal(t, int64(4000), r.CPULimitMC)
-	assert.Equal(t, int64(1000), r.CPURequestUsedMC)
-	assert.Equal(t, int64(2000), r.CPULimitUsedMC)
-	assert.Equal(t, int64(1073741824), r.MemoryRequestUsedBytes)
-	assert.Equal(t, int64(2147483648), r.MemoryLimitUsedBytes)
+	assert.Equal(t, quota.KnownUsed(1000), r.CPURequestUsedMC)
+	assert.Equal(t, quota.KnownUsed(2000), r.CPULimitUsedMC)
+	assert.Equal(t, quota.KnownUsed(1073741824), r.MemoryRequestUsedBytes)
+	assert.Equal(t, quota.KnownUsed(2147483648), r.MemoryLimitUsedBytes)
 	assert.Equal(t, int64(10737418240), r.StorageRequestHardBytes)
-	assert.Equal(t, int64(5368709120), r.StorageRequestUsedBytes)
+	assert.Equal(t, quota.KnownUsed(5368709120), r.StorageRequestUsedBytes)
 	assert.Equal(t, int64(20), r.PodsHard)
-	assert.Equal(t, int64(8), r.PodsUsed)
+	assert.Equal(t, quota.KnownUsed(8), r.PodsUsed)
 	assert.Equal(t, int64(50), r.ObjectCountHard)
-	assert.Equal(t, int64(12), r.ObjectCountUsed)
+	assert.Equal(t, quota.KnownUsed(12), r.ObjectCountUsed)
+	assert.Equal(t, allUsedInput(), r.UsedInput)
 }
 
 func TestParseNamespaceRows_QuotaNameAlias(t *testing.T) {
@@ -292,15 +296,18 @@ func TestLatestNamespaceQuotaSnapshots_MaxPerDayThenLatestDay(t *testing.T) {
 	assert.Equal(t, "app", snaps[0].Namespace)
 	assert.Equal(t, "compute", snaps[0].QuotaName)
 	assert.Equal(t, int64(3000), snaps[0].CPURequestHardMC)
-	assert.Equal(t, int64(1500), snaps[0].CPURequestUsedMC)
+	assert.Equal(t, quota.KnownUsed(1500), snaps[0].CPURequestUsedMC)
+	assert.Equal(t, quota.UsedSemanticsPresenceV1, snaps[0].UsedSemantics)
 	assert.Equal(t, int64(30), snaps[0].PodsHard)
 	assert.Equal(t, time.Date(2026, 3, 21, 0, 0, 0, 0, time.UTC), snaps[0].LastObservedAt)
 	daily := DailyNamespaceQuotaDigests(rows)
 	require.Len(t, daily, 2)
 	assert.Equal(t, time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC), daily[0].LastObservedAt)
 	assert.Equal(t, int64(2000), daily[0].CPURequestHardMC)
+	assert.Equal(t, quota.KnownUsed(800), daily[0].CPURequestUsedMC)
 	assert.Equal(t, time.Date(2026, 3, 21, 0, 0, 0, 0, time.UTC), daily[1].LastObservedAt)
 	assert.Equal(t, int64(3000), daily[1].CPURequestHardMC)
+	assert.Equal(t, quota.KnownUsed(1500), daily[1].CPURequestUsedMC)
 }
 
 func TestLatestNamespaceQuotaSnapshots_SkipsEmptyQuotaName(t *testing.T) {
@@ -1107,9 +1114,13 @@ func TestParseClusterQuotaRows_OperatorHeader(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "team-a", rows[0].ClusterQuotaName)
 	assert.Equal(t, int64(10000), rows[0].CPURequestHardMC)
-	assert.Equal(t, int64(3000), rows[0].CPURequestUsedMC)
+	assert.Equal(t, quota.KnownUsed(3000), rows[0].CPURequestUsedMC)
 	assert.Equal(t, int64(1073741824), rows[0].MemoryRequestHardBytes)
-	assert.Equal(t, int64(536870912), rows[0].MemoryRequestUsedBytes)
+	assert.Equal(t, quota.KnownUsed(536870912), rows[0].MemoryRequestUsedBytes)
+	assert.Equal(t, quota.UnknownUsed(), rows[0].StorageRequestUsedBytes)
+	assert.Equal(t, quota.UnknownUsed(), rows[0].PodsUsed)
+	assert.Equal(t, quota.UnknownUsed(), rows[0].ObjectCountUsed)
+	assert.Equal(t, allUsedInput(), rows[0].UsedInput)
 	assert.Empty(t, rows[0].Namespaces)
 }
 
@@ -1125,8 +1136,10 @@ func TestParseClusterQuotaRows_NISEAliasesAndQuotedNamespaces(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "team-b", rows[0].ClusterQuotaName)
 	assert.Equal(t, int64(2000), rows[0].CPURequestHardMC)
-	assert.Equal(t, int64(500), rows[0].CPURequestUsedMC)
+	assert.Equal(t, quota.KnownUsed(500), rows[0].CPURequestUsedMC)
 	assert.Equal(t, int64(2147483648), rows[0].MemoryRequestHardBytes)
+	assert.Equal(t, quota.KnownUsed(1073741824), rows[0].MemoryRequestUsedBytes)
+	assert.Equal(t, quota.UsedInputCPURequest.With(quota.UsedInputMemoryRequest), rows[0].UsedInput)
 	assert.Equal(t, "app,other", rows[0].Namespaces)
 }
 
@@ -1187,7 +1200,8 @@ func TestLatestClusterQuotaSnapshots_MaxPerDayThenLatestHardDay(t *testing.T) {
 	require.Len(t, snaps, 2)
 	assert.Equal(t, "team-a", snaps[0].ClusterQuotaName)
 	assert.Equal(t, int64(2000), snaps[0].CPURequestHardMC)
-	assert.Equal(t, int64(400), snaps[0].CPURequestUsedMC)
+	assert.Equal(t, quota.KnownUsed(400), snaps[0].CPURequestUsedMC)
+	assert.Equal(t, quota.UsedSemanticsPresenceV1, snaps[0].UsedSemantics)
 	assert.Equal(t, "app", snaps[0].Namespaces)
 	assert.Equal(t, time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), snaps[0].LastObservedAt)
 	assert.Equal(t, "team-b", snaps[1].ClusterQuotaName)
@@ -1200,6 +1214,9 @@ func TestLatestClusterQuotaSnapshots_MaxPerDayThenLatestHardDay(t *testing.T) {
 	assert.Equal(t, "team-a", daily[1].ClusterQuotaName)
 	assert.Equal(t, time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC), daily[1].LastObservedAt)
 	assert.Equal(t, int64(0), daily[1].CPURequestHardMC)
+	assert.Equal(t, quota.KnownUsed(0), daily[1].CPURequestUsedMC,
+		"explicit 0.000 is observed zero, not unknown")
+	assert.Equal(t, quota.UsedSemanticsPresenceV1, daily[1].UsedSemantics)
 	assert.False(t, daily[1].HasHardLimits())
 	assert.Equal(t, "team-b", daily[2].ClusterQuotaName)
 }

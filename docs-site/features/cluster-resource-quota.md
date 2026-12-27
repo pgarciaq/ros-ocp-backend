@@ -1,6 +1,6 @@
 # ClusterResourceQuota Recommendations
 
-> **Last verified:** 2026-12-15
+> **Last verified:** 2026-12-27
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/cluster-quota/`  
@@ -94,8 +94,19 @@ savings are preserved. Detail `explanation.recommendation_reason` exposes that d
 
 CSV export writes `0` for observed zero and an empty cell for unknown/not-applicable used
 values. On presence-aware backends, detail `history[]` always emits `current_used`;
-`null` means unknown. Pre-#1233 backends may omit it, which also means unknown. Unknown
-utilization, savings, and risk values sort last in both directions.
+`null` means unknown. Pre-#1233 backends may omit it, which also means unknown. Observation
+provenance, not the numeric value alone, distinguishes an explicit observed zero from a legacy
+ambiguous zero; positive legacy used values remain usable.
+
+For `order_by=utilization`, the key is the greatest **known public** value across CPU, memory,
+storage request, and pods; object-count utilization is excluded. Only a row with no known public
+value gets a null key. Unknown utilization, savings, and risk values sort last in both
+directions, and an unknown savings value is not coerced to zero.
+
+**Rollout compatibility:** the additive schema migration does not rewrite existing rows or
+activate presence-aware writers by itself. Old readers may see legacy omission as unknown during
+a rolling deployment; new server/`robne` PostgreSQL writers start only through the coordinated
+cutover.
 
 ---
 

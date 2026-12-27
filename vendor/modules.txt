@@ -540,7 +540,9 @@ github.com/redhatinsights/ros-ocp-backend/librobne/internal/decay
 github.com/redhatinsights/ros-ocp-backend/librobne/namespace
 github.com/redhatinsights/ros-ocp-backend/librobne/node
 github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest
+github.com/redhatinsights/ros-ocp-backend/librobne/pgfence
 github.com/redhatinsights/ros-ocp-backend/librobne/pgrec
+github.com/redhatinsights/ros-ocp-backend/librobne/pgschema
 github.com/redhatinsights/ros-ocp-backend/librobne/pvc
 github.com/redhatinsights/ros-ocp-backend/librobne/quota
 github.com/redhatinsights/ros-ocp-backend/librobne/snapshot

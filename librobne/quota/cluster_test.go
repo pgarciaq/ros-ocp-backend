@@ -7,6 +7,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func completeNSAgg(cpuRequest, cpuLimit, memRequest, memLimit int64) NamespaceQuotaClusterAggregate {
+	return NamespaceQuotaClusterAggregate{
+		Initialized:                   true,
+		Known:                         UsedInputCPURequest | UsedInputCPULimit | UsedInputMemoryRequest | UsedInputMemoryLimit,
+		CPURequestRecommendedMC:       cpuRequest,
+		CPULimitRecommendedMC:         cpuLimit,
+		MemoryRequestRecommendedBytes: memRequest,
+		MemoryLimitRecommendedBytes:   memLimit,
+	}
+}
+
+func knownZeroNSAgg() NamespaceQuotaClusterAggregate {
+	return completeNSAgg(0, 0, 0, 0)
+}
+
 func TestComputeClusterQuotaRecommendation_Tighten(t *testing.T) {
 	cfg := QuotaRecConfig{
 		HeadroomBasisPoints:   11000,
@@ -16,9 +31,9 @@ func TestComputeClusterQuotaRecommendation_Tighten(t *testing.T) {
 	snap := ClusterQuotaSnapshot{
 		ClusterQuotaName: "team-quota",
 		CPURequestHardMC: 100000,
-		CPURequestUsedMC: 30000,
+		CPURequestUsedMC: KnownUsed(30000),
 	}
-	nsAgg := NamespaceQuotaClusterAggregate{CPURequestRecommendedMC: 40000}
+	nsAgg := completeNSAgg(40000, 0, 0, 0)
 	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, nsAgg, cfg)
 
 	assert.Equal(t, QuotaRecTypeTighten, rec.RecommendationType)
@@ -35,9 +50,9 @@ func TestComputeClusterQuotaRecommendation_Raise(t *testing.T) {
 	snap := ClusterQuotaSnapshot{
 		ClusterQuotaName: "team-quota",
 		CPURequestHardMC: 100000,
-		CPURequestUsedMC: 95000,
+		CPURequestUsedMC: KnownUsed(95000),
 	}
-	nsAgg := NamespaceQuotaClusterAggregate{CPURequestRecommendedMC: 90000}
+	nsAgg := completeNSAgg(90000, 0, 0, 0)
 	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, nsAgg, cfg)
 
 	assert.Equal(t, QuotaRecTypeRaise, rec.RecommendationType)
@@ -64,9 +79,9 @@ func TestComputeClusterQuotaRecommendation_UsedExceedsHard_Raise(t *testing.T) {
 	snap := ClusterQuotaSnapshot{
 		ClusterQuotaName: "team-over",
 		CPURequestHardMC: 100000,
-		CPURequestUsedMC: 110000, // used > hard (quota lowered after allocation)
+		CPURequestUsedMC: KnownUsed(110000), // used > hard (quota lowered after allocation)
 	}
-	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, NamespaceQuotaClusterAggregate{}, cfg)
+	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, knownZeroNSAgg(), cfg)
 
 	assert.Equal(t, QuotaRecTypeRaise, rec.RecommendationType)
 	assert.Equal(t, QuotaRiskHigh, rec.RiskLevel)
@@ -83,9 +98,9 @@ func TestComputeClusterQuotaRecommendation_ZeroUsedZeroAgg_OptimalNotTighten(t *
 	snap := ClusterQuotaSnapshot{
 		ClusterQuotaName: "team-empty",
 		CPURequestHardMC: 100000,
-		CPURequestUsedMC: 0,
+		CPURequestUsedMC: KnownUsed(0),
 	}
-	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, NamespaceQuotaClusterAggregate{}, cfg)
+	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, knownZeroNSAgg(), cfg)
 
 	assert.Equal(t, QuotaRecTypeOptimal, rec.RecommendationType)
 	assert.Equal(t, int64(0), rec.Recommended.CPURequestMillicores)
@@ -101,9 +116,9 @@ func TestComputeClusterQuotaRecommendation_StorageTighten_CapacityFreed(t *testi
 	snap := ClusterQuotaSnapshot{
 		ClusterQuotaName:        "team-storage",
 		StorageRequestHardBytes: 10 * gib,
-		StorageRequestUsedBytes: 2 * gib,
+		StorageRequestUsedBytes: KnownUsed(2 * gib),
 	}
-	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, NamespaceQuotaClusterAggregate{}, cfg)
+	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, knownZeroNSAgg(), cfg)
 
 	assert.Equal(t, QuotaRecTypeTighten, rec.RecommendationType)
 	assert.Equal(t, int64(2*gib*11000/10000), rec.StorageRecommendedBytes)
@@ -120,11 +135,11 @@ func TestComputeClusterQuotaRecommendation_ObjectCountHighRisk(t *testing.T) {
 	snap := ClusterQuotaSnapshot{
 		ClusterQuotaName: "team-objects",
 		ObjectCountHard:  100,
-		ObjectCountUsed:  95,
+		ObjectCountUsed:  KnownUsed(95),
 		CPURequestHardMC: 1000000,
-		CPURequestUsedMC: 1000,
+		CPURequestUsedMC: KnownUsed(1000),
 	}
-	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, NamespaceQuotaClusterAggregate{}, cfg)
+	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, knownZeroNSAgg(), cfg)
 
 	assert.Equal(t, QuotaRiskHigh, rec.RiskLevel)
 	assert.Equal(t, QuotaRecTypeRaise, rec.RecommendationType)
@@ -134,7 +149,7 @@ func TestClusterQuotaNotificationCodes_ObjectCountBlocking(t *testing.T) {
 	rec := ClusterQuotaRec{
 		Snapshot: ClusterQuotaSnapshot{
 			ObjectCountHard: 50,
-			ObjectCountUsed: 50,
+			ObjectCountUsed: KnownUsed(50),
 		},
 		RecommendationType: QuotaRecTypeOptimal,
 		RiskLevel:          QuotaRiskLow,
@@ -147,6 +162,58 @@ func TestRecommendClusterQuotas_SkipsZeroHardLimit(t *testing.T) {
 	cfg := QuotaRecConfig{HeadroomBasisPoints: 11000, HighRiskThresholdBP: 9000, MediumRiskThresholdBP: 7000}
 	snap := ClusterQuotaSnapshot{ClusterQuotaName: "no-hard"}
 	assert.False(t, snap.hasHardLimits())
-	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, NamespaceQuotaClusterAggregate{}, cfg)
+	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, knownZeroNSAgg(), cfg)
 	assert.Equal(t, QuotaRecTypeNone, rec.RecommendationType)
+}
+
+func TestComputeClusterQuotaRecommendation_UnknownUsedFailsClosed(t *testing.T) {
+	cfg := QuotaRecConfig{
+		HeadroomBasisPoints:   11000,
+		HighRiskThresholdBP:   9000,
+		MediumRiskThresholdBP: 7000,
+	}
+	snap := ClusterQuotaSnapshot{
+		ClusterQuotaName:       "team-quota",
+		CPURequestHardMC:       100000,
+		CPURequestUsedMC:       UnknownUsed(),
+		MemoryRequestHardBytes: 100000,
+		MemoryRequestUsedBytes: KnownUsed(1000),
+	}
+	nsAgg := completeNSAgg(40000, 0, 0, 0)
+	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, nsAgg, cfg)
+
+	assert.Equal(t, QuotaRecTypeUnknown, rec.RecommendationType)
+	assert.Equal(t, QuotaRiskUnknown, rec.RiskLevel)
+	assert.Nil(t, rec.UtilizationCPURequestPercent, "unknown used must not become zero utilization")
+	assert.Zero(t, rec.Recommended.CPURequestMillicores, "unknown used must suppress the max base")
+	assert.Equal(t, int64(1100), rec.Recommended.MemoryRequestBytes,
+		"the independently known memory input must remain a realistic signal")
+	require.NotNil(t, rec.UtilizationMemoryRequestPercent)
+	assert.Equal(t, 1, *rec.UtilizationMemoryRequestPercent)
+	assert.Equal(t, QuotaCapacityFreed{}, rec.CapacityFreed,
+		"unknown used must not fabricate capacity from independent memory (would be 98900)")
+	assert.Empty(t, rec.NotificationCodes)
+	assert.Equal(t, QuotaReasonUsedUnknown, rec.Expl.RecommendationReason)
+}
+
+func TestComputeClusterQuotaRecommendation_PublicUnknownPrecedesObjectCountReason(t *testing.T) {
+	cfg := QuotaRecConfig{
+		HeadroomBasisPoints:   11000,
+		HighRiskThresholdBP:   9000,
+		MediumRiskThresholdBP: 7000,
+	}
+	snap := ClusterQuotaSnapshot{
+		ClusterQuotaName: "team-quota",
+		CPURequestHardMC: 100000,
+		CPURequestUsedMC: UnknownUsed(),
+		ObjectCountHard:  10,
+		ObjectCountUsed:  UnknownUsed(),
+	}
+	rec := ComputeClusterQuotaRecommendation("org1", "cluster1", snap, knownZeroNSAgg(), cfg)
+
+	assert.Equal(t, QuotaRecTypeUnknown, rec.RecommendationType)
+	assert.Equal(t, QuotaRiskUnknown, rec.RiskLevel)
+	assert.Nil(t, rec.UtilizationCPURequestPercent)
+	assert.Equal(t, QuotaReasonUsedUnknown, rec.Expl.RecommendationReason,
+		"a public used unknown takes precedence over object-count-only reason")
 }

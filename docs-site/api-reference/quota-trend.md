@@ -1,6 +1,6 @@
 # Quota Headroom Trend API
 
-> **Last verified:** 2026-12-11
+> **Last verified:** 2026-12-27
 
 Returns per-day quota hard limit vs actual used values for CPU request and memory
 request, enabling a headroom trend chart. The gap between hard and used represents
@@ -114,7 +114,9 @@ the default range returned 28 points, `2026-08-15` to `2026-09-14`):
 
 Hard and used values are nullable. For used values, `null` means the observation is
 unknown or ambiguous under the legacy marker; it does not mean zero. Daily points come
-from the marker-aware namespace quota digest read path.
+from the marker-aware namespace quota digest read path: provenance determines whether a stored
+zero was observed. Marker-1 zero is plotted as zero usage; marker-0 zero/NULL is a gap, not a
+zero-height point. Unknown points must not be connected as zero or used to compute headroom.
 
 ### Empty Response
 

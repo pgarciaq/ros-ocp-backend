@@ -305,11 +305,12 @@ func TestRecalculateSavingsForOrg_QuotaUpdatesSavingsNotClassification(t *testin
 			cpu_request_hard_millicores, cpu_request_used_millicores,
 			cpu_request_recommended_millicores,
 			cpu_freed_millicores, recommendation_type, risk_level,
-			estimated_savings_cents, last_observed_at
+			estimated_savings_cents, last_observed_at, capacity_complete
 		) VALUES ($1, $2::uuid, $3, 'team-budget', 100000, 25000, 36000,
-			$4, 'tighten', 'low', 0, NOW())`,
+			$4, 'tighten', 'low', 0, NOW(), TRUE)`,
 		orgID, clusterUUID, namespace, cpuFreedMC)
 	require.NoError(t, err)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 
 	var savingsBefore int64
 	err = pool.QueryRow(ctx, `
@@ -354,6 +355,7 @@ func TestRecalculateQuotaSavings_Unit(t *testing.T) {
 		Namespace:             "ns1",
 		QuotaName:             "q1",
 		RecommendationType:    QuotaRecTypeTighten,
+		CapacityComplete:      true,
 		CapacityFreed:         QuotaCapacityFreed{CPUMillicores: 10000},
 		EstimatedSavingsCents: 100,
 	}}
@@ -372,6 +374,7 @@ func TestRecalculateClusterQuotaSavings_Unit(t *testing.T) {
 		ClusterUUID:           "cluster1",
 		ClusterQuotaName:      "crq1",
 		RecommendationType:    QuotaRecTypeTighten,
+		CapacityComplete:      true,
 		CapacityFreed:         QuotaCapacityFreed{CPUMillicores: 2000},
 		EstimatedSavingsCents: 100,
 	}}
@@ -569,10 +572,11 @@ func TestRecalculateClusterQuotaSavings_PricesStoredMillicores(t *testing.T) {
 		INSERT INTO cluster_quota_recommendation_sets (
 			org_id, cluster_uuid, cluster_quota_name,
 			recommendation_type, risk_level,
-			savings_cpu_millicores_freed, estimated_savings_cents
-		) VALUES ($1, $2::uuid, 'team-crq', 'tighten', 'low', $3, 0)`,
+			savings_cpu_millicores_freed, estimated_savings_cents, capacity_complete
+		) VALUES ($1, $2::uuid, 'team-crq', 'tighten', 'low', $3, 0, TRUE)`,
 		orgID, clusterUUID, storedMC)
 	require.NoError(t, err)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 
 	// The in-cycle price for the same capacity, from the same rates.
 	cd := &costdata.ClusterCostData{ConfiguredRates: map[string]costdata.RatePair{
@@ -584,10 +588,12 @@ func TestRecalculateClusterQuotaSavings_PricesStoredMillicores(t *testing.T) {
 	hoursPerMonth := HoursInMonth(now.Year(), now.Month())
 	exact := []ClusterQuotaRec{{
 		RecommendationType: QuotaRecTypeTighten,
+		CapacityComplete:   true,
 		CapacityFreed:      QuotaCapacityFreed{CPUMillicores: storedMC},
 	}}
 	truncated := []ClusterQuotaRec{{
 		RecommendationType: QuotaRecTypeTighten,
+		CapacityComplete:   true,
 		CapacityFreed:      QuotaCapacityFreed{CPUMillicores: 1000},
 	}}
 	ApplyClusterQuotaSavings(exact, cd, hoursPerMonth)
@@ -607,4 +613,31 @@ func TestRecalculateClusterQuotaSavings_PricesStoredMillicores(t *testing.T) {
 	assert.Equal(t, exact[0].EstimatedSavingsCents, savingsAfter,
 		"recalc must price the stored millicores, not a whole-core reconstruction")
 	assert.Equal(t, storedMC, capacityAfter, "recalc must not rewrite the stored capacity")
+}
+
+func TestApplyQuotaSavingsSkipsIncompleteCapacity(t *testing.T) {
+	cd := &costdata.ClusterCostData{
+		ConfiguredRates: map[string]costdata.RatePair{
+			"cpu_core_usage_per_hour": {Infrastructure: 0, Supplementary: 50_000_000},
+		},
+	}
+	namespaceRecs := []QuotaRec{{
+		RecommendationType:    QuotaRecTypeTighten,
+		CapacityComplete:      false,
+		CapacityFreed:         QuotaCapacityFreed{CPUMillicores: 10000},
+		EstimatedSavingsCents: 0,
+	}}
+	ApplyQuotaSavings(namespaceRecs, cd, 730)
+	assert.Zero(t, namespaceRecs[0].EstimatedSavingsCents,
+		"incomplete capacity must not be priced even when the type is tighten")
+
+	clusterRecs := []ClusterQuotaRec{{
+		RecommendationType:    QuotaRecTypeTighten,
+		CapacityComplete:      false,
+		CapacityFreed:         QuotaCapacityFreed{CPUMillicores: 10000},
+		EstimatedSavingsCents: 0,
+	}}
+	ApplyClusterQuotaSavings(clusterRecs, cd, 730)
+	assert.Zero(t, clusterRecs[0].EstimatedSavingsCents,
+		"incomplete cluster capacity must not be priced even when the type is tighten")
 }
