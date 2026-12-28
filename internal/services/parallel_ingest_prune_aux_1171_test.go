@@ -132,6 +132,7 @@ func TestParallelIngestFiles_ContainerBatchPruneFailureDoesNotLosePrimaryData(t 
 // namespace files. Same fixture, namespace file.
 func TestParallelIngestFiles_NamespaceBatchPruneFailureDoesNotLosePrimaryData(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 
 	origPool := db.Pool

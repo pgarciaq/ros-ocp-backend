@@ -127,6 +127,7 @@ func TestPluginLifecycle_NamespaceCSVToDigests(t *testing.T) {
 	syncPluginConfigFromEnv(t)
 
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-plugin-lifecycle-ns"
 	clusterUUID := "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"

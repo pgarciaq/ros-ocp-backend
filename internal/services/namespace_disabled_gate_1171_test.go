@@ -29,6 +29,7 @@ import (
 // reaches, so "disabled" means no rows at all — not "a lossier ingest".
 func TestParallelIngestFiles_NamespaceDisabledStopsIngestion(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 
 	origPool := db.Pool

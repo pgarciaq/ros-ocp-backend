@@ -393,6 +393,7 @@ func TestNamespacePlugin_DualStream(t *testing.T) {
 	}
 	enableBusinessHoursForTest(t)
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 	orgID := "org-bh-int-026"
 	cleanupOrgBHData(t, pool, orgID)

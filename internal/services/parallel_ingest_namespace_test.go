@@ -26,6 +26,7 @@ import (
 
 func TestParallelIngestFiles_NamespaceFilesSameDayAccumulate(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 
 	origPool := db.Pool
@@ -37,8 +38,8 @@ func TestParallelIngestFiles_NamespaceFilesSameDayAccumulate(t *testing.T) {
 	orgID := "org-ns-batch"
 	clusterUUID := "20202020-1111-2222-3333-444444444444"
 
-	// Part one holds the day's peak and the only quota snapshot; part two is
-	// small. Keeping the last part alone is visible in max and quota.
+	// Part one holds the day's peak and greater observed quota usage; part
+	// two has lower usage and an observed quota zero.
 	fileA := namespaceFixtureCSV(0, 12, func(hour int) string { return fmt.Sprintf("%d", hour+1) }, "5")
 	fileB := namespaceFixtureCSV(12, 24, func(hour int) string { return fmt.Sprintf("0.%02d", hour-11) }, "0")
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,14 +86,22 @@ func TestParallelIngestFiles_NamespaceFilesSameDayAccumulate(t *testing.T) {
 
 	// THE #1005 ASSERTION: both files done AND the complete distribution.
 	var count int
-	var cpuMax, quotaUsed int64
+	var cpuMax int64
 	require.NoError(t, pool.QueryRow(ctx, `
-		SELECT sample_count, cpu_usage_max_mc, cpu_request_used_millicores FROM daily_namespace_digests
+		SELECT sample_count, cpu_usage_max_mc FROM daily_namespace_digests
 		WHERE org_id = $1 AND cluster_uuid = $2 AND namespace = 'ns-split'
 			AND bucket_date = '2026-10-25' AND schedule_type = 'all_hours'`,
-		orgID, clusterUUID).Scan(&count, &cpuMax, &quotaUsed))
+		orgID, clusterUUID).Scan(&count, &cpuMax))
 	assert.Equal(t, 24, count, "both split parts' samples must survive the manifest (#1005)")
 	assert.Equal(t, int64(12000), cpuMax, "part one's peak must survive part two (#1005)")
+
+	// Quota usage is persisted in the authoritative quota digest (#1233).
+	var quotaUsed int64
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT cpu_request_used FROM daily_namespace_quota_digests
+		WHERE org_id = $1 AND cluster_uuid = $2 AND namespace = 'ns-split'
+			AND quota_name = '' AND report_date = '2026-10-25'`,
+		orgID, clusterUUID).Scan(&quotaUsed))
 	assert.Equal(t, int64(5000), quotaUsed, "part one's quota snapshot must survive part two (#1005)")
 
 	// Same-manifest replay: done files skip, digests unchanged.
@@ -113,6 +122,7 @@ func TestParallelIngestFiles_NamespaceFilesSameDayAccumulate(t *testing.T) {
 // distribution.
 func TestParallelIngestFiles_PartialDoneNamespaceReplayReprocessesWholeBatch(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
 	ctx := context.Background()
 
 	origPool := db.Pool
@@ -184,8 +194,7 @@ func TestParallelIngestFiles_PartialDoneNamespaceReplayReprocessesWholeBatch(t *
 }
 
 // namespaceFixtureCSV renders namespace rows for hours [from, to) with the
-// given CPU usage (cores) and quota snapshot (cores, empty quota when "0"
-// would be written as 0 anyway).
+// given CPU usage and quota usage (both in cores). "0" is an observed zero.
 func namespaceFixtureCSV(from, to int, cpuUsageCores func(int) string, quotaUsedCores string) string {
 	csv := "interval_start,interval_end,namespace," +
 		"cpu_request_namespace_sum,cpu_limit_namespace_sum," +
