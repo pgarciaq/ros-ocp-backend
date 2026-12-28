@@ -131,6 +131,60 @@ class CheckIqeJunitTest(unittest.TestCase):
         result = self.run_checker(first, second)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_collected_pytest_path_ids_and_junit_both_match(self):
+        collected = self.tmp / "collected.txt"
+        collected.write_text(
+            "\n".join(
+                module.replace(".", "/") + ".py::" + name
+                for module, name in (test_id.split("::") for test_id in SAMPLE_IDS)
+            ) + "\n\n14 tests collected in 0.24s\n"
+        )
+        result = self.run_checker("--collected", collected, "--junit", self.junit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("collection", result.stdout)
+
+    def test_collected_parametrization_cannot_hide_behind_good_junit(self):
+        collected = self.tmp / "collected.txt"
+        collected.write_text("\n".join([*SAMPLE_IDS[:-1], SAMPLE_IDS[-1] + "[zero]"]))
+        result = self.run_checker("--collected", collected, "--junit", self.junit)
+        self.assert_fails(result, "invalid collected", "[zero]")
+
+    def test_duplicate_collected_id_fails_closed(self):
+        collected = self.tmp / "collected.txt"
+        collected.write_text("\n".join([*SAMPLE_IDS, SAMPLE_IDS[0]]))
+        self.assert_fails(self.run_checker("--collected", collected), "duplicate", SAMPLE_IDS[0])
+
+    def test_unexpected_collection_diagnostic_fails_closed(self):
+        collected = self.tmp / "collected.txt"
+        collected.write_text("\n".join([*SAMPLE_IDS, "ERROR collecting another module"]))
+        self.assert_fails(self.run_checker("--collected", collected), "invalid collected")
+
+    def test_suite_declared_failure_cannot_hide_without_child_element(self):
+        self.junit.write_text(_junit(SAMPLE_IDS).replace('failures="0"', 'failures="1"'))
+        self.assert_fails(self.run_checker("--junit", self.junit), "declared failures=1")
+
+    def test_outer_suite_cannot_report_errors_above_green_cases(self):
+        suite = _junit(SAMPLE_IDS).split("\n", 1)[1]
+        self.junit.write_text(f'<testsuites errors="1">{suite}</testsuites>')
+        self.assert_fails(self.run_checker("--junit", self.junit), "declared errors=1")
+
+    def test_installed_junit_classnames_match_collected_ids(self):
+        self.junit.write_text(_junit(SAMPLE_IDS).replace(
+            'classname="iqe_ros_ocp.', 'classname="lib64.python3.12.site-packages.iqe_ros_ocp.'
+        ))
+        result = self.run_checker("--junit", self.junit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_collection_summary_must_match_listed_ids(self):
+        collected = self.tmp / "collected.txt"
+        collected.write_text("\n".join([*SAMPLE_IDS, "15 tests collected in 0.24s"]))
+        self.assert_fails(self.run_checker("--collected", collected), "declared 15", "14")
+
+    def test_outer_suite_declared_test_count_must_match(self):
+        suite = _junit(SAMPLE_IDS).split("\n", 1)[1]
+        self.junit.write_text(f'<testsuites tests="15">{suite}</testsuites>')
+        self.assert_fails(self.run_checker("--junit", self.junit), "declared tests=15", "14")
+
     def test_missing_junit_fails_closed(self):
         result = self.run_checker(self.tmp / "absent.xml")
         self.assert_fails(result, "absent.xml", "missing")

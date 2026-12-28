@@ -16,6 +16,7 @@ UI_ROOT="${1:-$ROOT_DIR/../koku-ui}"
 IQE_ROOT="${2:-$ROOT_DIR/../iqe-ros-ocp-plugin}"
 
 python3 - "$ROOT_DIR" "$UI_ROOT" "$IQE_ROOT" <<'PY'
+import ast
 import importlib.util
 import json
 import pathlib
@@ -215,9 +216,14 @@ for path in (ui_history_utils, ui_badges):
 if "unknown: 'grey'" not in ui_badges.read_text():
     raise SystemExit("FAIL: UI quota badges must render unknown recommendation/risk tokens")
 
-# --- IQE: tolerant shared validators + existing live modules ----------------
+# --- IQE: preserve tolerant shared validators and freeze the strict pair ---
 ns_iqe = iqe / "iqe_ros_ocp/tests/rest/test_quota_recommendations.py"
 cl_iqe = iqe / "iqe_ros_ocp/tests/rest/test_cluster_quota_recommendations.py"
+strict_dir = iqe / "iqe_ros_ocp/tests/rest"
+strict_modules = (
+    strict_dir / "test_cluster_quota_used_presence.py",
+    strict_dir / "test_quota_used_presence.py",
+)
 helper_path = iqe / "iqe_ros_ocp/tests/rest/quota_used_presence.py"
 fixture_helper = iqe / "iqe_ros_ocp/fixtures/quota_used_presence.py"
 contract_test = iqe / "tests/test_quota_used_presence_contract.py"
@@ -225,12 +231,34 @@ fixture_test = iqe / "tests/test_quota_used_presence_fixture.py"
 for path, label in (
     (ns_iqe, "namespace IQE module"),
     (cl_iqe, "cluster IQE module"),
+    (strict_modules[0], "strict cluster IQE module"),
+    (strict_modules[1], "strict namespace IQE module"),
+    (strict_dir / "quota_used_presence_checks.py", "strict IQE assertions"),
+    (iqe / "iqe_ros_ocp/fixtures/quota_used_presence_live.py", "strict IQE source fixtures"),
+    (iqe / "iqe_ros_ocp/data/nise_data/ocp_report_quota_used_presence.yml", "Nise fixture"),
     (helper_path, "shared IQE presence validators"),
     (fixture_helper, "IQE fixture mechanics"),
     (contract_test, "offline IQE contract tests"),
     (fixture_test, "offline IQE fixture tests"),
 ):
     require_file(path, label)
+
+if (strict_dir / "test_quota_used_presence_live.py").exists():
+    raise SystemExit("FAIL: obsolete one-module IQE suite is still collectable")
+
+source_ids = []
+for path in strict_modules:
+    tree = ast.parse(path.read_text(), filename=str(path))
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+            if node.decorator_list:
+                raise SystemExit(f"FAIL: {path.name}::{node.name} must be a plain test")
+            source_ids.append(f"iqe_ros_ocp.tests.rest.{path.stem}::{node.name}")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in {"skip", "skipif", "xfail", "parametrize"}:
+            raise SystemExit(f"FAIL: {path.name} contains forbidden IQE marker/call {node.attr}")
+if source_ids != manifest_ids:
+    raise SystemExit(f"FAIL: strict IQE modules do not define the frozen ordered IDs: {source_ids}")
 
 helper_text = helper_path.read_text()
 for marker in (
