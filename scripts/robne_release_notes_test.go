@@ -159,7 +159,8 @@ func (f *releaseFixture) notes(version, sha string, extra ...string) (string, st
 func (f *releaseFixture) todaysNotes(sha, boundary, subject string) string {
 	f.t.Helper()
 	// Every fixture branch is phase 17, the current phase.
-	notes := "Built from commit " + sha + " on the phase 17 branch.\n\n"
+	notes := "This is a **robne CLI** release: the standalone offline/batch recommendations binary — not the ros-ocp-backend service or its container image.\n\n"
+	notes += "Built from commit " + sha + " on the phase 17 branch.\n\n"
 	if boundary != "" {
 		notes += "This release carries:\n\n"
 		notes += strings.TrimSuffix(f.git("log", "--format=- %s", boundary+"..HEAD"), "\n")

@@ -52,15 +52,17 @@ supports; the CI release builds `GOOS=linux` for `amd64` and `arm64`,
 
 **From a GitHub Release
 ([releases](https://github.com/pgarciaq/ros-ocp-backend/releases)):** download
-the archive for your platform — `robne-<version>-linux-amd64.tar.gz`,
-`robne-<version>-linux-arm64.tar.gz`, `robne-<version>-darwin-arm64.tar.gz`,
-or `robne-<version>-windows-amd64.zip` — plus `SHA256SUMS`, verify, and
+the archive for your platform — `robne-cli-<version>-linux-amd64.tar.gz`,
+`robne-cli-<version>-linux-arm64.tar.gz`,
+`robne-cli-<version>-darwin-arm64.tar.gz`,
+or `robne-cli-<version>-windows-amd64.zip` — plus `SHA256SUMS`, verify, and
 unpack — the archive carries the `robne` binary (Windows: `robne.exe`) plus
-the two sample config files:
+the two sample config files. (Releases cut before the rename name the archives
+`robne-<version>-…`; each release's `SHA256SUMS` always matches its own files.)
 
 ```bash
 sha256sum --check SHA256SUMS --ignore-missing
-tar xzf robne-<version>-linux-<arch>.tar.gz   # windows: expand the zip
+tar xzf robne-cli-<version>-linux-<arch>.tar.gz   # windows: expand the zip
 ./robne version
 ```
 

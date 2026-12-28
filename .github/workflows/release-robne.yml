@@ -5,7 +5,9 @@ name: Release robne CLI binaries
 # it; the OpenChamber nightly task drives the same target) and this workflow
 # builds the CGO-free binaries for linux/amd64, linux/arm64, darwin/arm64 and
 # windows/amd64, then publishes them — with the two sample config files and
-# SHA256SUMS — as a GitHub Release.
+# SHA256SUMS — as a GitHub Release titled "robne CLI <version>" with
+# robne-cli-* archives, so a release cannot be mistaken for a ros-ocp-backend
+# service image.
 #
 # Structure (#906): a guard job (tag contract + vendored-engine gate), a build
 # matrix where every leg smoke-tests its binary — linux/arm64 executes under
@@ -74,7 +76,7 @@ jobs:
             exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "release-robne: releasing robne ${version}"
+          echo "release-robne: releasing robne CLI ${version}"
       - name: Vendored librobne must match ./librobne (#510)
         # A clean-checkout make robne compiles the vendored librobne (Go's
         # default with a vendor dir), while the product image compiles
@@ -211,7 +213,7 @@ jobs:
           cp LICENSE "${stage}/"
           cp -r docs/man/man1 "${stage}/man1"
           cp -r docs/man/markdown "${stage}/man-markdown"
-          tar -czf "robne-${version}-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" \
+          tar -czf "robne-cli-${version}-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" \
             -C "${stage}" robne robne.yaml.sample rate-card.json.sample README.md LICENSE man1 man-markdown
       - name: Package (zip)
         # Windows archives are zip per #906. Git Bash's tar is GNU tar and
@@ -224,12 +226,12 @@ jobs:
           Copy-Item cmd/robne/dist-README.md README.md
           Copy-Item -Recurse docs/man/man1 man1
           Copy-Item -Recurse docs/man/markdown man-markdown
-          Compress-Archive -Path robne.exe,cmd/robne/robne.yaml.sample,cmd/robne/rate-card.json.sample,README.md,LICENSE,man1,man-markdown -DestinationPath "robne-$version-windows-amd64.zip"
+          Compress-Archive -Path robne.exe,cmd/robne/robne.yaml.sample,cmd/robne/rate-card.json.sample,README.md,LICENSE,man1,man-markdown -DestinationPath "robne-cli-$version-windows-amd64.zip"
       - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
-          name: robne-${{ needs.guard.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: robne-${{ needs.guard.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}.${{ matrix.archive }}
+          name: robne-cli-${{ needs.guard.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: robne-cli-${{ needs.guard.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}.${{ matrix.archive }}
           if-no-files-found: error
 
   release:
@@ -252,13 +254,13 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          archives=(dist/robne-*)
+          archives=(dist/robne-cli-*)
           if [[ "${#archives[@]}" -ne 4 ]]; then
             echo "release-robne: expected 4 archives, found ${#archives[@]}:" >&2
             printf '  %s\n' "${archives[@]}" >&2
             exit 1
           fi
-          ( cd dist && sha256sum robne-* > ../SHA256SUMS )
+          ( cd dist && sha256sum robne-cli-* > ../SHA256SUMS )
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -281,10 +283,10 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --exclude-tag "robne-${version}")"
           gh release create "robne-${version}" \
-            --title "robne ${version}" \
+            --title "robne CLI ${version}" \
             --notes "$notes" \
-            "dist/robne-${version}-linux-amd64.tar.gz" \
-            "dist/robne-${version}-linux-arm64.tar.gz" \
-            "dist/robne-${version}-darwin-arm64.tar.gz" \
-            "dist/robne-${version}-windows-amd64.zip" \
+            "dist/robne-cli-${version}-linux-amd64.tar.gz" \
+            "dist/robne-cli-${version}-linux-arm64.tar.gz" \
+            "dist/robne-cli-${version}-darwin-arm64.tar.gz" \
+            "dist/robne-cli-${version}-windows-amd64.zip" \
             SHA256SUMS

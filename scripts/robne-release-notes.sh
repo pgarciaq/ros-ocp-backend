@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Release notes body for a robne release (#910, #1107).
+# Release notes body for a robne CLI release (#910, #1107).
 #
-# The shape is #910's, unchanged: header line, a "This release carries" bullet
+# The shape is #910's, unchanged except that a robne CLI identifying line now
+# leads it: that line, the built-from header, a "This release carries" bullet
 # list, then the release's own subject. The range starts at the previous
 # *published* release (see robne-release-state.sh), not the previous tag: a tag
 # whose publish never happened carries no release, and a tag-based boundary
@@ -79,7 +80,9 @@ done <<<"$state_out"
 # Plain string concatenation, not printf format strings: command substitution
 # strips trailing newlines, which glued the subject onto the last bullet in the
 # first draft (caught by local verification against the real tags).
-notes="Built from commit ${sha} on the phase ${phase} branch."
+notes="This is a **robne CLI** release: the standalone offline/batch recommendations binary — not the ros-ocp-backend service or its container image."
+notes+=$'\n\n'
+notes+="Built from commit ${sha} on the phase ${phase} branch."
 notes+=$'\n\n'
 if [[ -n "$boundary" ]]; then
 	notes+=$'This release carries:\n\n'
