@@ -1,15 +1,38 @@
 package metrics
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestQuotaWriterMetrics(t *testing.T) {
+	rejections := quotaWriterFenceRejections.WithLabelValues("reconcile")
+	before := testutil.ToFloat64(rejections)
+	ObserveQuotaFenceRejection(QuotaWriterReconcile, &pgconn.PgError{Code: "42501", Message: "permission denied for table quota_recommendation_sets"})
+	ObserveQuotaFenceRejection(QuotaWriterReconcile, &pgconn.PgError{Code: "40001", Message: "quota used writer fence: unattested write"})
+	ObserveQuotaFenceRejection(QuotaWriterReconcile, nil)
+	assert.Equal(t, before, testutil.ToFloat64(rejections), "only quota-fence 42501 counts")
+	ObserveQuotaFenceRejection(QuotaWriterReconcile, fmt.Errorf("quota write: %w",
+		&pgconn.PgError{Code: "42501", Message: "quota used writer fence: unattested write to quota_recommendation_sets"}))
+	assert.Equal(t, before+1, testutil.ToFloat64(rejections), "wrapped fence rejection remains observable")
+
+	unknown := quotaRecommendationsWritten.WithLabelValues("namespace", "unknown")
+	other := quotaRecommendationsWritten.WithLabelValues("namespace", "other")
+	beforeUnknown, beforeOther := testutil.ToFloat64(unknown), testutil.ToFloat64(other)
+	RecordQuotaRecommendations(QuotaGrainNamespace, 5, 2)
+	RecordQuotaRecommendations(QuotaGrainNamespace, 0, 0)
+	assert.Equal(t, beforeUnknown+2, testutil.ToFloat64(unknown))
+	assert.Equal(t, beforeOther+3, testutil.ToFloat64(other))
+}
 
 func TestMetricsRegisteredWithDescriptionsAndHistogramBuckets(t *testing.T) {
 	t.Parallel()

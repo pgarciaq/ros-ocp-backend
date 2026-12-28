@@ -60,6 +60,9 @@ type ReconciledQuotaUsedResult struct {
 	NamespaceChangedRows int
 	ClusterChangedRows   int
 
+	NamespaceChangedUnknown int `json:"-"`
+	ClusterChangedUnknown   int `json:"-"`
+
 	NamespaceDigestKeys         []NamespaceQuotaRecommendationKey
 	NamespaceRecommendationKeys []NamespaceQuotaRecommendationKey
 	ClusterDigestKeys           []ClusterQuotaRecommendationKey
@@ -299,16 +302,18 @@ func WriteReconciledQuotaUsed(
 		return ReconciledQuotaUsedResult{}, err
 	}
 
-	nsChanged, err := execNamespaceReconcileBatches(ctx, tx, nsRecs, existing.Namespace)
+	nsChanged, nsUnknown, err := execNamespaceReconcileBatches(ctx, tx, nsRecs, existing.Namespace)
 	if err != nil {
 		return ReconciledQuotaUsedResult{}, err
 	}
-	clChanged, err := execClusterReconcileBatches(ctx, tx, clRecs, existing.Cluster)
+	clChanged, clUnknown, err := execClusterReconcileBatches(ctx, tx, clRecs, existing.Cluster)
 	if err != nil {
 		return ReconciledQuotaUsedResult{}, err
 	}
 	result.NamespaceChangedRows = nsChanged
 	result.ClusterChangedRows = clChanged
+	result.NamespaceChangedUnknown = nsUnknown
+	result.ClusterChangedUnknown = clUnknown
 	result.Changed = nsChanged > 0 || clChanged > 0
 	return result, nil
 }
@@ -378,8 +383,8 @@ func execNamespaceReconcileBatches(
 	tx pgx.Tx,
 	recs []quota.QuotaRec,
 	existing map[NamespaceQuotaRecommendationKey]struct{},
-) (int, error) {
-	changed := 0
+) (int, int, error) {
+	changed, unknown := 0, 0
 	for start := 0; start < len(recs); start += maxPgxBatchQueue {
 		end := min(start+maxPgxBatchQueue, len(recs))
 		batch := &pgx.Batch{}
@@ -404,26 +409,27 @@ func execNamespaceReconcileBatches(
 			identity := rec.Namespace + "/" + rec.QuotaName
 			if err != nil {
 				_ = br.Close()
-				return 0, wrapReconcileWriteError("namespace quota", identity, err)
+				return 0, 0, wrapReconcileWriteError("namespace quota", identity, err)
 			}
 			switch {
 			case row.insert && tag.RowsAffected() != 1:
 				_ = br.Close()
-				return 0, fmt.Errorf("%w: namespace quota %s insert affected %d rows",
+				return 0, 0, fmt.Errorf("%w: namespace quota %s insert affected %d rows",
 					ErrQuotaCurrentConflict, identity, tag.RowsAffected())
-			case row.insert:
+			case row.insert, tag.RowsAffected() == 1:
 				changed++
-			case tag.RowsAffected() == 1:
-				changed++
+				if rec.RecommendationType == quota.QuotaRecTypeUnknown {
+					unknown++
+				}
 			case tag.RowsAffected() == 0:
 				verify = append(verify, row)
 			default:
 				_ = br.Close()
-				return 0, fmt.Errorf("namespace quota %s conditional update affected %d rows", identity, tag.RowsAffected())
+				return 0, 0, fmt.Errorf("namespace quota %s conditional update affected %d rows", identity, tag.RowsAffected())
 			}
 		}
 		if err := br.Close(); err != nil {
-			return 0, fmt.Errorf("write reconciled namespace quota rows %d..%d: %w", start, end, err)
+			return 0, 0, fmt.Errorf("write reconciled namespace quota rows %d..%d: %w", start, end, err)
 		}
 
 		for _, row := range verify {
@@ -434,12 +440,12 @@ func execNamespaceReconcileBatches(
 			upsert := quotaRecommendationUpsert(rec)
 			var one int
 			if err := tx.QueryRow(ctx, namespaceReconcileVerifySQL, upsert.args).Scan(&one); err != nil {
-				return 0, fmt.Errorf("%w: namespace quota %s/%s vanished or changed after snapshot: %v",
+				return 0, 0, fmt.Errorf("%w: namespace quota %s/%s vanished or changed after snapshot: %v",
 					ErrQuotaCurrentConflict, rec.Namespace, rec.QuotaName, err)
 			}
 		}
 	}
-	return changed, nil
+	return changed, unknown, nil
 }
 
 func execClusterReconcileBatches(
@@ -447,8 +453,8 @@ func execClusterReconcileBatches(
 	tx pgx.Tx,
 	recs []quota.ClusterQuotaRec,
 	existing map[ClusterQuotaRecommendationKey]struct{},
-) (int, error) {
-	changed := 0
+) (int, int, error) {
+	changed, unknown := 0, 0
 	for start := 0; start < len(recs); start += maxPgxBatchQueue {
 		end := min(start+maxPgxBatchQueue, len(recs))
 		batch := &pgx.Batch{}
@@ -473,26 +479,27 @@ func execClusterReconcileBatches(
 			identity := rec.ClusterQuotaName
 			if err != nil {
 				_ = br.Close()
-				return 0, wrapReconcileWriteError("cluster quota", identity, err)
+				return 0, 0, wrapReconcileWriteError("cluster quota", identity, err)
 			}
 			switch {
 			case row.insert && tag.RowsAffected() != 1:
 				_ = br.Close()
-				return 0, fmt.Errorf("%w: cluster quota %s insert affected %d rows",
+				return 0, 0, fmt.Errorf("%w: cluster quota %s insert affected %d rows",
 					ErrQuotaCurrentConflict, identity, tag.RowsAffected())
-			case row.insert:
+			case row.insert, tag.RowsAffected() == 1:
 				changed++
-			case tag.RowsAffected() == 1:
-				changed++
+				if rec.RecommendationType == quota.QuotaRecTypeUnknown {
+					unknown++
+				}
 			case tag.RowsAffected() == 0:
 				verify = append(verify, row)
 			default:
 				_ = br.Close()
-				return 0, fmt.Errorf("cluster quota %s conditional update affected %d rows", identity, tag.RowsAffected())
+				return 0, 0, fmt.Errorf("cluster quota %s conditional update affected %d rows", identity, tag.RowsAffected())
 			}
 		}
 		if err := br.Close(); err != nil {
-			return 0, fmt.Errorf("write reconciled cluster quota rows %d..%d: %w", start, end, err)
+			return 0, 0, fmt.Errorf("write reconciled cluster quota rows %d..%d: %w", start, end, err)
 		}
 
 		for _, row := range verify {
@@ -500,12 +507,12 @@ func execClusterReconcileBatches(
 			upsert := clusterQuotaRecommendationUpsert(rec)
 			var one int
 			if err := tx.QueryRow(ctx, clusterReconcileVerifySQL, upsert.args).Scan(&one); err != nil {
-				return 0, fmt.Errorf("%w: cluster quota %s vanished or changed after snapshot: %v",
+				return 0, 0, fmt.Errorf("%w: cluster quota %s vanished or changed after snapshot: %v",
 					ErrQuotaCurrentConflict, rec.ClusterQuotaName, err)
 			}
 		}
 	}
-	return changed, nil
+	return changed, unknown, nil
 }
 
 // QueryReconciledQuotaUsedRecommendationKeys reads the current recommendation

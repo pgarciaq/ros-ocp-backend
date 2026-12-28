@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgfence"
 )
 
@@ -38,9 +39,13 @@ func withQuotaFencedWriteTx(
 }
 
 func withQuotaHistoryWriteTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
-	return withQuotaFencedWriteTx(ctx, pool, "quota history write", fn)
+	err := withQuotaFencedWriteTx(ctx, pool, "quota history write", fn)
+	metrics.ObserveQuotaFenceRejection(metrics.QuotaWriterHistory, err)
+	return err
 }
 
 func withQuotaSavingsWriteTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
-	return withQuotaFencedWriteTx(ctx, pool, "quota savings write", fn)
+	err := withQuotaFencedWriteTx(ctx, pool, "quota savings write", fn)
+	metrics.ObserveQuotaFenceRejection(metrics.QuotaWriterSavings, err)
+	return err
 }

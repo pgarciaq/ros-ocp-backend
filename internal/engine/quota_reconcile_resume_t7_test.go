@@ -94,7 +94,7 @@ func TestQuotaReconcileChunkResumeMarkerScope(t *testing.T) {
 	assert.Equal(t, ReconcileTargetStatusCommitted, outcome.report.Targets[0].Status)
 	assert.Equal(t, ReconcileTargetStatusFailed, outcome.report.Targets[1].Status)
 	assert.Equal(t, "write_conflict", outcome.report.Targets[1].FailureClass)
-	assert.Zero(t, outcome.report.Targets[0].ClusterMarker0Residual)
+	assert.Equal(t, new(int), outcome.report.Targets[0].ClusterMarker0Residual)
 
 	secondSemantics, secondCents, _ := t7ClusterCurrentState(t, pool, orgID, secondCluster, "crq-a")
 	assert.Equal(t, int16(0), secondSemantics)
@@ -120,7 +120,7 @@ func TestQuotaReconcileChunkResumeMarkerScope(t *testing.T) {
 	require.Len(t, resumed.Targets, 2)
 	for _, target := range resumed.Targets {
 		assert.Equal(t, ReconcileTargetStatusCommitted, target.Status)
-		assert.Zero(t, target.ClusterMarker0Residual)
+		assert.Equal(t, new(int), target.ClusterMarker0Residual)
 	}
 	assert.Zero(t, resumed.Targets[0].ClusterChangedRows,
 		"resume must verify the first target as a no-op, not rewrite it")

@@ -177,6 +177,7 @@ func ProcessClusterQuotaCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader
 	})
 	for _, agg := range entries {
 		if err := upsertClusterQuotaDigest(ctx, pool, agg); err != nil {
+			metrics.ObserveQuotaFenceRejection(metrics.QuotaWriterClusterIngest, err)
 			return err
 		}
 	}

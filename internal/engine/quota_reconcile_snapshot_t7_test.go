@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -42,8 +43,12 @@ func TestQuotaReconcileUnchangedReapplyIsVerifiedNoOp(t *testing.T) {
 	day := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 
 	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
-	t4SeedNamespaceDigest(t, pool, orgID, clusterUUID, "ns-a", day, t4Int64(1000), t4Int64(100), 1)
-	t4SeedClusterDigest(t, pool, orgID, clusterUUID, "team-a", day, t4Int64(2000), t4Int64(200), 1)
+	t7SeedNamespaceStorageDigest(t, pool, orgID, clusterUUID, day, t4Int64(100<<30), t4Int64(10<<30), 1)
+	t7SeedClusterStorageDigest(t, pool, orgID, clusterUUID, "team-a", day, t4Int64(100<<30), t4Int64(10<<30), 1)
+	t7InsertLegacyNamespaceCurrent(t, pool, orgID, clusterUUID, "ns-stale", 1000, 100)
+	nsUnknown := quotaWritesCounter(t, "namespace", "unknown")
+	nsOther := quotaWritesCounter(t, "namespace", "other")
+	clusterOther := quotaWritesCounter(t, "cluster", "other")
 
 	dry, err := ReconcileQuotaUsedPresence(ctx, pool, ReconcileOptions{
 		OrgID: orgID, ClusterUUID: clusterUUID, AsOf: asOf,
@@ -53,11 +58,14 @@ func TestQuotaReconcileUnchangedReapplyIsVerifiedNoOp(t *testing.T) {
 	assert.Equal(t, "previewed", dry.Targets[0].Status)
 	assert.Equal(t, asOf, dry.AsOf)
 
-	var currentRows int
+	var repairedRows int
 	require.NoError(t, pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM quota_recommendation_sets
-		WHERE org_id=$1 AND cluster_uuid=$2::uuid`, orgID, clusterUUID).Scan(&currentRows))
-	assert.Zero(t, currentRows, "dry-run must be write-free")
+		WHERE org_id=$1 AND cluster_uuid=$2::uuid AND used_semantics=1`, orgID, clusterUUID).Scan(&repairedRows))
+	require.Zero(t, repairedRows, "dry-run must be write-free")
+	require.Equal(t, nsUnknown, quotaWritesCounter(t, "namespace", "unknown"), "preview must not count as a write")
+	require.Equal(t, nsOther, quotaWritesCounter(t, "namespace", "other"), "preview must not count as a write")
+	require.Equal(t, clusterOther, quotaWritesCounter(t, "cluster", "other"), "preview must not count as a write")
 
 	reviewed := t7ReviewedPlan(dry)
 	first, err := ReconcileQuotaUsedPresence(ctx, pool, ReconcileOptions{
@@ -68,6 +76,9 @@ func TestQuotaReconcileUnchangedReapplyIsVerifiedNoOp(t *testing.T) {
 	assert.Equal(t, "committed", first.Targets[0].Status)
 	assert.True(t, first.Targets[0].ResultSHA256 != "")
 	assert.Positive(t, first.Results[0].NamespaceChangedRows+first.Results[0].ClusterChangedRows)
+	require.Equal(t, nsUnknown+1, quotaWritesCounter(t, "namespace", "unknown"), "committed stale repair goes in the unknown bucket")
+	require.Equal(t, nsOther+1, quotaWritesCounter(t, "namespace", "other"), "committed namespace verdict goes in the other bucket")
+	require.Equal(t, clusterOther+1, quotaWritesCounter(t, "cluster", "other"), "committed cluster verdict goes in the other bucket")
 
 	second, err := ReconcileQuotaUsedPresence(ctx, pool, ReconcileOptions{
 		OrgID: orgID, ClusterUUID: clusterUUID, AsOf: asOf, Apply: true, Reviewed: reviewed,
@@ -78,8 +89,70 @@ func TestQuotaReconcileUnchangedReapplyIsVerifiedNoOp(t *testing.T) {
 	assert.Zero(t, second.Results[0].NamespaceChangedRows)
 	assert.Zero(t, second.Results[0].ClusterChangedRows)
 	assert.False(t, second.Results[0].Changed)
-	assert.Zero(t, second.Targets[0].NamespaceMarker0Residual)
-	assert.Zero(t, second.Targets[0].ClusterMarker0Residual)
+	assert.Equal(t, new(int), second.Targets[0].NamespaceMarker0Residual)
+	assert.Equal(t, new(int), second.Targets[0].ClusterMarker0Residual)
+	require.Equal(t, nsUnknown+1, quotaWritesCounter(t, "namespace", "unknown"), "unchanged repair must not increment writes")
+	require.Equal(t, nsOther+1, quotaWritesCounter(t, "namespace", "other"), "unchanged namespace verdict must not increment writes")
+	require.Equal(t, clusterOther+1, quotaWritesCounter(t, "cluster", "other"), "unchanged cluster verdict must not increment writes")
+}
+
+func quotaWritesCounter(t *testing.T, grain, outcome string) float64 {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if family.GetName() != "rosocp_quota_recommendations_written_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := make(map[string]string)
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			require.Len(t, labels, 2, "write metrics must have only grain and outcome labels")
+			if labels["grain"] == grain && labels["outcome"] == outcome {
+				return metric.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
+}
+
+func TestQuotaReconcileCommitDeadlineReportsUnconfirmed(t *testing.T) {
+	t4DisableSavings(t)
+	_, pool := newQuotaUsedMigrationDB(t)
+	ctx := context.Background()
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
+	orgID, clusterUUID := "org-t10-commit-deadline", uuid.NewString()
+	asOf := time.Date(2026, 12, 20, 12, 34, 56, 0, time.UTC)
+	t7SeedNamespaceStorageDigest(t, pool, orgID, clusterUUID, asOf,
+		t4Int64(100<<30), t4Int64(10<<30), 1)
+	// A deferred trigger stalls COMMIT, so losing the acknowledgement must
+	// not be indistinguishable from failing before the commit was sent.
+	_, err := pool.Exec(ctx, `
+		CREATE FUNCTION test_hold_quota_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_sleep(5);
+			RETURN NEW;
+		END;
+		$$;
+		CREATE CONSTRAINT TRIGGER test_hold_quota_commit
+		AFTER INSERT ON quota_recommendation_sets
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_hold_quota_commit()`)
+	require.NoError(t, err)
+	opts := ReconcileOptions{OrgID: orgID, ClusterUUID: clusterUUID, AsOf: asOf}
+	dry, err := ReconcileQuotaUsedPresence(ctx, pool, opts)
+	require.NoError(t, err)
+	opts.Apply = true
+	opts.Reviewed = t7ReviewedPlan(dry)
+	opts.TargetTimeout = 2 * time.Second
+	before := quotaWritesCounter(t, "namespace", "other")
+	report, err := ReconcileQuotaUsedPresence(ctx, pool, opts)
+	require.ErrorContains(t, err, "commit reconciliation target")
+	require.Len(t, report.Targets, 1)
+	require.Equal(t, "commit_unconfirmed", report.Targets[0].FailureClass)
+	require.Contains(t, report.Targets[0].Error, "verify committed state before resuming")
+	require.Equal(t, before, quotaWritesCounter(t, "namespace", "other"), "an unconfirmed commit must not count as acknowledged")
 }
 
 // TestQuotaReconcileConditionalUpdateMissingRowFails isolates lock-and-verify

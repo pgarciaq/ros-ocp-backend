@@ -13,10 +13,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	enginequota "github.com/redhatinsights/ros-ocp-backend/internal/engine/quota"
+	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgfence"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgrec"
 	libquota "github.com/redhatinsights/ros-ocp-backend/librobne/quota"
@@ -83,6 +85,10 @@ type ReconcileOptions struct {
 	AsOf        time.Time              `json:"as_of,omitempty"`
 	Apply       bool                   `json:"apply"`
 	Reviewed    *ReviewedReconcilePlan `json:"reviewed,omitempty"`
+	// TargetTimeout bounds each CLI target independently of chunk size.
+	TargetTimeout time.Duration `json:"-"`
+	// OnTarget reports each attempted target after its transaction ends.
+	OnTarget func(ReconcileTargetReport) `json:"-"`
 }
 
 // ReconcileSelection records the exact target filter used for a run.
@@ -99,16 +105,19 @@ type ReconcileTargetReport struct {
 	Status       string    `json:"status"`
 	ResultSHA256 string    `json:"result_sha256,omitempty"`
 
-	NamespaceRows        int `json:"namespace_rows"`
-	ClusterRows          int `json:"cluster_rows"`
-	NamespaceChangedRows int `json:"namespace_changed_rows"`
-	ClusterChangedRows   int `json:"cluster_changed_rows"`
+	NamespaceRows           int `json:"namespace_rows"`
+	ClusterRows             int `json:"cluster_rows"`
+	NamespaceChangedRows    int `json:"namespace_changed_rows"`
+	ClusterChangedRows      int `json:"cluster_changed_rows"`
+	NamespaceUnknownWritten int `json:"namespace_unknown_written"`
+	ClusterUnknownWritten   int `json:"cluster_unknown_written"`
 
-	NamespaceMarker0Residual int `json:"namespace_marker0_residual"`
-	ClusterMarker0Residual   int `json:"cluster_marker0_residual"`
+	NamespaceMarker0Residual *int `json:"namespace_marker0_residual"`
+	ClusterMarker0Residual   *int `json:"cluster_marker0_residual"`
 
-	FailureClass string `json:"failure_class,omitempty"`
-	Error        string `json:"error,omitempty"`
+	Reviewed     *ReviewedReconcileTarget `json:"reviewed,omitempty"`
+	FailureClass string                   `json:"failure_class,omitempty"`
+	Error        string                   `json:"error,omitempty"`
 }
 
 // ReconcileReport contains one entry per selected target. Results is aligned
@@ -182,7 +191,9 @@ func ReconcileQuotaUsedPresence(
 		asOf = time.Now().UTC().Round(0)
 	}
 
-	targets, err := ListQuotaUsedReconciliationTargets(ctx, pool, selection.OrgID, selection.ClusterUUID)
+	discoveryCtx, cancel := quotaReconcileDeadline(ctx, opts.TargetTimeout)
+	targets, err := ListQuotaUsedReconciliationTargets(discoveryCtx, pool, selection.OrgID, selection.ClusterUUID)
+	cancel()
 	if err != nil {
 		return ReconcileReport{AsOf: asOf, Selection: selection}, err
 	}
@@ -203,29 +214,42 @@ func ReconcileQuotaUsedPresence(
 		if err := validateReviewedTargetManifest(opts.Reviewed.Targets, targets); err != nil {
 			return report, err
 		}
+		for i := range report.Targets {
+			report.Targets[i].Reviewed = &opts.Reviewed.Targets[i]
+		}
 	}
 
 	for i, target := range targets {
-		var reviewed *ReviewedReconcileTarget
-		if opts.Reviewed != nil {
-			reviewed = &opts.Reviewed.Targets[i]
-		}
-		targetReport, result, err := reconcileQuotaUsedTarget(ctx, pool, target, asOf, opts.Apply, reviewed)
+		reviewed := report.Targets[i].Reviewed
+		targetCtx, cancel := quotaReconcileDeadline(ctx, opts.TargetTimeout)
+		targetReport, result, err := reconcileQuotaUsedTarget(targetCtx, pool, target, asOf, opts.Apply, reviewed)
+		cancel()
+		targetReport.Reviewed = reviewed
 		report.Targets[i] = targetReport
 		report.Results[i] = result
 		if err != nil {
+			metrics.ObserveQuotaFenceRejection(metrics.QuotaWriterReconcile, err)
 			report.Targets[i].Status = ReconcileTargetStatusFailed
 			if report.Targets[i].FailureClass == "" {
 				report.Targets[i].FailureClass = reconcileFailureClass(err)
 			}
 			report.Targets[i].Error = err.Error()
-			for j := i + 1; j < len(report.Targets); j++ {
-				report.Targets[j].Status = ReconcileTargetStatusNotAttempted
-			}
+		}
+		if opts.OnTarget != nil {
+			opts.OnTarget(report.Targets[i])
+		}
+		if err != nil {
 			return report, err
 		}
 	}
 	return report, nil
+}
+
+func quotaReconcileDeadline(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout > 0 {
+		return context.WithTimeout(ctx, timeout)
+	}
+	return ctx, func() {}
 }
 
 func newReconcileReport(
@@ -451,8 +475,8 @@ func reconcileQuotaUsedTarget(
 		if err != nil {
 			return report, pgrec.ReconciledQuotaUsedResult{}, err
 		}
-		report.NamespaceMarker0Residual = nsResidual
-		report.ClusterMarker0Residual = clResidual
+		report.NamespaceMarker0Residual = &nsResidual
+		report.ClusterMarker0Residual = &clResidual
 		report.Status = ReconcileTargetStatusPreviewed
 		return report, prepared, nil
 	}
@@ -483,12 +507,24 @@ func reconcileQuotaUsedTarget(
 		)
 	}
 	if err := tx.Commit(ctx); err != nil {
+		var pgErr *pgconn.PgError
+		serverRejected := errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" &&
+			pgErr.Code != "40003" && pgErr.Code != "08007"
+		if !serverRejected && !pgconn.SafeToRetry(err) && !errors.Is(err, pgx.ErrTxCommitRollback) {
+			report.FailureClass = "commit_unconfirmed"
+			return report, pgrec.ReconciledQuotaUsedResult{},
+				fmt.Errorf("commit reconciliation target: verify committed state before resuming: %w", err)
+		}
 		return report, pgrec.ReconciledQuotaUsedResult{}, fmt.Errorf("commit reconciliation target: %w", err)
 	}
+	metrics.RecordQuotaRecommendations(metrics.QuotaGrainNamespace, written.NamespaceChangedRows, written.NamespaceChangedUnknown)
+	metrics.RecordQuotaRecommendations(metrics.QuotaGrainCluster, written.ClusterChangedRows, written.ClusterChangedUnknown)
 	report.NamespaceChangedRows = written.NamespaceChangedRows
 	report.ClusterChangedRows = written.ClusterChangedRows
-	report.NamespaceMarker0Residual = nsResidual
-	report.ClusterMarker0Residual = clResidual
+	report.NamespaceUnknownWritten = written.NamespaceChangedUnknown
+	report.ClusterUnknownWritten = written.ClusterChangedUnknown
+	report.NamespaceMarker0Residual = &nsResidual
+	report.ClusterMarker0Residual = &clResidual
 	report.Status = ReconcileTargetStatusCommitted
 	return report, written, nil
 }

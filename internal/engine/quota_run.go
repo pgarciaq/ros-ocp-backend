@@ -44,6 +44,7 @@ func RunQuotaRecommendations(ctx context.Context, pool *pgxpool.Pool, orgID, clu
 		if err == nil {
 			break
 		}
+		metrics.ObserveQuotaFenceRejection(metrics.QuotaWriterNamespaceRun, err)
 		if !errors.Is(err, pgrec.ErrQuotaCurrentConflict) || attempt == 1 {
 			return fmt.Errorf("write quota recommendations: %w", err)
 		}
@@ -150,5 +151,12 @@ func runNamespaceQuotaAttempt(
 	if err := tx.Commit(ctx); err != nil {
 		return 0, existing, fmt.Errorf("commit quota run: %w", err)
 	}
+	unknown := 0
+	for _, write := range writes {
+		if write.RecommendationType == libquota.QuotaRecTypeUnknown {
+			unknown++
+		}
+	}
+	metrics.RecordQuotaRecommendations(metrics.QuotaGrainNamespace, len(writes), unknown)
 	return len(genuine), existing, nil
 }

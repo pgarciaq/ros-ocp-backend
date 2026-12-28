@@ -1,14 +1,41 @@
 package logging
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/types"
 )
+
+func TestCloudWatchSetupFailureLeavesStdoutClean(t *testing.T) {
+	// A missing region fails locally before any CloudWatch request.
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_SDK_LOAD_CONFIG", "0")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "absent"))
+	cfg := config.GetConfig()
+	accessKey, region := cfg.CwAccessKey, cfg.CwRegion
+	defer func() { cfg.CwAccessKey, cfg.CwRegion = accessKey, region }()
+	cfg.CwAccessKey, cfg.CwRegion = "local-test-placeholder", ""
+
+	out, err := os.CreateTemp(t.TempDir(), "stdout")
+	require.NoError(t, err)
+	defer func() { _ = out.Close() }()
+	stdout, previousLogger, previousEntry := os.Stdout, logger, rootEntry
+	defer func() { os.Stdout, logger, rootEntry = stdout, previousLogger, previousEntry }()
+	os.Stdout = out
+
+	require.NotPanics(t, initLogger, "a failed optional hook must not be registered")
+	stat, err := out.Stat()
+	require.NoError(t, err)
+	require.Zero(t, stat.Size(), "a startup diagnostic must not corrupt command JSON")
+}
 
 func TestGetLogger_NonNilAndSingleton(t *testing.T) {
 	t.Parallel()

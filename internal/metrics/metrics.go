@@ -3,11 +3,60 @@
 package metrics
 
 import (
+	"errors"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
+
+type QuotaWriter string
+type QuotaGrain string
+
+const (
+	QuotaWriterNamespaceIngest QuotaWriter = "namespace_ingest"
+	QuotaWriterClusterIngest   QuotaWriter = "cluster_ingest"
+	QuotaWriterNamespaceRun    QuotaWriter = "namespace_recommendations"
+	QuotaWriterClusterRun      QuotaWriter = "cluster_recommendations"
+	QuotaWriterReconcile       QuotaWriter = "reconcile"
+	QuotaWriterHistory         QuotaWriter = "history"
+	QuotaWriterSavings         QuotaWriter = "savings"
+
+	QuotaGrainNamespace QuotaGrain = "namespace"
+	QuotaGrainCluster   QuotaGrain = "cluster"
+)
+
+var (
+	quotaWriterFenceRejections = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "rosocp_quota_writer_fence_rejections_total",
+		Help: "Quota writes rejected by the database quota writer fence.",
+	}, []string{"writer"})
+	quotaRecommendationsWritten = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "rosocp_quota_recommendations_written_total",
+		Help: "Committed current quota recommendation writes by grain and verdict outcome.",
+	}, []string{"grain", "outcome"})
+)
+
+// ObserveQuotaFenceRejection excludes ordinary ACL failures with the same SQLSTATE.
+func ObserveQuotaFenceRejection(writer QuotaWriter, err error) {
+	var pgErr *pgconn.PgError
+	if err != nil && errors.As(err, &pgErr) && pgErr.Code == "42501" &&
+		strings.HasPrefix(pgErr.Message, "quota used writer fence: ") {
+		quotaWriterFenceRejections.WithLabelValues(string(writer)).Inc()
+	}
+}
+
+// RecordQuotaRecommendations records actual writes after the transaction commits.
+func RecordQuotaRecommendations(grain QuotaGrain, written, unknown int) {
+	if unknown > 0 {
+		quotaRecommendationsWritten.WithLabelValues(string(grain), "unknown").Add(float64(unknown))
+	}
+	if written > unknown {
+		quotaRecommendationsWritten.WithLabelValues(string(grain), "other").Add(float64(written - unknown))
+	}
+}
 
 // Bounded pipeline phase label values (ADR-0243: no tenant-specific labels).
 const (

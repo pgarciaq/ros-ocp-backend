@@ -27,10 +27,10 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
 )
 
-var startCmdLog = logging.GetLogger()
-
 // runServiceStartup runs plugin registry init, tag DB health check, and startup logging.
 func runServiceStartup(ctx context.Context) {
+	startCmdLog := logging.GetLogger()
+	startCmdLog.Info("Logging initialized")
 	plugin.Init()
 	// #1235: all raw VM pins were range/syntax-checked before Viper in
 	// config.initConfig. This effective-settings pass catches cross-field
@@ -76,7 +76,7 @@ func logEnabledPlugins() {
 	for _, p := range enabled {
 		names = append(names, p.Name())
 	}
-	startCmdLog.Infof("Plugin registry: enabled plugins: [%s]", strings.Join(names, ", "))
+	logging.GetLogger().Infof("Plugin registry: enabled plugins: [%s]", strings.Join(names, ", "))
 }
 
 var startCmd = &cobra.Command{Use: "start", Short: "Use to start ros-ocp-backend services"}
@@ -103,7 +103,7 @@ var processorCmd = &cobra.Command{
 		vm.InitVMRecDefaults(cfg)
 		go func() {
 			if err := utils.Start_prometheus_server(); err != nil {
-				startCmdLog.Errorf("prometheus metrics server: %v", err)
+				logging.GetLogger().Errorf("prometheus metrics server: %v", err)
 			}
 		}()
 		if !plugin.EnabledFor(plugin.KruizePluginName) {
@@ -139,7 +139,7 @@ var recommendationPollerCmd = &cobra.Command{
 		vm.InitVMRecDefaults(cfg)
 		go func() {
 			if err := utils.Start_prometheus_server(); err != nil {
-				startCmdLog.Errorf("prometheus metrics server: %v", err)
+				logging.GetLogger().Errorf("prometheus metrics server: %v", err)
 			}
 		}()
 		kafka.StartConsumer(ctx, cfg.RecommendationTopic, services.PollForRecommendations, false)

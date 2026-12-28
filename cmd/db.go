@@ -469,6 +469,8 @@ func init() {
 	dbCmd.AddCommand(migrateCmd)
 	dbCmd.AddCommand(seedCmd)
 	dbCmd.AddCommand(revision)
+	dbCmd.AddCommand(newQuotaUsedWriterActivateCmd())
+	dbCmd.AddCommand(newQuotaUsedReconcileCmd())
 	migrateCmd.AddCommand(migrateUp)
 	migrateCmd.AddCommand(migratedown)
 	migratedown.Flags().Bool("all", false, "Used to undo all migrations")

@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -29,8 +30,7 @@ var (
 // from stdout. cmd/robne calls it with os.Stderr at startup: the CLI's
 // stdout is a payload stream (`--format json > recs.json` must parse as one
 // document, #904). Safe before or after the first GetLogger: an early call
-// is applied at init (so even the "Logging initialized" line lands on the
-// redirected stream); a late call swaps the live logger.
+// is applied at init; a late call swaps the live logger.
 func SetOutput(w io.Writer) {
 	outMu.Lock()
 	defer outMu.Unlock()
@@ -76,18 +76,18 @@ func initLogger() {
 		}
 		hook, err := lc.NewBatchingHook(cfg.CwLogGroup, cfg.CwLogStream, awsCfg, 10*time.Second)
 		if err != nil {
-			logger.Info(err)
+			_, _ = fmt.Fprintln(os.Stderr, "CloudWatch log setup:", err)
+		} else {
+			logger.Hooks.Add(hook)
 		}
-		logger.Hooks.Add(hook)
 	}
 	rootEntry = logger.WithField("service", cfg.ServiceName)
 }
 
 func GetLogger() *logrus.Entry {
-	initOnce.Do(func() {
-		initLogger()
-		rootEntry.Info("Logging initialized")
-	})
+	// Some packages obtain the logger before main. Initializing it must
+	// not write to stdout before a command has selected its output stream.
+	initOnce.Do(initLogger)
 	return rootEntry
 }
 

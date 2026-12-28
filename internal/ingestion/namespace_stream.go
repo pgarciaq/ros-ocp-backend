@@ -122,7 +122,7 @@ func upsertNamespaceQuotaDigestsFromAggs(ctx context.Context, pool *pgxpool.Pool
 		entries = append(entries, agg)
 	}
 	sortNamespaceQuotaAggs(entries)
-	return WithDeadlockRetry("flush_namespace_quota_digests", func() error {
+	err := WithDeadlockRetry("flush_namespace_quota_digests", func() error {
 		tx, err := beginQuotaUsedWriteTx(ctx, pool)
 		if err != nil {
 			return err
@@ -138,6 +138,8 @@ func upsertNamespaceQuotaDigestsFromAggs(ctx context.Context, pool *pgxpool.Pool
 		}
 		return nil
 	})
+	metrics.ObserveQuotaFenceRejection(metrics.QuotaWriterNamespaceIngest, err)
+	return err
 }
 
 func parseAndDigestNamespaceCSVStream(
