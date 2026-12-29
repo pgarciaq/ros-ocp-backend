@@ -185,6 +185,7 @@ nav:
       - Deployment Configuration: configuration.md
       - Configuration Reference (Operations): operations/configuration.md
       - Upgrade Runbook: operations/upgrade-runbook.md
+      - Quota Used-Presence Cutover: operations/quota-used-presence-cutover.md
       - Known Limitations: known-issues.md
   - Security & Compliance:
       - security/index.md
