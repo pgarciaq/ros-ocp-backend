@@ -1,6 +1,6 @@
 # API Specification
 
-> **Last verified:** 2026-12-23
+> **Last verified:** 2026-12-30
 
 The ROS-OCP Backend API is documented using the OpenAPI 3.0 specification.
 
@@ -109,7 +109,7 @@ These endpoints are served by the ROS API and processor binaries but are deliber
 | `/internal/tags/status` | GET | Tag sync freshness (`synced_at`, enabled key catalog) |
 | `/internal/cost-groups/sync` | POST | Koku cost-group push sync (full-replace per org) |
 | `/internal/recalculate-savings` | POST | Trigger savings recalculation after cost model updates |
-| `/internal/backfill-gpu-timeslicing` | POST | Backfill GPU time-slicing recommendations from existing digest data |
+| `/internal/backfill-gpu-timeslicing` | POST | Backfill GPU time-slicing recommendations from existing digest data. The `200` body reports per-cluster outcomes: `status` (`completed` iff zero attempted clusters failed, `partial` otherwise; a zero-attempted run stays `completed`), `org_id`/`cluster_uuid` (present when given), `orgs_processed`, `clusters_attempted`, `clusters_processed` (successes), and `failed_clusters` — always an array of `{org_id, cluster_uuid}` pairs (`[]` when none), never error strings |
 
 ### Internal error contract
 
@@ -137,7 +137,14 @@ A nil provider or sync service is a configuration failure and remains `500`;
 the GPU handler's existing nil-pool guard remains `503` with
 `{"status":"error","message":"database connection unavailable"}`. GPU
 per-cluster failures keep their existing log-and-continue behavior and are not
-part of this handler-visible classification.
+part of this handler-visible classification: a run in which any attempted
+cluster failed still answers `200` with `status: "partial"` and the failed
+pairs in `failed_clusters`, while per-cluster error strings stay in the
+processor logs.
+
+Example `200` bodies for `POST /internal/backfill-gpu-timeslicing` — success:
+`{"status":"completed","org_id":"1234567","orgs_processed":2,"clusters_attempted":3,"clusters_processed":3,"failed_clusters":[]}`;
+partial: `{"status":"partial","org_id":"1234567","orgs_processed":1,"clusters_attempted":3,"clusters_processed":2,"failed_clusters":[{"org_id":"1234567","cluster_uuid":"55555555-5555-5555-5555-555555555552"}]}`.
 
 The served spec does not describe its own endpoint: a generated client would gain a spec-fetch
 method nothing calls, and because the copy is filtered per deployment, a client bootstrapped from

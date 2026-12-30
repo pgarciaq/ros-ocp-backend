@@ -1,6 +1,6 @@
 # GPU time-slicing recommendations
 
-> **Last verified:** 2026-12-04
+> **Last verified:** 2026-12-30
 
 !!! info "Quick Facts"
     **API:** `GET /api/cost-management/v1/recommendations/openshift/gpu/timeslicing` (list),
@@ -48,6 +48,46 @@ POST /api/cost-management/v1/internal/backfill-gpu-timeslicing?org_id=<org>&clus
 
 Requires service-account authentication (same as `/internal/tags/sync`). Omit `org_id` to process
 all organizations; omit `cluster_uuid` to process all clusters in the scope.
+
+The `200` body reports per-cluster outcomes:
+
+- `status` — `completed` iff zero attempted clusters failed, `partial` otherwise; a zero-attempted run (no matching orgs/clusters) stays `completed` with zero counts.
+- `org_id` / `cluster_uuid` — present only when given as query params.
+- `orgs_processed` — orgs the run processed.
+- `clusters_attempted` — clusters the run tried.
+- `clusters_processed` — clusters that succeeded.
+- `failed_clusters` — always a JSON array (never omitted, `[]` when nothing failed) of `{org_id, cluster_uuid}` pairs; error strings never appear in the body — per-cluster failure detail stays in the processor logs.
+
+Partial is still `200`: a per-cluster failure is body data, not a handler-level failure.
+
+Completed:
+
+```json
+{
+  "status": "completed",
+  "org_id": "1234567",
+  "cluster_uuid": "550e8400-e29b-41d4-a716-446655440000",
+  "orgs_processed": 2,
+  "clusters_attempted": 3,
+  "clusters_processed": 3,
+  "failed_clusters": []
+}
+```
+
+Partial:
+
+```json
+{
+  "status": "partial",
+  "org_id": "1234567",
+  "orgs_processed": 1,
+  "clusters_attempted": 3,
+  "clusters_processed": 2,
+  "failed_clusters": [
+    {"org_id": "1234567", "cluster_uuid": "55555555-5555-5555-5555-555555555552"}
+  ]
+}
+```
 
 ## Savings
 

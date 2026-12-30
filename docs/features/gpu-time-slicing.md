@@ -38,8 +38,15 @@ Org/cluster discovery failures are classified: a retryable dependency failure
 answers **503** with `{"status":"error","message":"database connection unavailable"}`;
 any other discovery failure answers **500** with the underlying error in
 `message`. The existing nil-pool guard also answers **503**. A failure inside
-one cluster is logged and processing continues, so a **200** can report fewer
-`clusters_processed` than requested. See
+one cluster is logged and processing continues. The **200** body reports
+per-cluster outcomes ([#1242](https://github.com/pgarciaq/ros-ocp-backend/issues/1242)):
+`status` (`"completed"` iff zero attempted clusters failed, `"partial"`
+otherwise — a zero-attempted run stays `"completed"`), `org_id`/`cluster_uuid`
+(present only when given), `orgs_processed`, `clusters_attempted`,
+`clusters_processed` (successes), and `failed_clusters` — always a JSON array
+of `{org_id, cluster_uuid}` pairs (`[]` when none, never omitted), never error
+strings; per-cluster failure detail stays in the engine's Warn logs. Partial
+answers **200**, not a 5xx. See
 [API Specification — Internal error contract](../../docs-site/openapi.md#internal-error-contract).
 
 GPU time-slicing savings remain **excluded from** `GET .../savings-summary` (`by_plugin.gpu` is 0).

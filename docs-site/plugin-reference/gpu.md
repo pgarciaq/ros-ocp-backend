@@ -1,6 +1,6 @@
 # gpu
 
-> **Last verified:** 2026-12-19
+> **Last verified:** 2026-12-30
 
 Package: [`internal/plugins/gpu`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/gpu)
 
@@ -174,7 +174,19 @@ The list endpoint (`GET .../gpu/timeslicing`) reads the live table. Container en
 `time_slicing_node` and `time_slicing_replicas` from `recommendation_sets` when populated, with
 a compute-at-read fallback until backfill completes.
 
-**Backfill:** `POST /api/cost-management/v1/internal/backfill-gpu-timeslicing` (service-account auth).
+**Backfill:** `POST /api/cost-management/v1/internal/backfill-gpu-timeslicing` (service-account auth). Re-runs classification + persistence for matching orgs/clusters. The `200` body reports per-cluster outcomes: `status` (`completed` iff zero attempted clusters failed, `partial` otherwise — a zero-attempted run stays `completed`), `org_id`/`cluster_uuid` (present when given), `orgs_processed`, `clusters_attempted`, `clusters_processed` (successes), and `failed_clusters` — always an array of `{org_id, cluster_uuid}` pairs (`[]` when none), never error strings; per-cluster failure detail stays in the engine's Warn logs.
+
+Success (`completed`):
+
+```
+{"status":"completed","org_id":"1234567","orgs_processed":2,"clusters_attempted":3,"clusters_processed":3,"failed_clusters":[]}
+```
+
+Partial — still `200`, because per-cluster outcomes are body data, not a handler-level failure:
+
+```
+{"status":"partial","org_id":"1234567","orgs_processed":1,"clusters_attempted":3,"clusters_processed":2,"failed_clusters":[{"org_id":"1234567","cluster_uuid":"55555555-5555-5555-5555-555555555552"}]}
+```
 
 See [GPU time-slicing](../features/gpu-time-slicing.md).
 
