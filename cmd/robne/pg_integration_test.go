@@ -93,7 +93,8 @@ func TestExecuteRecommend_PathBUsesStoredHistory(t *testing.T) {
 		d.Row.BucketDate = time.Date(2026, 8, i, 0, 0, 0, 0, time.UTC)
 		hist = append(hist, d)
 	}
-	require.NoError(t, pgdigest.WriteContainerDigests(ctx, pool, orgID, cluster, hist))
+	_, wErr := pgdigest.WriteContainerDigests(ctx, pool, orgID, cluster, hist)
+	require.NoError(t, wErr)
 
 	csvPath := filepath.Join(cwd, "ocp_ros_usage.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte(dayCSV("app", "api", cluster, time.Date(2026, 8, 7, 0, 0, 0, 0, time.UTC))), 0o600))
@@ -133,7 +134,8 @@ func TestExecuteRecommend_PathARecompute(t *testing.T) {
 		d.Row.BucketDate = time.Date(2026, 8, i, 0, 0, 0, 0, time.UTC)
 		hist = append(hist, d)
 	}
-	require.NoError(t, pgdigest.WriteContainerDigests(ctx, pool, orgID, cluster, hist))
+	_, wErr := pgdigest.WriteContainerDigests(ctx, pool, orgID, cluster, hist)
+	require.NoError(t, wErr)
 	require.NoError(t, pgrec.EnsureAccountCluster(ctx, pool, orgID, cluster, time.Date(2026, 8, 7, 2, 0, 0, 0, time.UTC)))
 
 	cwd := t.TempDir()
@@ -1159,23 +1161,27 @@ func TestPgdigest_ReadRoundTrip(t *testing.T) {
 	cv := int64(1200)
 	in.Row.CPUUsageCVBP = &cv
 	in.Row.CPURequestP50MC = 50
-	require.NoError(t, pgdigest.WriteContainerDigests(ctx, pool, orgID, testutil.TestClusterUUID, []types.KeyedDigest{in}))
+	_, wErr := pgdigest.WriteContainerDigests(ctx, pool, orgID, testutil.TestClusterUUID, []types.KeyedDigest{in})
+	require.NoError(t, wErr)
 
 	bh := sampleDigest()
 	bh.Row.BucketDate = in.Row.BucketDate
-	require.NoError(t, pgdigest.WriteRows(ctx, pool, []pgdigest.Row{{
+	_, wErr = pgdigest.WriteRows(ctx, pool, []pgdigest.Row{{
 		OrgID:        orgID,
 		ClusterUUID:  testutil.TestClusterUUID,
 		ScheduleType: "business_hours",
 		Digest:       bh,
-	}}))
+	}})
+	require.NoError(t, wErr)
 
 	other := sampleDigest()
-	require.NoError(t, pgdigest.WriteContainerDigests(ctx, pool, "other-org", testutil.TestClusterUUID, []types.KeyedDigest{other}))
+	_, wErr = pgdigest.WriteContainerDigests(ctx, pool, "other-org", testutil.TestClusterUUID, []types.KeyedDigest{other})
+	require.NoError(t, wErr)
 
 	old := sampleDigest()
 	old.Row.BucketDate = time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, pgdigest.WriteContainerDigests(ctx, pool, orgID, testutil.TestClusterUUID, []types.KeyedDigest{old}))
+	_, wErr = pgdigest.WriteContainerDigests(ctx, pool, orgID, testutil.TestClusterUUID, []types.KeyedDigest{old})
+	require.NoError(t, wErr)
 
 	start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC)
@@ -1195,7 +1201,7 @@ func TestPgdigest_CreatesHistoricalPartition(t *testing.T) {
 	orgID := "robne-pgdigest-hist"
 	d := sampleDigest()
 	d.Row.BucketDate = time.Date(2020, 1, 15, 0, 0, 0, 0, time.UTC)
-	err := pgdigest.WriteContainerDigests(ctx, pool, orgID, testutil.TestClusterUUID, []types.KeyedDigest{d})
+	_, err := pgdigest.WriteContainerDigests(ctx, pool, orgID, testutil.TestClusterUUID, []types.KeyedDigest{d})
 	require.NoError(t, err)
 
 	var n int
@@ -1880,8 +1886,10 @@ func TestExecuteRecommend_PathANamespaceOOMParity(t *testing.T) {
 		})
 	}
 	require.NoError(t, pgrec.EnsureAccountCluster(ctx, pool, orgID, cluster, start))
-	require.NoError(t, pgdigest.WriteNamespaceDigests(ctx, pool, orgID, cluster, grouped))
-	require.NoError(t, pgdigest.WriteContainerDigests(ctx, pool, orgID, cluster, containerDigests))
+	_, wErr := pgdigest.WriteNamespaceDigests(ctx, pool, orgID, cluster, grouped)
+	require.NoError(t, wErr)
+	_, wErr = pgdigest.WriteContainerDigests(ctx, pool, orgID, cluster, containerDigests)
+	require.NoError(t, wErr)
 
 	// BH is a separate stored stream: give it a different per-day OOM count
 	// so a namespace BH read that accidentally uses all-hours evidence, or
@@ -1896,11 +1904,12 @@ func TestExecuteRecommend_PathANamespaceOOMParity(t *testing.T) {
 			Row: types.DigestRow{BucketDate: day, OOMCountSum: 1, SampleCount: 9},
 		})
 	}
-	require.NoError(t, pgdigest.WriteNamespaceDigestsWithSchedule(
-		ctx, pool, orgID, cluster, pgdigest.ScheduleBusinessHours, grouped))
-	require.NoError(t, pgdigest.WriteContainerDigestsWithSchedule(
-		ctx, pool, orgID, cluster, pgdigest.ScheduleBusinessHours, bhContainerDigests))
-
+	_, wErr = pgdigest.WriteNamespaceDigestsWithSchedule(
+		ctx, pool, orgID, cluster, pgdigest.ScheduleBusinessHours, grouped)
+	require.NoError(t, wErr)
+	_, wErr = pgdigest.WriteContainerDigestsWithSchedule(
+		ctx, pool, orgID, cluster, pgdigest.ScheduleBusinessHours, bhContainerDigests)
+	require.NoError(t, wErr)
 	pathAEnv(t)
 	cwd, err := os.Getwd()
 	require.NoError(t, err)

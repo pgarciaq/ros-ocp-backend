@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -35,10 +34,10 @@ type pvcShrinkHour struct {
 	hour int
 }
 
-// pvcShrinkHours expands hours [from, to) on one day.
-func pvcShrinkHours(day string, from, to int) []pvcShrinkHour {
-	out := make([]pvcShrinkHour, 0, to-from)
-	for h := from; h < to; h++ {
+// pvcShrinkHours expands hours [0, to) on one day.
+func pvcShrinkHours(day string, to int) []pvcShrinkHour {
+	out := make([]pvcShrinkHour, 0, to)
+	for h := 0; h < to; h++ {
 		out = append(out, pvcShrinkHour{day: day, hour: h})
 	}
 	return out
@@ -115,25 +114,7 @@ func mustReadPVCDigestDay(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 // (0 when the series has not been created yet).
 func pvcShrinkSkips(t *testing.T) float64 {
 	t.Helper()
-	mfs, err := prometheus.DefaultGatherer.Gather()
-	require.NoError(t, err)
-	for _, mf := range mfs {
-		if mf.GetName() != "rosocp_digest_shrink_skips_total" {
-			continue
-		}
-		for _, m := range mf.GetMetric() {
-			var grainMatch bool
-			for _, lp := range m.GetLabel() {
-				if lp.GetName() == "grain" && lp.GetValue() == "pvc" {
-					grainMatch = true
-				}
-			}
-			if grainMatch {
-				return m.GetCounter().GetValue()
-			}
-		}
-	}
-	return 0
+	return digestShrinkSkips(t, "pvc")
 }
 
 // TestPVCDigestShrink_RefusesLessCompleteDelivery is the #1231 headline case:
@@ -146,12 +127,12 @@ func TestPVCDigestShrink_RefusesLessCompleteDelivery(t *testing.T) {
 	before := pvcShrinkSkips(t)
 
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkFlat(1000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkFlat(1000))), orgID, cluster))
 
 	// A later, less complete delivery of the same day: 4 of 24 hours. The
 	// stored day is more complete, so the guard must refuse the replacement.
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 4), pvcShrinkFlat(9000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 4), pvcShrinkFlat(9000))), orgID, cluster))
 
 	row := mustReadPVCDigestDay(t, ctx, pool, orgID, pvcBatch1166Day)
 	assert.Equal(t, 24, row.sampleCount, "a less-complete delivery must not shrink a complete day (#1231)")
@@ -171,9 +152,9 @@ func TestPVCDigestShrink_EqualCountReplaces(t *testing.T) {
 	before := pvcShrinkSkips(t)
 
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkFlat(1000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkFlat(1000))), orgID, cluster))
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkFlat(5000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkFlat(5000))), orgID, cluster))
 
 	row := mustReadPVCDigestDay(t, ctx, pool, orgID, pvcBatch1166Day)
 	assert.Equal(t, 24, row.sampleCount, "an equal-count delivery must still replace (#1166, #1231)")
@@ -192,9 +173,9 @@ func TestPVCDigestShrink_MoreSamplesReplace(t *testing.T) {
 	before := pvcShrinkSkips(t)
 
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkFlat(1000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkFlat(1000))), orgID, cluster))
 
-	rows := append(pvcShrinkHours(pvcBatch1166Day, 0, 24),
+	rows := append(pvcShrinkHours(pvcBatch1166Day, 24),
 		pvcShrinkHour{day: pvcBatch1166Day, hour: 5},
 		pvcShrinkHour{day: pvcBatch1166Day, hour: 10})
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
@@ -217,12 +198,12 @@ func TestPVCDigestShrink_PerDayIndependence(t *testing.T) {
 	before := pvcShrinkSkips(t)
 
 	// Delivery 1 (one file, two days): day 1 complete, day 2 partial.
-	first := append(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkHours(pvcShrinkDay2, 0, 4)...)
+	first := append(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkHours(pvcShrinkDay2, 4)...)
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
 		pvcShrinkCSV(first, pvcShrinkFlat(1000))), orgID, cluster))
 
 	// Delivery 2 (one file, two days): day 1 shrinks to 4, day 2 grows to 24.
-	second := append(pvcShrinkHours(pvcBatch1166Day, 0, 4), pvcShrinkHours(pvcShrinkDay2, 0, 24)...)
+	second := append(pvcShrinkHours(pvcBatch1166Day, 4), pvcShrinkHours(pvcShrinkDay2, 24)...)
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
 		pvcShrinkCSV(second, pvcShrinkFlat(5000))), orgID, cluster))
 
@@ -248,7 +229,7 @@ func TestPVCDigestShrink_OutOfOrderHoursHarmless(t *testing.T) {
 	before := pvcShrinkSkips(t)
 
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkFlat(1000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkFlat(1000))), orgID, cluster))
 
 	// Shuffled partial delivery: 5 hours out of order — still a shrink, so
 	// still refused.
@@ -299,7 +280,7 @@ func TestPVCDigestShrink_ZeroSampleNeverClobbers(t *testing.T) {
 	// Accumulator pin (pure functions, no database): every emitted digest
 	// counts at least one row, and empty input emits nothing.
 	rows, err := ParsePVCRows(strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 3), pvcShrinkFlat(1000))))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 3), pvcShrinkFlat(1000))))
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
 	digests := ComputePVCDigests(rows)
@@ -318,7 +299,7 @@ func TestPVCDigestShrink_ZeroSampleNeverClobbers(t *testing.T) {
 	before := pvcShrinkSkips(t)
 
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkFlat(1000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkFlat(1000))), orgID, cluster))
 
 	zero := PVCDigestResult{
 		BucketDate:    mustDay(t),
@@ -350,14 +331,14 @@ func TestPVCDigestShrink_CounterIgnoresInsertsAndUpdates(t *testing.T) {
 
 	// Insert: a fresh day.
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 4), pvcShrinkFlat(1000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 4), pvcShrinkFlat(1000))), orgID, cluster))
 	assert.Equal(t, before, pvcShrinkSkips(t), "an insert is not a skip")
 	row := mustReadPVCDigestDay(t, ctx, pool, orgID, pvcBatch1166Day)
 	assert.Equal(t, 4, row.sampleCount)
 
 	// Update, equal count: replaces.
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 4), pvcShrinkFlat(5000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 4), pvcShrinkFlat(5000))), orgID, cluster))
 	assert.Equal(t, before, pvcShrinkSkips(t), "an equal-count replacement is not a skip")
 	row = mustReadPVCDigestDay(t, ctx, pool, orgID, pvcBatch1166Day)
 	assert.Equal(t, 4, row.sampleCount)
@@ -365,7 +346,7 @@ func TestPVCDigestShrink_CounterIgnoresInsertsAndUpdates(t *testing.T) {
 
 	// Update, larger: replaces.
 	require.NoError(t, ProcessStorageCSV(ctx, pool, strings.NewReader(
-		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 0, 24), pvcShrinkFlat(7000))), orgID, cluster))
+		pvcShrinkCSV(pvcShrinkHours(pvcBatch1166Day, 24), pvcShrinkFlat(7000))), orgID, cluster))
 	assert.Equal(t, before, pvcShrinkSkips(t), "a larger replacement is not a skip")
 	row = mustReadPVCDigestDay(t, ctx, pool, orgID, pvcBatch1166Day)
 	assert.Equal(t, 24, row.sampleCount)

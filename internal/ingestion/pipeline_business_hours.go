@@ -9,6 +9,8 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
+	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/pgdigest"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/types"
 )
@@ -78,6 +80,10 @@ func pruneBusinessHoursDigests(ctx context.Context, pool *pgxpool.Pool, orgID, c
 	return bhschedule.PruneClusterBusinessHoursDigests(ctx, pool, orgID, clusterUUID)
 }
 
+// upsertContainerDigests writes container digests as a guarded replacement
+// (#1231): the librobne statement's DO UPDATE fires only when the incoming
+// delivery is at least as complete as the stored day, and every refused row
+// counts one skip in rosocp_digest_shrink_skips_total{grain="container"}.
 func upsertContainerDigests(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -93,11 +99,18 @@ func upsertContainerDigests(
 		if err := db.SetLocalIngestStatementTimeout(ctx, txDigests); err != nil {
 			return fmt.Errorf("set ingest statement timeout: %w", err)
 		}
-		if err := upsertContainerDigestsOnSender(ctx, txDigests, grouped, scheduleCache); err != nil {
+		skips, err := upsertContainerDigestsOnSender(ctx, txDigests, grouped, scheduleCache)
+		if err != nil {
 			return err
 		}
 		if err := txDigests.Commit(ctx); err != nil {
 			return fmt.Errorf("commit container digests tx: %w", err)
+		}
+		if skips > 0 {
+			// Counted after the commit so a deadlock-retried attempt cannot
+			// double-count its own skips.
+			metrics.IncDigestShrinkSkips("container", skips)
+			logging.GetLogger().Warnf("upsertContainerDigests: refused %d less-complete digest delivery day(s) (sample_count shrink, #1231)", skips)
 		}
 		return nil
 	})
@@ -108,7 +121,7 @@ func upsertContainerDigestsOnSender(
 	sender pgxBatchSender,
 	grouped map[DigestKey][]metricSample,
 	scheduleCache *bhschedule.Cache,
-) error {
+) (int, error) {
 	digestKeys := make([]DigestKey, 0, len(grouped))
 	for k := range grouped {
 		digestKeys = append(digestKeys, k)
@@ -127,13 +140,19 @@ func upsertContainerDigestsOnSender(
 			Digest:       keyedDigestFromComputed(d),
 		})
 	}
-	if err := pgdigest.WriteRowsOnSender(ctx, sender, rows); err != nil {
-		return err
+	skips, err := pgdigest.WriteRowsOnSender(ctx, sender, rows)
+	if err != nil {
+		return 0, err
 	}
 	// #760: the off-hours evidence for the W8 sleep predicate rides the
 	// same sender — one hook covers every ingest path that computes
-	// digests (pipeline, single-tx, staged-chunk).
-	return upsertSleepEvidenceOnSender(ctx, sender, grouped, scheduleCache)
+	// digests (pipeline, single-tx, staged-chunk). The sleep-evidence
+	// table carries no shrink guard, so skips carries container digest
+	// refusals only.
+	if err := upsertSleepEvidenceOnSender(ctx, sender, grouped, scheduleCache); err != nil {
+		return 0, err
+	}
+	return skips, nil
 }
 
 func keyedDigestFromComputed(d ContainerDigestResult) types.KeyedDigest {

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
+	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/advisory"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/librobne/container"
@@ -137,6 +138,15 @@ func openCLIPool(ctx context.Context, dsn string, applySchema bool) (*pgxpool.Po
 	return pool, nil
 }
 
+// logDigestShrinkSkips surfaces #1231 shrink-guard refusals from the librobne
+// digest writers on the robne CLI: librobne has no metrics dependency, so it
+// only counts and returns — the CLI logs (there is no counter to increment).
+func logDigestShrinkSkips(entity string, skipped int) {
+	if skipped > 0 {
+		logging.GetLogger().Warnf("%s: refused %d less-complete digest delivery day(s) (sample_count shrink, #1231)", entity, skipped)
+	}
+}
+
 func persistDigestsOnPool(ctx context.Context, pool *pgxpool.Pool, result recommendResult) error {
 	if err := requirePostgresIdentity(result.OrgID, result.ClusterID); err != nil {
 		return err
@@ -149,22 +159,33 @@ func persistDigestsOnPool(ctx context.Context, pool *pgxpool.Pool, result recomm
 			return err
 		}
 	}
-	if err := pgdigest.WriteContainerDigests(ctx, pool, result.OrgID, result.ClusterID, result.Digests); err != nil {
+	skipped, err := pgdigest.WriteContainerDigests(ctx, pool, result.OrgID, result.ClusterID, result.Digests)
+	if err != nil {
 		return err
 	}
-	return pgdigest.WriteContainerDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHDigests)
+	logDigestShrinkSkips("container digests", skipped)
+	bhSkipped, err := pgdigest.WriteContainerDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHDigests)
+	if err != nil {
+		return err
+	}
+	logDigestShrinkSkips("container digests (business hours)", bhSkipped)
+	return nil
 }
 
 func persistAllDigestsOnPool(ctx context.Context, pool *pgxpool.Pool, result recommendResult) error {
 	if err := persistDigestsOnPool(ctx, pool, result); err != nil {
 		return err
 	}
-	if err := pgdigest.WriteNamespaceDigests(ctx, pool, result.OrgID, result.ClusterID, result.NamespaceDigests); err != nil {
+	nsSkipped, err := pgdigest.WriteNamespaceDigests(ctx, pool, result.OrgID, result.ClusterID, result.NamespaceDigests)
+	if err != nil {
 		return err
 	}
-	if err := pgdigest.WriteNamespaceDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHNamespaceDigests); err != nil {
+	logDigestShrinkSkips("namespace digests", nsSkipped)
+	nsBHSkipped, err := pgdigest.WriteNamespaceDigestsWithSchedule(ctx, pool, result.OrgID, result.ClusterID, pgdigest.ScheduleBusinessHours, result.BHNamespaceDigests)
+	if err != nil {
 		return err
 	}
+	logDigestShrinkSkips("namespace digests (business hours)", nsBHSkipped)
 	if err := pgdigest.WriteNodeDigests(ctx, pool, result.OrgID, result.ClusterID, result.NodeDigests); err != nil {
 		return err
 	}

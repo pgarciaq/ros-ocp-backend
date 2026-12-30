@@ -61,14 +61,16 @@ func TestDailyNamespaceDigestQuotaSnapshotNotFenced(t *testing.T) {
 			BucketDate: day, CPUUsageP95MC: 100, SampleCount: 24,
 		}},
 	}
-	require.NoError(t, pgdigest.WriteNamespaceDigests(ctx, pool, orgID, cluster, grouped))
-	require.NoError(t, pgdigest.WriteNamespaceDigestsWithSchedule(
+	_, wErr := pgdigest.WriteNamespaceDigests(ctx, pool, orgID, cluster, grouped)
+	require.NoError(t, wErr)
+	_, wErr = pgdigest.WriteNamespaceDigestsWithSchedule(
 		ctx, pool, orgID, cluster, pgdigest.ScheduleBusinessHours,
 		map[namespace.NamespaceKey][]types.DigestRow{
 			{Namespace: "ns-cli-bh"}: {{
 				BucketDate: day, CPUUsageP95MC: 200, SampleCount: 12,
 			}},
-		}))
+		})
+	require.NoError(t, wErr)
 
 	for _, tc := range []struct {
 		name      string

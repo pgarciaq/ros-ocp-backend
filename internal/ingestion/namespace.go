@@ -393,6 +393,12 @@ func sortedNamespaceDigestKeys(grouped map[NamespaceDigestKey][]NamespaceMetricR
 	return keys
 }
 
+// upsertNamespaceDigests writes namespace digests as a guarded replacement
+// (#1231): the DO UPDATE fires only when the incoming delivery is at least as
+// complete as the stored day (daily_namespace_digests.sample_count <=
+// EXCLUDED.sample_count), so a later, less-complete delivery cannot shrink a
+// more complete day (koku's reportnumhours rule) and counts one skip in
+// rosocp_digest_shrink_skips_total{grain="namespace"}.
 func upsertNamespaceDigests(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -461,7 +467,14 @@ func upsertNamespaceDigests(
 				cpu_request_hard_millicores = EXCLUDED.cpu_request_hard_millicores,
 				cpu_limit_hard_millicores = EXCLUDED.cpu_limit_hard_millicores,
 				memory_request_hard_bytes = EXCLUDED.memory_request_hard_bytes,
-				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes`,
+				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes
+			-- #1231 shrink guard: a delivery holding FEWER samples than the
+			-- stored day leaves the stored row untouched (RowsAffected == 0,
+			-- the skip signal counted below); equal or larger counts still
+			-- replace, keeping month-to-date and full-day re-delivery
+			-- semantics intact. Mirrors the CLI writer's predicate
+			-- (librobne/pgdigest queueNamespaceInsert).
+			WHERE daily_namespace_digests.sample_count <= EXCLUDED.sample_count`,
 			key.BucketDate.Format("2006-01-02"),
 			key.OrgID, key.ClusterUUID, key.Namespace, string(key.ScheduleType),
 			d.CPURequestP50MC, d.CPURequestP60MC, d.CPURequestP95MC, d.CPURequestP98MC, d.CPURequestP99MC,
@@ -477,17 +490,32 @@ func upsertNamespaceDigests(
 		)
 	}
 
+	// Per-row Exec is load-bearing: each queued statement is a single-row
+	// INSERT ... ON CONFLICT, so RowsAffected == 0 means exactly that row's
+	// guard predicate refused the replace (#1231).
 	br := tx.SendBatch(ctx, batch)
+	skips := 0
 	for range grouped {
-		if _, err := br.Exec(); err != nil {
+		tag, err := br.Exec()
+		if err != nil {
 			_ = br.Close()
 			return fmt.Errorf("upsert namespace digest: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			skips++
 		}
 	}
 	_ = br.Close()
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit namespace digests: %w", err)
+	}
+	if skips > 0 {
+		// Counted after the commit so a deadlock-retried attempt cannot
+		// double-count its own skips (the retry restarts this function before
+		// this line; a failed attempt returns above without counting).
+		metrics.IncDigestShrinkSkips("namespace", skips)
+		logging.GetLogger().Warnf("upsertNamespaceDigests: refused %d less-complete digest delivery day(s) (sample_count shrink, #1231)", skips)
 	}
 	return nil
 }

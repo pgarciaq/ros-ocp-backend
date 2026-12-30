@@ -24,36 +24,43 @@ type namespaceWrite struct {
 // does not carry them). Quota-used snapshot columns are always SQL NULL: the
 // hidden snapshot is quarantined, and the quota digest tables are the
 // authoritative used source. Empty grouped is a no-op.
-func WriteNamespaceDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[namespace.NamespaceKey][]types.DigestRow) error {
+//
+// It returns the #1231 shrink-guard skip count: how many delivered rows were
+// refused because their sample_count was smaller than the stored day's. The
+// predicate mirrors the processor writer (upsertNamespaceDigests in
+// internal/ingestion), keeping CLI and processor semantics identical.
+func WriteNamespaceDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[namespace.NamespaceKey][]types.DigestRow) (int, error) {
 	return WriteNamespaceDigestsWithSchedule(ctx, pool, orgID, clusterUUID, ScheduleAllHours, grouped)
 }
 
 // WriteNamespaceDigestsWithSchedule upserts namespace days with scheduleType.
-func WriteNamespaceDigestsWithSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, scheduleType string, grouped map[namespace.NamespaceKey][]types.DigestRow) error {
+// The returned skip count is the #1231 shrink-guard's refused rows.
+func WriteNamespaceDigestsWithSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, scheduleType string, grouped map[namespace.NamespaceKey][]types.DigestRow) (int, error) {
 	rows := flattenNamespaceWrites(grouped)
 	if len(rows) == 0 {
-		return nil
+		return 0, nil
 	}
 	if scheduleType == "" {
-		return fmt.Errorf("pgdigest: schedule_type is required")
+		return 0, fmt.Errorf("pgdigest: schedule_type is required")
 	}
 	if err := requireOrgCluster(orgID, clusterUUID); err != nil {
-		return err
+		return 0, err
 	}
 	months := make([]time.Time, len(rows))
 	for i, r := range rows {
 		months[i] = r.Row.BucketDate
 	}
 	if err := ensureRangePartitions(ctx, pool, "daily_namespace_digests", months); err != nil {
-		return err
+		return 0, err
 	}
-	return withWriteTx(ctx, pool, func(tx pgx.Tx) error {
-		if err := flushQueued(ctx, tx, len(rows), func(batch *pgx.Batch, i int) {
+	return withWriteTxCountSkips(ctx, pool, func(tx pgx.Tx) (int, error) {
+		skips, err := flushQueuedCountSkips(ctx, tx, len(rows), func(batch *pgx.Batch, i int) {
 			queueNamespaceInsert(batch, orgID, clusterUUID, scheduleType, rows[i])
-		}); err != nil {
-			return fmt.Errorf("upsert namespace digest: %w", err)
+		})
+		if err != nil {
+			return 0, fmt.Errorf("upsert namespace digest: %w", err)
 		}
-		return nil
+		return skips, nil
 	})
 }
 
@@ -126,7 +133,14 @@ func queueNamespaceInsert(batch *pgx.Batch, orgID, clusterUUID, scheduleType str
 				cpu_request_hard_millicores = EXCLUDED.cpu_request_hard_millicores,
 				cpu_limit_hard_millicores = EXCLUDED.cpu_limit_hard_millicores,
 				memory_request_hard_bytes = EXCLUDED.memory_request_hard_bytes,
-				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes`,
+				memory_limit_hard_bytes = EXCLUDED.memory_limit_hard_bytes
+			-- #1231 shrink guard: a delivery holding FEWER samples than the
+			-- stored day leaves the stored row untouched (RowsAffected == 0,
+			-- the skip signal flushQueuedCountSkips counts); equal or larger
+			-- counts still replace, keeping month-to-date and full-day
+			-- re-delivery semantics intact. Mirrors the processor writer's
+			-- predicate (internal/ingestion upsertNamespaceDigests).
+			WHERE daily_namespace_digests.sample_count <= EXCLUDED.sample_count`,
 		d.BucketDate.Format("2006-01-02"),
 		orgID, clusterUUID, w.Namespace, scheduleType,
 		d.CPURequestP50MC, d.CPURequestP60MC, d.CPURequestP95MC, d.CPURequestP98MC, d.CPURequestP99MC,

@@ -15,15 +15,19 @@ import (
 // WriteContainerDigests upserts already-computed container digests as all_hours
 // with last-write-wins (not ingest GREATEST; PVC/quota writers merge).
 // orgID and clusterUUID are stamped from caller identity (YAML), not from CSV rows.
-func WriteContainerDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, digests []types.KeyedDigest) error {
+//
+// It returns the #1231 shrink-guard skip count: how many delivered rows were
+// refused because their sample_count was smaller than the stored day's.
+func WriteContainerDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, digests []types.KeyedDigest) (int, error) {
 	return WriteContainerDigestsWithSchedule(ctx, pool, orgID, clusterUUID, ScheduleAllHours, digests)
 }
 
 // WriteContainerDigestsWithSchedule upserts container digests with scheduleType
-// (all_hours or business_hours). Empty digests is a no-op.
-func WriteContainerDigestsWithSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, scheduleType string, digests []types.KeyedDigest) error {
+// (all_hours or business_hours). Empty digests is a no-op. The returned skip
+// count is the #1231 shrink-guard's refused rows.
+func WriteContainerDigestsWithSchedule(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID, scheduleType string, digests []types.KeyedDigest) (int, error) {
 	if len(digests) == 0 {
-		return nil
+		return 0, nil
 	}
 	rows := make([]Row, len(digests))
 	for i, d := range digests {
@@ -37,52 +41,60 @@ func WriteContainerDigestsWithSchedule(ctx context.Context, pool *pgxpool.Pool, 
 	return WriteRows(ctx, pool, rows)
 }
 
-// WriteRows creates monthly partitions and upserts digest rows in one transaction.
-func WriteRows(ctx context.Context, pool *pgxpool.Pool, rows []Row) error {
+// WriteRows creates monthly partitions and upserts digest rows in one
+// transaction. The returned skip count is the #1231 shrink-guard's refused
+// rows.
+func WriteRows(ctx context.Context, pool *pgxpool.Pool, rows []Row) (int, error) {
 	if len(rows) == 0 {
-		return nil
+		return 0, nil
 	}
 	if err := validateRows(rows); err != nil {
-		return err
+		return 0, err
 	}
 	if err := ensurePartitionsForRows(ctx, pool, rows); err != nil {
-		return err
+		return 0, err
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin tx for container digests: %w", err)
+		return 0, fmt.Errorf("begin tx for container digests: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := WriteRowsOnSender(ctx, tx, rows); err != nil {
-		return err
+	skips, err := WriteRowsOnSender(ctx, tx, rows)
+	if err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit container digests tx: %w", err)
+		return 0, fmt.Errorf("commit container digests tx: %w", err)
 	}
-	return nil
+	return skips, nil
 }
 
 // WriteRowsOnSender upserts on an existing tx/pool. Caller owns timeout, retry, and partitions.
-func WriteRowsOnSender(ctx context.Context, sender pgxBatchSender, rows []Row) error {
+// The returned skip count is the #1231 shrink-guard's refused rows; the
+// caller's commit owns them (a rolled-back transaction refuses nothing).
+func WriteRowsOnSender(ctx context.Context, sender pgxBatchSender, rows []Row) (int, error) {
 	if len(rows) == 0 {
-		return nil
+		return 0, nil
 	}
 	if err := validateRows(rows); err != nil {
-		return err
+		return 0, err
 	}
 	sorted := slices.Clone(rows)
 	sortRows(sorted)
+	skips := 0
 	for chunkStart := 0; chunkStart < len(sorted); chunkStart += maxPgxBatchQueue {
 		chunkEnd := min(chunkStart+maxPgxBatchQueue, len(sorted))
 		batch := &pgx.Batch{}
 		for _, r := range sorted[chunkStart:chunkEnd] {
 			queueDigestInsert(batch, r)
 		}
-		if err := flushBatch(ctx, sender, batch); err != nil {
-			return fmt.Errorf("upsert digest: %w", err)
+		s, err := flushBatchCountSkips(ctx, sender, batch)
+		if err != nil {
+			return skips, fmt.Errorf("upsert digest: %w", err)
 		}
+		skips += s
 	}
-	return nil
+	return skips, nil
 }
 
 func validateRows(rows []Row) error {
@@ -195,7 +207,13 @@ func queueDigestInsert(batch *pgx.Batch, r Row) {
 				desired_replicas = EXCLUDED.desired_replicas,
 				available_replicas = EXCLUDED.available_replicas,
 				cpu_usage_cv_bp = EXCLUDED.cpu_usage_cv_bp,
-				workload_type = EXCLUDED.workload_type`,
+				workload_type = EXCLUDED.workload_type
+			-- #1231 shrink guard: a delivery holding FEWER samples than the
+			-- stored day leaves the stored row untouched (RowsAffected == 0,
+			-- the skip signal flushBatchCountSkips counts); equal or larger
+			-- counts still replace, keeping month-to-date and full-day
+			-- re-delivery semantics intact.
+			WHERE daily_container_digests.sample_count <= EXCLUDED.sample_count`,
 		d.BucketDate.Format("2006-01-02"),
 		r.OrgID, r.ClusterUUID,
 		k.Namespace, k.Workload, k.WorkloadType, k.ContainerName, r.ScheduleType,

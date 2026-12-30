@@ -96,17 +96,20 @@ func TestReadOtherEntityDigests_RequiresIdentity(t *testing.T) {
 
 func TestWriteContainerDigests_EmptyNoOp(t *testing.T) {
 	t.Parallel()
-	err := WriteContainerDigests(context.Background(), nil, "", "", nil)
+	skipped, err := WriteContainerDigests(context.Background(), nil, "", "", nil)
 	if err != nil {
 		t.Fatalf("empty write: %v", err)
+	}
+	if skipped != 0 {
+		t.Fatalf("empty write skipped %d, want 0", skipped)
 	}
 }
 
 func TestWriteOtherEntityDigests_EmptyNoOp(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	if err := WriteNamespaceDigests(ctx, nil, "", "", nil); err != nil {
-		t.Fatalf("namespace: %v", err)
+	if skipped, err := WriteNamespaceDigests(ctx, nil, "", "", nil); err != nil || skipped != 0 {
+		t.Fatalf("namespace: %v (skipped %d)", err, skipped)
 	}
 	if err := WriteNodeDigests(ctx, nil, "", "", nil); err != nil {
 		t.Fatalf("node: %v", err)
@@ -131,13 +134,11 @@ func TestWriteOtherEntityDigests_EmptyNoOp(t *testing.T) {
 func TestWriteContainerDigests_RequiresIdentity(t *testing.T) {
 	t.Parallel()
 	digests := []types.KeyedDigest{sampleKeyedDigest()}
-	err := WriteContainerDigests(context.Background(), nil, "", "02059694-68ab-4d58-8809-de1e91f1d0e5", digests)
-	if err == nil || !strings.Contains(err.Error(), "org_id") {
-		t.Fatalf("got %v, want org_id error", err)
+	if skipped, err := WriteContainerDigests(context.Background(), nil, "", "02059694-68ab-4d58-8809-de1e91f1d0e5", digests); err == nil || !strings.Contains(err.Error(), "org_id") || skipped != 0 {
+		t.Fatalf("got %v (skipped %d), want org_id error", err, skipped)
 	}
-	err = WriteContainerDigests(context.Background(), nil, "1234567", "", digests)
-	if err == nil || !strings.Contains(err.Error(), "cluster") {
-		t.Fatalf("got %v, want cluster error", err)
+	if skipped, err := WriteContainerDigests(context.Background(), nil, "1234567", "", digests); err == nil || !strings.Contains(err.Error(), "cluster") || skipped != 0 {
+		t.Fatalf("got %v (skipped %d), want cluster error", err, skipped)
 	}
 }
 
@@ -149,11 +150,11 @@ func TestWriteOtherEntityDigests_RequiresIdentity(t *testing.T) {
 	ns := map[namespace.NamespaceKey][]types.DigestRow{
 		{Namespace: "app"}: {{BucketDate: day}},
 	}
-	if err := WriteNamespaceDigests(ctx, nil, "", cluster, ns); err == nil || !strings.Contains(err.Error(), "org_id") {
-		t.Fatalf("namespace org: %v", err)
+	if skipped, err := WriteNamespaceDigests(ctx, nil, "", cluster, ns); err == nil || !strings.Contains(err.Error(), "org_id") || skipped != 0 {
+		t.Fatalf("namespace org: %v (skipped %d)", err, skipped)
 	}
-	if err := WriteNamespaceDigests(ctx, nil, "1234567", "", ns); err == nil || !strings.Contains(err.Error(), "cluster") {
-		t.Fatalf("namespace cluster: %v", err)
+	if skipped, err := WriteNamespaceDigests(ctx, nil, "1234567", "", ns); err == nil || !strings.Contains(err.Error(), "cluster") || skipped != 0 {
+		t.Fatalf("namespace cluster: %v (skipped %d)", err, skipped)
 	}
 	nodes := []node.DigestRow{{BucketDate: day, Node: "worker-1"}}
 	if err := WriteNodeDigests(ctx, nil, "", cluster, nodes); err == nil || !strings.Contains(err.Error(), "org_id") {
@@ -199,14 +200,13 @@ func TestWriteOtherEntityDigests_RequiresIdentity(t *testing.T) {
 
 func TestWriteRows_RequiresScheduleType(t *testing.T) {
 	t.Parallel()
-	err := WriteRows(context.Background(), nil, []Row{{
+	if skipped, err := WriteRows(context.Background(), nil, []Row{{
 		OrgID:        "1234567",
 		ClusterUUID:  "02059694-68ab-4d58-8809-de1e91f1d0e5",
 		ScheduleType: "",
 		Digest:       sampleKeyedDigest(),
-	}})
-	if err == nil || !strings.Contains(err.Error(), "schedule") {
-		t.Fatalf("got %v, want schedule error", err)
+	}}); err == nil || !strings.Contains(err.Error(), "schedule") || skipped != 0 {
+		t.Fatalf("got %v (skipped %d), want schedule error", err, skipped)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/bhschedule"
 	"github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
+	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 )
 
 // commitContainerDigestsInSingleTx is the EOF fast path for small files: the
@@ -35,14 +36,23 @@ func commitContainerDigestsInSingleTx(
 		return fmt.Errorf("set ingest statement timeout: %w", err)
 	}
 
+	skips := 0
 	if len(grouped) > 0 {
-		if err := upsertContainerDigestsOnSender(ctx, tx, grouped, scheduleCache); err != nil {
+		skips, err = upsertContainerDigestsOnSender(ctx, tx, grouped, scheduleCache)
+		if err != nil {
 			return err
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit ingest tx: %w", err)
+	}
+	// Counted after the commit (#1231): a rolled-back attempt refuses
+	// nothing, and this path has no retry to double-count.
+	if skips > 0 {
+		metrics.IncDigestShrinkSkips("container", skips)
+		logging.ForOrg(orgID, clusterUUID).Warnf(
+			"ProcessCSVToDigests: refused %d less-complete digest delivery day(s) (sample_count shrink, #1231)", skips)
 	}
 	logging.ForOrg(orgID, clusterUUID).Infof("ProcessCSVToDigests: committed container digests in single tx")
 	return nil

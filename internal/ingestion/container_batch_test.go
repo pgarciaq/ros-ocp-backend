@@ -33,6 +33,12 @@ import (
 // accumulates") at the file level, relied on by CLI/tools and the fallback
 // path. The first three tests pin that contract; the ContainerDigestBatch
 // tests pin the accumulation contract.
+//
+// #1231 narrows every cross-payload replacement above: a later delivery
+// replaces only when it is at least as complete as the stored day
+// (sample_count <= EXCLUDED.sample_count); a less-complete one is refused
+// and counted (TestContainerBatch_LessCompleteLaterPayloadRefused, and the
+// shrink-guard suite in container_shrink_guard_test.go).
 
 const containerTestDay = "2026-10-25"
 
@@ -244,16 +250,55 @@ func TestContainerBatch_LaterPayloadReplaces(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, b1.Flush(ctx))
 
-	// The later payload re-sends only one hour with different usage.
+	// #1231: the later payload must be at least as complete as the stored
+	// day to replace it — re-send both hours (the "later independent fuller
+	// payload" the #758 criterion names). A less-complete later payload is
+	// refused instead (TestContainerBatch_LessCompleteLaterPayloadRefused).
 	b2, err := NewContainerDigestBatch(ctx, pool, orgID, cluster, "manifest-batch-p2", ParseDigestOptions{})
+	require.NoError(t, err)
+	_, err = b2.AddFile(ctx, strings.NewReader(containerHourCSV("08", "2.0")))
 	require.NoError(t, err)
 	_, err = b2.AddFile(ctx, strings.NewReader(containerHourCSV("09", "3.0")))
 	require.NoError(t, err)
 	require.NoError(t, b2.Flush(ctx))
 
 	count, cpuMax := containerDigestRow(t, ctx, pool)
-	assert.Equal(t, 1, count, "a later payload replaces rather than accumulates (#758 criterion)")
+	assert.Equal(t, 2, count, "a later equal-count payload replaces rather than accumulates (#758 criterion, #1231 guard)")
 	assert.Equal(t, int64(3000), cpuMax, "the later payload's value wins")
+}
+
+// #1231 at the batch surface: a later, LESS-complete payload must not shrink
+// a more complete stored day — the guard refuses the replacement, the stored
+// distribution survives, and one skip counts in
+// rosocp_digest_shrink_skips_total{grain="container"} (this flush runs the
+// single-tx fast path, so it also pins that increment site).
+func TestContainerBatch_LessCompleteLaterPayloadRefused(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "1234567"
+	cluster := testutil.TestClusterUUID
+	before := digestShrinkSkips(t, "container")
+
+	b1, err := NewContainerDigestBatch(ctx, pool, orgID, cluster, "manifest-batch-shrink1", ParseDigestOptions{})
+	require.NoError(t, err)
+	_, err = b1.AddFile(ctx, strings.NewReader(containerHourCSV("08", "2.0")))
+	require.NoError(t, err)
+	_, err = b1.AddFile(ctx, strings.NewReader(containerHourCSV("09", "0.1")))
+	require.NoError(t, err)
+	require.NoError(t, b1.Flush(ctx))
+
+	// The later payload re-sends only one hour — a shrink against the stored
+	// two-sample day, so the guard refuses it.
+	b2, err := NewContainerDigestBatch(ctx, pool, orgID, cluster, "manifest-batch-shrink2", ParseDigestOptions{})
+	require.NoError(t, err)
+	_, err = b2.AddFile(ctx, strings.NewReader(containerHourCSV("09", "3.0")))
+	require.NoError(t, err)
+	require.NoError(t, b2.Flush(ctx))
+
+	count, cpuMax := containerDigestRow(t, ctx, pool)
+	assert.Equal(t, 2, count, "a less-complete later payload must not shrink the stored day (#1231)")
+	assert.Equal(t, int64(2000), cpuMax, "the stored distribution's values survive the refused delivery")
+	assert.Equal(t, before+1, digestShrinkSkips(t, "container"), "the refused replacement counts exactly one skip")
 }
 
 // F2 (review finding): the config layer defaults an unset flush knob to
