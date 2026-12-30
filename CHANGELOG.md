@@ -265,10 +265,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   multi-day drop class it guards; [koku #6481](https://github.com/project-koku/koku/pull/6481)
   the split-sibling drop class — the #1230 lane's territory); ROS now carries
   the same rule as one
-  predicate on the `DO UPDATE` of all four digest upserts — the processor's
+  predicate on the `DO UPDATE` of all five digest upserts — the processor's
   PVC and namespace writers (`internal/ingestion`) and the librobne
-  container and namespace writers (`librobne/pgdigest`, shared by the
-  processor and the `robne` CLI, which logs the same skip counts): the
+  container, namespace and PVC writers (`librobne/pgdigest` — the container
+  writer shared by the processor and the `robne` CLI, the namespace and PVC
+  writers CLI-only; the CLI logs the same skip counts): the
   stored row is replaced only when `sample_count <= EXCLUDED.sample_count`.
   Equal-or-larger deliveries keep their month-to-date and full-day
   replacement semantics; a smaller one is refused, leaves the stored day

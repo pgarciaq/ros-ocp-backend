@@ -192,9 +192,11 @@ func persistAllDigestsOnPool(ctx context.Context, pool *pgxpool.Pool, result rec
 	if err := pgdigest.WriteGPUContainerDigests(ctx, pool, result.OrgID, result.ClusterID, result.GPUDigests, result.GPUDigestKinds); err != nil {
 		return err
 	}
-	if err := pgdigest.WritePVCDigests(ctx, pool, result.OrgID, result.ClusterID, result.PVCDigests); err != nil {
+	pvcSkipped, err := pgdigest.WritePVCDigests(ctx, pool, result.OrgID, result.ClusterID, result.PVCDigests)
+	if err != nil {
 		return err
 	}
+	logDigestShrinkSkips("pvc digests", pvcSkipped)
 	if err := pgdigest.WriteVMDigests(ctx, pool, result.OrgID, result.ClusterID, result.VMDigests); err != nil {
 		return err
 	}

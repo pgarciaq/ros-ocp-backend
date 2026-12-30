@@ -24,28 +24,36 @@ type pvcWrite struct {
 // that cluster_uuid (#508). A day's split parts are merged by the caller before
 // the write (grouped holds every row of the day), so a second write of the same
 // day replaces it instead of doubling sample_count.
-func WritePVCDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[pvc.PVCKey][]pvc.PVCDigestRow) error {
+//
+// #1231: the replacement is guarded — a delivery holding FEWER samples than the
+// stored day leaves the stored row untouched and counts in the returned skip
+// value; equal or larger counts still replace. The predicate mirrors the
+// processor writer's (internal/ingestion UpsertPVCDigests), keeping CLI and
+// processor semantics identical. The robne CLI logs the count (grain "pvc");
+// librobne has no metrics dependency.
+func WritePVCDigests(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, grouped map[pvc.PVCKey][]pvc.PVCDigestRow) (int, error) {
 	rows := flattenPVCWrites(grouped)
 	if len(rows) == 0 {
-		return nil
+		return 0, nil
 	}
 	if err := requireOrgCluster(orgID, clusterUUID); err != nil {
-		return err
+		return 0, err
 	}
 	months := make([]time.Time, len(rows))
 	for i, r := range rows {
 		months[i] = r.Row.BucketDate
 	}
 	if err := ensureRangePartitions(ctx, pool, "daily_pvc_digests", months); err != nil {
-		return err
+		return 0, err
 	}
-	return withWriteTx(ctx, pool, func(tx pgx.Tx) error {
-		if err := flushQueued(ctx, tx, len(rows), func(batch *pgx.Batch, i int) {
+	return withWriteTxCountSkips(ctx, pool, func(tx pgx.Tx) (int, error) {
+		skips, err := flushQueuedCountSkips(ctx, tx, len(rows), func(batch *pgx.Batch, i int) {
 			queuePVCInsert(batch, orgID, clusterUUID, rows[i].Row)
-		}); err != nil {
-			return fmt.Errorf("upsert PVC digest: %w", err)
+		})
+		if err != nil {
+			return 0, fmt.Errorf("upsert PVC digest: %w", err)
 		}
-		return nil
+		return skips, nil
 	})
 }
 
@@ -94,7 +102,14 @@ func queuePVCInsert(batch *pgx.Batch, orgID, clusterUUID string, d pvc.PVCDigest
 				usage_bytes_min = EXCLUDED.usage_bytes_min,
 				usage_bytes_max = EXCLUDED.usage_bytes_max,
 				usage_bytes_avg = EXCLUDED.usage_bytes_avg,
-				sample_count = EXCLUDED.sample_count`,
+				sample_count = EXCLUDED.sample_count
+			-- #1231 shrink guard: a delivery holding FEWER samples than the
+			-- stored day leaves the stored row untouched (RowsAffected == 0,
+			-- the skip signal flushQueuedCountSkips counts); equal or larger
+			-- counts still replace, keeping month-to-date and full-day
+			-- re-delivery semantics intact. Mirrors the processor writer's
+			-- predicate (internal/ingestion UpsertPVCDigests).
+			WHERE daily_pvc_digests.sample_count <= EXCLUDED.sample_count`,
 		d.BucketDate, orgID, clusterUUID, d.Namespace,
 		d.PVC, d.PV, d.StorageClass,
 		d.CapacityBytes, d.RequestBytes,

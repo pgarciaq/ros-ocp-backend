@@ -117,8 +117,8 @@ func TestWriteOtherEntityDigests_EmptyNoOp(t *testing.T) {
 	if err := WriteGPUContainerDigests(ctx, nil, "", "", nil, nil); err != nil {
 		t.Fatalf("gpu: %v", err)
 	}
-	if err := WritePVCDigests(ctx, nil, "", "", nil); err != nil {
-		t.Fatalf("pvc: %v", err)
+	if skipped, err := WritePVCDigests(ctx, nil, "", "", nil); err != nil || skipped != 0 {
+		t.Fatalf("pvc: %v (skipped %d)", err, skipped)
 	}
 	if err := WriteVMDigests(ctx, nil, "", "", nil); err != nil {
 		t.Fatalf("vm: %v", err)
@@ -182,8 +182,8 @@ func TestWriteOtherEntityDigests_RequiresIdentity(t *testing.T) {
 	pvcs := map[pvc.PVCKey][]pvc.PVCDigestRow{
 		{Namespace: "app", PVC: "data"}: {{BucketDate: day, Namespace: "app", PVC: "data"}},
 	}
-	if err := WritePVCDigests(ctx, nil, "1234567", "", pvcs); err == nil || !strings.Contains(err.Error(), "cluster") {
-		t.Fatalf("pvc cluster: %v", err)
+	if skipped, err := WritePVCDigests(ctx, nil, "1234567", "", pvcs); err == nil || !strings.Contains(err.Error(), "cluster") || skipped != 0 {
+		t.Fatalf("pvc cluster: %v (skipped %d)", err, skipped)
 	}
 	if err := WriteVMDigests(ctx, nil, "", cluster, vms); err == nil || !strings.Contains(err.Error(), "org_id") {
 		t.Fatalf("vm org: %v", err)
