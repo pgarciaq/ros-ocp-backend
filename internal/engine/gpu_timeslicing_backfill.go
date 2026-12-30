@@ -10,47 +10,83 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costdata"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
+	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 )
 
+// OrgCluster identifies one org/cluster pair targeted by the GPU
+// time-slicing backfill.
+type OrgCluster struct {
+	OrgID       string `json:"org_id"`
+	ClusterUUID string `json:"cluster_uuid"`
+}
+
+// GPUTimeslicingBackfillResult reports per-cluster outcomes of a GPU
+// time-slicing backfill run (#1242). ClustersAttempted counts every cluster
+// the loop tried; ClustersProcessed counts only successes (a failed cluster
+// is never also counted processed). FailedClusters is always non-nil (empty
+// when nothing failed) and never carries error strings — failure detail
+// stays in the per-cluster Warn logs.
+type GPUTimeslicingBackfillResult struct {
+	OrgsProcessed     int          `json:"orgs_processed"`
+	ClustersAttempted int          `json:"clusters_attempted"`
+	ClustersProcessed int          `json:"clusters_processed"`
+	FailedClusters    []OrgCluster `json:"failed_clusters"`
+}
+
+// gpuTimeslicingClusterRunner runs the backfill for a single org/cluster
+// pair. It is the seam backfillNodeGPUTimeslicingRecsWithRun accepts so tests
+// can inject deterministic per-cluster outcomes.
+type gpuTimeslicingClusterRunner func(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) error
+
 // BackfillNodeGPUTimeslicingRecs recomputes and persists node GPU time-slicing
 // recommendations for matching org/cluster pairs. When orgID is empty, all orgs
-// in rh_accounts are processed. Returns counts of orgs and clusters processed.
-func BackfillNodeGPUTimeslicingRecs(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) (orgsProcessed, clustersProcessed int, err error) {
+// in rh_accounts are processed. Returns a GPUTimeslicingBackfillResult with
+// org/cluster counts and the org/cluster pairs whose backfill failed.
+func BackfillNodeGPUTimeslicingRecs(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) (GPUTimeslicingBackfillResult, error) {
+	return backfillNodeGPUTimeslicingRecsWithRun(ctx, pool, orgID, clusterUUID, backfillGPUTimeslicingCluster)
+}
+
+func backfillNodeGPUTimeslicingRecsWithRun(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string, runCluster gpuTimeslicingClusterRunner) (GPUTimeslicingBackfillResult, error) {
+	result := GPUTimeslicingBackfillResult{FailedClusters: []OrgCluster{}}
 	if pool == nil {
-		return 0, 0, fmt.Errorf("database pool is nil")
+		return result, fmt.Errorf("database pool is nil")
 	}
 	if !plugin.EnabledFor("gpu") {
-		return 0, 0, fmt.Errorf("gpu plugin is disabled")
+		return result, fmt.Errorf("gpu plugin is disabled")
 	}
 
 	orgIDs, err := listOrgIDsForGPUTimeslicingBackfill(ctx, pool, orgID)
 	if err != nil {
-		return 0, 0, err
+		return result, err
 	}
 	if len(orgIDs) == 0 {
-		return 0, 0, nil
+		return result, nil
 	}
 
 	for _, oid := range orgIDs {
 		clusters, listErr := listClustersForGPUTimeslicingBackfill(ctx, pool, oid, clusterUUID)
 		if listErr != nil {
-			return orgsProcessed, clustersProcessed, listErr
+			return result, listErr
 		}
 		if len(clusters) == 0 {
 			continue
 		}
-		orgsProcessed++
+		result.OrgsProcessed++
 
 		for _, cu := range clusters {
-			if err := backfillGPUTimeslicingCluster(ctx, pool, oid, cu); err != nil {
-				logging.ForOrg(oid, cu).Warnf("GPU time-slicing backfill failed: %v", err)
+			result.ClustersAttempted++
+			if runErr := runCluster(ctx, pool, oid, cu); runErr != nil {
+				logging.ForOrg(oid, cu).Warnf("GPU time-slicing backfill failed: %v", runErr)
+				metrics.IncGPUTimeslicingBackfillCluster("failed")
+				result.FailedClusters = append(result.FailedClusters, OrgCluster{OrgID: oid, ClusterUUID: cu})
 				continue
 			}
-			clustersProcessed++
+			metrics.IncGPUTimeslicingBackfillCluster("succeeded")
+			result.ClustersProcessed++
 		}
 	}
-	return orgsProcessed, clustersProcessed, nil
+	return result, nil
 }
 
 func backfillGPUTimeslicingCluster(ctx context.Context, pool *pgxpool.Pool, orgID, clusterUUID string) error {

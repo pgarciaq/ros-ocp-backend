@@ -58,7 +58,7 @@ func PostBackfillGPUTimeslicing(c echo.Context) error {
 	auditInternalEndpoint(c, "POST /internal/backfill-gpu-timeslicing", orgID, saName, "backfill_gpu_timeslicing")
 
 	ctx := c.Request().Context()
-	orgsProcessed, clustersProcessed, err := engine.BackfillNodeGPUTimeslicingRecs(ctx, pool, orgID, clusterUUID)
+	result, err := engine.BackfillNodeGPUTimeslicingRecs(ctx, pool, orgID, clusterUUID)
 	if err != nil {
 		if dependencyUnavailable(err) {
 			requestLogger(c, orgID).WithError(err).Error("GPU time-slicing backfill dependency failure")
@@ -77,7 +77,7 @@ func PostBackfillGPUTimeslicing(c echo.Context) error {
 		Status:            "completed",
 		OrgID:             orgID,
 		ClusterUUID:       clusterUUID,
-		OrgsProcessed:     orgsProcessed,
-		ClustersProcessed: clustersProcessed,
+		OrgsProcessed:     result.OrgsProcessed,
+		ClustersProcessed: result.ClustersProcessed,
 	})
 }

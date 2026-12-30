@@ -120,6 +120,18 @@ var (
 		[]string{"type"},
 	)
 
+	// GPUTimeslicingBackfillClusters counts node GPU time-slicing backfill
+	// clusters by outcome, incremented exactly once per attempted cluster.
+	// No org/cluster labels (ADR-0243 tenant-label convention); per-cluster
+	// failure detail stays in the engine's Warn logs (#1242).
+	GPUTimeslicingBackfillClustersTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "rosocp_gpu_timeslicing_backfill_clusters_total",
+			Help: "Node GPU time-slicing backfill clusters by outcome (succeeded, failed), incremented once per attempted cluster",
+		},
+		[]string{"outcome"},
+	)
+
 	KafkaMessagesProcessed = promauto.NewCounter(
 		prometheus.CounterOpts{
 			Name: "rosocp_kafka_messages_processed_total",
@@ -308,6 +320,13 @@ func ObservePipelineTotal(status string, start time.Time) {
 // IncRecommendationsWritten increments the written counter for a recommendation type.
 func IncRecommendationsWritten(typ string, count int) {
 	RecommendationsWritten.WithLabelValues(typ).Add(float64(count))
+}
+
+// IncGPUTimeslicingBackfillCluster increments the node GPU time-slicing
+// backfill per-cluster outcome counter; outcome must be "succeeded" or
+// "failed" (#1242).
+func IncGPUTimeslicingBackfillCluster(outcome string) {
+	GPUTimeslicingBackfillClustersTotal.WithLabelValues(outcome).Inc()
 }
 
 // SetIngestGroupsInMemory updates the in-memory digest group gauge during streaming ingest.
