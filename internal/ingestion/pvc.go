@@ -231,6 +231,14 @@ func sortedPVCDigests(digests []PVCDigestResult) []PVCDigestResult {
 	return out
 }
 
+// upsertPVCDigestSQL is a guarded replacement (#1166 + #1231). The write
+// replaces each (cluster, namespace, pvc, day) row with the manifest's
+// complete contribution, but only when the incoming delivery is at least as
+// complete as the stored day: the DO UPDATE fires only when
+// daily_pvc_digests.sample_count <= EXCLUDED.sample_count. A conflict row
+// failing that predicate reports RowsAffected == 0 — the skip signal
+// UpsertPVCDigests counts — so a later, less-complete delivery cannot shrink
+// a more complete day (koku's reportnumhours rule).
 const upsertPVCDigestSQL = `
 	INSERT INTO daily_pvc_digests (
 		bucket_date, org_id, cluster_uuid, namespace,
@@ -256,18 +264,25 @@ const upsertPVCDigestSQL = `
 		usage_bytes_min = EXCLUDED.usage_bytes_min,
 		usage_bytes_max = EXCLUDED.usage_bytes_max,
 		usage_bytes_avg = EXCLUDED.usage_bytes_avg,
-		sample_count = EXCLUDED.sample_count`
+		sample_count = EXCLUDED.sample_count
+	WHERE daily_pvc_digests.sample_count <= EXCLUDED.sample_count`
 
 // UpsertPVCDigests writes daily PVC digests to the database, REPLACING each
-// (cluster_uuid, namespace, persistentvolumeclaim, bucket_date) row.
+// (cluster_uuid, namespace, persistentvolumeclaim, bucket_date) row whose
+// delivery is at least as complete as the stored day, and REFUSING a
+// less-complete one (#1231).
 //
-// The write is a replacement, not an accumulation (#1166). Cross-file merging
-// happens in PVCDigestBatch's accumulator before this statement runs, so the
-// stored row is always the complete contribution of the manifest being
+// The write is a guarded replacement, not an accumulation (#1166). Cross-file
+// merging happens in PVCDigestBatch's accumulator before this statement runs,
+// so the stored row is always the complete contribution of the manifest being
 // digested — split parts of one day sum in memory, and a re-delivery of the
 // same file (or a re-upload under a new manifest) replaces instead of doubling
 // sample_count and re-weighting the mean. The additive clause this replaces
-// only existed because PVC was written one file at a time.
+// only existed because PVC was written one file at a time. The #1231 guard
+// adds the one predicate: a delivery holding FEWER samples than the stored
+// day leaves the stored row untouched and counts one skip in
+// rosocp_digest_shrink_skips_total{grain="pvc"}; equal or larger counts still
+// replace, so month-to-date and full-day re-deliveries keep their semantics.
 //
 // The whole batch commits in ONE transaction (#1074): a per-row commit meant a
 // transient error part-way through left earlier rows written, and the manifest
@@ -287,33 +302,51 @@ func UpsertPVCDigests(ctx context.Context, pool *pgxpool.Pool, digests []PVCDige
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 
+		skips := 0
 		for _, d := range ordered {
-			if _, err := tx.Exec(ctx, upsertPVCDigestSQL,
+			tag, err := tx.Exec(ctx, upsertPVCDigestSQL,
 				d.BucketDate, orgID, clusterUUID, d.Namespace,
 				d.PVC, d.PV, d.StorageClass,
 				d.CapacityBytes, d.RequestBytes,
 				d.UsageBytesMin, d.UsageBytesMax, d.UsageBytesAvg,
 				d.SampleCount, d.LastSeenPod, d.VMName,
-			); err != nil {
+			)
+			if err != nil {
 				return fmt.Errorf("upserting PVC digest %s/%s: %w", d.Namespace, d.PVC, err)
+			}
+			// A conflict row whose guard predicate is false reports zero
+			// rows affected: the stored day stays the more complete version
+			// (#1231). Inserts and guard-passing replacements report one.
+			if tag.RowsAffected() == 0 {
+				skips++
 			}
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return fmt.Errorf("commit PVC digests: %w", err)
+		}
+		if skips > 0 {
+			// Counted after the commit so a deadlock-retried attempt cannot
+			// double-count its own skips.
+			metrics.IncDigestShrinkSkips("pvc", skips)
+			logging.GetLogger().WithField("cluster_uuid", clusterUUID).
+				Warnf("UpsertPVCDigests: refused %d less-complete digest delivery day(s) (sample_count shrink, #1231)", skips)
 		}
 		return nil
 	})
 }
 
 // PVCDigestBatch accumulates a manifest's storage CSVs into one per-key digest
-// map and writes them in a single replacement upsert (#1166).
+// map and writes them in a single guarded-replacement upsert (#1166, #1231).
 //
 // Storage CSVs of one manifest may carry disjoint portions of the same
 // (namespace, pvc, day) — a count-based producer split puts hour 0-11 in one
 // file and 12-23 in another, and a re-upload carries the same day again. The
 // batch merges every file into the same accumulator before the write, so
 // sample_count and usage_bytes_avg are the complete contribution even though
-// the stored row is replaced rather than accumulated.
+// the stored row is replaced rather than accumulated. A delivery carrying
+// fewer samples than the stored day is refused by the #1231 shrink guard
+// (see UpsertPVCDigests); month-to-date and full-day re-deliveries carry at
+// least equal counts and keep replacing.
 //
 // Memory is bounded by the digest keys, not the file count: a day's parts share
 // (namespace, pvc, day), so N files hold the union of keys, and one month of a
@@ -376,9 +409,11 @@ func (b *PVCDigestBatch) Flush(ctx context.Context) error {
 //
 // It is a one-file batch, so its semantics match the manifest batch: a second
 // call for the same (namespace, pvc, day) REPLACES the stored row instead of
-// adding to it. No production caller splits one day across calls — the manifest
-// path batches its storage files (see processStorageFileBatch) — so this entry
-// point remains for the plugin contract and direct callers.
+// adding to it, unless the second call carries fewer samples than the stored
+// day — the #1231 shrink guard refuses that (see UpsertPVCDigests). No
+// production caller splits one day across calls — the manifest path batches
+// its storage files (see processStorageFileBatch) — so this entry point
+// remains for the plugin contract and direct callers.
 func ProcessStorageCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) error {
 	batch := NewPVCDigestBatch(pool, orgID, clusterUUID, "")
 	n, err := batch.AddFile(ctx, r)

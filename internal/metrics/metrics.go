@@ -198,6 +198,20 @@ var (
 		[]string{"report_type"},
 	)
 
+	// digestShrinkSkips counts digest rows refused by the shrink guard — a
+	// later, less-complete delivery (smaller sample_count) whose replacement
+	// of a more complete stored day the upsert declined (#1231). Labeled by
+	// grain (pvc, container, namespace); no org/cluster labels
+	// (ADR-0243 tenant-label convention) — per-row context stays in the
+	// writer's Warn logs.
+	digestShrinkSkips = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "rosocp_digest_shrink_skips_total",
+			Help: "Digest rows refused by the shrink guard (a less-complete delivery replacing a more complete day), labeled by grain",
+		},
+		[]string{"grain"},
+	)
+
 	// CompatCollapseSkipped counts entities (containers, namespaces) absent
 	// from compat list pages for lack of a short/cost representative row
 	// (#607, #599 Phase 5). Native writes all six term/engine rows per
@@ -360,6 +374,16 @@ func IncCSVRowsSkipped(reportType string, count int) {
 		return
 	}
 	CSVRowsSkipped.WithLabelValues(reportType).Add(float64(count))
+}
+
+// IncDigestShrinkSkips increments the shrink-guard skip counter for a digest
+// grain (pvc, container, namespace) by the number of refused rows (#1231).
+// No-op on n <= 0 to keep the series absent normally.
+func IncDigestShrinkSkips(grain string, n int) {
+	if n <= 0 {
+		return
+	}
+	digestShrinkSkips.WithLabelValues(grain).Add(float64(n))
 }
 
 // IncCompatCollapseSkipped counts entities skipped by compat list

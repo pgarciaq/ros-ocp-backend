@@ -49,6 +49,7 @@ func TestMetricsRegisteredWithDescriptionsAndHistogramBuckets(t *testing.T) {
 	IncIngestFlushTotal()
 	ObserveIngestFlush(time.Now())
 	IncCSVRowsSkipped("metric_test", 1)
+	IncDigestShrinkSkips("metric_test", 1)
 	HCPNamespaceRowsTotal.Inc()
 	HCPPinMissTotal.Inc()
 	HCPAssociationTotal.WithLabelValues("associated").Add(1)
@@ -72,6 +73,7 @@ func TestMetricsRegisteredWithDescriptionsAndHistogramBuckets(t *testing.T) {
 		"rosocp_ingest_flush_total",
 		"rosocp_ingest_flush_duration_seconds",
 		"rosocp_csv_rows_skipped_total",
+		"rosocp_digest_shrink_skips_total",
 		"rosocp_hcp_namespace_rows_total",
 		"rosocp_hcp_pin_miss_total",
 		"rosocp_hcp_association_total",
