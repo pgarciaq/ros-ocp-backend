@@ -2,7 +2,7 @@
 
 Operational guide for ROS-OCP Backend metrics, logging, and alerting. Complements the runbooks in [runbooks.md](runbooks.md) with a complete metric catalog and scrape configuration.
 
-**Last updated:** 2026-12-02
+**Last updated:** 2026-12-31
 
 ---
 
@@ -198,6 +198,7 @@ rosocp_db_pool_acquired_conns / rosocp_db_pool_max_conns > 0.9
 | `rosocp_manifest_recommendation_deferred_total` | Counter | — | Recommendation runs deferred for synthesized manifest IDs pending the quiet period (`ROS_SYNTH_MANIFEST_QUIET_PERIOD`) |
 | `rosocp_internal_endpoint_calls_total` | Counter | `endpoint`, `sa_name` | Internal platform endpoint invocations (tag sync/status, savings recalc). Target `org_id` is logged per call. |
 | `rosocp_analytics_incomplete_total` | Counter | `error_type` | Container ingestion batches where history or quality analytics writes failed in degraded mode. `error_type`: `history` or `quality`. Per-org/cluster context in structured logs. Not incremented in strict mode (`ROS_INGEST_STRICT_ANALYTICS=true`) because the message is retried instead. |
+| `rosocp_digest_shrink_skips_total` | Counter | `grain` | Digest rows refused by the shrink guard: a later, less-complete delivery (smaller `sample_count`) that would have replaced a more complete stored day, by grain (`pvc`, `container`, `namespace`). Equal-or-larger deliveries still replace. The count is flushed only after the digest batch commits, so a deadlock-retried attempt cannot double-count (#1231). |
 
 Pool tuning env vars: `ROS_DB_MAX_CONNS` (default `10`), `ROS_DB_ACQUIRE_TIMEOUT_SECS` (default `5`), `ROS_DB_STATEMENT_TIMEOUT` (default `25`), `ROS_DB_INGEST_STATEMENT_TIMEOUT` (default `120`), `ROS_INGEST_FLUSH_BATCH_SIZE` (default `math.MaxInt32`, effectively disabled).
 
@@ -261,6 +262,7 @@ Per-org single-flight guards prevent duplicate background work when settings or 
 | Metric | Type | Labels | What it measures |
 |--------|------|--------|------------------|
 | `rosocp_gpu_model_unrecognized_total` | Counter | — | GPU model strings not matched in `librobne/gpu/gpu_catalog.yaml`. No per-model label — check logs for `gpu_metadata: unrecognized GPU model` (WARN, once per model per process lifetime) to identify specific model strings. |
+| `rosocp_gpu_timeslicing_backfill_clusters_total` | Counter | `outcome` | Node GPU time-slicing backfill clusters by outcome (`succeeded`, `failed`), incremented once per attempted cluster. No org/cluster labels (ADR-0243 tenant-label convention); per-cluster failure detail stays in the engine's Warn logs (#1242). |
 
 GPU recommendation duration is recorded under `rosocp_recommendation_duration_seconds{type="gpu"}` (API enrichment path in `internal/api/handlers_node_recs.go`).
 

@@ -1,6 +1,6 @@
 # Monitoring and Observability
 
-> **Last verified:** 2026-12-02
+> **Last verified:** 2026-12-31
 
 This guide helps operators deploy, scrape, and troubleshoot ROS-OCP Backend using Prometheus metrics and structured logs.
 
@@ -151,6 +151,7 @@ GORM and direct pgxpool access share one pool per process. Metrics reflect `pool
 | `rosocp_manifest_recommendation_marker_errors_total` | Counter | — | Failures writing or clearing the durable deferred-run obligation (`pending_manifest_recommendations`). Non-zero means a retry survives only in memory, as before #1183 |
 | `rosocp_internal_endpoint_calls_total` | Counter | `endpoint`, `sa_name` | Internal platform endpoint invocations. Target `org_id` is logged per call. |
 | `rosocp_analytics_incomplete_total` | Counter | `error_type` | Analytics write failures during container ingestion. `error_type`: `history` or `quality`. Per-org/cluster context in structured logs. Increments in degraded mode (`ROS_INGEST_STRICT_ANALYTICS=false`); strict mode retries instead. |
+| `rosocp_digest_shrink_skips_total` | Counter | `grain` | Digest rows refused by the shrink guard: a later, less-complete delivery (smaller `sample_count`) that would have replaced a more complete stored day, by grain (`pvc`, `container`, `namespace`). Equal-or-larger deliveries still replace. The count is flushed only after the digest batch commits, so a deadlock-retried attempt cannot double-count (#1231). |
 
 ### Koku effective-rates cache
 
@@ -170,6 +171,7 @@ rate(rosocp_db_error_total[5m]) == 0
 | Metric | Type | Labels | What to watch |
 |--------|------|--------|---------------|
 | `rosocp_gpu_model_unrecognized_total` | Counter | — | GPU models missing from catalog (aggregate count; check logs for `gpu_metadata: unrecognized GPU model` to identify specific models) |
+| `rosocp_gpu_timeslicing_backfill_clusters_total` | Counter | `outcome` | Node GPU time-slicing backfill clusters by outcome (`succeeded`, `failed`), incremented once per attempted cluster; per-cluster failure detail stays in the engine's Warn logs (#1242) |
 
 ### Business hours reship
 

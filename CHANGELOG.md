@@ -252,6 +252,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A later, less-complete digest delivery no longer shrinks a more complete
+  day ([#1231](https://github.com/pgarciaq/ros-ocp-backend/issues/1231)):**
+  the digest writes are replacements (#1166 PVC, #758/#1005 container and
+  namespace), and a replacement had no notion of how much of a day a
+  delivery covers: a second manifest carrying fewer samples of the same day
+  overwrote a more complete one, so the day lost samples and
+  `usage_bytes_max` could drop to the lower coverage's peak — the value the
+  PVC recommendation keys on, so the error pointed toward under-provisioning
+  advice. Koku refuses this shape with its `reportnumhours` rule
+  ([koku #6549](https://github.com/project-koku/koku/pull/6549) is the
+  multi-day drop class it guards; [koku #6481](https://github.com/project-koku/koku/pull/6481)
+  the split-sibling drop class — the #1230 lane's territory); ROS now carries
+  the same rule as one
+  predicate on the `DO UPDATE` of all four digest upserts — the processor's
+  PVC and namespace writers (`internal/ingestion`) and the librobne
+  container and namespace writers (`librobne/pgdigest`, shared by the
+  processor and the `robne` CLI, which logs the same skip counts): the
+  stored row is replaced only when `sample_count <= EXCLUDED.sample_count`.
+  Equal-or-larger deliveries keep their month-to-date and full-day
+  replacement semantics; a smaller one is refused, leaves the stored day
+  untouched, and counts in `rosocp_digest_shrink_skips_total{grain}`
+  (`pvc`, `container`, `namespace`), incremented only after the batch
+  commits so a deadlock-retried attempt cannot double-count. Deliberately,
+  there is no migration and no transition window — the predicate compares
+  live `sample_count` values that already exist, unlike koku's file-identity
+  replace ([#6521](https://github.com/project-koku/koku/pull/6521)), which
+  shipped a NULL-`source_file` window for rows written before the guard —
+  and no feature flag: the guard is always on. Cost: one indexed
+  conflict-row comparison per upsert, no new statement, preserving #1166's
+  one-transaction write; the counter increments only on skips.
+
 - **Internal sync/status routes distinguish dependency failures from handler
   defects ([#1197](https://github.com/pgarciaq/ros-ocp-backend/issues/1197)):**
   the two `GET /internal/tags/status` reads, `POST /internal/tags/sync`,
