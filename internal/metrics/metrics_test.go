@@ -57,6 +57,8 @@ func TestMetricsRegisteredWithDescriptionsAndHistogramBuckets(t *testing.T) {
 	HCPCorrelatorRunsTotal.WithLabelValues("silent").Inc()
 	KafkaConsumerLag.WithLabelValues("test-topic", "0").Set(42)
 	KafkaConsumerLagTotal.WithLabelValues("test-topic").Set(42)
+	IncGPUTimeslicingBackfillCluster("succeeded")
+	IncGPUTimeslicingBackfillCluster("failed")
 
 	names := []string{
 		"rosocp_db_query_duration_seconds",
@@ -77,6 +79,7 @@ func TestMetricsRegisteredWithDescriptionsAndHistogramBuckets(t *testing.T) {
 		"rosocp_hcp_correlator_runs_total",
 		"rosocp_kafka_consumer_lag",
 		"rosocp_kafka_consumer_lag_total",
+		"rosocp_gpu_timeslicing_backfill_clusters_total",
 	}
 
 	mfs, err := prometheus.DefaultGatherer.Gather()
