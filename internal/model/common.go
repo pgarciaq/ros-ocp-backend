@@ -3,8 +3,8 @@ package model
 import (
 	"gorm.io/gorm"
 
+	compat "github.com/redhatinsights/ros-ocp-backend/internal/compat"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
-	kruizeplugin "github.com/redhatinsights/ros-ocp-backend/internal/plugins/kruize"
 )
 
 const (
@@ -12,14 +12,14 @@ const (
 	ClusterMaxLen   = 253
 )
 
-type StoredVariationPcts = kruizeplugin.StoredVariationPcts
-type SynthDBRow = kruizeplugin.SynthDBRow
-type StoredVariationSpec = kruizeplugin.StoredVariationSpec
-type RecommendationColumnValues = kruizeplugin.RecommendationColumnValues
+type StoredVariationPcts = compat.StoredVariationPcts
+type SynthDBRow = compat.SynthDBRow
+type StoredVariationSpec = compat.StoredVariationSpec
+type RecommendationColumnValues = compat.RecommendationColumnValues
 
-var StoredVariationSpecs = kruizeplugin.StoredVariationSpecs
+var StoredVariationSpecs = compat.StoredVariationSpecs
 
-var ExtractRecommendationColumnValues = kruizeplugin.ExtractRecommendationColumnValues
+var ExtractRecommendationColumnValues = compat.ExtractRecommendationColumnValues
 
 // getRecommendationQuery reads denormalized recommendation_sets columns only
 // (#600). The workloads/clusters JOINs are gone: workloads has zero rows

@@ -19,12 +19,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/queryparams"
+	compat "github.com/redhatinsights/ros-ocp-backend/internal/compat"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
-	kruizeplugin "github.com/redhatinsights/ros-ocp-backend/internal/plugins/kruize"
 	"github.com/redhatinsights/ros-ocp-backend/internal/sqlutil"
 	"github.com/redhatinsights/ros-ocp-backend/internal/types/kruizePayload"
 )
@@ -1161,7 +1161,7 @@ func get_user_permissions(c echo.Context) map[string][]string {
 }
 
 func UpdateRecommendationJSON(handlerName string, recommendationID string, clusterUUID string, unitsToTransform map[string]string, updateUnitsk8s bool, jsonData datatypes.JSON, storedPcts *model.StoredVariationPcts) map[string]interface{} {
-	return kruizeplugin.UpdateRecommendationJSON(handlerName, recommendationID, clusterUUID, unitsToTransform, updateUnitsk8s, jsonData, storedPcts)
+	return compat.UpdateRecommendationJSON(handlerName, recommendationID, clusterUUID, unitsToTransform, updateUnitsk8s, jsonData, storedPcts)
 }
 
 // populateDetailRecommendations sets a compat detail row's display blob
@@ -1175,12 +1175,12 @@ func populateDetailRecommendations(recSet *model.RecommendationSetResult, siblin
 	if len(recSet.Recommendations) != 0 {
 		return
 	}
-	dbs := make([]kruizeplugin.SynthDBRow, 0, len(siblings))
+	dbs := make([]compat.SynthDBRow, 0, len(siblings))
 	for _, s := range siblings {
 		dbs = append(dbs, s.SynthDBRow)
 	}
-	inputs := kruizeplugin.SynthInputsFromRows(dbs)
-	blob := kruizeplugin.SynthesizeKruizeJSON(inputs)
+	inputs := compat.SynthInputsFromRows(dbs)
+	blob := compat.SynthesizeKruizeJSON(inputs)
 	if len(blob) == 0 {
 		return
 	}
@@ -1208,12 +1208,12 @@ func populateNamespaceDetailRecommendations(recSet *model.NamespaceRecommendatio
 	if len(recSet.Recommendations) != 0 {
 		return
 	}
-	dbs := make([]kruizeplugin.SynthDBRow, 0, len(siblings))
+	dbs := make([]compat.SynthDBRow, 0, len(siblings))
 	for _, s := range siblings {
 		dbs = append(dbs, s.SynthDBRow)
 	}
-	inputs := kruizeplugin.SynthInputsFromRows(dbs)
-	blob := kruizeplugin.SynthesizeKruizeJSON(inputs)
+	inputs := compat.SynthInputsFromRows(dbs)
+	blob := compat.SynthesizeKruizeJSON(inputs)
 	if len(blob) == 0 {
 		return
 	}
@@ -1284,11 +1284,11 @@ func GenerateCSVRows(recommendationSet model.RecommendationSetResult) ([][]strin
 				recommendationSet.WorkloadType,
 				recommendationSet.LastReported,
 				recommendationSet.SourceID,
-				f(kruizeplugin.ConvertCPUUnit("cores", recommendationObj.Current.Limits.Cpu.Amount)),
+				f(compat.ConvertCPUUnit("cores", recommendationObj.Current.Limits.Cpu.Amount)),
 				recommendationObj.Current.Limits.Cpu.Format,
 				f(recommendationObj.Current.Limits.Memory.Amount),
 				recommendationObj.Current.Limits.Memory.Format,
-				f(kruizeplugin.ConvertCPUUnit("cores", recommendationObj.Current.Requests.Cpu.Amount)),
+				f(compat.ConvertCPUUnit("cores", recommendationObj.Current.Requests.Cpu.Amount)),
 				recommendationObj.Current.Requests.Cpu.Format,
 				f(recommendationObj.Current.Requests.Memory.Amount),
 				recommendationObj.Current.Requests.Memory.Format,
@@ -1297,11 +1297,11 @@ func GenerateCSVRows(recommendationSet model.RecommendationSetResult) ([][]strin
 				fmt.Sprint(recommendationTerm.DurationInHours),
 				recommendationTerm.MonitoringStartTime.Format(time.RFC3339),
 				recommendationType,
-				f(kruizeplugin.ConvertCPUUnit("cores", recommendationEngine.Config.Limits.Cpu.Amount)),
+				f(compat.ConvertCPUUnit("cores", recommendationEngine.Config.Limits.Cpu.Amount)),
 				recommendationEngine.Config.Limits.Cpu.Format,
 				f(recommendationEngine.Config.Limits.Memory.Amount),
 				recommendationEngine.Config.Limits.Memory.Format,
-				f(kruizeplugin.ConvertCPUUnit("cores", recommendationEngine.Config.Requests.Cpu.Amount)),
+				f(compat.ConvertCPUUnit("cores", recommendationEngine.Config.Requests.Cpu.Amount)),
 				recommendationEngine.Config.Requests.Cpu.Format,
 				f(recommendationEngine.Config.Requests.Memory.Amount),
 				recommendationEngine.Config.Requests.Memory.Format,

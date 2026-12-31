@@ -9,10 +9,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/api/listoptions"
+	compat "github.com/redhatinsights/ros-ocp-backend/internal/compat"
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
-	kruizeplugin "github.com/redhatinsights/ros-ocp-backend/internal/plugins/kruize"
 	"github.com/redhatinsights/ros-ocp-backend/internal/rbac"
 )
 
@@ -266,13 +266,13 @@ func GetHCPRecommendationSets(orgID, scope string, opts listoptions.ListOptions,
 	if err != nil {
 		return keys, 0, err
 	}
-	byContainer := make(map[string][]kruizeplugin.SynthDBRow, len(keys))
+	byContainer := make(map[string][]compat.SynthDBRow, len(keys))
 	for i := range siblings {
 		s := &siblings[i]
 		byContainer[s.ID] = append(byContainer[s.ID], s.SynthDBRow)
 	}
 	for i := range keys {
-		blob := kruizeplugin.SynthesizeKruizeJSON(kruizeplugin.SynthInputsFromRows(byContainer[keys[i].ID]))
+		blob := compat.SynthesizeKruizeJSON(compat.SynthInputsFromRows(byContainer[keys[i].ID]))
 		if len(blob) == 0 {
 			continue
 		}
@@ -280,7 +280,7 @@ func GetHCPRecommendationSets(orgID, scope string, opts listoptions.ListOptions,
 		// ADR-0293 keeps full maps detail-only; the top-level array the
 		// synthesizer sets carries the codes. The HCP detail path
 		// (populateDetailRecommendations) synthesizes without this strip.
-		kruizeplugin.StripEngineNotifications(blob)
+		compat.StripEngineNotifications(blob)
 		raw, merr := json.Marshal(blob)
 		if merr != nil {
 			continue

@@ -1,4 +1,4 @@
-package kruize
+package compat
 
 const (
 	ShortTerm  = "short_term"

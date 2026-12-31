@@ -6,7 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	kruizeplugin "github.com/redhatinsights/ros-ocp-backend/internal/plugins/kruize"
+	compat "github.com/redhatinsights/ros-ocp-backend/internal/compat"
 )
 
 const timeLayout = "2006-01-02"
@@ -99,11 +99,11 @@ type Links struct {
 	Last     string `json:"last"`
 }
 
-var NotificationsToShow = kruizeplugin.NotificationsToShow
+var NotificationsToShow = compat.NotificationsToShow
 
-var MemoryUnitk8s = kruizeplugin.MemoryUnitk8s
+var MemoryUnitk8s = compat.MemoryUnitk8s
 
-var CPUUnitk8s = kruizeplugin.CPUUnitk8s
+var CPUUnitk8s = compat.CPUUnitk8s
 
 var FlattenedCSVHeader = []string{
 	"id",

@@ -1,12 +1,12 @@
 package api
 
-import kruizeplugin "github.com/redhatinsights/ros-ocp-backend/internal/plugins/kruize"
+import compat "github.com/redhatinsights/ros-ocp-backend/internal/compat"
 
 const (
-	KruizeShortTerm  = kruizeplugin.ShortTerm
-	KruizeMediumTerm = kruizeplugin.MediumTerm
-	KruizeLongTerm   = kruizeplugin.LongTerm
+	KruizeShortTerm  = compat.ShortTerm
+	KruizeMediumTerm = compat.MediumTerm
+	KruizeLongTerm   = compat.LongTerm
 
-	KruizeEngineCost        = kruizeplugin.EngineCost
-	KruizeEnginePerformance = kruizeplugin.EnginePerformance
+	KruizeEngineCost        = compat.EngineCost
+	KruizeEnginePerformance = compat.EnginePerformance
 )

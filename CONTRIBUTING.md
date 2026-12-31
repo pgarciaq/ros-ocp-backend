@@ -75,6 +75,7 @@ ros-ocp-backend runs as 4 separate processes (same binary, different subcommands
 | Package | Description |
 |---------|-------------|
 | `internal/api/` | Echo HTTP handlers, middleware, serialization |
+| `internal/compat/` | Kruize-shape translator over native rows (compat bridge, ADR-0337) |
 | `internal/config/` | Viper-based configuration (env vars, defaults) |
 | `internal/costdata/` | HTTP client for Koku's effective_rates endpoint |
 | `internal/db/` | pgxpool setup, connection management |

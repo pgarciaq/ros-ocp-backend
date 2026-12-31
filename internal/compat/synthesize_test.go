@@ -1,4 +1,4 @@
-package kruize
+package compat
 
 import (
 	"encoding/json"
