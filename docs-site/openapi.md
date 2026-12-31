@@ -131,7 +131,7 @@ Every classified error body below has exactly the `status` and `message` fields:
 | `GET /internal/tags/status` — sync-metadata read | `failed to read tag sync status` | Same message |
 | `POST /internal/tags/sync` | `failed to sync tags` | Same message |
 | `POST /internal/cost-groups/sync` | `failed to sync cost groups` | Same message |
-| `POST /internal/backfill-gpu-timeslicing` | `database connection unavailable` | `err.Error()` from the failed discovery operation |
+| `POST /internal/backfill-gpu-timeslicing` | `database connection unavailable` | DB-family errors: `internal error while processing the request` (fixed, specifics in the operator log); other errors: `GPU time-slicing backfill failed: <cause>` (koku `reship_ros`-style wrapped message, also logged) |
 
 A nil provider or sync service is a configuration failure and remains `500`;
 the GPU handler's existing nil-pool guard remains `503` with
