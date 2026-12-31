@@ -46,5 +46,5 @@ Still requires dual-write infrastructure without offline validation benefits.
 
 ## References
 
-- [cmd/compare-recommendations/main.go](../../cmd/compare/main.go)
+- cmd/compare (retired with #65 phase 2; the legacy line retains its copy)
 - [internal/plugins/registry.go](../../internal/plugin/registry.go)

@@ -35,10 +35,12 @@ var manifestEnvName = regexp.MustCompile(`(?m)^\s*-\s*name:\s*([A-Z][A-Z0-9_]*)\
 func TestDocsQuickstartEnvNamesAreBound(t *testing.T) {
 	bound := boundEnvNamesForDocs(t)
 	raw := readDocsFile(t, "quickstart.md")
-	// Floor: the page's `.env` block, the Kruize opt-in note and the
+	// Floor: the page's `.env` block, the plugin allowlist note and the
 	// troubleshooting row carry at least this many ROS_/DB_ names. A page
 	// whose sections moved must fail here, not pass with one stray token.
-	checkEnvTokens(t, "docs-site/quickstart.md", string(raw), bound, 5)
+	// #65 phase 2: the poller skip notes (two ROS_ENABLED_PLUGINS tokens)
+	// went with the recommendation-poller deployment; the floor follows.
+	checkEnvTokens(t, "docs-site/quickstart.md", string(raw), bound, 4)
 }
 
 // TestDocsPerfscaleManifestEnvNamesAreBound is the #1049 guard: every env name

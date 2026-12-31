@@ -15,7 +15,7 @@ If you are validating the native engine for the first time:
 3. **Ingest** NISE data (`--ros-ocp-info --write-monthly`) and run the [API smoke script](#2-verify-each-plugin-api-smoke).
 4. **Automated gate:** the cost-onprem-chart full suite (`NAMESPACE=cost-onprem ./scripts/run-pytest.sh --all --no-ui`; the suite has grown to ~900 selected tests). CI default without `--extended` is ~**88** tests. Numbers are point-in-time — see [step 3 of the QE workflow](#3-automated-tests-cost-onprem-chart) for the latest verified run.
 5. **Deeper coverage:** [IQE integration tests](#4-iqe-integration-tests-iqe-ros-ocp-plugin) and Bruno collections in `costmgmt-api-cheatsheet`.
-6. **Compare vs Kruize locally:** [Kruize vs Native comparison CLI](#kruize-vs-native-comparison-cli) — run the same nise CSV through both engines and get a side-by-side `comparison.csv`.
+6. **Compare vs Kruize locally:** the comparison CLI lived at `cmd/compare/` until the Kruize removal (#65 phase 2) — the legacy line ([`RedHatInsights/ros-ocp-backend`](https://github.com/RedHatInsights/ros-ocp-backend)) retains it.
 
 **No recommendations while everything looks green?** Confirm the operator reconciled before debugging the engine: `oc get costmanagementmetricsconfig -n <operator-ns> costmanagementmetricscfg -o json | jq .status`. An empty `.status` is an operator problem, not an engine one — see [Operator looks green but nothing uploads](#operator-looks-green-but-nothing-uploads).
 
@@ -80,7 +80,7 @@ See also: [Native migration guide](../architecture/native-migration.md), [Featur
 | **Kruize API compatibility** | Same paths and JSON nesting as Kruize for koku-ui | Detail `recommendation_terms`, `format` fields, usage plots |
 | **Data pipeline** | Kafka → S3 CSV download → digest → recommend | Listener + processor logs, `meta.count` |
 | **Performance** | Latency, memory, DB query time under load | Prometheus, `hey`/`k6`, processor duration logs |
-| **Regression** | Native vs Kruize where both can run (legacy env only) | [Comparison CLI](#kruize-vs-native-comparison-cli), side-by-side API diff, known diffs doc |
+| **Regression** | Native vs Kruize comparison (legacy line only) | The legacy repo's comparison CLI; representative deltas feed the ADR-0362 cutover comms note |
 
 #### Native plugins (all must be in scope)
 
@@ -595,7 +595,7 @@ This path uses **separate** `db-ros` on port **15432** and Kafka on **29092** �
 
 ## Testing in Kruize-equivalent mode
 
-To validate the native engine against Kruize output, run `ros-ocp-backend` with configuration restricted to match Kruize's feature set. Use this mode for apples-to-apples A/B comparison before cutover (see also [Regression testing (native vs Kruize)](#regression-testing-native-vs-kruize)). For a **local side-by-side spreadsheet** without deploying two full stacks, use the [Kruize vs Native comparison CLI](#kruize-vs-native-comparison-cli).
+To validate the native engine against Kruize output, run `ros-ocp-backend` with configuration restricted to match Kruize's feature set. Use this mode for apples-to-apples A/B comparison before cutover. The side-by-side comparison CLI now lives on the legacy line ([`RedHatInsights/ros-ocp-backend`](https://github.com/RedHatInsights/ros-ocp-backend)) — removed here with the Kruize integration (#65 phase 2).
 
 ### Environment variables
 
@@ -1733,265 +1733,6 @@ Watch API pod/container CPU, `ROS_DB_MAX_CONNS`, and p95 latency. Flush Valkey i
 
 ---
 
-## Regression testing (native vs Kruize)
-
-For environments still running Kruize, compare outputs before cutover. **Production validation should be native-only** (`ROS_DISABLED_PLUGINS=kruize`).
-
-### Kruize vs Native comparison CLI
-
-`ros-ocp-backend` includes a self-contained CLI at `cmd/compare/` that runs the **same nise-generated OpenShift utilization data** through both the native Go engine and Kruize, then writes a side-by-side `comparison.csv` with percentage differences. Use it for local algorithm validation without standing up two full ROS deployments.
-
-The tool uses [testcontainers-go](https://golang.testcontainers.org/) to spin up isolated Docker containers automatically — you only need Docker running locally.
-
-#### Architecture
-
-```mermaid
-flowchart TD
-    nise["nise report ocp --ros-ocp-info"] --> rosCSV["ROS CSV (operator format)"]
-    rosCSV --> filter["Column Filter (subset selection)"]
-    filter --> filteredCSV["Filtered CSV (operator column names)"]
-    rosCSV --> kruizeAdapter["Kruize Payload Builder"]
-
-    filteredCSV --> nativeEngine["Native Go Engine"]
-    kruizeAdapter --> kruizeAPI["Kruize HTTP API"]
-
-    subgraph testcontainers [Testcontainers]
-        pg1["PostgreSQL (native)"]
-        pg2["PostgreSQL (Kruize)"]
-        kruize["Kruize Container"]
-    end
-
-    nativeEngine --> pg1
-    kruizeAPI --> kruize
-    kruize --> pg2
-
-    nativeEngine --> nativeRecs["Native Recommendations"]
-    kruizeAPI --> kruizeRecs["Kruize Recommendations"]
-
-    nativeRecs --> compare["Comparison Generator"]
-    kruizeRecs --> compare
-
-    nativeEngine --> serverMIG["Server MIG writer<br/>(PersistGPUMIGRecommendationSets)"]
-    rosCSV --> cliMIG["CLI MIG writer<br/>(robne GPU path on the same CSV)"]
-    serverMIG --> gpuTable["gpu_mig_recommendation_sets"]
-    cliMIG --> gpuTable
-    gpuTable --> compare
-    compare --> spreadsheet["comparison.csv"]
-```
-
-Both engines receive the same input data but run in fully isolated containers. Total runtime is about **2 minutes** (dominated by Kruize Java startup and metric upload).
-
-**GPU/MIG is a server-vs-CLI check, not native-vs-Kruize.** Kruize has no MIG
-model, so the harness compares the two native writers that exist: the server path
-(`PersistGPUMIGRecommendationSets`, which re-queries the ingested GPU digests) and
-the CLI path (`robne`'s in-memory `librobne/csv` + `librobne/gpu` flow writing
-through `pgrec.WriteGPURecs`). The CLI side is written under a separate cluster
-UUID so both sides are readable in one run. Any row that does not pair on
-`(namespace, workload, workload_type, container, term)`, or pairs with different
-MIG fields, is reported and makes the CLI exit non-zero.
-
-#### Prerequisites
-
-**1. Build the Kruize Docker image**
-
-```bash
-cd ~/dev/koku/autotune
-./build.sh -i kruize:local
-```
-
-First build takes ~5–10 minutes; subsequent builds use the Docker cache.
-
-**2. Generate test data with nise**
-
-```bash
-mkdir -p /tmp/nise-comparison/output
-
-cd ~/dev/koku/nise
-.venv/bin/nise report ocp \
-  --static-report-file /tmp/nise-comparison/cluster1.yml \
-  --ocp-cluster-id comparison-cluster-1 \
-  --ros-ocp-info \
-  --insights-upload /tmp/nise-comparison/output \
-  --daily-reports
-```
-
-The tool needs the `*_openshift_report.6.csv` file (container-level metrics) from the nise output.
-
-| Flag | Purpose |
-|------|---------|
-| `--ros-ocp-info` | Container-level data (not just pod-level) |
-| `--daily-reports` | One interval per 15-minute period |
-| `--insights-upload <dir>` | Writes output to a directory structure |
-
-Generate at least **15+ days** of 15-minute interval data so Kruize has enough history to produce recommendations.
-
-**3. Docker daemon running**
-
-The tool starts three containers: PostgreSQL (native), PostgreSQL (Kruize), and `kruize:local`.
-
-#### Usage
-
-```bash
-cd ~/dev/koku/ros-ocp-backend
-
-go run ./cmd/compare/ <nise-ros-csv-path> [cluster-id] [org-id] [cluster-uuid]
-```
-
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `nise-ros-csv-path` | *(required)* | Path to the `*_openshift_report.6.csv` from nise |
-| `cluster-id` | `comparison-cluster-1` | Human-readable cluster identifier |
-| `org-id` | `org1234567` | Organization ID for tenant scoping |
-| `cluster-uuid` | `a1b2c3d4-e5f6-...` | UUID used in the database |
-
-**Example:**
-
-```bash
-go run ./cmd/compare/ \
-  /tmp/nise-comparison/output/comparison-cluster-1/20260301-20260401/*_openshift_report.6.csv \
-  comparison-cluster-1 \
-  org1234567
-```
-
-**Output:** `comparison.csv` in the current directory, plus a console summary with sample recommendations from each engine.
-
-#### Column selection (no renaming)
-
-Since Phase 4, the native engine's CSV parser accepts operator/nise column names
-directly — no renaming is needed. The compare tool's `transformNiseCSV` function
-selects a subset of columns from the nise CSV and passes them through unchanged
-(see [`cmd/compare/main.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/cmd/compare/main.go)).
-
-**Required columns** (validated by [`buildColumnIndex`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/librobne/csv/parse.go)):
-
-| Column | Notes |
-|--------|-------|
-| `interval_start` | ISO timestamp |
-| `interval_end` | ISO timestamp |
-| `namespace` | |
-| `workload` | Owner workload name |
-| `workload_type` | Deployment, StatefulSet, DeploymentConfig, etc. |
-| `container_name` | |
-| `pod` | |
-| `cpu_request_container_avg` | Cores (float) |
-| `cpu_usage_container_avg` | Cores (float) |
-| `memory_request_container_avg` | Bytes (float) |
-| `memory_usage_container_avg` | Bytes (float) |
-
-**Optional columns** (included by the compare tool when present in the source CSV):
-`cpu_limit_container_avg`, `memory_limit_container_avg`, `cpu_throttle_container_avg`,
-`memory_rss_usage_container_avg`, `oom_count`, plus GPU and replica columns supported
-by the native parser.
-
-**GPU columns** are passed through when the source carries them, using the operator
-names the native parser indexes: `node`, `gpu_uuid`, `accelerator_model_name`,
-`accelerator_profile_name`, `accelerator_frame_buffer_usage_{min,max,avg}`,
-`tensor_pipe_active_{min,max,avg}`, `dram_active_{min,max,avg}` and
-`sm_active_{min,max,avg}`. A source without them prints
-`No GPU columns in source CSV (accelerator_*)` and skips the MIG comparison instead
-of reporting "no MIG rows" as a recommendation defect.
-
-CPU values are fractional cores; memory values are bytes. The native engine converts
-internally to millicores and KiB via `CoreToMillicores` and `BytesToKiB`.
-
-#### Output format (`comparison.csv`)
-
-One row per (container, term, engine) combination:
-
-| Column | Description |
-|--------|-------------|
-| `cluster_id` | Cluster identifier |
-| `namespace`, `workload`, `workload_type`, `container` | Workload identity (the kind is part of it: two objects may share a namespace and name with different kinds) |
-| `term` | `short`, `medium`, or `long` |
-| `engine` | `cost` or `performance` |
-| `native_cpu_request_mc` | Native CPU request (millicores) |
-| `native_cpu_limit_mc` | Native CPU limit (millicores) |
-| `native_mem_request_kib` | Native memory request (KiB) |
-| `native_mem_limit_kib` | Native memory limit (KiB) |
-| `kruize_cpu_request_mc` | Kruize CPU request (millicores) |
-| `kruize_cpu_limit_mc` | Kruize CPU limit (millicores) |
-| `kruize_mem_request_kib` | Kruize memory request (KiB) |
-| `kruize_mem_limit_kib` | Kruize memory limit (KiB) |
-| `cpu_request_diff_pct` | `(native - kruize) / kruize * 100` |
-| `mem_request_diff_pct` | `(native - kruize) / kruize * 100` |
-| `row_kind` | `container` (native vs Kruize) or `gpu_mig` (server vs CLI) |
-| `server_gpu_model`, `server_recommended_profile`, `server_current_profile`, `server_classification`, `server_confidence`, `server_workload_type` | Server-side MIG row (`gpu_mig` rows only) |
-| `cli_gpu_model`, `cli_recommended_profile`, `cli_current_profile`, `cli_classification`, `cli_confidence`, `cli_workload_type` | CLI-side MIG row (`gpu_mig` rows only) |
-| `mig_match` | `match`, `profile_mismatch`, `server_only`, or `cli_only` |
-
-Term names are normalized before joining: native uses `short`/`medium`/`long`; Kruize uses `short_term`/`medium_term`/`long_term`.
-Rows are joined on namespace, workload, workload type, container, term and engine — the kind is part of the workload identity, so a Deployment and a StatefulSet that share a namespace and name are compared separately.
-
-`gpu_mig` rows leave the container sizing columns empty (a `0` would read as a
-recommendation) and carry the two MIG sides instead. Any `gpu_mig` row whose
-`mig_match` is not `match` makes the CLI exit non-zero after writing
-`comparison.csv`, so the mismatched row stays inspectable. Savings, idle state and
-notification codes are cost/settings-dependent and are deliberately not part of
-the MIG comparison.
-
-#### Example results
-
-From a test run with 5 containers and 21 days of 15-minute data (10,080 rows):
-
-| Container | CPU request diff | Memory request diff | Pattern |
-|-----------|------------------|---------------------|---------|
-| frontend-abc12 | +5.9% to +7.5% | -1.3% to +0.3% | Very close; native slightly higher CPU |
-| backend-def34 | +5.1% to +5.4% | -4.3% to -3.0% | Native higher CPU, Kruize higher memory |
-| postgres-ghi56 | -0.7% to -0.9% | -16.1% to -15.3% | CPU identical; Kruize ~16% more memory |
-| prometheus-jkl78 | +1.9% to +2.2% | -15.8% to -16.8% | CPU close; Kruize ~16% more memory |
-| grafana-mno90 | -2.4% to +4.8% | -10.8% to -11.7% | Mixed CPU; Kruize ~11% more memory |
-
-**Takeaway:** CPU recommendations are generally within 0–7%. Memory diverges more — Kruize often recommends 10–16% more for memory-heavy workloads, likely due to different percentile calculations or safety margins.
-
-#### Troubleshooting
-
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| `kruize:local` image not found | Image not built | `cd ~/dev/koku/autotune && ./build.sh -i kruize:local` |
-| Kruize container exits with code 1 | Database connection failure | Check Docker network; ensure `kruize-compare-net` is created |
-| `updateResults` returns 400 | Metric payload format wrong | Verify nise CSV has `_sum`, `_avg`, `_min`, `_max` columns |
-| `no partition found` | Data dates outside partition range | Tool creates partitions for ±6/+3 months; check nise date range |
-| Native engine produces 0 recs | Insufficient data (< 1 day) | Generate at least 2+ days of 15-minute interval data |
-| Kruize produces 0 recs | Insufficient intervals | Generate 15+ days of data |
-| `GPU/MIG: GPU columns present but no MIG recommendation produced` | GPU rows exist but the model is not MIG-capable, or no term has `MinDataDays` of GPU history | Check `accelerator_model_name` against `librobne/gpu/gpu_catalog.yaml`; add days of data |
-| `GPU/MIG comparison found N mismatched row(s)` | The server and CLI writers diverged on the same CSV | Inspect the `gpu_mig` rows in `comparison.csv`; a lost `workload_type` shows as `server_only` + `cli_only` |
-
-#### Key files
-
-| File | Purpose |
-|------|---------|
-| `cmd/compare/main.go` | Comparison CLI tool |
-| `resource_optimization_openshift.json` | Kruize performance profile |
-| `migrations/` | Database schema (applied to native PostgreSQL) |
-
----
-
-| Aspect | Kruize (legacy) | Native | QE action |
-|--------|-----------------|--------|-----------|
-| Wait time | Up to `KRUIZE_WAIT_TIME` (hours) | Seconds–minutes inline | Native must not require poller |
-| Detail shape | Nested JSON in `recommendation_sets` | `DetailResponse` builder | Byte-compare key paths, not full blob |
-| Usage plots | Pre-computed | Digest percentiles at query time | Visual compare in UI |
-| GPU / node / PVC / quota / VM | Not available | Full plugins | New coverage only on native |
-| Notification codes | Smaller set | 89 codes | Expect new codes; UI must tolerate unknown codes |
-| Savings | Limited | Masu `effective_rates` | Enable `KOKU_MASU_URL` for parity tests |
-| `monitoring_start_time` | In Kruize JSON | Derived from digests | May differ by hours; document delta |
-
-### Side-by-side procedure (legacy lab only)
-
-For local development, prefer the [Kruize vs Native comparison CLI](#kruize-vs-native-comparison-cli) above. Use this full-stack procedure only when validating against deployed Kruize and native ROS services in a lab cluster:
-
-1. Ingest same tarball with `ROS_ENABLED_PLUGINS=kruize` (poller + Kruize pod running).
-2. Record container detail JSON for sample workload ID.
-3. Re-ingest with `ROS_DISABLED_PLUGINS=kruize` and native plugins.
-4. Diff: `recommendation_terms.*.recommendation_engines.cost.config.requests` (allow ±10% sizing tolerance).
-5. File known deltas in test report (percentile changes, OOM bump, idle detection).
-
-### Migration path
-
-Follow [Native migration guide](../architecture/native-migration.md): enable native plugins → verify P0/P1 checklist → disable Kruize → optional cleanup of `workload_metrics` via retention.
-
----
-
 ## End-to-end with koku-ui
 
 Validate that the **Optimizations** experience works against native engine data, not only curl/Bruno.
@@ -2462,8 +2203,6 @@ Defaults are from `internal/config/config.go` (Viper). Set on **both API and pro
 See [Configuration](../configuration.md) and [Configurability](../architecture/configurability.md) for full `ROS_CONTAINER_*`, `ROS_GPU_*`, `ROS_NODE_*`, `ROS_PVC_*`, `ROS_SNAPSHOT_*`, `ROS_IDLE_*`, and dynamic `ROS_TERMS_<PLUGIN>_<TERM>_*` keys.
 
 **Koku-side ROS shipping (not ros-ocp-backend):** `DISABLE_ROS_MSG`, `S3_ROS_ACCESS_KEY`, `S3_ROS_SECRET`, `S3_ROS_ENDPOINT`, `S3_ROS_BUCKET_NAME`, `S3_ROS_REGION`.
-
-**Kruize legacy (only if `ROS_ENABLED_PLUGINS=kruize`):** `KRUIZE_URL`, `KRUIZE_WAIT_TIME`, `RECOMMENDATION_POLL_INTERVAL_HOURS`.
 
 ---
 

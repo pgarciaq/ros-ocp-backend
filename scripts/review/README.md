@@ -123,7 +123,7 @@ never mapped, and a claim that moves from one issue to another.
 Recorded here and in the tracker, not silently applied:
 
 1. **S38 exists.** Build, CI and tooling files changed in the range and the
-   plan's slices did not cover them. S38 covers `cmd/compare`, `cmd/newplugin`,
+   plan's slices did not cover them. S38 covers `cmd/newplugin`,
    `cmd/bench` and the root command files; S37 keeps build/CI/docs tooling.
 2. **koku-ui needed 8 slices, not 5.** `apps/koku-ui-ros/src` alone is 38,708
    changed lines, so the optimizations surface split into tables (K2),

@@ -61,12 +61,6 @@ objects:
         env:
           - name: CLOWDER_ENABLED
             value: ${CLOWDER_ENABLED}
-          - name: KRUIZE_HOST
-            value: ${KRUIZE_HOST}
-          - name: KRUIZE_PORT
-            value: ${KRUIZE_PORT}
-          - name: KRUIZE_WAIT_TIME
-            value: ${KRUIZE_WAIT_TIME}
           - name: SSL_CERT_DIR
             value: ${SSL_CERT_DIR}
           - name: SERVICE_NAME
@@ -77,67 +71,6 @@ objects:
             value: ${LOG_LEVEL}
           - name: DISABLE_NAMESPACE_RECOMMENDATION
             value: "${DISABLE_NAMESPACE_RECOMMENDATION}"
-          - name: UPDATE_KRUIZE_PERF_PROFILE
-            value: "${UPDATE_KRUIZE_PERF_PROFILE}"
-    - name: recommendation-poller
-      replicas: ${{POLLER_REPLICA_COUNT}}
-      podSpec:
-        image: ${IMAGE}:${IMAGE_TAG}
-        command: ["sh"]
-        args: ["-c", "./rosocp db migrate up && ./rosocp start recommendation-poller"]
-        resources:
-          requests:
-            cpu: ${CPU_REQUEST_ROSOCP}
-            memory: ${MEMORY_REQUEST_ROSOCP}
-          limits:
-            cpu: ${CPU_LIMIT_ROSOCP}
-            memory: ${MEMORY_LIMIT_ROSOCP}
-        livenessProbe:
-          failureThreshold: 3
-          httpGet:
-            path: /status
-            port: 9000
-            scheme: HTTP
-          initialDelaySeconds: 30
-          periodSeconds: 10
-          successThreshold: 1
-          timeoutSeconds: 3
-        readinessProbe:
-          httpGet:
-            path: /readyz
-            port: 9000
-            scheme: HTTP
-          initialDelaySeconds: 3
-          periodSeconds: 10
-          successThreshold: 1
-          failureThreshold: 3
-          timeoutSeconds: 3
-        startupProbe:
-          httpGet:
-            path: /readyz
-            port: 9000
-            scheme: HTTP
-          failureThreshold: 24
-          periodSeconds: 5
-          successThreshold: 1
-          timeoutSeconds: 3
-        env:
-          - name: CLOWDER_ENABLED
-            value: ${CLOWDER_ENABLED}
-          - name: KRUIZE_HOST
-            value: ${KRUIZE_HOST}
-          - name: KRUIZE_PORT
-            value: ${KRUIZE_PORT}
-          - name: KRUIZE_WAIT_TIME
-            value: ${KRUIZE_WAIT_TIME}
-          - name: SSL_CERT_DIR
-            value: ${SSL_CERT_DIR}
-          - name: SERVICE_NAME
-            value: "rosocp-recommendation-poller"
-          - name: CW_LOG_STREAM_NAME
-            value: "rosocp-backend"
-          - name: LOG_LEVEL
-            value: ${RECOMMENDATION_POLLER_LOG_LEVEL}
     - name: api
       replicas: ${{API_REPLICA_COUNT}}
       webServices:
@@ -227,10 +160,6 @@ objects:
             value: "rosocp-housekeeper"
           - name: LOG_LEVEL
             value: ${LOG_LEVEL}
-          - name: KRUIZE_HOST
-            value: ${KRUIZE_HOST}
-          - name: KRUIZE_PORT
-            value: ${KRUIZE_PORT}
 
     jobs:
       - name: delete-rosocp-partitions
@@ -260,8 +189,6 @@ objects:
     kafkaTopics:
       - topicName: hccm.ros.events
         partitions: 1
-      - topicName: rosocp.kruize.recommendations
-        partitions: 1
       - topicName: platform.sources.event-stream
         partitions: 1
     testing:
@@ -274,9 +201,6 @@ parameters:
 - description: Replica count for processor pod
   name: PROCESSOR_REPLICA_COUNT
   value: "1"
-- description: Replica count for recommendation-poller pod
-  name: POLLER_REPLICA_COUNT
-  value: "1"
 - description: Image NAME
   name: IMAGE
   required: true
@@ -284,14 +208,6 @@ parameters:
 - description: Image tag
   name: IMAGE_TAG
   required: true
-- description: Kruize server host
-  name: KRUIZE_HOST
-  required: true
-  value: "kruize-recommendations"
-- description: Kruize server port
-  name: KRUIZE_PORT
-  required: true
-  value: "10000"
 - description: Initial cpu request.
   displayName: CPU Request
   name: CPU_REQUEST_ROSOCP
@@ -326,21 +242,13 @@ parameters:
 - description: Replica count for recommender pod
   name: HOUSEKEEPER_REPLICA_COUNT
   value: "1"
-- description: Time to wait before hitting listRecommendation API
-  name: KRUIZE_WAIT_TIME
-  value: "120"
 - description: Enable the RBAC
   name: RBAC_ENABLE
   value: "true"
 - name: LOG_LEVEL
   value: 'INFO'
-- name: RECOMMENDATION_POLLER_LOG_LEVEL
-  value: 'INFO'
 - description: "Deprecated: not read by this service. Namespace recommendations are on by default; use ROS_DISABLED_PLUGINS=namespace to stop them."
   name: DISABLE_NAMESPACE_RECOMMENDATION
-  value: "false"
-- description: Update Kruize performance profile flag
-  name: UPDATE_KRUIZE_PERF_PROFILE
   value: "false"
 - name: PARTITION_DELETE_INTERVAL
   value: "0 0 */15 * *" # Runs at 12:00 AM, every 15 days.

@@ -14,7 +14,6 @@
 #   * koku-ui needed 8 slices, not 5: apps/koku-ui-ros/src alone is 38,708
 #     changed lines, so "optimizations routes" split into tables, breakdowns
 #     and quality/settings, plus the remaining src tree.
-
 S29	ros-ocp-backend	openapi.json
 S04	ros-ocp-backend	internal/api/openapi*
 S04	ros-ocp-backend	internal/api/*openapi*
@@ -130,7 +129,6 @@ S27	ros-ocp-backend	internal/integration/*
 S27	ros-ocp-backend	internal/logging/*
 S27	ros-ocp-backend	internal/asyncjobs/*
 S27	ros-ocp-backend	internal/fleetsummary/*
-S38	ros-ocp-backend	cmd/compare/*
 S38	ros-ocp-backend	cmd/newplugin/*
 S38	ros-ocp-backend	cmd/bench/*
 S38	ros-ocp-backend	cmd/*.go
@@ -185,7 +183,6 @@ S35	ros-ocp-backend	docs/testing/*
 S35	ros-ocp-backend	docs/agents/*
 S35	ros-ocp-backend	docs/*
 S36	ros-ocp-backend	dashboards/*
-
 K8	koku-ui	apps/koku-ui-ros/fec.modules.js
 K8	koku-ui	apps/koku-ui-ros/webpack-onprem.config.ts
 K8	koku-ui	apps/koku-ui-ros/deploy/*

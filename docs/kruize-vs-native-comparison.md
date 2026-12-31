@@ -131,8 +131,8 @@ Total runtime: ~2 minutes (dominated by Kruize's Java startup and the metric upl
 
 Since Phase 4, the native engine's CSV parser accepts operator/nise column names
 directly — no renaming is needed. The compare tool's `transformNiseCSV` function
-selects a subset of columns from the nise CSV and passes them through unchanged
-(see [`cmd/compare/main.go`](../cmd/compare/main.go)).
+selected a subset of columns from the nise CSV and passed them through unchanged
+(the comparison CLI is retired with #65 phase 2; the legacy line retains it).
 
 **Required columns** (validated by [`buildColumnIndex`](../internal/ingestion/csvparser.go)):
 
@@ -162,7 +162,8 @@ engine's `CoreToMillicores` and `BytesToKiB` handle conversion internally.
 
 The tool drives Kruize through its full HTTP API lifecycle:
 
-1. `POST /createPerformanceProfile` with [`resource_optimization_openshift.json`](../resource_optimization_openshift.json)
+1. `POST /createPerformanceProfile` with the Kruize performance profile JSON
+   (`resource_optimization_openshift.json`, removed with the Kruize integration)
 2. `POST /createExperiment` — one experiment per workload (namespace + workload name)
 3. `POST /updateResults` — one request per 15-minute interval per workload, using
    Kruize's nested metric format (`cpuRequest`, `cpuUsage`, `memoryUsage`, etc.)
@@ -233,11 +234,10 @@ percentile calculations or safety margins in the two algorithms.
 
 | File | Purpose |
 |---|---|
-| [`cmd/compare/main.go`](../cmd/compare/main.go) | The comparison CLI tool (~1000 lines) |
-| [`internal/ingestion/`](../internal/ingestion/) | CSV parsing, digest pipeline (native) |
-| [`internal/engine/`](../internal/engine/) | Recommendation algorithms (native) |
+| `internal/ingestion/` | CSV parsing, digest pipeline (native) |
+| `internal/engine/` | Recommendation algorithms (native) |
 | [`internal/types/kruizePayload/`](../internal/types/kruizePayload/) | Kruize API payload types |
-| [`resource_optimization_openshift.json`](../resource_optimization_openshift.json) | Kruize performance profile |
+| Kruize performance profile JSON (`resource_optimization_openshift.json`, removed with the Kruize integration) | Kruize performance profile |
 | [`migrations/`](../migrations/) | Database schema (applied to native PostgreSQL) |
 
 ## Troubleshooting

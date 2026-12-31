@@ -258,7 +258,6 @@ var (
 	ThresholdToBasisPoints                       = gpu.ThresholdToBasisPoints
 	RatioToBasisPoints                           = fixedpoint.RatioToBasisPoints
 	PersistGPUMIGRecommendationSets              = gpu.PersistGPUMIGRecommendationSets
-	PersistGPUMIGRecommendationSetsAt            = gpu.PersistGPUMIGRecommendationSetsAt
 	QueryGPURecommendationsForContainers         = gpu.QueryGPURecommendationsForContainers
 	LoadPersistedGPUSavings                      = gpu.LoadPersistedGPUSavings
 	LoadPersistedGPUTimeslicingCrossRefs         = gpu.LoadPersistedGPUTimeslicingCrossRefs

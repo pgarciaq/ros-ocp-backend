@@ -148,7 +148,7 @@ curation folded each into a surviving record, which names the former number
 | [0136](0136-operational-runbooks-adversarial-review.md) | Operational runbooks + adversarial review governance loop (incorporates former ADR-0286) | Deployment / Ops | 12 | Accepted |
 | [0137](0137-migration-lint-concurrently-template.md) | Use migration lint + CONCURRENTLY job template for large-table indexes | Deployment / Ops | 12 | Accepted |
 | [0138](0138-mkdocs-public-site-separate.md) | Use MkDocs public site separate from internal docs | Deployment / Ops | 12 | Accepted |
-| [0140](0140-kruize-vs-native-comparison-tool.md) | Use Kruize vs Native comparison tool for algorithm validation | Testing | 1–12 | Accepted |
+| [0140](0140-kruize-vs-native-comparison-tool.md) | Use Kruize vs Native comparison tool for algorithm validation | Testing | 1–12 | Retired |
 | [0142](0142-csv-contract-test-operator-columns.md) | Use CSV contract test tied to operator column headers (incorporates former ADR-0097) | Testing | 1–12 | Accepted |
 | [0143](0143-dry-run-sql-org-id-assertion.md) | Use dry-run SQL tests asserting org_id on detail queries | Testing | 12 | Accepted |
 | [0144](0144-colocated-domain-tests.md) | Keep domain tests colocated; add wiring tests per plugin extraction | Testing | 12 | Accepted |

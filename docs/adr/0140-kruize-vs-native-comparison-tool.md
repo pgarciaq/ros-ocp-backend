@@ -2,7 +2,13 @@
 
 ## Status
 
-Accepted
+Retired
+
+> Retired with #65 phase 2 (2026-12-31): the comparison CLI was removed with the
+> Kruize integration — this line cannot run Kruize, so there is nothing to
+> compare against. The legacy line (`RedHatInsights/ros-ocp-backend`) retains its
+> copy; representative native-vs-Kruize deltas for the cutover comms note
+> (ADR-0362) come from there.
 
 ## Context
 
