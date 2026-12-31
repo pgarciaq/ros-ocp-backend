@@ -20,6 +20,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/kafka"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
+	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 	"github.com/redhatinsights/ros-ocp-backend/internal/types"
 	"github.com/redhatinsights/ros-ocp-backend/internal/utils/kruize"
 	"github.com/redhatinsights/ros-ocp-backend/internal/utils/sources"
@@ -124,20 +125,45 @@ type clusterAnalyticsCleanup func(db *gorm.DB, orgID, clusterUUID string) error
 // because the workloads rows were already gone. The names are therefore staged
 // durably before the cleanup and read back after it (#1183): the staged rows, not
 // the input slice, are what the delete loop consumes.
+//
+// #65 prep: the whole Kruize leg is gated on plugin enablement. EnabledFor
+// defaults kruize to disabled, yet this leg used to run unconditionally: every
+// native-only destroy with experiment names staged rows, attempted a real
+// DELETE against the default http://localhost:8080 Kruize URL, and let a
+// staging failure abort the analytics cleanup itself. The gate covers the whole
+// leg, not just the delete loop, because:
+//   - gating only the deletes would still Clear the staged rows, destroying
+//     the only durable record without deleting anything;
+//   - a staging failure must not abort the analytics cleanup in a native-only
+//     deployment;
+//   - no delete may be attempted while kruize is disabled;
+//   - pre-existing staged rows stay untouched: the cluster row is deleted
+//     after this cleanup, so replays cannot reach them — they are orphaned
+//     until Phase 2 drops the table (owner ruling 2026-12-31).
 func cleanupDestroyedCluster(db *gorm.DB, orgID, clusterUUID string, clusterID uint, cleanup clusterAnalyticsCleanup, deleteExperiment func(string)) error {
-	workloads, err := model.GetWorkloadsByClusterID(clusterID)
-	if err != nil {
-		return fmt.Errorf("unable to get workloads for cluster: %w", err)
+	kruizeOn := plugin.EnabledFor(plugin.KruizePluginName)
+	if !kruizeOn {
+		logging.ForOrg(orgID, clusterUUID).Info(
+			"kruize plugin disabled; skipping experiment deletions for destroyed source")
 	}
-	names := make([]string, 0, len(workloads))
-	for _, workload := range workloads {
-		names = append(names, workload.ExperimentName)
-	}
-	if err := model.StageKruizeExperimentDeletions(db, orgID, clusterUUID, names); err != nil {
-		return fmt.Errorf("unable to stage Kruize experiment deletions: %w", err)
+	if kruizeOn {
+		workloads, err := model.GetWorkloadsByClusterID(clusterID)
+		if err != nil {
+			return fmt.Errorf("unable to get workloads for cluster: %w", err)
+		}
+		names := make([]string, 0, len(workloads))
+		for _, workload := range workloads {
+			names = append(names, workload.ExperimentName)
+		}
+		if err := model.StageKruizeExperimentDeletions(db, orgID, clusterUUID, names); err != nil {
+			return fmt.Errorf("unable to stage Kruize experiment deletions: %w", err)
+		}
 	}
 	if err := cleanup(db, orgID, clusterUUID); err != nil {
 		return fmt.Errorf("analytics cleanup failed: %w", err)
+	}
+	if !kruizeOn {
+		return nil
 	}
 	// Read back rather than reuse `names`: on a replay after a partial attempt
 	// the workloads rows are gone, so this is the only place the experiments

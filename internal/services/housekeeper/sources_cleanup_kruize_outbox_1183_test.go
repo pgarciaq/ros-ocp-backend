@@ -10,7 +10,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 )
 
 // createKruizeDeletionStagingTable mirrors migrations/000241 for the sqlite
@@ -64,6 +66,15 @@ func stagedExperimentNames(t *testing.T, db *gorm.DB, orgID, clusterUUID string)
 // the experiments stayed in Kruize forever. Staging the names before the cleanup
 // is what makes the replay able to finish the deletes.
 func TestCleanupDestroyedCluster_ReplayDeletesExperimentsWhoseWorkloadsAreGone_1183(t *testing.T) {
+	// The Kruize leg is gated on plugin enablement (#65 prep); without this
+	// pin the test would silently skip the leg it exists to measure.
+	t.Setenv("ROS_ENABLED_PLUGINS", "kruize")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	config.ResetForTest()
+	_ = config.GetConfig()
+	require.True(t, plugin.EnabledFor(plugin.KruizePluginName),
+		"fixture precondition: the kruize leg must be enabled for this test to mean anything")
+
 	db := newKruizeCleanupFixture(t)
 	const (
 		orgID       = "org-1183"
@@ -125,6 +136,15 @@ func TestCleanupDestroyedCluster_ReplayDeletesExperimentsWhoseWorkloadsAreGone_1
 // event is replayed when the handler returns an error, so failing closed loses
 // nothing.
 func TestCleanupDestroyedCluster_StageFailureRunsNoCleanup_1183(t *testing.T) {
+	// The Kruize leg is gated on plugin enablement (#65 prep); without this
+	// pin the test would never reach the staging step it exists to measure.
+	t.Setenv("ROS_ENABLED_PLUGINS", "kruize")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	config.ResetForTest()
+	_ = config.GetConfig()
+	require.True(t, plugin.EnabledFor(plugin.KruizePluginName),
+		"fixture precondition: the kruize leg must be enabled for this test to mean anything")
+
 	origDB := database.DB
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
