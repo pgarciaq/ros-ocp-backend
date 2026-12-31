@@ -30,22 +30,20 @@ const defaultDBConnectTimeoutSecs = 10
 
 type Config struct {
 	// Application config
-	ServiceName                     string `mapstructure:"SERVICE_NAME"`
-	LogFormatter                    string `mapstructure:"LogFormater"`
-	LogLevel                        string `mapstructure:"LOG_LEVEL"`
-	RecommendationPollIntervalHours int    `mapstructure:"RECOMMENDATION_POLL_INTERVAL_HOURS"`
-	DataRetentionPeriod             int    `mapstructure:"DATA_RETENTION_PERIOD"`
-	ReadHeaderTimeout               int    `mapstructure:"READ_HEADER_TIMEOUT"`
-	ReadTimeout                     int    `mapstructure:"ROS_API_READ_TIMEOUT"`
-	WriteTimeout                    int    `mapstructure:"ROS_API_WRITE_TIMEOUT"`
-	IdleTimeout                     int    `mapstructure:"ROS_API_IDLE_TIMEOUT"`
-	RecordLimitCSV                  int    `mapstructure:"RECORD_LIMIT_CSV"`
-	CSVStreamInterval               int    `mapstructure:"CSV_STREAM_INTERVAL"`
-	MaxCountPerQueryParam           int    `mapstructure:"MAXIMUM_COUNT_PER_QUERY_PARAM"`
-	UpdateKruizePerfProfile         bool   `mapstructure:"UPDATE_KRUIZE_PERF_PROFILE"`
-	APIMaxOffset                    int    `mapstructure:"ROS_API_MAX_OFFSET"`
-	Development                     bool   `mapstructure:"DEVELOPMENT"`
-	CORSAllowedOrigins              string `mapstructure:"ROS_CORS_ALLOWED_ORIGINS"`
+	ServiceName           string `mapstructure:"SERVICE_NAME"`
+	LogFormatter          string `mapstructure:"LogFormater"`
+	LogLevel              string `mapstructure:"LOG_LEVEL"`
+	DataRetentionPeriod   int    `mapstructure:"DATA_RETENTION_PERIOD"`
+	ReadHeaderTimeout     int    `mapstructure:"READ_HEADER_TIMEOUT"`
+	ReadTimeout           int    `mapstructure:"ROS_API_READ_TIMEOUT"`
+	WriteTimeout          int    `mapstructure:"ROS_API_WRITE_TIMEOUT"`
+	IdleTimeout           int    `mapstructure:"ROS_API_IDLE_TIMEOUT"`
+	RecordLimitCSV        int    `mapstructure:"RECORD_LIMIT_CSV"`
+	CSVStreamInterval     int    `mapstructure:"CSV_STREAM_INTERVAL"`
+	MaxCountPerQueryParam int    `mapstructure:"MAXIMUM_COUNT_PER_QUERY_PARAM"`
+	APIMaxOffset          int    `mapstructure:"ROS_API_MAX_OFFSET"`
+	Development           bool   `mapstructure:"DEVELOPMENT"`
+	CORSAllowedOrigins    string `mapstructure:"ROS_CORS_ALLOWED_ORIGINS"`
 
 	// Kafka config
 	KafkaBootstrapServers    string `mapstructure:"KAFKA_BOOTSTRAP_SERVERS"`
@@ -54,7 +52,6 @@ type Config struct {
 	KafkaMaxTransientRetries int    `mapstructure:"ROS_KAFKA_MAX_TRANSIENT_RETRIES"`
 	KafkaDLQTopic            string `mapstructure:"ROS_KAFKA_DLQ_TOPIC"`
 	UploadTopic              string `mapstructure:"UPLOAD_TOPIC"`
-	RecommendationTopic      string `mapstructure:"RECOMMENDATION_TOPIC"`
 	SourcesEventTopic        string `mapstructure:"SOURCES_EVENT_TOPIC"`
 	KafkaUsername            string
 	KafkaPassword            string
@@ -64,12 +61,6 @@ type Config struct {
 
 	// HTTP client config
 	GlobalHTTPClientTimeoutSecs int `mapstructure:"GLOBAL_HTTP_CLIENT_TIMEOUT_SECS"`
-
-	// Kruize config
-	KruizeUrl                       string `mapstructure:"KRUIZE_URL"`
-	KruizeWaitTime                  string `mapstructure:"KRUIZE_WAIT_TIME"`
-	KruizeMaxBulkChunkSize          int    `mapstructure:"KRUIZE_MAX_BULK_CHUNK_SIZE"`
-	KruizePerformanceProfileVersion string `mapstructure:"KRUIZE_PERFORMANCE_PROFILE_VERSION"`
 
 	// Database config
 	DBName     string
@@ -638,7 +629,6 @@ func initConfig() {
 		broker := c.Kafka.Brokers[0]
 		setDefault("KAFKA_BOOTSTRAP_SERVERS", strings.Join(clowder.KafkaServers, ","))
 		setDefault("UPLOAD_TOPIC", clowder.KafkaTopics["hccm.ros.events"].Name)
-		setDefault("RECOMMENDATION_TOPIC", clowder.KafkaTopics["rosocp.kruize.recommendations"].Name)
 		setDefault("SOURCES_EVENT_TOPIC", clowder.KafkaTopics["platform.sources.event-stream"].Name)
 
 		// Kafka SSL Config
@@ -698,7 +688,6 @@ func initConfig() {
 		// Kafka Config
 		setDefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092")
 		setDefault("UPLOAD_TOPIC", "hccm.ros.events")
-		setDefault("RECOMMENDATION_TOPIC", "rosocp.kruize.recommendations")
 		setDefault("SOURCES_EVENT_TOPIC", "platform.sources.event-stream")
 
 		// Kafka SASL/TLS config (env vars set by Helm chart when kafka.sasl is configured)
@@ -744,18 +733,11 @@ func initConfig() {
 	setDefault("SOURCES_API_PREFIX", "/api/sources/v3.1")
 	setDefault("SERVICE_NAME", "rosocp")
 	setDefault("API_PORT", "8000")
-	setDefault("KRUIZE_WAIT_TIME", "30")
-	setDefault("KRUIZE_MAX_BULK_CHUNK_SIZE", 100)
 	setDefault("KAFKA_CONSUMER_GROUP_ID", "ros-ocp")
 	setDefault("KAFKA_AUTO_COMMIT", false)
 	setDefault("ROS_KAFKA_MAX_TRANSIENT_RETRIES", 5)
 	setDefault("ROS_KAFKA_DLQ_TOPIC", "hccm.ros.events.dlq")
 	setDefault("LOG_LEVEL", "INFO")
-	setDefault("KRUIZE_HOST", "localhost")
-	setDefault("KRUIZE_PORT", "8080")
-	setDefault("KRUIZE_URL", fmt.Sprintf("http://%s:%s", viper.GetString("KRUIZE_HOST"), viper.GetString("KRUIZE_PORT")))
-	setDefault("KRUIZE_PERFORMANCE_PROFILE_VERSION", "v2.0")
-	setDefault("RECOMMENDATION_POLL_INTERVAL_HOURS", 24)
 	setDefault("DATA_RETENTION_PERIOD", 15)
 	setDefault("READ_HEADER_TIMEOUT", 15)
 	setDefault("ROS_API_READ_TIMEOUT", 60)
@@ -787,7 +769,6 @@ func initConfig() {
 	setDefault("ROS_HEALTHZ_MAX_GC_PAUSE_MS", 100)
 	setDefault("DEVELOPMENT", false)
 	setDefault("GLOBAL_HTTP_CLIENT_TIMEOUT_SECS", 30)
-	setDefault("UPDATE_KRUIZE_PERF_PROFILE", true)
 	setDefault("ROS_DB_MAX_CONNS", defaultDBMaxConns)
 	setDefault("ROS_DB_MIN_CONNS", 2)
 	setDefault("ROS_DB_MAX_CONN_LIFETIME", 30)

@@ -32,6 +32,7 @@ var docsSweepNotOurVariable = map[string]string{ //nolint:gosec // G101: env *na
 	"ROS_EXTRA_PATTERNS":        "Koku pipeline option that forwards operator CSVs (internal/utils comment)",
 	"ROS_RECOMMENDATION_ENGINE": "Negative claim: the page states this variable does not exist",
 	"ROS_SAMPLE_RETENTION_DAYS": "Removed in migration 000172; live pages describe the removal",
+	"KRUIZE_URL":                "plugin-reference/kruize.md advertises the legacy engine's endpoint; the page itself is P2 scope (removed with the kruize plugin) — #65 phase 2",
 }
 
 // docsSweepSourceEnv matches a literal env name read directly by Go code, e.g.

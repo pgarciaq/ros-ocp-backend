@@ -56,8 +56,14 @@ func TestMigrationRoundtrip(t *testing.T) {
 	// Step 2: Migrate down to version 25 (reverses everything above 25 —
 	// 26 through latest — on the EMPTY schema; populated downgrade
 	// behavior is covered by migration_down_populated_test.go).
+	// #65 phase 2: 241 is retired (its up/down files are deleted with the
+	// Kruize integration); the down walk Force-jumps from 242 to 240 — on
+	// this fresh chain nothing exists at 241 to undo, and a pre-existing
+	// orphan table is accepted by the owner ruling.
 	m, err = migrate.New("file://"+migrationsDir, connStr)
 	require.NoError(t, err)
+	require.NoError(t, m.Migrate(242))
+	require.NoError(t, m.Force(240))
 	require.NoError(t, m.Migrate(25))
 	srcErr, dbErr = m.Close()
 	require.NoError(t, srcErr)

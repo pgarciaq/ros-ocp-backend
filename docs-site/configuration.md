@@ -319,7 +319,6 @@ All production environment variables load through `internal/config/config.go` (V
 | `ROS_TERMS_<PLUGIN>_<TERM>_<FIELD>` | `config.EnvString` | Term window overrides (`WINDOW_DAYS`, `MIN_DATA_DAYS`, `DECAY_HALFLIFE_HOURS`) |
 | `ROS_CSV_*`, `KUBERNETES_*` | `CSV*`, `Kubernetes*` fields | CSV download limits and SSRF controls; tag sync TokenReview |
 | `ROS_API_MAX_OFFSET`, `DEVELOPMENT`, `ROS_LOG_POISON_PAYLOAD`, `ROS_HOUSEKEEPER_SHUTDOWN_GRACE_SECS` | Security / ops fields | Pagination cap, dev mode, poison log redaction, housekeeper shutdown |
-| `KRUIZE_HOST`, `KRUIZE_PORT`, `KRUIZE_URL` | Viper defaults | Kruize HTTP endpoint (URL defaults from host + port) |
 
 Example term override: `ROS_TERMS_CONTAINER_LONG_WINDOW_DAYS=45` locks the container long-term window.
 
@@ -378,21 +377,6 @@ Details: [Cost Integration — Savings recalculation](architecture/cost-integrat
 | `CW_LOG_STREAM_NAME` | `rosocp` | CloudWatch log stream (SaaS). |
 
 See [Monitoring](monitoring.md) for metrics tied to these settings.
-
----
-
-## Legacy Kruize
-
-Only relevant when running the Kruize recommendation poller or `ROS_ENABLED_PLUGINS=kruize`.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `KRUIZE_URL` | `http://localhost:8080` | Kruize HTTP endpoint (built from host/port when unset). |
-| `KRUIZE_HOST` | `localhost` | Kruize hostname. |
-| `KRUIZE_PORT` | `8080` | Kruize port. |
-| `KRUIZE_WAIT_TIME` | `30` | Wait time for experiment results (seconds). |
-| `KRUIZE_MAX_BULK_CHUNK_SIZE` | `100` | Bulk experiment chunk size. |
-| `RECOMMENDATION_POLL_INTERVAL_HOURS` | `24` | Poller interval (hours). |
 
 ---
 

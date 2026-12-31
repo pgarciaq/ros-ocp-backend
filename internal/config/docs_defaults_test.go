@@ -185,8 +185,10 @@ func TestDocsDefaultsMatchCode(t *testing.T) {
 	// Floor: the three reference pages carry well over 200 comparable literal
 	// defaults. A parser that stops matching must fail here instead of passing
 	// with nothing to check.
-	if compared < 240 {
-		t.Fatalf("compared %d documented default(s); expected at least 240 — the row parser or the pages moved", compared)
+	// #65 phase 2: the Kruize/poller tables went with the integration; the
+	// floor follows the surviving rows.
+	if compared < 235 {
+		t.Fatalf("compared %d documented default(s); expected at least 235 — the row parser or the pages moved", compared)
 	}
 	// Floor for the prose claims: the reference pages state the max lookback
 	// and the quota thresholds this way. Zero would mean the prose half of the

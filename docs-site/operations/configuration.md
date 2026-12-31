@@ -160,24 +160,7 @@ See **Performance Tuning** for `ROS_RESHIP_CONCURRENCY`.
 
 ---
 
-## Kruize (Legacy)
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `KRUIZE_URL` | `http://localhost:8080` | Kruize HTTP endpoint (defaults from host/port when unset). |
-| `KRUIZE_HOST` | `localhost` | Kruize hostname (used to build default `KRUIZE_URL`). |
-| `KRUIZE_PORT` | `8080` | Kruize port (used to build default `KRUIZE_URL`). |
-| `KRUIZE_WAIT_TIME` | `30` | Seconds to wait for Kruize experiment results. |
-| `KRUIZE_MAX_BULK_CHUNK_SIZE` | `100` | Max experiments per bulk API call. |
-| `KRUIZE_PERFORMANCE_PROFILE_VERSION` | `v2.0` | Performance profile version sent to Kruize. |
-
-> **Deployment requirement (#65 prep):** the Kruize experiment-deletion cleanup
-> runs in the **Sources listener** (`rosocp start housekeeper --sources`)
-> process, which reads its own plugin allowlist. A deployment that still
-> uses Kruize must set `ROS_ENABLED_PLUGINS` to `kruize` on that process too —
-> enabling it on the processor alone leaves the listener native-only, and
-> destroyed sources' experiments are then not deleted (staged rows orphan;
-> replays cannot recover the names once the cluster record is gone).
+## Feature Flags and Plugins
 
 ---
 
@@ -401,8 +384,6 @@ Per-plugin term overrides use dynamic keys (`ROS_TERMS_<PLUGIN>_<TERM>_<FIELD>`)
 Plugin fields: `EnabledPlugins` (`ROS_ENABLED_PLUGINS`), `DisabledPlugins` (`ROS_DISABLED_PLUGINS`).
 CSV download: `CSVMaxBodyBytes`, `CSVDownloadTimeoutSecs`, `CSVAllowedHosts`.
 Kubernetes tag sync auth: `KubernetesSATokenPath`, `KubernetesTokenReviewURL`.
-
-`KRUIZE_HOST` and `KRUIZE_PORT` are viper-only keys used to build the default `KRUIZE_URL`.
 
 ---
 

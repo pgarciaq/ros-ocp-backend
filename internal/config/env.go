@@ -19,8 +19,8 @@ var envAliasNames []string
 // AutomaticEnv (enabled in initViper, with no env prefix or key replacer) reads
 // an env variable named exactly like the key, so a key with a default is a
 // spelling the config layer honors even when no struct field or BindEnv alias
-// mentions it. Recording them is how the docs guards see KRUIZE_HOST/PORT and
-// the rest of the default-only keys (#1057).
+// mentions it. Recording them is how the docs guards see the default-only
+// keys (#1057).
 var envDefaultNames []string
 
 // envDefaultValues holds the registered default for each key. A docs guard

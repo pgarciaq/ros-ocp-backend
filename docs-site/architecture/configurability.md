@@ -348,17 +348,11 @@ Process, database, Kafka, HTTP, plugins, and operational toggles. **No Settings 
 | Kafka consumer group <br><em>Processor consumer group for partition balance; **new id reprocesses offsets**.</em> | `ros-ocp` | `KAFKA_CONSUMER_GROUP_ID` | — | — | No |
 | Kafka auto-commit <br><em>`false` commits after successful processing (recommended). `true` risks loss on crash.</em> | false | `KAFKA_AUTO_COMMIT` | — | — | No |
 | Upload topic <br><em>Incoming OCP usage topic (`hccm.ros.events` on-prem).</em> | `hccm.ros.events` | `UPLOAD_TOPIC` | — | — | No |
-| Recommendation topic (Kruize) <br><em>Legacy Kruize topic; unused on native-only deployments.</em> | `rosocp.kruize.recommendations` | `RECOMMENDATION_TOPIC` | — | — | No |
 | Sources event topic <br><em>Platform Sources lifecycle stream for provider sync.</em> | `platform.sources.event-stream` | `SOURCES_EVENT_TOPIC` | — | — | No |
 | Parallel Kafka processing <br><em>`true` enables concurrent message handlers; `false` serializes for debugging.</em> | true | `ROS_KAFKA_PARALLEL` | — | — | No |
 | Kafka worker goroutines <br><em>Concurrent ingest workers per pod; keep × replicas within DB pool budget.</em> | 3 | `ROS_KAFKA_WORKERS` | — | — | No |
 | RBAC enabled <br><em>Enforce cost-management RBAC on APIs. Never `false` in production.</em> | false (local) / true (Clowder) | `RBAC_ENABLE` | — | — | No |
 | RBAC cache TTL (s); 0 = off <br><em>RBAC decision cache TTL; `0` disables cache.</em> | 60 | `ROS_RBAC_CACHE_TTL` | — | — | No |
-| Kruize URL <br><em>Legacy autotune/Kruize base URL when legacy path enabled.</em> | `http://localhost:8080` | `KRUIZE_URL` | — | — | No |
-| Kruize wait time (s) <br><em>HTTP timeout for Kruize calls.</em> | 30 | `KRUIZE_WAIT_TIME` | — | — | No |
-| Kruize bulk chunk size <br><em>Recommendations per Kruize bulk POST.</em> | 100 | `KRUIZE_MAX_BULK_CHUNK_SIZE` | — | — | No |
-| Kruize performance profile version <br><em>Profile schema version (`v2.0`) must match autotune.</em> | `v2.0` | `KRUIZE_PERFORMANCE_PROFILE_VERSION` | — | — | No |
-| Recommendation poller interval (h) <br><em>Background poller period for legacy paths.</em> | 24 | `RECOMMENDATION_POLL_INTERVAL_HOURS` | — | — | No |
 | Legacy data retention period <br><em>Retention for legacy artifacts; not digest/history retention.</em> | 15 | `DATA_RETENTION_PERIOD` | — | — | No |
 | Removed native-engine flag <br><em>Removed; native engine is unconditionally active.</em> | ~~true~~ | ~~`ROS_USE_NATIVE_ENGINE`~~ | — | — | No |
 | Plugin allowlist (CSV); empty = all native <br><em>CSV of plugins to run; empty = all registered.</em> | (empty) | `ROS_ENABLED_PLUGINS` | — | — | No |

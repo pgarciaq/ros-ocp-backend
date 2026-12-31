@@ -63,8 +63,19 @@ func TestMigrationSequence_NoGapsAndPairedFiles(t *testing.T) {
 	}
 	sort.Ints(versions)
 
+	// #65 phase 2 (owner ruling, 2026-12-31): 000241_kruize_experiment_deletions
+	// was deleted outright with the fresh-database model — the new repo line
+	// never has the table, and a DB that already applied 241 keeps the orphan
+	// harmlessly (accepted). 241 is retired and never reused, mirroring the
+	// ADR numbers convention; every other version must remain contiguous, and
+	// only the retired number may leave a hole.
+	retiredVersions := map[int]bool{241: true}
+
 	assert.Equal(t, 1, versions[0], "migrations must start at version 1")
 	for i := 1; i < len(versions); i++ {
+		if retiredVersions[versions[i-1]+1] {
+			continue
+		}
 		assert.Equal(t, versions[i-1]+1, versions[i],
 			"gap in migration sequence after %06d (next file is %06d)", versions[i-1], versions[i])
 	}
