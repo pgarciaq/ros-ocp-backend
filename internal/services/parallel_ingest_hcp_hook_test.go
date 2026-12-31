@@ -64,7 +64,7 @@ func TestParallelIngestFiles_ContainerBatchFiresHCPHook(t *testing.T) {
 	clusterUUID := "bbbbbbbb-1111-2222-3333-444444444444"
 	const hcpNamespace = "hc01-infra-hc01"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 	sourceID := "src-" + orgID
 	require.NoError(t, pgrec.EnsureIngestClusterRow(ctx, pool, orgID, sourceID, clusterUUID, clusterUUID, time.Now().UTC()))
 	require.NoError(t, pgrec.UpdateHCPNamespaces(ctx, pool, orgID, sourceID, clusterUUID, []string{hcpNamespace}))
@@ -99,7 +99,7 @@ func TestParallelIngestFiles_ContainerBatchFiresHCPHook(t *testing.T) {
 	beforeMiss := promtest.ToFloat64(metrics.HCPPinMissTotal)
 
 	transientErr, permanentFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg,
-		kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+		kafkaMsg.Metadata.Manifest_id)
 
 	require.NoError(t, transientErr)
 	assert.False(t, permanentFailed)

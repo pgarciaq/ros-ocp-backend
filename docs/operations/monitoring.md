@@ -14,7 +14,6 @@ ROS-OCP Backend runs as three independent processes (deployments):
 |---------|------|--------------|--------------|
 | **API** (`rosocp start api`) | REST API for recommendations and settings | `API_PORT` (default `8000`) | `PROMETHEUS_PORT` (default `5005` local; `9000` in Clowder/cost-onprem) |
 | **Processor** (`rosocp start processor`) | Kafka consumer; ingestion and native recommendation pipeline | — | `PROMETHEUS_PORT` |
-| **Recommendation poller** (`rosocp start recommendation-poller`) | Legacy Kruize recommendation fetcher | — | `PROMETHEUS_PORT` |
 
 Each process registers Prometheus collectors via `promauto` at startup. Standard Go runtime collectors (`go_*`, `process_*`) are also exposed.
 
@@ -37,7 +36,7 @@ The API runs **two HTTP listeners**:
 
 Implementation: `internal/api/server.go` starts `metricsEcho` on `PROMETHEUS_PORT` with `echoprometheus.NewHandler()`.
 
-### Processor and recommendation-poller pods (poller: Kruize legacy only)
+### Processor pods
 
 A single HTTP server on `PROMETHEUS_PORT` (`internal/utils/utils.go` → `Start_prometheus_server()`):
 
@@ -48,7 +47,7 @@ A single HTTP server on `PROMETHEUS_PORT` (`internal/utils/utils.go` → `Start_
 | `GET /healthz` | Deep liveness (goroutines, GC, scheduler) |
 | `GET /readyz` | Readiness (DB ping; optional Kafka/S3) |
 
-Clowder and cost-onprem set `PROMETHEUS_PORT=9000` and use port `9000` for probes on processor/poller. The API deployment must set `PROMETHEUS_PORT` to match the exposed metrics Service port (typically `9000`).
+Clowder and cost-onprem set `PROMETHEUS_PORT=9000` and use port `9000` for probes on processor. The API deployment must set `PROMETHEUS_PORT` to match the exposed metrics Service port (typically `9000`).
 
 ### Local development ports
 
@@ -57,7 +56,6 @@ From `Makefile` / `CONTRIBUTING.md`:
 | Process | `PROMETHEUS_PORT` |
 |---------|-------------------|
 | Processor | `5005` |
-| Recommendation poller | `5006` |
 | API | `5007` |
 
 ---
@@ -70,7 +68,7 @@ All application metrics use the `rosocp_` prefix except business-hours reship me
 
 | Metric | Type | Labels | What it measures |
 |--------|------|--------|------------------|
-| `rosocp_kafka_messages_processed_total` | Counter | — | Kafka messages committed successfully after processing (processor and poller) |
+| `rosocp_kafka_messages_processed_total` | Counter | — | Kafka messages committed successfully after processing (processor) |
 | `rosocp_kafka_retries_total` | Counter | — | Kafka messages requeued with incremented retry count |
 | `rosocp_recommendations_written_total` | Counter | `type` | Recommendations persisted to PostgreSQL. `type`: `container`, `namespace`, `node`, `pvc`. **Note:** `snapshot` is observed for duration but not incremented on write (known gap) |
 | `rosocp_recommendation_duration_seconds` | Histogram | `type` | End-to-end recommendation computation time. `type`: `container`, `node`, `gpu`, `namespace`, `pvc`, `snapshot` |
@@ -102,26 +100,6 @@ All application metrics use the `rosocp_` prefix except business-hours reship me
 | `rosocp_partition_missing_error_total` | Counter | `resource_name` | Writes failed because a monthly partition does not exist (e.g. `workload_metrics`, `historical_recommendation_set`) |
 | `rosocp_quality_partition_missing_total` | Counter | — | Quality-metrics write failed due to missing partition |
 | `ros_ocp_plugin_hook_errors_total` | Counter | `plugin`, `hook_type` | Non-fatal plugin ingest degradations (processing continues): `IngestHook` failures and post-commit auxiliary digest flushes (`gpu`, `gpu_business_hours`, `node`, `node_business_hours`, `node_hourly`) |
-
-**Source files:** `internal/services/metrics.go`, `internal/model/metrics.go`, `internal/utils/metrics.go`, `internal/engine/quality.go`
-
-### Legacy Kruize path (poller only)
-
-| Metric | Type | Labels | What it measures |
-|--------|------|--------|------------------|
-| `rosocp_recommendation_request_total` | Counter | — | Container recommendation requests to Kruize when result not found |
-| `rosocp_namespace_recommendation_request_total` | Counter | — | Namespace recommendation requests to Kruize |
-| `rosocp_recommendation_success_total` | Counter | — | Container recommendations saved from Kruize |
-| `rosocp_namespace_recommendation_success_total` | Counter | — | Namespace recommendations saved from Kruize |
-| `rosocp_kruize_api_exception_total` | Counter | `path` | Exceptions calling Kruize HTTP API |
-| `rosocp_invalid_recommendation_total` | Counter | — | Invalid container recommendations returned by Kruize |
-| `rosocp_invalid_namespace_recommendation_total` | Counter | — | Invalid namespace recommendations from Kruize |
-| `kruize_create_experiment_request_total` | Counter | — | Container experiment creation requests |
-| `kruize_update_result_request_total` | Counter | — | Container update-result requests |
-| `kruize_create_namespace_experiment_request_total` | Counter | — | Namespace experiment creation requests |
-| `kruize_update_namespace_result_request_total` | Counter | — | Namespace update-result requests |
-
-**Source files:** `internal/services/metrics.go`, `internal/utils/kruize/metrics.go`
 
 ### Threshold and configurability
 
@@ -329,7 +307,6 @@ Every log line includes `service` from `SERVICE_NAME` (e.g. `rosocp-processor`, 
 | `cluster_uuid` | Ingestion, engine | Cluster scope |
 | `request_id` | Kafka messages, API (`middleware.RequestID`) | End-to-end request tracing |
 | `account`, `source_id`, `cluster_alias` | Upload Kafka messages | Cost-mgmt payload metadata |
-| `workload_id`, `experiment_name` | Poller Kafka messages | Kruize experiment context |
 | `msg` | Reship, threshold recalc | Stable message key for log aggregation |
 
 Helper functions: `logging.Set_request_details()`, `logging.ForOrg()`, `logging.ForRequest()` in `internal/logging/logging.go`.
@@ -339,7 +316,7 @@ Helper functions: `logging.Set_request_details()`, `logging.ForOrg()`, `logging.
 | Pattern | Level | Meaning |
 |---------|-------|---------|
 | `Logging initialized` | INFO | Logger ready; includes `service` |
-| `Starting prometheus http server` | INFO | Metrics listener started (processor/poller) |
+| `Starting prometheus http server` | INFO | Metrics listener started (processor) |
 | `unable to read CSV from URL` | ERROR | S3/HTTP fetch failure; check `rosocp_csv_fetch_error_total` |
 | `unable to process ... error` | ERROR | CSV parse failure; increments `rosocp_ingestion_errors_total{stage="csv_parse"}` |
 | `Kafka message omitted metadata.manifest_id` | WARN | Legacy publisher; synthesized `synth-*` manifest ID for per-file tracking; increments `rosocp_ingest_manifest_id_synthesized_total` |
@@ -364,7 +341,7 @@ Environment variables that affect observability:
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, or `ERROR` |
 | `LogFormater` | `text` (local), JSON (Clowder) | Log output format |
 | `SERVICE_NAME` | `rosocp` | `service` field on all log lines |
-| `PROMETHEUS_PORT` | `5005` (local), `9000` (Clowder) | Metrics (+ probes for processor/poller) |
+| `PROMETHEUS_PORT` | `5005` (local), `9000` (Clowder) | Metrics (+ probes for processor) |
 | `API_PORT` | `8000` | API listener; `/status`, `/healthz`, and `/readyz` for API probes |
 | `CW_LOG_STREAM_NAME` | `rosocp` | CloudWatch log stream (when CW credentials configured) |
 | `ROS_DB_MAX_CONNS` | `10` | Connection pool size (affects DB latency under load) |
@@ -413,7 +390,7 @@ Upstream data path health: Kafka consumer lag (CloudWatch), invalid container/na
 
 #### 2. Recommendations
 
-Legacy Kruize poller throughput: recommendations saved and requested, container and namespace recommendation success ratios, namespace request/success counters, and invalid namespace recommendations.
+Recommendations saved and requested (container and namespace success ratios were Kruize-poller-era panels, removed with the integration).
 
 #### 3. Quality & Stability
 
@@ -701,7 +678,6 @@ Tune thresholds for your deployment size. Small dev environments may need higher
 | **Snapshot write counter missing** | `rosocp_recommendations_written_total{type="snapshot"}` is never incremented despite duration being tracked | Use logs (`native snapshot engine: wrote N`) or DB row counts |
 | **No OpenTelemetry tracing** | No distributed trace IDs across Kafka → processor → DB → API | Correlate via `request_id` and `org_id` log fields |
 | **Pipeline phase coverage incomplete** | Help text lists `recommend`, `write`, `quality`, `history` phases but only `digest` and `gpu_enrichment` are instrumented | Use `rosocp_recommendation_duration_seconds` for end-to-end timing |
-| **Kruize API duration not exported** | Histogram stub commented out in `internal/utils/utils.go` | Use Kruize-side metrics or log timestamps |
 
 ---
 

@@ -58,9 +58,9 @@ func TestParallelIngestFiles_AllFilesProcessed(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "parallel-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-parallel-ok"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 
 	assert.NoError(t, transientErr, "no transient error expected")
 	assert.False(t, permFailed, "no permanent failure expected")
@@ -106,9 +106,9 @@ func TestParallelIngestFiles_UnrecognizedFileSkippedOthersProcessed(t *testing.T
 	kafkaMsg.Metadata.Cluster_alias = "skip-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-parallel-skip"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 
 	assert.NoError(t, transientErr, "unrecognized file should not produce transient error")
 	assert.False(t, permFailed, "unrecognized file is silently skipped, not a permanent failure")
@@ -157,9 +157,9 @@ func TestParallelIngestFiles_TransientErrorFromBadCSVCancelsOthers(t *testing.T)
 	kafkaMsg.Metadata.Cluster_alias = "badcsv-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-parallel-badcsv"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
-	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 
 	assert.Error(t, transientErr, "bad CSV content triggers transient error (conservative error classification)")
 }
@@ -207,9 +207,9 @@ func TestParallelIngestFiles_TransientErrorCancelsOthers(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "trans-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-parallel-trans"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
-	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 
 	assert.Error(t, transientErr, "should report a transient error for 503")
 }
@@ -245,9 +245,9 @@ func TestParallelIngestFiles_SingleFileSkipsGoroutine(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "single-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-single"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 
 	assert.NoError(t, transientErr)
 	assert.False(t, permFailed)
@@ -281,12 +281,12 @@ func TestParallelIngestFiles_CancelledContext(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "cancel-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-cancel"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 	assert.Error(t, transientErr, "should return error for cancelled context")
 }
 
@@ -328,7 +328,7 @@ func TestConfigValidationWarnings_NoPoolWarningWhenSafe(t *testing.T) {
 
 // --- helpers ---
 
-func setupTestAccountAndCluster(t *testing.T, pool *pgxpool.Pool, orgID, clusterUUID string) (model.RHAccount, model.Cluster) {
+func setupTestAccountAndCluster(t *testing.T, pool *pgxpool.Pool, orgID, clusterUUID string) model.Cluster {
 	t.Helper()
 	ctx := context.Background()
 
@@ -354,8 +354,7 @@ func setupTestAccountAndCluster(t *testing.T, pool *pgxpool.Pool, orgID, cluster
 		accountID, clusterUUID).Scan(&clusterID)
 	require.NoError(t, err)
 
-	return model.RHAccount{ID: accountID, OrgId: orgID},
-		model.Cluster{ID: clusterID, TenantID: accountID, ClusterUUID: clusterUUID}
+	return model.Cluster{ID: clusterID, TenantID: accountID, ClusterUUID: clusterUUID}
 }
 
 func logging_entry() *logrus.Entry {
@@ -416,9 +415,9 @@ func TestParallelIngestFiles_VMPVCReachesDone(t *testing.T) {
 	kafkaMsg.Metadata.Manifest_id = "manifest-parallel-vmpvc"
 	require.NoError(t, ensureManifestExpectations(ctx, pool, kafkaMsg))
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 
 	assert.NoError(t, transientErr, "no transient error expected")
 	assert.False(t, permFailed, "no permanent failure expected")
@@ -485,9 +484,9 @@ func TestParallelIngestFiles_VMDisabledSkipsDone(t *testing.T) {
 	kafkaMsg.Metadata.Manifest_id = "manifest-parallel-vmdisabled"
 	require.NoError(t, ensureManifestExpectations(ctx, pool, kafkaMsg))
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, kafkaMsg.Metadata.Manifest_id)
 
 	assert.NoError(t, transientErr, "no transient error expected")
 	assert.False(t, permFailed, "skipped files are not failures")

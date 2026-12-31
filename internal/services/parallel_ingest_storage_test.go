@@ -100,7 +100,7 @@ func readStorage1166Digest(t *testing.T, pool *pgxpool.Pool, orgID, clusterUUID 
 	return row
 }
 
-func storage1166Setup(t *testing.T, orgID, clusterUUID string) (*model.RHAccount, *model.Cluster) {
+func storage1166Setup(t *testing.T, orgID, clusterUUID string) {
 	t.Helper()
 	pool := testutil.SetupTestDB(t)
 	origPool := db.Pool
@@ -113,11 +113,10 @@ func storage1166Setup(t *testing.T, orgID, clusterUUID string) (*model.RHAccount
 	require.NoError(t, err)
 	testutil.EnsureMonthlyPartition(t, pool, "daily_pvc_digests", day)
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM daily_pvc_digests WHERE org_id = $1`, orgID)
 	})
-	return &rhAccount, &cluster
 }
 
 func storage1166Msg(requestID, orgID, sourceID, clusterID, manifestID, alias string, files ...string) types.KafkaMsg {
@@ -143,7 +142,7 @@ func storage1166Msg(requestID, orgID, sourceID, clusterID, manifestID, alias str
 func TestParallelIngestFiles_StorageSplitPartsAccumulate(t *testing.T) {
 	orgID := "org-storage-1166-split"
 	clusterUUID := "31313131-1111-2222-3333-444444444444"
-	rhAccount, cluster := storage1166Setup(t, orgID, clusterUUID)
+	storage1166Setup(t, orgID, clusterUUID)
 	ctx := context.Background()
 
 	// Part one carries the day's peak at hour 3; part two is uniformly small.
@@ -166,7 +165,7 @@ func TestParallelIngestFiles_StorageSplitPartsAccumulate(t *testing.T) {
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, db.Pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
-	transientErr, permFailed := parallelIngestFiles(ctx, db.Pool, logging_entry(), kafkaMsg, manifestID, true, rhAccount, cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, db.Pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr)
 	assert.False(t, permFailed)
 
@@ -189,7 +188,7 @@ func TestParallelIngestFiles_StorageSplitPartsAccumulate(t *testing.T) {
 func TestParallelIngestFiles_StorageNewManifestReplacesDay(t *testing.T) {
 	orgID := "org-storage-1166-newmanifest"
 	clusterUUID := "32323232-1111-2222-3333-444444444444"
-	rhAccount, cluster := storage1166Setup(t, orgID, clusterUUID)
+	storage1166Setup(t, orgID, clusterUUID)
 	ctx := context.Background()
 
 	ts := storage1166Server(t, map[string]string{
@@ -199,7 +198,7 @@ func TestParallelIngestFiles_StorageNewManifestReplacesDay(t *testing.T) {
 		"manifest-storage-1", "storage-m1", ts.URL+"/ros-openshift-storage-1.csv")
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, db.Pool, first.Metadata.Manifest_id,
 		clusterUUID, orgID, first.Files, reportTypeForFilename))
-	transientErr, _ := parallelIngestFiles(ctx, db.Pool, logging_entry(), first, first.Metadata.Manifest_id, true, rhAccount, cluster)
+	transientErr, _ := parallelIngestFiles(ctx, db.Pool, logging_entry(), first, first.Metadata.Manifest_id)
 	require.NoError(t, transientErr)
 	require.Equal(t, 4, readStorage1166Digest(t, db.Pool, orgID, clusterUUID).samples)
 
@@ -211,7 +210,7 @@ func TestParallelIngestFiles_StorageNewManifestReplacesDay(t *testing.T) {
 		"manifest-storage-2", "storage-m2", ts2.URL+"/ros-openshift-storage-1.csv")
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, db.Pool, second.Metadata.Manifest_id,
 		clusterUUID, orgID, second.Files, reportTypeForFilename))
-	transientErr, _ = parallelIngestFiles(ctx, db.Pool, logging_entry(), second, second.Metadata.Manifest_id, true, rhAccount, cluster)
+	transientErr, _ = parallelIngestFiles(ctx, db.Pool, logging_entry(), second, second.Metadata.Manifest_id)
 	require.NoError(t, transientErr)
 
 	row := readStorage1166Digest(t, db.Pool, orgID, clusterUUID)
@@ -227,7 +226,7 @@ func TestParallelIngestFiles_StorageNewManifestReplacesDay(t *testing.T) {
 func TestParallelIngestFiles_PartialDoneStorageReplayReprocessesWholeBatch(t *testing.T) {
 	orgID := "org-storage-1166-crash"
 	clusterUUID := "33333333-1111-2222-3333-444444444444"
-	rhAccount, cluster := storage1166Setup(t, orgID, clusterUUID)
+	storage1166Setup(t, orgID, clusterUUID)
 	ctx := context.Background()
 
 	ts := storage1166Server(t, map[string]string{
@@ -241,7 +240,7 @@ func TestParallelIngestFiles_PartialDoneStorageReplayReprocessesWholeBatch(t *te
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, db.Pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
-	transientErr, _ := parallelIngestFiles(ctx, db.Pool, logging_entry(), kafkaMsg, manifestID, true, rhAccount, cluster)
+	transientErr, _ := parallelIngestFiles(ctx, db.Pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr)
 	require.Equal(t, 24, readStorage1166Digest(t, db.Pool, orgID, clusterUUID).samples)
 
@@ -249,7 +248,7 @@ func TestParallelIngestFiles_PartialDoneStorageReplayReprocessesWholeBatch(t *te
 	require.NoError(t, model.MarkReportFileProcessing(ctx, db.Pool, manifestID, clusterUUID, orgID,
 		"ros-openshift-storage-2.csv", string(types.PayloadTypeStorage)))
 
-	transientErr, _ = parallelIngestFiles(ctx, db.Pool, logging_entry(), kafkaMsg, manifestID, true, rhAccount, cluster)
+	transientErr, _ = parallelIngestFiles(ctx, db.Pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr)
 
 	row := readStorage1166Digest(t, db.Pool, orgID, clusterUUID)

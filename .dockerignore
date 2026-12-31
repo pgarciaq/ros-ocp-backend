@@ -10,7 +10,6 @@
 !/go.sum
 !/rosocp.go
 !/openapi.json
-!/resource_optimization_openshift.json
 
 # vendor/ is excluded on purpose: image `go build` uses go.mod
 # `replace => ./librobne`, not the vendor copy. Hermetic/offline builds that

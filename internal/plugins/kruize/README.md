@@ -8,9 +8,10 @@ API provider, no term provider. Removal is tracked by #65.
 ## Where its pieces live
 
 - **Registry semantics only** — this package ([`plugin.go`](plugin.go)).
-- **Processing wiring** — Kafka consumer routing and polling live in
+- **Processing wiring** — Kafka consumer routing and polling lived in
   `internal/services/` (`recommendation_poller.go`); the Kruize HTTP client
-  lives in `internal/utils/kruize/`.
+  (`internal/utils/kruize/`) and the poller were removed with the integration
+  (#65 phase 2).
 - **Kruize-shape response synthesis** — the compat translator native serving
   depends on moved to [`internal/compat/`](../../compat/) (ADR-0337); it is
   served by the native engine and outlives this plugin.

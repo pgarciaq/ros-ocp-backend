@@ -67,6 +67,4 @@ Kruize plugin code remains for backward-compatible ingestion routing and mutual-
 - [ADR-0104](0104-kruize-mutually-exclusive-native.md) — Kruize mutually exclusive with native plugins
 - [ADR-0140](0140-kruize-vs-native-comparison-tool.md) — Kruize vs Native comparison tool
 - [docs/architecture/native-migration.md](../architecture/native-migration.md) — Migration guide
-- [internal/plugins/kruize/plugin.go](../../internal/plugins/kruize/plugin.go) — Plugin registration (traits only)
-- [internal/utils/kruize/kruize_api.go](../../internal/utils/kruize/kruize_api.go) — HTTP client
 - [internal/services/report_processor.go](../../internal/services/report_processor.go) — Legacy CSV ingestion path

@@ -16,7 +16,7 @@ import (
 const dashboardConfigMapPath = "../../dashboards/grafana-dashboard-insights-rosocp-general.configmap.yaml"
 
 var (
-	metricNameFromSourceRE = regexp.MustCompile(`Name:\s*"(ros[a-z0-9_]*|kruize_[a-z0-9_]*)"`)
+	metricNameFromSourceRE = regexp.MustCompile(`Name:\s*"(ros[a-z0-9_]*)"`)
 	metricTokenRE          = regexp.MustCompile(`[a-zA-Z_:][a-zA-Z0-9_:]*`)
 )
 

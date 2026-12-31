@@ -89,12 +89,12 @@ func TestParallelIngestFiles_ContainerBatchPruneFailureDoesNotLosePrimaryData(t 
 	kafkaMsg.Metadata.Cluster_alias = "prune-ctr-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-prune-ctr-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr,
 		"a failed best-effort prune must not fail the file (pre-fix: transient error from the constructor)")
 	assert.False(t, permFailed)
@@ -192,12 +192,12 @@ func TestParallelIngestFiles_NamespaceBatchPruneFailureDoesNotLosePrimaryData(t 
 	kafkaMsg.Metadata.Cluster_alias = "prune-ns-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-prune-ns-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr,
 		"a deferred prune failure is auxiliary for namespace files too (pre-fix: no aux branch existed)")
 	assert.False(t, permFailed)
@@ -263,13 +263,13 @@ func TestParallelIngestFiles_AllDoneReplayStillReportsDeferredPruneFailure(t *te
 	kafkaMsg.Metadata.Cluster_alias = "prune-done-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-prune-done-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
 	// First pass: complete, clean.
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr)
 	assert.False(t, permFailed)
 
@@ -299,7 +299,7 @@ func TestParallelIngestFiles_AllDoneReplayStillReportsDeferredPruneFailure(t *te
 		orgID, clusterUUID)
 	require.NoError(t, err)
 
-	transientErr, permFailed = parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, permFailed = parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr, "a no-op replay must not fail on a deferred prune error")
 	assert.False(t, permFailed)
 

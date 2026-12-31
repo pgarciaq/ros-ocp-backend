@@ -313,8 +313,6 @@ func processReport(ctx context.Context, msg *kafka.Message, committer kafkaCommi
 	}
 	clustercache.InvalidateOrg(kafkaMsg.Metadata.Org_id)
 
-	useNativeCSVIngest := !plugin.EnabledFor(plugin.KruizePluginName)
-
 	pool := db.GetPool()
 	manifestID := resolveManifestID(&kafkaMsg, log)
 	if err := ensureManifestExpectations(ctx, pool, kafkaMsg); err != nil {
@@ -325,7 +323,7 @@ func processReport(ctx context.Context, msg *kafka.Message, committer kafkaCommi
 
 	// Parallel file download+ingest bounded by ManifestDownloadWorkers.
 	// Transient errors cancel remaining goroutines; permanent errors are recorded per-file.
-	fileTransientErr, filePermanentFailed := parallelIngestFiles(ctx, pool, log, kafkaMsg, manifestID, useNativeCSVIngest, &rhAccount, &cluster)
+	fileTransientErr, filePermanentFailed := parallelIngestFiles(ctx, pool, log, kafkaMsg, manifestID)
 	if fileTransientErr != nil {
 		recordKafkaTransient(fileTransientErr)
 	}
@@ -333,12 +331,10 @@ func processReport(ctx context.Context, msg *kafka.Message, committer kafkaCommi
 		reportProcessingFailed = true
 	}
 
-	if useNativeCSVIngest {
-		if recErr := scheduleManifestRecommendations(ctx, pool, kafkaMsg); recErr != nil {
-			log.Errorf("deferred manifest recommendations failed: %v", recErr)
-			if isTransientKafkaProcessingError(recErr) {
-				recordKafkaTransient(recErr)
-			}
+	if recErr := scheduleManifestRecommendations(ctx, pool, kafkaMsg); recErr != nil {
+		log.Errorf("deferred manifest recommendations failed: %v", recErr)
+		if isTransientKafkaProcessingError(recErr) {
+			recordKafkaTransient(recErr)
 		}
 	}
 

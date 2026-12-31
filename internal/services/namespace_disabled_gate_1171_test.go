@@ -67,11 +67,11 @@ func TestParallelIngestFiles_NamespaceDisabledStopsIngestion(t *testing.T) {
 		kafkaMsg.Metadata.Cluster_alias = "ns-gate-cluster"
 		kafkaMsg.Metadata.Manifest_id = manifestID
 
-		rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+		setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 		require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
 			clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
-		transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+		transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 		require.NoError(t, transientErr, "a domain-off skip is not an error")
 		assert.False(t, permFailed)
 

@@ -74,9 +74,7 @@ func TestProcessVMFileBatch_CompanionsPersistBeforeDone(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "vm-companion-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-vm-companion-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
-	_ = rhAccount
-	_ = cluster
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
@@ -175,9 +173,7 @@ func TestProcessVMFileBatch_OrphanedCompanionNotDoneUntilUsageArrives(t *testing
 	kafkaMsg.Metadata.Cluster_alias = "vm-orphan-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-vm-orphan-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
-	_ = rhAccount
-	_ = cluster
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
@@ -324,13 +320,13 @@ func TestParallelIngestFiles_OrphanDoesNotBlockOtherFamilies(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "vm-mixed-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-vm-mixed-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
-	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.ErrorIs(t, transientErr, ingestion.ErrVMCompanionOrphaned,
 		"the orphan transient must still return to drive the retry ladder")
 
@@ -402,9 +398,7 @@ func TestProcessVMFileBatch_CompanionReplacementOrderSurvivesOrphanRetry(t *test
 	kafkaMsg.Metadata.Cluster_alias = "vm-order-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-vm-order-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
-	_ = rhAccount
-	_ = cluster
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
@@ -494,9 +488,7 @@ func TestProcessVMFileBatch_OrphanTerminalFailureUnderAutoCommit(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "vm-ac-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-vm-ac-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
-	_ = rhAccount
-	_ = cluster
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,

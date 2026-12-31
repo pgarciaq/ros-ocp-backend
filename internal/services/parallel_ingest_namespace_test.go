@@ -69,12 +69,12 @@ func TestParallelIngestFiles_NamespaceFilesSameDayAccumulate(t *testing.T) {
 	kafkaMsg.Metadata.Cluster_alias = "ns-batch-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-ns-batch-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
-	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, permFailed := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr, "no transient error expected")
 	assert.False(t, permFailed, "no permanent failure expected")
 
@@ -105,7 +105,7 @@ func TestParallelIngestFiles_NamespaceFilesSameDayAccumulate(t *testing.T) {
 	assert.Equal(t, int64(5000), quotaUsed, "part one's quota snapshot must survive part two (#1005)")
 
 	// Same-manifest replay: done files skip, digests unchanged.
-	transientErr, permFailed = parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, permFailed = parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	assert.NoError(t, transientErr, "replay is a clean no-op")
 	assert.False(t, permFailed)
 	require.NoError(t, pool.QueryRow(ctx, `
@@ -163,13 +163,13 @@ func TestParallelIngestFiles_PartialDoneNamespaceReplayReprocessesWholeBatch(t *
 	kafkaMsg.Metadata.Cluster_alias = "ns-crash-cluster"
 	kafkaMsg.Metadata.Manifest_id = "manifest-ns-crash-1"
 
-	rhAccount, cluster := setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
+	setupTestAccountAndCluster(t, pool, orgID, clusterUUID)
 	manifestID := kafkaMsg.Metadata.Manifest_id
 	require.NoError(t, model.EnsureReportFileExpectations(ctx, pool, manifestID,
 		clusterUUID, orgID, kafkaMsg.Files, reportTypeForFilename))
 
 	// First attempt: complete.
-	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, _ := parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr)
 
 	// Simulate the crash window: file A stays done, file B is reset to
@@ -179,7 +179,7 @@ func TestParallelIngestFiles_PartialDoneNamespaceReplayReprocessesWholeBatch(t *
 
 	// The retry must re-process the WHOLE batch (A is re-ingested too), not
 	// digest B alone and replace the complete distribution.
-	transientErr, _ = parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID, true, &rhAccount, &cluster)
+	transientErr, _ = parallelIngestFiles(ctx, pool, logging_entry(), kafkaMsg, manifestID)
 	require.NoError(t, transientErr)
 
 	var count int

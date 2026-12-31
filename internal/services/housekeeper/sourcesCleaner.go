@@ -20,9 +20,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/kafka"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
-	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 	"github.com/redhatinsights/ros-ocp-backend/internal/types"
-	"github.com/redhatinsights/ros-ocp-backend/internal/utils/kruize"
 	"github.com/redhatinsights/ros-ocp-backend/internal/utils/sources"
 )
 
@@ -112,71 +110,16 @@ func cleanupClusterAnalytics(db *gorm.DB, orgID, clusterUUID string) error {
 
 type clusterAnalyticsCleanup func(db *gorm.DB, orgID, clusterUUID string) error
 
-// cleanupDestroyedCluster removes a destroyed source's analytics and the Kruize
-// experiments that belong to it. Experiment names live on the `workloads` rows,
-// and the analytics cleanup's last step deletes exactly those rows, so the names
-// are resolved first (#1008): reading them after the cleanup returns nothing and
-// the destroyed source's experiments accumulate in Kruize forever.
+// cleanupDestroyedCluster removes a destroyed source's analytics.
 //
-// Resolving first only covers the attempt that resolved them, and each cleanup
-// batch commits on its own. A failure partway through the batched deletes, or a
-// process death after the cleanup and before the delete loop, used to take the
-// names with it — and the replayed destroy event could not resolve them again,
-// because the workloads rows were already gone. The names are therefore staged
-// durably before the cleanup and read back after it (#1183): the staged rows, not
-// the input slice, are what the delete loop consumes.
-//
-// #65 prep: the whole Kruize leg is gated on plugin enablement. EnabledFor
-// defaults kruize to disabled, yet this leg used to run unconditionally: every
-// native-only destroy with experiment names staged rows, attempted a real
-// DELETE against the default http://localhost:8080 Kruize URL, and let a
-// staging failure abort the analytics cleanup itself. The gate covers the whole
-// leg, not just the delete loop, because:
-//   - gating only the deletes would still Clear the staged rows, destroying
-//     the only durable record without deleting anything;
-//   - a staging failure must not abort the analytics cleanup in a native-only
-//     deployment;
-//   - no delete may be attempted while kruize is disabled;
-//   - pre-existing staged rows stay untouched: the cluster row is deleted
-//     after this cleanup, so replays cannot reach them — they are orphaned
-//     until Phase 2 drops the table (owner ruling 2026-12-31).
-func cleanupDestroyedCluster(db *gorm.DB, orgID, clusterUUID string, clusterID uint, cleanup clusterAnalyticsCleanup, deleteExperiment func(string)) error {
-	kruizeOn := plugin.EnabledFor(plugin.KruizePluginName)
-	if !kruizeOn {
-		logging.ForOrg(orgID, clusterUUID).Info(
-			"kruize plugin disabled; skipping experiment deletions for destroyed source")
-	}
-	if kruizeOn {
-		workloads, err := model.GetWorkloadsByClusterID(clusterID)
-		if err != nil {
-			return fmt.Errorf("unable to get workloads for cluster: %w", err)
-		}
-		names := make([]string, 0, len(workloads))
-		for _, workload := range workloads {
-			names = append(names, workload.ExperimentName)
-		}
-		if err := model.StageKruizeExperimentDeletions(db, orgID, clusterUUID, names); err != nil {
-			return fmt.Errorf("unable to stage Kruize experiment deletions: %w", err)
-		}
-	}
+// History (#65 phase 2): this once also deleted the source's Kruize
+// experiments — names resolved from `workloads`, staged durably (#1183), and
+// deleted via the Kruize HTTP API after the analytics cleanup ran (#1008
+// ordering). The whole leg went with the Kruize integration: this line never
+// runs Kruize, and the staging table (migration 000241) is deleted with it.
+func cleanupDestroyedCluster(db *gorm.DB, orgID, clusterUUID string, cleanup clusterAnalyticsCleanup) error {
 	if err := cleanup(db, orgID, clusterUUID); err != nil {
 		return fmt.Errorf("analytics cleanup failed: %w", err)
-	}
-	if !kruizeOn {
-		return nil
-	}
-	// Read back rather than reuse `names`: on a replay after a partial attempt
-	// the workloads rows are gone, so this is the only place the experiments
-	// still owed a delete are named.
-	staged, err := model.ListKruizeExperimentDeletions(db, orgID, clusterUUID)
-	if err != nil {
-		return fmt.Errorf("unable to list staged Kruize experiment deletions: %w", err)
-	}
-	for _, name := range staged {
-		deleteExperiment(name)
-	}
-	if err := model.ClearKruizeExperimentDeletions(db, orgID, clusterUUID); err != nil {
-		return fmt.Errorf("unable to clear staged Kruize experiment deletions: %w", err)
 	}
 	return nil
 }
@@ -236,7 +179,7 @@ func sourcesListener(_ context.Context, msg *k.Message, _ *k.Consumer) {
 					log.Errorf("unable to resolve rh_accounts row for tenant_id=%d: %v", cluster.TenantID, err)
 					return
 				}
-				if err := cleanupDestroyedCluster(db, account.OrgId, cluster.ClusterUUID, cluster.ID, cleanupClusterAnalytics, kruize.DeleteExperimentFromKruize); err != nil {
+				if err := cleanupDestroyedCluster(db, account.OrgId, cluster.ClusterUUID, cleanupClusterAnalytics); err != nil {
 					log.Errorf("%v", err)
 					return
 				}

@@ -106,14 +106,10 @@ var processorCmd = &cobra.Command{
 				logging.GetLogger().Errorf("prometheus metrics server: %v", err)
 			}
 		}()
-		if !plugin.EnabledFor(plugin.KruizePluginName) {
-			pool := db.GetPool()
-			if pool != nil {
-				ensureStartupPartitions(ctx)
-				go engine.StartRetentionTicker(ctx, pool, cfg.RetentionMonths)
-			}
-		} else {
-			utils.SetupKruizePerformanceProfile()
+		pool := db.GetPool()
+		if pool != nil {
+			ensureStartupPartitions(ctx)
+			go engine.StartRetentionTicker(ctx, pool, cfg.RetentionMonths)
 		}
 		services.InitSynthManifestDebouncer(ctx)
 		// #1183: deferred recommendation runs outlive the process that owed
@@ -123,26 +119,6 @@ var processorCmd = &cobra.Command{
 			services.RehydrateSynthManifestRecommendations(ctx, pool)
 		}
 		kafka.StartConsumer(ctx, cfg.UploadTopic, services.ProcessReport)
-	},
-}
-
-var recommendationPollerCmd = &cobra.Command{
-	Use:   "recommendation-poller",
-	Short: "starts ros-ocp recommendation-poller",
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Println("starting ros-ocp recommendation-poller")
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		runServiceStartup(ctx)
-		cfg := config.GetConfig()
-		engine.InitGPUEngine(cfg)
-		vm.InitVMRecDefaults(cfg)
-		go func() {
-			if err := utils.Start_prometheus_server(); err != nil {
-				logging.GetLogger().Errorf("prometheus metrics server: %v", err)
-			}
-		}()
-		kafka.StartConsumer(ctx, cfg.RecommendationTopic, services.PollForRecommendations, false)
 	},
 }
 
@@ -192,7 +168,6 @@ var houseKeeperCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(startCmd)
 	startCmd.AddCommand(processorCmd)
-	startCmd.AddCommand(recommendationPollerCmd)
 	startCmd.AddCommand(apiCmd)
 	startCmd.AddCommand(houseKeeperCmd)
 

@@ -72,10 +72,6 @@ db-migrate:
 run-processor:
 	PROMETHEUS_PORT=5005 go run rosocp.go start processor
 
-.PHONY: run-recommender
-run-recommendation-poller:
-	PROMETHEUS_PORT=5006 go run rosocp.go start recommendation-poller
-
 .PHONY: run-api-server
 run-api-server:
 	PROMETHEUS_PORT=5007 go run rosocp.go start api

@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"sync"
@@ -10,7 +9,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/go-gota/gota/dataframe"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sirupsen/logrus"
 
@@ -18,16 +16,10 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/engine/vm"
 	"github.com/redhatinsights/ros-ocp-backend/internal/ingestion"
-	kafka_internal "github.com/redhatinsights/ros-ocp-backend/internal/kafka"
 	"github.com/redhatinsights/ros-ocp-backend/internal/metrics"
-	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
 	"github.com/redhatinsights/ros-ocp-backend/internal/types"
-	"github.com/redhatinsights/ros-ocp-backend/internal/types/kruizePayload"
-	namespacePayload "github.com/redhatinsights/ros-ocp-backend/internal/types/kruizePayload/namespace"
-	w "github.com/redhatinsights/ros-ocp-backend/internal/types/workload"
 	"github.com/redhatinsights/ros-ocp-backend/internal/utils"
-	"github.com/redhatinsights/ros-ocp-backend/internal/utils/kruize"
 )
 
 // parallelIngestFiles processes manifest files concurrently with bounded parallelism.
@@ -39,9 +31,6 @@ func parallelIngestFiles(
 	log *logrus.Entry,
 	kafkaMsg types.KafkaMsg,
 	manifestID string,
-	useNativeCSVIngest bool,
-	rhAccount *model.RHAccount,
-	cluster *model.Cluster,
 ) (transientErr error, permanentFailed bool) {
 	// Files carry their original indices throughout (filename derivation
 	// reads Object_keys by index).
@@ -54,107 +43,105 @@ func parallelIngestFiles(
 	// or a container batch failure, #757/#758) so the manifest's other file
 	// groups still process before it is returned to drive the retry ladder.
 	var groupTransient error
-	if useNativeCSVIngest {
-		ingestion.EnsureIngestPartitionsForWindow(ctx, pool)
+	ingestion.EnsureIngestPartitionsForWindow(ctx, pool)
 
-		// #707: VM-family files of one payload digest in a single batch —
-		// per-file passes clobbered same-day rows split across files (the
-		// full-replacement upsert kept only the last file's rows). Instance-
-		// types files and every other type keep the existing per-file paths.
-		if plugin.EnabledFor("vm") {
-			vmFiles, otherFiles := partitionVMFamilyFiles(remaining)
-			if len(vmFiles) > 0 {
-				tErr, pErr := processVMFileBatch(ctx, pool, log, kafkaMsg, manifestID, vmFiles)
-				if pErr {
-					permanentFailed = true
-				}
-				remaining = otherFiles
-				if len(remaining) == 0 {
-					return tErr, permanentFailed
-				}
-				if tErr != nil {
-					// #757 (fresh-context review finding): a VM-family
-					// transient error (an orphaned companion) must not
-					// block the manifest's other file families. They
-					// process now — done-skipping keeps the ladder's
-					// replays cheap — and the transient error is returned
-					// afterwards to drive the orphan's retries.
-					groupTransient = tErr
-				}
+	// #707: VM-family files of one payload digest in a single batch —
+	// per-file passes clobbered same-day rows split across files (the
+	// full-replacement upsert kept only the last file's rows). Instance-
+	// types files and every other type keep the existing per-file paths.
+	if plugin.EnabledFor("vm") {
+		vmFiles, otherFiles := partitionVMFamilyFiles(remaining)
+		if len(vmFiles) > 0 {
+			tErr, pErr := processVMFileBatch(ctx, pool, log, kafkaMsg, manifestID, vmFiles)
+			if pErr {
+				permanentFailed = true
+			}
+			remaining = otherFiles
+			if len(remaining) == 0 {
+				return tErr, permanentFailed
+			}
+			if tErr != nil {
+				// #757 (fresh-context review finding): a VM-family
+				// transient error (an orphaned companion) must not
+				// block the manifest's other file families. They
+				// process now — done-skipping keeps the ladder's
+				// replays cheap — and the transient error is returned
+				// afterwards to drive the orphan's retries.
+				groupTransient = tErr
 			}
 		}
+	}
 
-		// #758: the manifest's container CSVs digest in ONE batch — per-file
-		// streams replaced the same container/day digest key, so count-based
-		// producer splits lost every file but the last. The batch's staging
-		// threshold keeps memory bounded (option B, owner-approved).
-		if plugin.EnabledFor("container") {
-			containerFiles, otherFiles := partitionContainerFiles(remaining)
-			if len(containerFiles) > 0 {
-				tErr, pErr := processContainerFileBatch(ctx, pool, log, kafkaMsg, manifestID, containerFiles)
-				if pErr {
-					permanentFailed = true
+	// #758: the manifest's container CSVs digest in ONE batch — per-file
+	// streams replaced the same container/day digest key, so count-based
+	// producer splits lost every file but the last. The batch's staging
+	// threshold keeps memory bounded (option B, owner-approved).
+	if plugin.EnabledFor("container") {
+		containerFiles, otherFiles := partitionContainerFiles(remaining)
+		if len(containerFiles) > 0 {
+			tErr, pErr := processContainerFileBatch(ctx, pool, log, kafkaMsg, manifestID, containerFiles)
+			if pErr {
+				permanentFailed = true
+			}
+			remaining = otherFiles
+			if len(remaining) == 0 {
+				if groupTransient != nil {
+					return groupTransient, permanentFailed
 				}
-				remaining = otherFiles
-				if len(remaining) == 0 {
-					if groupTransient != nil {
-						return groupTransient, permanentFailed
-					}
-					return tErr, permanentFailed
-				}
-				if tErr != nil && groupTransient == nil {
-					groupTransient = tErr
-				}
+				return tErr, permanentFailed
+			}
+			if tErr != nil && groupTransient == nil {
+				groupTransient = tErr
 			}
 		}
+	}
 
-		// #1005: the manifest's namespace CSVs digest in ONE batch — per-file
-		// streams replaced the same namespace/day digest key, so count-based
-		// producer splits lost every part but the last (percentiles,
-		// sample_count and the ResourceQuota snapshot). The batch's staging
-		// threshold keeps memory bounded (same design as containers, #758).
-		if plugin.EnabledFor("namespace") {
-			namespaceFiles, otherFiles := partitionNamespaceFiles(remaining)
-			if len(namespaceFiles) > 0 {
-				tErr, pErr := processNamespaceFileBatch(ctx, pool, log, kafkaMsg, manifestID, namespaceFiles)
-				if pErr {
-					permanentFailed = true
+	// #1005: the manifest's namespace CSVs digest in ONE batch — per-file
+	// streams replaced the same namespace/day digest key, so count-based
+	// producer splits lost every part but the last (percentiles,
+	// sample_count and the ResourceQuota snapshot). The batch's staging
+	// threshold keeps memory bounded (same design as containers, #758).
+	if plugin.EnabledFor("namespace") {
+		namespaceFiles, otherFiles := partitionNamespaceFiles(remaining)
+		if len(namespaceFiles) > 0 {
+			tErr, pErr := processNamespaceFileBatch(ctx, pool, log, kafkaMsg, manifestID, namespaceFiles)
+			if pErr {
+				permanentFailed = true
+			}
+			remaining = otherFiles
+			if len(remaining) == 0 {
+				if groupTransient != nil {
+					return groupTransient, permanentFailed
 				}
-				remaining = otherFiles
-				if len(remaining) == 0 {
-					if groupTransient != nil {
-						return groupTransient, permanentFailed
-					}
-					return tErr, permanentFailed
-				}
-				if tErr != nil && groupTransient == nil {
-					groupTransient = tErr
-				}
+				return tErr, permanentFailed
+			}
+			if tErr != nil && groupTransient == nil {
+				groupTransient = tErr
 			}
 		}
+	}
 
-		// #1166 (V21-LEG5-DATA-05, V21-LEG1-S18-04): the manifest's storage
-		// CSVs digest in ONE batch, so the write can REPLACE a day instead of
-		// accumulating into it. Additive accumulation doubled sample_count on
-		// a re-driven file (crash before the done-mark) or a re-upload under a
-		// new manifest, re-weighting usage_bytes_avg and inflating the day.
-		if plugin.EnabledFor("pvc") {
-			storageFiles, otherFiles := partitionStorageFiles(remaining)
-			if len(storageFiles) > 0 {
-				tErr, pErr := processStorageFileBatch(ctx, pool, log, kafkaMsg, manifestID, storageFiles)
-				if pErr {
-					permanentFailed = true
+	// #1166 (V21-LEG5-DATA-05, V21-LEG1-S18-04): the manifest's storage
+	// CSVs digest in ONE batch, so the write can REPLACE a day instead of
+	// accumulating into it. Additive accumulation doubled sample_count on
+	// a re-driven file (crash before the done-mark) or a re-upload under a
+	// new manifest, re-weighting usage_bytes_avg and inflating the day.
+	if plugin.EnabledFor("pvc") {
+		storageFiles, otherFiles := partitionStorageFiles(remaining)
+		if len(storageFiles) > 0 {
+			tErr, pErr := processStorageFileBatch(ctx, pool, log, kafkaMsg, manifestID, storageFiles)
+			if pErr {
+				permanentFailed = true
+			}
+			remaining = otherFiles
+			if len(remaining) == 0 {
+				if groupTransient != nil {
+					return groupTransient, permanentFailed
 				}
-				remaining = otherFiles
-				if len(remaining) == 0 {
-					if groupTransient != nil {
-						return groupTransient, permanentFailed
-					}
-					return tErr, permanentFailed
-				}
-				if tErr != nil && groupTransient == nil {
-					groupTransient = tErr
-				}
+				return tErr, permanentFailed
+			}
+			if tErr != nil && groupTransient == nil {
+				groupTransient = tErr
 			}
 		}
 	}
@@ -168,7 +155,7 @@ func parallelIngestFiles(
 	// For a single file, skip the goroutine overhead entirely.
 	if len(remaining) <= 1 {
 		for _, f := range remaining {
-			tErr, pErr := processOneFile(ctx, pool, log, kafkaMsg, manifestID, useNativeCSVIngest, rhAccount, cluster, f.idx, f.file)
+			tErr, pErr := processOneFile(ctx, pool, log, kafkaMsg, manifestID, f.idx, f.file)
 			if tErr != nil {
 				return tErr, permanentFailed
 			}
@@ -196,7 +183,7 @@ func parallelIngestFiles(
 	for _, f := range remaining {
 		f := f
 		eg.Go(func() error {
-			tErr, pErr := processOneFile(egCtx, pool, log, kafkaMsg, manifestID, useNativeCSVIngest, rhAccount, cluster, f.idx, f.file)
+			tErr, pErr := processOneFile(egCtx, pool, log, kafkaMsg, manifestID, f.idx, f.file)
 			if pErr {
 				permFailed.Store(true)
 			}
@@ -798,9 +785,6 @@ func processOneFile(
 	log *logrus.Entry,
 	kafkaMsg types.KafkaMsg,
 	manifestID string,
-	useNativeCSVIngest bool,
-	rhAccount *model.RHAccount,
-	cluster *model.Cluster,
 	fileIdx int,
 	file string,
 ) (transientErr error, permanentFailed bool) {
@@ -814,13 +798,7 @@ func processOneFile(
 		return nil, false
 	}
 
-	// Native ingest path (plugin-based engine).
-	if useNativeCSVIngest {
-		return processNativeFile(ctx, pool, log, kafkaMsg, manifestID, filename, file)
-	}
-
-	// Legacy Kruize fallback path.
-	return processLegacyFile(log, kafkaMsg, file, rhAccount, cluster)
+	return processNativeFile(ctx, pool, log, kafkaMsg, manifestID, filename, file)
 }
 
 func processNativeFile(
@@ -1017,303 +995,6 @@ func processNativeFile(
 		// that can never succeed must not retry-loop forever as Failed.
 		log.Warnf("unhandled recognized file type %s for %s — marking done without ingest", reportType, filename)
 		markFileDone(ctx, pool, log, manifestID, filename)
-	}
-
-	return nil, false
-}
-
-func processLegacyFile(
-	log *logrus.Entry,
-	kafkaMsg types.KafkaMsg,
-	file string,
-	rhAccount *model.RHAccount,
-	cluster *model.Cluster,
-) (transientErr error, permanentFailed bool) {
-	appCfg := config.GetConfig()
-	csvType := utils.DetermineCSVType(file)
-	if csvType == types.PayloadTypeUnknown {
-		return nil, false
-	}
-
-	data, fetchError := utils.ReadCSVFromUrl(file)
-	if fetchError != nil {
-		csvFetchError.Inc()
-		log.Errorf("unable to read CSV from URL: %s", fetchError.Error())
-		if isTransientKafkaProcessingError(fetchError) {
-			return fetchError, false
-		}
-		return nil, true
-	}
-	columnHeaders := types.GetColumnMapping(csvType)
-	df := dataframe.LoadRecords(data, dataframe.WithTypes(columnHeaders))
-	df, parseError := utils.Aggregate_data(csvType, df)
-	if parseError != nil {
-		log.Errorf("unable to process %s; error: %s ", file, parseError.Error())
-		ingestionErrors.WithLabelValues("csv_parse").Inc()
-		switch csvType {
-		case types.PayloadTypeNamespace:
-			invalidNamespaceCSV.Inc()
-		case types.PayloadTypeContainer:
-			invalidCSV.Inc()
-		}
-		return nil, true
-	}
-
-	switch csvType {
-	case types.PayloadTypeContainer:
-		k8s_object_groups := df.GroupBy("namespace", "k8s_object_type", "k8s_object_name").GetGroups()
-		for _, v := range k8s_object_groups {
-			all_interval_end_time := v.Col("interval_end").Records()
-			maxEndTime, err := utils.MaxIntervalEndTime(all_interval_end_time)
-			if err != nil {
-				log.Errorf("unable to convert string to time: %s", err)
-				continue
-			}
-
-			k8s_object := v.Maps()
-			namespace := kruizePayload.AssertAndConvertToString(k8s_object[0]["namespace"])
-			k8s_object_type := k8s_object[0]["k8s_object_type"].(string)
-			k8s_object_name := k8s_object[0]["k8s_object_name"].(string)
-
-			experiment_name := utils.GenerateExperimentName(
-				kafkaMsg.Metadata.Org_id,
-				kafkaMsg.Metadata.Source_id,
-				kafkaMsg.Metadata.Cluster_uuid,
-				namespace,
-				k8s_object_type,
-				k8s_object_name,
-			)
-
-			cluster_identifier := kafkaMsg.Metadata.Org_id + ";" + kafkaMsg.Metadata.Cluster_uuid
-			container_names, err := kruize.Create_kruize_experiments(experiment_name, cluster_identifier, k8s_object)
-			if err != nil {
-				log.Error(err)
-				continue
-			}
-
-			workload := model.Workload{
-				OrgId:           rhAccount.OrgId,
-				ClusterID:       cluster.ID,
-				ExperimentName:  experiment_name,
-				Namespace:       namespace,
-				WorkloadType:    w.WorkloadType(k8s_object_type),
-				WorkloadName:    k8s_object_name,
-				Containers:      container_names,
-				MetricsUploadAt: maxEndTime,
-			}
-			if err := workload.CreateWorkload(); err != nil {
-				log.Errorf("unable to save workload record: %v. Error: %v", workload, err)
-				if isTransientKafkaProcessingError(err) {
-					return err, false
-				}
-				continue
-			}
-
-			var k8s_object_chunks [][]kruizePayload.UpdateResult
-			update_result_payload_data := kruizePayload.GetUpdateResultPayload(experiment_name, k8s_object)
-			if len(update_result_payload_data) > appCfg.KruizeMaxBulkChunkSize {
-				k8s_object_chunks = SliceMetricsUpdatePayloadToChunks(update_result_payload_data)
-			} else {
-				k8s_object_chunks = append(k8s_object_chunks, update_result_payload_data)
-			}
-
-			for _, chunk := range k8s_object_chunks {
-				usage_data_byte, err := kruize.Update_results(experiment_name, chunk)
-				if err != nil {
-					log.Error(err, experiment_name)
-					continue
-				}
-
-				workload_metric_arr := []model.WorkloadMetrics{}
-				for _, data := range usage_data_byte {
-					interval_start_time, err := utils.ConvertISO8601StringToTime(data.Interval_start_time)
-					if err != nil {
-						log.Errorf("Error for start time: %s", err)
-						continue
-					}
-					interval_end_time, err := utils.ConvertISO8601StringToTime(data.Interval_end_time)
-					if err != nil {
-						log.Errorf("Error for end time: %s", err)
-						continue
-					}
-
-					for _, container := range data.Kubernetes_objects[0].Containers {
-						container_usage_metrics, err := json.Marshal(container.Metrics)
-						if err != nil {
-							log.Errorf("Unable to marshal container usage data: %v", err.Error())
-							continue
-						}
-
-						workload_metric := model.WorkloadMetrics{
-							OrgId:         rhAccount.OrgId,
-							WorkloadID:    workload.ID,
-							ContainerName: container.Container_name,
-							IntervalStart: interval_start_time,
-							IntervalEnd:   interval_end_time,
-							UsageMetrics:  container_usage_metrics,
-						}
-						workload_metric_arr = append(workload_metric_arr, workload_metric)
-					}
-				}
-				if err := model.BatchInsertWorkloadMetrics(workload_metric_arr, rhAccount.OrgId); err != nil {
-					log.Errorf("unable to batch insert to workload_metrics table. %v", err.Error())
-					if isTransientKafkaProcessingError(err) {
-						return err, false
-					}
-					continue
-				}
-			}
-
-			maxEndtimeFromReport := maxEndTime.UTC()
-			messageData := types.RecommendationKafkaMsg{
-				Request_id: kafkaMsg.Request_id,
-				Metadata: types.RecommendationMetadata{
-					Org_id:             kafkaMsg.Metadata.Org_id,
-					Workload_id:        workload.ID,
-					Max_endtime_report: maxEndtimeFromReport,
-					Experiment_name:    experiment_name,
-					ExperimentType:     types.PayloadTypeContainer,
-				},
-			}
-
-			msgBytes, err := json.Marshal(messageData)
-			if err != nil {
-				log.Error("Error marshaling JSON:", err)
-				continue
-			}
-
-			msgProduceErr := kafka_internal.SendMessage(msgBytes, appCfg.RecommendationTopic, experiment_name)
-			if msgProduceErr != nil {
-				log.Errorf("Failed to produce message: %v for experiment - %s and end_interval - %s\n", msgProduceErr.Error(), experiment_name, maxEndtimeFromReport)
-			} else {
-				log.Infof("Recommendation request sent for experiment - %s and end_interval - %s", experiment_name, maxEndtimeFromReport)
-			}
-		}
-
-	case types.PayloadTypeNamespace:
-		namespaceGroupMap := df.GroupBy("namespace").GetGroups()
-		for _, v := range namespaceGroupMap {
-			intervalEndTimeValues := v.Col("interval_end").Records()
-			maxEndTime, err := utils.MaxIntervalEndTime(intervalEndTimeValues)
-			if err != nil {
-				log.Errorf("unable to convert string to time: %s", err)
-				continue
-			}
-
-			namespaceRows := v.Maps()
-			namespaceName := kruizePayload.AssertAndConvertToString(namespaceRows[0]["namespace"])
-
-			experimentName := utils.GenerateNamespaceExperimentName(
-				kafkaMsg.Metadata.Org_id,
-				kafkaMsg.Metadata.Source_id,
-				kafkaMsg.Metadata.Cluster_uuid,
-				namespaceName,
-			)
-
-			clusterIdentifier := kafkaMsg.Metadata.Org_id + ";" + kafkaMsg.Metadata.Cluster_uuid
-			experimentCreateError := kruize.CreateNamespaceExperiment(experimentName, clusterIdentifier, namespaceName)
-			if experimentCreateError != nil {
-				log.Error(experimentCreateError.Error())
-				continue
-			}
-
-			workload := model.Workload{
-				OrgId:           rhAccount.OrgId,
-				ClusterID:       cluster.ID,
-				ExperimentName:  experimentName,
-				Namespace:       namespaceName,
-				WorkloadType:    w.Namespace,
-				MetricsUploadAt: maxEndTime,
-			}
-			if workloadCreateErr := workload.CreateWorkload(); workloadCreateErr != nil {
-				log.Errorf("unable to save workload record: %v. Error: %v", workload, workloadCreateErr)
-				if isTransientKafkaProcessingError(workloadCreateErr) {
-					return workloadCreateErr, false
-				}
-				continue
-			}
-
-			var namespaceChunks [][]namespacePayload.UpdateNamespaceResult
-			updateResultPayload := namespacePayload.GetUpdateNamespaceResultPayload(experimentName, namespaceRows)
-			if len(updateResultPayload) > appCfg.KruizeMaxBulkChunkSize {
-				namespaceChunks = SliceMetricsUpdatePayloadToChunks(updateResultPayload)
-			} else {
-				namespaceChunks = append(namespaceChunks, updateResultPayload)
-			}
-
-			for _, chunk := range namespaceChunks {
-				_, err := kruize.UpdateNamespaceResults(experimentName, chunk)
-				if err != nil {
-					log.Error(err, experimentName)
-					continue
-				}
-
-				workloadMetricSlice := []model.WorkloadMetrics{}
-				for _, data := range chunk {
-					interval_start_time, err := utils.ConvertISO8601StringToTime(data.IntervalStartTime)
-					if err != nil {
-						log.Errorf("Error for start time: %s", err)
-						continue
-					}
-					interval_end_time, err := utils.ConvertISO8601StringToTime(data.IntervalEndTime)
-					if err != nil {
-						log.Errorf("Error for end time: %s", err)
-						continue
-					}
-
-					namespaceMetrics := data.KubernetesObjects[0].Namespaces.Metrics
-					namespaceUsageMetrics, err := json.Marshal(namespaceMetrics)
-					if err != nil {
-						log.Errorf("unable to marshal namespace usage data: %v", err)
-						continue
-					}
-
-					workloadMetricNamespace := model.WorkloadMetrics{
-						OrgId:         rhAccount.OrgId,
-						WorkloadID:    workload.ID,
-						NamespaceName: namespaceName,
-						MetricType:    "namespace",
-						IntervalStart: interval_start_time,
-						IntervalEnd:   interval_end_time,
-						UsageMetrics:  namespaceUsageMetrics,
-					}
-					workloadMetricSlice = append(workloadMetricSlice, workloadMetricNamespace)
-				}
-
-				if err := model.BatchInsertWorkloadMetrics(workloadMetricSlice, rhAccount.OrgId); err != nil {
-					log.Errorf("unable to batch insert namespace metrics to workload_metrics table. Error: %v", err)
-					if isTransientKafkaProcessingError(err) {
-						return err, false
-					}
-					continue
-				}
-			}
-
-			maxEndtimeFromReport := maxEndTime.UTC()
-			messageData := types.RecommendationKafkaMsg{
-				Request_id: kafkaMsg.Request_id,
-				Metadata: types.RecommendationMetadata{
-					Org_id:             kafkaMsg.Metadata.Org_id,
-					Workload_id:        workload.ID,
-					Max_endtime_report: maxEndtimeFromReport,
-					Experiment_name:    experimentName,
-					ExperimentType:     types.PayloadTypeNamespace,
-				},
-			}
-
-			msgBytes, err := json.Marshal(messageData)
-			if err != nil {
-				log.Error("Error marshaling JSON:", err)
-				continue
-			}
-
-			msgProduceErr := kafka_internal.SendMessage(msgBytes, appCfg.RecommendationTopic, experimentName)
-			if msgProduceErr != nil {
-				log.Errorf("failed to produce message: %v for experiment - %s and end_interval - %s\n", msgProduceErr.Error(), experimentName, maxEndtimeFromReport)
-			} else {
-				log.Infof("recommendation request sent for experiment - %s and end_interval - %s", experimentName, maxEndtimeFromReport)
-			}
-		}
 	}
 
 	return nil, false
