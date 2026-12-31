@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -93,9 +94,20 @@ func PostBackfillGPUTimeslicing(c echo.Context) error {
 				"message": "database connection unavailable",
 			})
 		}
+		// #1252: the specific error reaches the operator log in both legs.
+		// DB-family errors answer with a fixed generic message (driver
+		// chains can carry connection detail — the #1233 activation rule);
+		// non-DB errors keep koku's wrapped pattern for the trusted caller.
+		requestLogger(c, orgID).WithError(err).Error("GPU time-slicing backfill failed")
+		if dbFamilyError(err) {
+			return c.JSON(http.StatusInternalServerError, echo.Map{
+				"status":  "error",
+				"message": "internal error while processing the request",
+			})
+		}
 		return c.JSON(http.StatusInternalServerError, echo.Map{
 			"status":  "error",
-			"message": err.Error(),
+			"message": fmt.Sprintf("GPU time-slicing backfill failed: %v", err),
 		})
 	}
 

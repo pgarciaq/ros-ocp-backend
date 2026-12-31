@@ -83,3 +83,27 @@ func retryablePostgresCode(code string) bool {
 	}
 	return false
 }
+
+// dbFamilyError reports whether err came from the database driver rather
+// than the handler or engine logic: server errors (pgconn.PgError, which
+// carry SQLSTATE codes, schema and relation names) and connection-level
+// failures that dependencyUnavailable deliberately leaves as 500 (a
+// pgconn.ConnectError can wrap authentication or configuration defects).
+//
+// Per #1252, DB-family errors answer with a fixed generic message — the
+// repo's #1233 activation rule ("never return connection errors that may
+// contain DSN values") extends conservatively to anything the driver can
+// put in the chain — while non-DB errors keep koku's wrapped-message
+// pattern (operation prefix + cause) for the trusted operator audience.
+// The specific error is logged in both cases.
+func dbFamilyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return true
+	}
+	var connErr *pgconn.ConnectError
+	return errors.As(err, &connErr)
+}

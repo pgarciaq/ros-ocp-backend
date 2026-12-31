@@ -18,6 +18,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/costgroups"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
+	"github.com/redhatinsights/ros-ocp-backend/internal/engine"
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/tags"
 	"github.com/redhatinsights/ros-ocp-backend/internal/testutil"
@@ -276,13 +277,64 @@ func TestPostBackfillGPUTimeslicing_DistinguishesHandlerVisibleFailures(t *testi
 		assert.Contains(t, logs.String(), "connection refused")
 	})
 
-	t.Run("cluster discovery non-dependency SQL failure answers 500", func(t *testing.T) {
+	t.Run("cluster discovery non-dependency SQL failure answers 500 generic", func(t *testing.T) {
 		database.SetForceTestPool(pools.badSQL)
 
 		rec := serveInternalRequest(e, http.MethodPost,
 			"/internal/backfill-gpu-timeslicing?org_id=7654321", nil)
+		// SQL errors are DB-family (#1252): the body stays generic; the
+		// SQLSTATE and schema detail live in the operator log only.
 		requireInternalJSONError(t, rec, http.StatusInternalServerError,
-			`list clusters for org: ERROR: relation "clusters" does not exist (SQLSTATE 42P01)`)
+			"internal error while processing the request")
+	})
+
+	t.Run("org discovery non-dependency SQL failure answers 500 generic", func(t *testing.T) {
+		database.SetForceTestPool(pools.badSQL)
+
+		rec := serveInternalRequest(e, http.MethodPost,
+			"/internal/backfill-gpu-timeslicing", nil)
+		requireInternalJSONError(t, rec, http.StatusInternalServerError,
+			"internal error while processing the request")
+	})
+
+	t.Run("non-DB failure answers 500 with the operation-prefixed cause", func(t *testing.T) {
+		// Caller cancellation is deliberately not a dependency outage
+		// (dependencyUnavailable), and it is not DB-family: the wrapped
+		// leg surfaces the operation and the cause (koku #6521-style),
+		// while the specific error is also logged.
+		database.SetForceTestPool(pools.good)
+		restore := api.SetGPUTimeslicingBackfillRunnerForTest(
+			func(context.Context, *pgxpool.Pool, string, string) (engine.GPUTimeslicingBackfillResult, error) {
+				return engine.GPUTimeslicingBackfillResult{}, context.Canceled
+			})
+		t.Cleanup(restore)
+
+		rec := serveInternalRequest(e, http.MethodPost,
+			"/internal/backfill-gpu-timeslicing?org_id=7654321", nil)
+		requireInternalJSONError(t, rec, http.StatusInternalServerError,
+			"GPU time-slicing backfill failed: context canceled")
+	})
+
+	t.Run("non-DB failure logs the specific error before the generic shape is chosen", func(t *testing.T) {
+		var logs bytes.Buffer
+		prev := logging.GetLogger().Logger.Out
+		if prev == nil {
+			prev = os.Stderr
+		}
+		logging.SetOutput(&logs)
+		t.Cleanup(func() { logging.SetOutput(prev) })
+		database.SetForceTestPool(pools.good)
+		restore := api.SetGPUTimeslicingBackfillRunnerForTest(
+			func(context.Context, *pgxpool.Pool, string, string) (engine.GPUTimeslicingBackfillResult, error) {
+				return engine.GPUTimeslicingBackfillResult{}, context.Canceled
+			})
+		t.Cleanup(restore)
+
+		rec := serveInternalRequest(e, http.MethodPost,
+			"/internal/backfill-gpu-timeslicing?org_id=7654321", nil)
+		requireInternalJSONError(t, rec, http.StatusInternalServerError,
+			"GPU time-slicing backfill failed: context canceled")
+		assert.Contains(t, logs.String(), "GPU time-slicing backfill failed")
 	})
 
 	t.Run("org discovery dependency failure answers 503", func(t *testing.T) {
@@ -291,15 +343,6 @@ func TestPostBackfillGPUTimeslicing_DistinguishesHandlerVisibleFailures(t *testi
 		rec := serveInternalRequest(e, http.MethodPost,
 			"/internal/backfill-gpu-timeslicing", nil)
 		requireInternalJSONError(t, rec, http.StatusServiceUnavailable, "database connection unavailable")
-	})
-
-	t.Run("org discovery non-dependency SQL failure answers 500", func(t *testing.T) {
-		database.SetForceTestPool(pools.badSQL)
-
-		rec := serveInternalRequest(e, http.MethodPost,
-			"/internal/backfill-gpu-timeslicing", nil)
-		requireInternalJSONError(t, rec, http.StatusInternalServerError,
-			`list orgs for GPU time-slicing backfill: ERROR: relation "rh_accounts" does not exist (SQLSTATE 42P01)`)
 	})
 
 	t.Run("nil pool keeps the existing 503", func(t *testing.T) {
