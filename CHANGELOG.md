@@ -284,6 +284,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   conflict-row comparison per upsert, no new statement, preserving #1166's
   one-transaction write; the counter increments only on skips.
 
+- **`POST /internal/backfill-gpu-timeslicing` reports per-cluster outcomes
+  instead of reporting success it did not achieve
+  ([#1242](https://github.com/pgarciaq/ros-ocp-backend/issues/1242)):**
+  the backfill loops per-cluster with log-and-continue, but the response
+  answered `200` with `status: "completed"` and only the clusters that
+  succeeded — a run in which every attempted cluster failed was
+  indistinguishable from a clean one, and a caller retrying on the response
+  risked either repeating completed work or leaving failed clusters
+  unrepaired. The response now carries `clusters_attempted` and the
+  `failed_clusters` list of `{org_id, cluster_uuid}` pairs — always a JSON
+  array (`[]` on success), never error strings, so per-cluster failure
+  detail stays in the engine's Warn logs — and `status` is `"partial"`
+  whenever any attempted cluster failed, `"completed"` only when none did
+  (a run that matched no clusters stays `"completed"` with zero counts).
+  HTTP remains `200` for partial: the job-level outcome is body data, and a
+  non-2xx would trigger blind full retries; the handler-visible
+  auth/validation/discovery classifications (#1197) are unchanged, as is the
+  pre-existing 500-path error echo, whose hygiene is tracked separately in
+  [#1252](https://github.com/pgarciaq/ros-ocp-backend/issues/1252). Every
+  attempted cluster also counts in
+  `rosocp_gpu_timeslicing_backfill_clusters_total{outcome}` — no org/cluster
+  labels, incremented exactly once per attempted cluster on both outcomes.
+  Cost: one counter increment per attempted cluster; response bytes grow
+  only on failure paths, bounded by the failed-cluster count.
+
 - **Internal sync/status routes distinguish dependency failures from handler
   defects ([#1197](https://github.com/pgarciaq/ros-ocp-backend/issues/1197)):**
   the two `GET /internal/tags/status` reads, `POST /internal/tags/sync`,
