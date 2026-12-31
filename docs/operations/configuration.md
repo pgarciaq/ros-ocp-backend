@@ -235,6 +235,14 @@ See **Performance Tuning** for `ROS_RESHIP_CONCURRENCY`.
 | `KRUIZE_WAIT_TIME` | `30` | Seconds to wait for Kruize experiment results. |
 | `KRUIZE_MAX_BULK_CHUNK_SIZE` | `100` | Max experiments per bulk API call. |
 | `KRUIZE_PERFORMANCE_PROFILE_VERSION` | `v2.0` | Performance profile version sent to Kruize. |
+
+> **Deployment requirement (#65 prep):** the Kruize experiment-deletion cleanup
+> runs in the **Sources listener** (`rosocp start housekeeper --sources`)
+> process, which reads its own plugin allowlist. A deployment that still
+> uses Kruize must set `ROS_ENABLED_PLUGINS` to `kruize` on that process too —
+> enabling it on the processor alone leaves the listener native-only, and
+> destroyed sources' experiments are then not deleted (staged rows orphan;
+> replays cannot recover the names once the cluster record is gone).
 ---
 
 ## Feature Flags and Plugins
