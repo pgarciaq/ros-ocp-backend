@@ -5,6 +5,7 @@ package testutil
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -81,4 +82,66 @@ func parseKeyringUsage(content string, uid int) (used, max int, ok bool) {
 		return u, m, true
 	}
 	return 0, 0, false
+}
+
+// testcontainersCountFailAt is the leaked-testcontainers container count at
+// which the test environment guard fails the run (#1259). Containers leak by
+// design (Ryuk cannot run under rootless podman, see checkKeyringBudget) —
+// one per DB-backed test process, ~22 per full make test. This threshold
+// aligns with the KERNEL KEYRING cap (~80% of the 200-key budget), which is
+// the cap a container count can predict: ~22/run means roughly six unswept
+// runs exhaust the keyring, and the guard fires one actionable line before
+// that mass setup failure (#902).
+//
+// It deliberately does NOT protect the podman storage lock pool: the lock
+// wall varies with the host's image store — and with the ORPHANED-VOLUME
+// tail the container-only view cannot see (each leaked container leaves a
+// named volume behind; ~2,000 of them ate the pool before the #1259 sweep
+// extended to volumes) — so no fixed count can sit safely between "one
+// clean run" and the wall. The lock pool is protected by the make test
+// pre/post-run sweep (make test-reclaim, containers AND volumes) instead.
+// The count guard still catches accumulation from out-of-Makefile
+// invocations (bare go test selections), which bypass the sweep.
+const testcontainersCountFailAt = 150
+
+// checkTestcontainersCount fails when leaked testcontainers containers have
+// accumulated past the threshold where the next run would exhaust the
+// kernel keyring or the podman lock pool, with one actionable message naming
+// the sweep target and the reclaim command — the same contract as
+// checkKeyringBudget: one line that says "my environment is broken" instead
+// of ~77 identical container-create "--- FAIL" blocks (#1259, #902).
+//
+// It runs podman through runCmd so tests can inject a fake. Podman missing
+// or failing (macOS, non-Linux CI) skips the check: the guard must never
+// itself break a working environment.
+func checkTestcontainersCount(runCmd func(name string, args ...string) ([]byte, error)) error {
+	out, err := runCmd("podman", "ps", "-aq", "--filter", "label=org.testcontainers=true")
+	if err != nil {
+		return nil
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	if n < testcontainersCountFailAt {
+		return nil
+	}
+	return fmt.Errorf(
+		"test environment: %d leaked testcontainers containers (threshold %d) — "+
+			"the next container starts will fail as a mass setup regression that "+
+			"looks like a code failure (#1259, #902). The containers leak by design "+
+			"(the Ryuk reaper cannot run under rootless podman). "+
+			"Reclaim: make test-reclaim, or podman rm -f $(podman ps -aq --filter label=org.testcontainers=true)",
+		n, testcontainersCountFailAt,
+	)
+}
+
+// runPodman is the real command runner behind checkTestcontainersCount:
+// stdout of the command, or an error when the executable is missing/fails.
+// The command name is always the constant "podman" (set by the guard); the
+// parameter exists only so unit tests can inject a fake runner.
+func runPodman(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).Output() //nolint:gosec // G204: fixed podman invocation; the variable name is the unit-test injection seam (checkTestcontainersCount fakes runCmd)
 }

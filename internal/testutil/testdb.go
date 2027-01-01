@@ -141,6 +141,17 @@ func initSharedTestDB() {
 		return
 	}
 
+	// #1259: the unguarded second cap — leaked testcontainers containers
+	// also exhaust the podman storage lock pool ("exceeded num_locks"),
+	// with the kernel keyring still healthy, so checkKeyringBudget alone
+	// did not catch it (observed live 2027-01-01). Same contract: one
+	// actionable line before the run dies as ~77 container-create
+	// failures (see checkTestcontainersCount).
+	if err := checkTestcontainersCount(runPodman); err != nil {
+		sharedTestDBErr = err
+		return
+	}
+
 	pgContainer, err := tcpostgres.Run(ctx,
 		"postgres:16-alpine",
 		tcpostgres.WithDatabase("ros_test"),

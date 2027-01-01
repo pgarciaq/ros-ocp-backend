@@ -155,11 +155,19 @@ lint: golangci-lint
 .PHONY: test
 RACE ?=
 test: ## Run all tests (RACE=1 to enable the race detector)
+	# Pre-run sweep (#1259): start from a bounded baseline — the suite leaks
+	# ~22 testcontainers containers by design and the lab host's podman lock
+	# pool can exhaust at ~2 unswept runs. Serial-use assumption: do not run
+	# two suites concurrently (the sweep would remove a live run's containers).
+	$(MAKE) test-reclaim
 	# Nested module is not part of parent ./...
 	go test -C librobne $(if $(RACE),-race) -count=1 ./...
 	# -p=1 avoids testcontainers starvation when many integration tests spin up PostgreSQL in parallel.
 	# -timeout=30m covers the full integration suite (~25m serial on typical CI runners).
 	go test -v $(if $(RACE),-race) -count=1 -timeout=30m -p=1 ./...
+	# Post-run sweep (#1259): remove this run's leaked containers so the next
+	# run starts clean without anyone remembering to sweep.
+	$(MAKE) test-reclaim
 
 .PHONY: test-race
 test-race: ## Run all tests with the race detector enabled
@@ -174,6 +182,35 @@ test-race: ## Run all tests with the race detector enabled
 test-short: ## Run unit tests only (skips Docker/testcontainers integration tests)
 	go test -C librobne -short -count=1 ./...
 	go test -short ./... -count=1
+
+.PHONY: test-reclaim
+test-reclaim: ## Reclaim leaked testcontainers containers AND volumes (the #902 leak-by-design sweep, #1259)
+	# Containers leak one per test process (Ryuk cannot run under rootless
+	# podman) and each carries a NAMED volume that podman rm -f does not
+	# remove — ~2,000 orphaned volumes accumulated silently and ate the
+	# podman lock pool (the real #902 lock mechanism; container counts alone
+	# never explained the wall). Sweeping both keeps every cap healthy.
+	# make test runs this before and after the suite; run it manually before
+	# test-invocation-heavy work (build-tag matrices). Only testcontainers
+	# objects are touched: containers by label, volumes by the 64-hex
+	# testcontainers name pattern; in-use volumes (named working containers)
+	# fail the removal harmlessly. No podman (CI runners): clean no-op.
+	@if ! command -v podman >/dev/null 2>&1; then \
+		echo "podman not available; nothing to reclaim"; exit 0; \
+	fi; \
+	ids=$$(podman ps -aq --filter label=org.testcontainers=true); \
+	if [ -n "$$ids" ]; then \
+		podman rm -f $$ids; \
+	else \
+		echo "no leaked testcontainers containers to reclaim"; \
+	fi; \
+	vols=$$(podman volume ls -q 2>/dev/null | grep -E '^[0-9a-f]{64}$$' || true); \
+	if [ -n "$$vols" ]; then \
+		echo "$$vols" | xargs podman volume rm 2>/dev/null || true; \
+		echo "removed orphaned testcontainers volumes"; \
+	else \
+		echo "no orphaned testcontainers volumes to reclaim"; \
+	fi
 
 .PHONY: new-plugin
 new-plugin: ## Scaffold a plugin: make new-plugin NAME=foo [PHASE=produce] [PRIORITY=50] [TRAITS=csv,terms] [DRY_RUN=1]

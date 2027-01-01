@@ -134,6 +134,8 @@ make test         # full suite including Postgres integration (~30m; RACE=1 for 
                    # needs container headroom: the testutil guard fails fast if the
                    # kernel keyring budget is exhausted (leaked testcontainers
                    # containers under rootless podman — see #902)
+make test-reclaim # remove leaked testcontainers containers — run before make test;
+                   # the guard also fast-fails on the podman lock pool (#1259)
 make lint
 make build        # rosocp, CGO_ENABLED=1
 make robne        # CGO_ENABLED=0 CLI
