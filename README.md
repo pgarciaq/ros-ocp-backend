@@ -29,11 +29,10 @@ ros-ocp-backend uses a plugin architecture for recommendation domains. Plugins a
 | `namespace` | CSVIngestor + APIProvider + RetentionProvider | Enabled | Namespace-level recommendations |
 | `pvc` | CSVIngestor + APIProvider + RetentionProvider | Enabled | PVC/storage recommendations |
 | `snapshot` | CSVIngestor + APIProvider | Enabled | Snapshot/staleness processing |
-| `slo` | CSVIngestor + RetentionProvider | Enabled | HCP SLO rollup store: hosted API buckets + worker pressure (no recs, correlator input) |
 | `quota` | APIProvider + RetentionProvider | Enabled | Namespace ResourceQuota right-sizing (tighten/raise quota vs container totals) |
 | `cluster-quota` | CSVIngestor + APIProvider + RetentionProvider | Enabled | ClusterResourceQuota recommendations |
 | `vm` | CSVIngestor + APIProvider + RetentionProvider | Enabled | OpenShift Virtualization VM sizing (short/medium/long terms) |
-| `hcp` | IngestHook + CSVIngestor + APIProvider | Enabled | HyperShift HCP: fleet-capacity (#392), advisories (#717), HCP detail (the native container-family path); term-less by design (ADR-0346, #793) |
+| `hcp` | IngestHook + CSVIngestor + APIProvider | Enabled | HyperShift HCP: SLO rollup store (fused #1240), fleet-capacity (#392), advisories (#717), HCP detail (the native container-family path); term-less by design (ADR-0346, #793) |
 
 **Configuration:**
 

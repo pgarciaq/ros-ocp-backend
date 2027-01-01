@@ -165,7 +165,6 @@ nav:
       - cluster-quota: plugin-reference/cluster-quota.md
       - namespace: plugin-reference/namespace.md
       - snapshot: plugin-reference/snapshot.md
-      - slo: plugin-reference/slo.md
       - hcp: plugin-reference/hcp.md
       - vm: plugin-reference/vm.md
       - example (template): plugin-reference/example.md

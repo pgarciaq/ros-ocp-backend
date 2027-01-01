@@ -98,7 +98,6 @@ func TestDocsPdfNavCoversRecentlyAddedPages(t *testing.T) {
 		{"architecture", "architecture/plugin-traits.md"},
 		{"architecture", "architecture/librobne.md"},
 		{"architecture", "architecture/ecosystem-comparison.md"},
-		{"plugin-reference", "plugin-reference/slo.md"},
 		{"plugin-reference", "plugin-reference/hcp.md"},
 		{"api", "pagination.md"},
 		{"historical", "historical/feature-status-archive.md"},

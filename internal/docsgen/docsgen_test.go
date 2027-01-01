@@ -620,7 +620,9 @@ func TestContributingListsGeneratedBlockFamilies(t *testing.T) {
 // still hand-write per plugin: the TermProvider row. The matrix row is
 // generated, but each page keeps a curated reason for a "No", so these rows
 // cannot be rendered — they are tested instead (the issue's "test what cannot
-// be generated").
+// be generated"). Post-fusion (#1240) the pages are exactly the registry, so
+// the retired `slo` page has no row to check; the fused `hcp` page still must
+// carry its curated `No` row (term-less by design, ADR-0346).
 func TestPluginPageTermRowsMatchRegistry(t *testing.T) {
 	rows, err := PluginRows()
 	require.NoError(t, err)

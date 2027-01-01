@@ -1,6 +1,6 @@
 # Plugin Reference
 
-> **Last verified:** 2026-12-22
+> **Last verified:** 2027-01-01
 
 This section documents each recommendation plugin: endpoints, settings, savings behavior,
 and links to feature docs.
@@ -57,8 +57,7 @@ internal/plugins/
 ├── cluster-quota/        ← ClusterResourceQuota team-pool recommendations
 ├── namespace/            ← Namespace usage-based sizing
 ├── snapshot/             ← VolumeSnapshot staleness
-├── slo/                  ← HCP SLO rollup store (no recs)
-├── hcp/                  ← HyperShift observer + fleet-capacity CSV ingest
+├── hcp/                  ← HyperShift observer + SLO rollup store + fleet-capacity CSV ingest
 ├── vm/                   ← OpenShift Virtualization VM right-sizing
 └── example/              ← Authoring template for new plugins
 ```
@@ -79,10 +78,15 @@ interface.
 | node |  | ✓ | ✓ |  | ✓ | ✓ (max 90d) |
 | pvc | ✓ |  | ✓ |  | ✓ | ✓ (max 365d) |
 | quota |  |  | ✓ |  | ✓ |  |
-| slo | ✓ |  |  |  | ✓ |  |
 | snapshot | ✓ |  | ✓ |  |  |  |
 | vm | ✓ |  | ✓ |  | ✓ | ✓ (max 90d) |
 <!-- docsgen:end plugin-trait-matrix -->
+
+The matrix tracks `RetentionProvider` (digest-month cutoff). `hcp` additionally
+implements `HistoryRetentionProvider` — the fused `slo` plugin's history-days
+declaration — for `hosted_api_bucket_rollups`, `hosted_api_advisories` and
+`hcp_capacity_history`; those tables deliberately have no `RetentionProvider`
+row (#701, #1240).
 
 ## Plugin dependencies
 
@@ -95,8 +99,7 @@ What each plugin needs from other plugins, by level (**CSVs → digests → recs
 | node | **container** | CSVs: the streaming pipeline writes node digests while parsing container CSVs (`node/plugin.go`); the hook only handles retained `Rows` | node digests go stale (recs not needed) |
 | vm | — | — | — |
 | pvc / snapshot / cluster-quota | — | — | — |
-| slo | — | — | — (reads node digests for worker pressure; no hard requirement) |
-| hcp | **container** | observer reads `Coverage` (not only `Rows`) through the `IngestHook`; `hcp-capacity` CSV ingested as fleet-capacity history (W4); routes registered only when enabled | HCP rows unobserved (no association); capacity history absent; surface 404s when disabled |
+| hcp | **container** | observer reads `Coverage` (not only `Rows`) through the `IngestHook`; `slo` and `hcp-capacity` CSVs ingested as bucket rollups / fleet-capacity history; routes registered only when enabled | HCP rows unobserved (no association); plugin-path claims inactive (the core per-type fallback still ingests both payloads — documented boundary); surface 404s when disabled |
 | quota | **container** | recs: aggregates sum `recommendation_sets` (`engine/quota/recommend_quota.go`) | soft: aggregates read as zeros (documented one-cycle lag) |
 | gpu | **container** | CSVs: the streaming pipeline writes GPU digests; retained `Rows` can drive the hook; recs (MIG history, `has_gpu` marking) | soft: core GPU recs unaffected; history + flags degrade (degradation must be user-visible via notification code, not logs-only) |
 | business-hours (each variant) | its own entity (see [BH digest sources](business-hours.md#per-entity-digest-sources)) | digests of that entity + shared schedules | that variant is dead; others unaffected |
@@ -107,7 +110,7 @@ Read as "enabling X must also enable…". Container digestion is always-on (core
 
 - `gpu` ⇒ **container** (CSVs + recs) · `quota` ⇒ **container** (recs) · `node` ⇒ **container** (CSVs only)
 - `business-hours` ⇒ whichever entity's BH you want (container-BH→`container`, VM-BH→`vm`, node-BH→`node`, ns-BH→`namespace`, GPU-BH→`gpu`) + BH schedules
-- `container`, `namespace`, `vm`, `pvc`, `snapshot`, `cluster-quota`, `slo` ⇒ nothing
+- `container`, `namespace`, `vm`, `pvc`, `snapshot`, `cluster-quota` ⇒ nothing
 - **Misconfiguration:** any `ROS_ENABLED_PLUGINS` allowlist with `gpu`, `quota`, or `node` but without `container` is silently degraded. Decided: **no auto-drag** — the allowlist is explicit intent, and container enablement has visible scope consequences (recs served, telemetry volume). Violations fail fast at startup, naming the fix. The `robne` CLI already enforces this shape (`requireExplicitFilePlugins` errors on explicit selection, prunes silently on auto-detection); the server startup validation must mirror it.
 - **Per-object label gating, per-entity verdicts.** Namespace scope is the default collection-scoping unit, not the only conceivable one:
   - *VMs, PVCs, snapshots: coherent but unbuilt.* Independent units — excluding one doesn't falsify others' recs. VMs/PVCs would need per-entity label joins (~dozens of queries each); snapshots only a label selector on the existing API list call (cheapest of the three). All await demand, with documented semantics.
@@ -159,8 +162,7 @@ and architecture docs.
 | quota | [quota](quota.md) |
 | cluster-quota | [cluster-quota](cluster-quota.md) |
 | snapshot | [snapshot](snapshot.md) |
-| slo | [slo](slo.md) |
-| hcp | [hcp](hcp.md) |
+| hcp (fused SLO rollup store) | [hcp](hcp.md) |
 | vm | [vm](vm.md) |
 | example (template) | [example](example.md) |
 | business-hours | [business-hours](business-hours.md) (cross-cutting enrichment, not a plugin) |

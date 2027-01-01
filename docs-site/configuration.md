@@ -1,6 +1,6 @@
 # Configuration Reference
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2027-01-01
 
 Environment variables for ROS-OCP Backend deployments. Set these on the
 **API**, **processor**, and **recommendation-poller** (Kruize-legacy only —
@@ -227,9 +227,10 @@ Plugin toggles load into `Config.EnabledPlugins` / `Config.DisabledPlugins` via
 |----------|---------|-------------|
 | `ROS_ENABLED_PLUGINS` | (empty) | Comma-separated **allowlist**. Empty = all native plugins enabled. Non-empty = **only** listed plugins run. |
 | `ROS_DISABLED_PLUGINS` | (empty) | Comma-separated **denylist**. Used only when the allowlist is empty; removes plugins from the default set. Ignored when `ROS_ENABLED_PLUGINS` is set. |
-**Available plugins** (sorted by execution order): `container`, `gpu`, `node`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`, `namespace`
+**Available plugins** (sorted by execution order): `container`, `gpu`, `node`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `namespace`
 
 - **Unknown names warn.** An allowlist entry that matches no registered plugin (for example the retired `kruize` name) logs a warning. If the allowlist matches **no** registered plugin at all, startup is **fatal**; a mixed list such as `kruize,container` warns and starts with the registered plugins.
+- **The retired `slo` name is fatal.** `slo` was fused into `hcp` (#1240), so listing it in either `ROS_ENABLED_PLUGINS` or `ROS_DISABLED_PLUGINS` refuses startup with a `level=fatal` log naming `slo` as retired and `hcp` as the fusion target (`plugin registry: ROS_ENABLED_PLUGINS lists "slo", a retired plugin name (fused into "hcp"); remove it`). A stale allowlist would otherwise silently drop both fused CSV claims' plugin dispatch and `hcp`'s history-retention declaration: the core fallback still ingests both payloads, and only `hosted_api_advisories` loses its sweep. The rejection is exact-name only — `slox` / `slo2` keep the benign unknown-name path above.
 - **An unknown denylist entry is benign.** It logs a "no effect" warning and never blocks startup.
 
 **Disable namespace recommendations:**
@@ -237,7 +238,7 @@ Plugin toggles load into `Config.EnabledPlugins` / `Config.DisabledPlugins` via
 ```bash
 ROS_DISABLED_PLUGINS=namespace
 # or
-ROS_ENABLED_PLUGINS=container,gpu,node,pvc,quota,cluster-quota,snapshot,vm,hcp,slo
+ROS_ENABLED_PLUGINS=container,gpu,node,pvc,quota,cluster-quota,snapshot,vm,hcp
 ```
 
 - **`container` is effectively always-on** (core fallback digests container CSVs with no claimer, generation is ungated, routes are unconditional — zero `EnabledFor("container")` checks exist). Omitting it from the allowlist changes nothing. `namespace` stops at ingest (no fallback) but its routes stay registered.

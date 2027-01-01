@@ -10,7 +10,7 @@ snapshot staleness, etc.), see [Configurability Reference](../architecture/confi
 This document focuses on **platform wiring**, **performance tuning**, and
 **operational controls**.
 
-> **Last verified:** 2026-12-06
+> **Last verified:** 2027-01-01
 
 ---
 
@@ -176,9 +176,10 @@ Recommendation domains are toggled at runtime via two environment variables that
 | `ROS_ENABLED_PLUGINS` | (empty) | Comma-separated **allowlist**. When empty, all native plugins run. When non-empty, **only** listed plugins run. |
 | `ROS_DISABLED_PLUGINS` | (empty) | Comma-separated **denylist**. Applied only when the allowlist is **empty**: subtracts plugins from the default set. Ignored when `ROS_ENABLED_PLUGINS` is set. |
 
-**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`
+**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`
 
 - **Unknown names warn.** An allowlist entry that matches no registered plugin (for example the retired `kruize` name) logs a warning. If the allowlist matches **no** registered plugin at all, startup is **fatal**; a mixed list such as `kruize,container` warns and starts with the registered plugins.
+- **The retired `slo` name is fatal.** `slo` was fused into `hcp` (#1240), so listing it in either `ROS_ENABLED_PLUGINS` or `ROS_DISABLED_PLUGINS` refuses startup with a `level=fatal` log naming `slo` as retired and `hcp` as the fusion target (`plugin registry: ROS_ENABLED_PLUGINS lists "slo", a retired plugin name (fused into "hcp"); remove it`). A stale allowlist would otherwise silently drop both fused CSV claims' plugin dispatch and `hcp`'s history-retention declaration: the core fallback still ingests both payloads, and only `hosted_api_advisories` loses its sweep. The rejection is exact-name only — `slox` / `slo2` keep the benign unknown-name path above.
 - **An unknown denylist entry is benign.** It logs a "no effect" warning and never blocks startup.
 
 **Disable namespace recommendations** (either approach):
@@ -188,10 +189,12 @@ Recommendation domains are toggled at runtime via two environment variables that
 # exactly what stops.
 ROS_DISABLED_PLUGINS=namespace
 
-# Allowlist. This is TOTAL: every plugin you omit stops ingesting and its API
-# prefix answers 404 — including quota, cluster-quota, vm, hcp and slo. The list
-# below is the whole native set minus namespace.
-ROS_ENABLED_PLUGINS=container,node,gpu,pvc,quota,cluster-quota,snapshot,vm,hcp,slo
+# Allowlist. This is TOTAL for registry-owned claims/routes: omitting hcp
+# removes its two CSV claims and the /hcp API routes (404). The core per-type
+# fallback still ingests BOTH payloads (slo and hcp-capacity), so omitting hcp
+# is not an ingestion stop. The list below is the whole native set minus
+# namespace.
+ROS_ENABLED_PLUGINS=container,node,gpu,pvc,quota,cluster-quota,snapshot,vm,hcp
 ```
 
 | Variable | Default | Purpose |

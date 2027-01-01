@@ -20,13 +20,16 @@ var docsBackticked = regexp.MustCompile("`([a-z][a-z-]*)`")
 // docsAllowlistExample matches the documented ROS_ENABLED_PLUGINS assignment.
 var docsAllowlistExample = regexp.MustCompile(`ROS_ENABLED_PLUGINS=([a-z][a-z,-]*)`)
 
-// TestConfigurationPagesPluginListsMatchRegistry is the #1051/#1178 guard.
-// Each page's "Disable namespace recommendations" allowlist example listed
-// five names, so copying it also switched off quota, cluster-quota, vm, hcp and
-// slo — an allowlist is total (registry.EnabledFor returns allow[name]). The
-// "Available plugins" line was incomplete for the same reason. Check both the
-// public page and its internal parallel against the registry, which is the only
-// source of truth, so neither copy can silently fall behind again.
+// TestConfigurationPagesPluginListsMatchRegistry is the #1051/#1178/#1240 guard.
+// Each page's "Disable namespace recommendations" allowlist example once
+// listed a subset of the registry, so copying it also switched off quota,
+// cluster-quota, vm, hcp and slo — an allowlist is total (registry.EnabledFor
+// returns allow[name]). The "Available plugins" line was incomplete for the
+// same reason. After the slo→hcp fusion (#1240) the registry has no `slo`
+// entry, so both pages must drop it from the list and the example; the retired
+// name is documented as fatal instead. Check both the public page and its
+// internal parallel against the registry, which is the only source of truth,
+// so neither copy can silently fall behind again.
 func TestConfigurationPagesPluginListsMatchRegistry(t *testing.T) {
 	for _, path := range []string{
 		filepath.Join("..", "..", "docs-site", "operations", "configuration.md"),

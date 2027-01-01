@@ -94,7 +94,6 @@ var pluginDisplayName = map[string]string{
 	"node":          "Node",
 	"pvc":           "PVC",
 	"quota":         "Quota",
-	"slo":           "SLO",
 	"snapshot":      "Snapshot",
 	"vm":            "VM",
 }
