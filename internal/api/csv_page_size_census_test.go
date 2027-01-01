@@ -25,8 +25,8 @@ import (
 // (one hop), because /nodes and /nodes/utilization both land in
 // respondNodeUtilizationRecs.
 //
-// The route set depends on config, so the census covers each set the switches
-// produce (#1194 precedent): native engine routes, and the legacy Kruize set.
+// The route set depends on config, so the census pins the switches and covers
+// the resulting default native route set (#1194 precedent).
 func TestCSVExportsUseRecordLimitCSV(t *testing.T) {
 	type routeSet struct {
 		name      string
@@ -34,7 +34,6 @@ func TestCSVExportsUseRecordLimitCSV(t *testing.T) {
 	}
 	sets := []routeSet{
 		{name: "native", overrides: nil},
-		{name: "kruize", overrides: map[string]string{"ROS_ENABLED_PLUGINS": "kruize"}},
 	}
 
 	funcs := parsePackageFuncs(t)
@@ -64,7 +63,6 @@ func TestCSVExportsUseRecordLimitCSV(t *testing.T) {
 		"GetPVCRecommendationQuality":                   csvWindowHandler,
 		"GetSnapshotRecommendationQuality":              csvWindowHandler,
 		"GetVMRecommendationQuality":                    csvWindowHandler,
-		"GetRecommendationSetList":                      csvWindowModel,
 		"GetRecommendationSetListWithFallback":          csvWindowModel,
 		"GetNativeCompatRecommendationSetList":          csvWindowModel,
 		"GetNamespaceRecommendationSetList":             csvWindowModel,

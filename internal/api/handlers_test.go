@@ -44,13 +44,13 @@ func newHandlerContext(t *testing.T, method, path string) (echo.Context, *httpte
 	return c, rec
 }
 
-func TestGetRecommendationSetList_DBError_Returns503(t *testing.T) {
+func TestGetNativeCompatRecommendationSetList_DBError_Returns503(t *testing.T) {
 	restore := setupBrokenDB(t)
 	defer restore()
 
 	c, rec := newHandlerContext(t, http.MethodGet, "/api/v1/recommendations")
 
-	err := GetRecommendationSetList(c)
+	err := GetNativeCompatRecommendationSetList(c)
 	if err != nil {
 		t.Fatalf("handler returned Go error: %v", err)
 	}

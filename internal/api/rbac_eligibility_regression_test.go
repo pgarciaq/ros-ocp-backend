@@ -273,14 +273,14 @@ func TestRBAC_Eligibility_CompatContainerList(t *testing.T) {
 		pgrec.NativeContainerID(testutil.TestClusterUUID, "ns-el", "wl-el", "Deployment", "ctr-el"))
 	require.NoError(t, err)
 
-	// The compat list's default start_date is the first of the current month;
-	// the seeded row's monitoring_end_time is now-1h, which on the 1st of a
-	// month falls outside that default and breaks the positive control. Pass
-	// an explicit start_date that always covers the seed.
+	// The compat list's date window keys on updated_at and defaults to the
+	// current month; the seeded row's updated_at is now(), so it is always
+	// inside that window. Pass an explicit start_date that always covers the
+	// seed so the positive control does not depend on the day of the month.
 	startDate := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
 	getCount := func(perms map[string][]string) int {
 		app := permsApp(perms, func(v1 *echo.Group) {
-			v1.GET("/recommendations/openshift/container", api.GetRecommendationSetList)
+			v1.GET("/recommendations/openshift/container", api.GetNativeCompatRecommendationSetList)
 		})
 		req := httptest.NewRequest(http.MethodGet,
 			"/api/cost-management/v1/recommendations/openshift/container?filter[limit]=10&start_date="+startDate, nil)
@@ -477,7 +477,7 @@ func TestRBAC_Eligibility_EmptyGrantAtCompatList(t *testing.T) {
 	require.NoError(t, err)
 
 	app := permsApp(map[string][]string{"openshift.node": {}}, func(v1 *echo.Group) {
-		v1.GET("/recommendations/openshift/container", api.GetRecommendationSetList)
+		v1.GET("/recommendations/openshift/container", api.GetNativeCompatRecommendationSetList)
 	})
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/cost-management/v1/recommendations/openshift/container?filter[limit]=10", nil)

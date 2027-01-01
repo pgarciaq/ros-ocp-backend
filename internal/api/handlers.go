@@ -22,10 +22,6 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/money"
 )
 
-func GetRecommendationSetList(c echo.Context) error {
-	return getRecommendationSetList(c, MapQueryParameters)
-}
-
 // GetNativeCompatRecommendationSetList preserves the compatibility response
 // while applying the native-mode updated_at date window.
 func GetNativeCompatRecommendationSetList(c echo.Context) error {

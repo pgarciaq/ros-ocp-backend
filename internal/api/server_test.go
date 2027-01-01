@@ -11,7 +11,7 @@ import (
 func newTestEchoWithRecommendationRoutes() *echo.Echo {
 	e := echo.New()
 	v1 := e.Group("/api/cost-management/v1")
-	registerRecommendationRoutes(v1)
+	RegisterV1Routes(v1, nil)
 	return e
 }
 

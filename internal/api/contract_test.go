@@ -570,7 +570,7 @@ func TestContractIdleDetection_CSVExportIdleColumns(t *testing.T) {
 }
 
 // TestContractResponseShape_ContainerListDirect pins the /container path to
-// the plain GetRecommendationSetList handler (migration 000041 changed
+// GetNativeCompatRecommendationSetList (migration 000041 changed
 // recommendation_sets.cluster_uuid TEXT→UUID, breaking its COALESCE with
 // the text cluster_alias — every /container call 503'd while the bare
 // fallback path stayed green and masked it in CI).

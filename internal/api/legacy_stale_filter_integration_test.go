@@ -17,9 +17,8 @@ import (
 
 // #874 follow-up: the native lists apply filter[stale], but the legacy query
 // layer behind them builds its WHERE map in utils.go without a stale
-// predicate. Three list surfaces still reach that layer:
+// predicate. Two list surfaces still reach that layer:
 //
-//   - the Kruize-mode container list (GetRecommendationSetList),
 //   - the deprecated /container compatibility list, and
 //   - the HCP list (flat and grouped, both through MapHCPQueryParameters).
 //
@@ -64,10 +63,6 @@ func setupLegacyStaleFilterApp(t *testing.T) *echo.Echo {
 	// Production native container list: the list leg never falls back, the
 	// detail leg does.
 	v1.GET("/recommendations/openshift", api.GetRecommendationSetListWithFallback)
-	// The Kruize-mode registration of that same path (server.go:240). Mounted
-	// under its own prefix because registration is engine-gated at boot; the
-	// handler never reads the request path.
-	v1.GET("/kruize/recommendations/openshift", api.GetRecommendationSetList)
 	v1.GET("/recommendations/openshift/container", api.GetNativeCompatRecommendationSetList)
 	v1.GET("/recommendations/openshift/namespace", api.GetNamespaceRecommendationSetListWithFallback)
 	v1.GET("/recommendations/openshift/hcp", api.GetHCPRecommendationSetList)
@@ -128,7 +123,6 @@ func TestStaleFilter_HidesRowsThroughEveryLegacyList(t *testing.T) {
 
 	surfaces := []struct{ name, path string }{
 		{"namespace list", "/api/cost-management/v1/recommendations/openshift/namespace"},
-		{"kruize container list", "/api/cost-management/v1/kruize/recommendations/openshift"},
 		{"compat container list", "/api/cost-management/v1/recommendations/openshift/container"},
 		{"hcp list", "/api/cost-management/v1/recommendations/openshift/hcp"},
 	}

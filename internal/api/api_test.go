@@ -85,10 +85,10 @@ func TestMapQueryParameters(t *testing.T) {
 	}
 }
 
-// #874: the legacy mappers behind the Kruize namespace fallback, the Kruize-mode
-// container list, the /container compatibility list and the HCP list must carry
-// the same filter[stale] tri-state the native mappers do — otherwise a request
-// that falls back is answered by rows the native leg just hid.
+// #874: the legacy mappers behind the /container compatibility list, the HCP
+// list and the namespace compatibility list must carry the same filter[stale]
+// tri-state the native mappers do — otherwise a request that falls back is
+// answered by rows the native leg just hid.
 func TestLegacyMappersApplyStaleTriState(t *testing.T) {
 	mappers := map[string]struct {
 		mapFn func(echo.Context) (map[string]interface{}, error)

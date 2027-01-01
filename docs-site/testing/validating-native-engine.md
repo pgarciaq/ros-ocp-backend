@@ -1,6 +1,6 @@
 # Validating the Native Engine
 
-> **Last verified:** 2026-12-22
+> **Last verified:** 2027-01-01
 
 This guide is for senior QE engineers (and developers) validating the **entire ROS-OCP native recommendation engine** (Go) on **x86-64 or aarch64** hardware (check your cluster's node architecture before building images — SNO does not imply either; the reference lab cluster is aarch64). The native engine is a **complete rewrite** of recommendation logic previously handled by **Kruize** (Java / Autotune). Validation must cover **all plugins**, **cross-cutting platform features**, **legacy-compatible API shapes** (99% — plot endpoints return percentile bands instead of boxplots per [ADR-0292](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/docs/adr/0292-digest-based-plot-percentile-bands.md); all other shapes unchanged, so **koku-ui** needs no other changes), **performance**, and **regression vs legacy**—not only OpenShift Virtualization (VM) recommendations.
 
@@ -523,7 +523,7 @@ Set these on **both** `ros-api` and `ros-processor` unless noted. Helm: `cost-on
 | Variable | Typical on-prem / native value | Purpose |
 |----------|----------------------------------|---------|
 | `ROS_ENABLED_PLUGINS` | *(empty = all native)* or explicit allowlist | `container,gpu,node,pvc,quota,cluster-quota,snapshot,vm,namespace` |
-| `ROS_DISABLED_PLUGINS` | `kruize` | Disables legacy Java path; native runs in processor |
+| `ROS_DISABLED_PLUGINS` | *(empty)* or native plugin names | Denylist of registered plugins; unknown names warn |
 | `ROS_SAVINGS_ESTIMATES_ENABLED` | `true` | Fetches rates from Masu for dollar savings |
 | `ROS_SAVINGS_RECALCULATION_ENABLED` | `true` | Allows `POST .../internal/recalculate-savings` after cost model updates |
 | `KOKU_MASU_URL` | `http://<masu-host>:5042` | Masu base URL for savings (optional for correctness of recs, required for non-zero savings) |
@@ -532,7 +532,7 @@ Set these on **both** `ros-api` and `ros-processor` unless noted. Helm: `cost-on
 | `RBAC_ENABLE` | `true` (chart); `false` (local curl) | OpenShift RBAC on list/detail |
 | `DB_*` | PostgreSQL service | Same DB as Koku in integrated deployments |
 
-There is **no** `ROS_RECOMMENDATION_ENGINE` variable — native mode is **`ROS_DISABLED_PLUGINS=kruize`** (and not setting `ROS_ENABLED_PLUGINS=kruize`).
+There is **no** `ROS_RECOMMENDATION_ENGINE` variable and no engine toggle — the native engine is unconditionally active. Select plugins with `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS`; the retired `kruize` name only warns (and a `kruize`-only allowlist fatals because it matches no registered plugin).
 
 #### Koku (pipeline + proxy)
 
@@ -2407,7 +2407,7 @@ Grep processor for: `native engine`, `native VM engine`, `unable to fetch CSV`, 
 | Tarball `./` prefix | `tar czf .` without transform | `tar czf ... --transform='s|^\./||' .` |
 | Settings PUT **403** | `ROS_SETTINGS_LOCKED=true` | Disable lock or use per-feature opt-out |
 | Settings PUT **403** (`locked_fields`) | Field locked by `ROS_*` env | Unset env on API + processor |
-| `kruize` + native both enabled | Invalid config | Native only: `ROS_DISABLED_PLUGINS=kruize` |
+| Unknown plugin name in an allowlist | Warns; a `kruize`-only allowlist fatals | Use registered native plugin names; the retired `kruize` name is not an engine mode |
 | Wrong tenant / empty RBAC | Bad identity | Use `org_id: "1234567"`, admin user; or `RBAC_ENABLE=false` locally |
 | Stale API responses | Koku/Valkey cache | `docker exec koku_valkey redis-cli FLUSHALL`; restart `koku-server` |
 | orgorg schema bug | JWT `org_id: "org1234567"` | Use bare `"1234567"` |

@@ -22,7 +22,7 @@ import (
 // (blob-empty typed rows) must serve a synthesized legacy blob with 200.
 // Pre-fix the handler's 404-on-empty fires for any row whose stored
 // recommendations blob is empty — which all native rows are — so the
-// Kruize-mode detail returns not_found instead of content.
+// compat detail returns not_found instead of content.
 func TestNamespaceCompatDetail_SynthesizesContent(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	seedCompatNamespaceDetail(t, pool)

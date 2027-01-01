@@ -1,6 +1,6 @@
 # Performance Engineering Guide
 
-> **Last verified:** 2026-09-13
+> **Last verified:** 2027-01-01
 
 Operational guidance for sizing, tuning, and monitoring **ROS-OCP-Backend**
 (the OpenShift resource optimization service). This document covers the Go
@@ -47,9 +47,9 @@ Cluster operator → Ingress upload → Kafka (hccm.ros.events)
     → ros-api → UI
 ```
 
-The **native Go engine** (default) computes recommendations from daily digest
-tables. Kruize is legacy; disable it in on-prem for best performance
-(`ROS_ENABLED_PLUGINS` without `kruize`).
+The **native Go engine** computes recommendations from daily digest tables. It
+is unconditionally active; there is no engine toggle. Select plugins with
+`ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS`.
 
 ---
 

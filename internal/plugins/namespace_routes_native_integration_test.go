@@ -60,9 +60,6 @@ func serveV1Route(t *testing.T, path string) *httptest.ResponseRecorder {
 // the same plugin both disabled and serving.
 func TestNamespaceRoutes_GuardAgreesWithRegistration(t *testing.T) {
 	t.Run("a native allowlist serves namespace and stubs the rest", func(t *testing.T) {
-		// kruize+namespace is not a runnable configuration
-		// (validateKruizePluginExclusivity fatals on kruize beside a native
-		// plugin), so the reachable "namespace listed" case is a native allowlist.
 		t.Setenv("ROS_ENABLED_PLUGINS", "container,namespace")
 		t.Setenv("ROS_DISABLED_PLUGINS", "")
 		syncPluginConfigFromEnv(t)

@@ -1773,7 +1773,7 @@ func TestOpenAPI_ContainerDetailCanonical_ResponseFields(t *testing.T) {
 }
 
 // TestOpenAPI_ContainerDetailLegacyAlias_ResponseFields pins the detail alias,
-// which stays on the legacy handler in every mode: the 10 core fields, no
+// which stays on GetRecommendationSet: the 10 core fields, no
 // currency/idle_state, notification_codes on the payload and
 // monitoring_start_time on the terms instead of plots.
 func TestOpenAPI_ContainerDetailLegacyAlias_ResponseFields(t *testing.T) {

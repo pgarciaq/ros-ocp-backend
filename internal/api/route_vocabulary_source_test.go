@@ -23,19 +23,15 @@ type handlerReads struct {
 // routeSource maps a registered route shape to every handler registered for it,
 // and every function in the packages under audit to its body.
 //
-// A shape may have more than one handler: a plugin registers a default-mode
-// branch and, behind a flag, a compatibility branch for the same path
-//
-//	native := nativeRecommendationRoutesActive()
-//	if native { ...; return }
-//	g.GET("...", rosapi.GetNamespaceRecommendationSet) // Kruize mode
-//
-// Which branch serves depends on configuration, and the gate that rejects
-// unknown query keys applies to both, so a route's accepted keys are the union
-// of what any branch reads. Keeping only one registration (whichever direction
-// it resolved) made the accept-direction assertion vacuous on every such shape:
-// the Kruize detail handlers read no filters at all, so *every* key looked
-// accepted (#1193).
+// A shape may have more than one handler: a plugin can register a
+// default-mode branch and, behind a flag, a compatibility branch for the same
+// path (for example an engine gate choosing between a native handler and the
+// legacy handler). Which branch serves depends on configuration, and the gate
+// that rejects unknown query keys applies to both, so a route's accepted keys
+// are the union of what any branch reads. Keeping only one registration
+// (whichever direction it resolved) made the accept-direction assertion
+// vacuous on every such shape: the legacy detail handlers read no filters at
+// all, so *every* key looked accepted (#1193).
 type routeSource struct {
 	routes map[string][]string
 	funcs  map[string]*ast.FuncDecl

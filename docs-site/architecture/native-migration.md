@@ -1,15 +1,16 @@
 # Legacy-to-Native Engine Migration Guide
 
-> **Last verified:** 2026-09-23
+> **Last verified:** 2027-01-01
 
 ## Overview
 
-ROS-OCP-Backend supports two recommendation engines:
+ROS-OCP-Backend runs only the **native** recommendation engine:
 
-- **Kruize** (legacy): External Java service, writes to `workload_metrics` + `recommendation_sets` via JSONB
 - **Native** (current): Built-in Go engine, writes to `daily_*_digests` + `recommendation_sets` via relational columns
 
-The native engine is the **default** for all new deployments. It covers containers, namespaces, nodes, GPUs, PVCs, ResourceQuotas, ClusterResourceQuotas, VolumeSnapshots, and OpenShift Virtualization VMs. This guide covers transitioning an existing Kruize-based deployment to native.
+Earlier releases also supported **Kruize** (legacy), an external Java service that wrote to `workload_metrics` + `recommendation_sets` via JSONB. The comparison tables below are historical context for that migration.
+
+The native engine is unconditionally active for all deployments. It covers containers, namespaces, nodes, GPUs, PVCs, ResourceQuotas, ClusterResourceQuotas, VolumeSnapshots, and OpenShift Virtualization VMs. This guide covers transitioning an existing Kruize-based deployment to native.
 
 ## Native plugins (current)
 
@@ -86,7 +87,7 @@ See the [Configuration Reference](../operations/configuration.md) for `ROS_ENABL
 
 ### 2. Data separation
 
-The two engines write to separate tables and shapes:
+The two engines wrote to separate tables and shapes (historical comparison):
 
 | Data | Kruize | Native |
 |------|--------|--------|
@@ -105,7 +106,7 @@ The two engines write to separate tables and shapes:
 Once native engine is confirmed working:
 
 1. **Kruize-era tables** age out via retention (`RunRetentionSweep`) as partitions expire
-2. **Legacy tables:** the Kruize path still writes `workload_metrics` / `recommendation_sets` (`engine = 'kruize'`); no migration deletes `workload_metrics` — leftover rows are cleaned when their source is deleted (housekeeper source cleanup)
+2. **Legacy tables:** the retired Kruize path wrote `workload_metrics` / `recommendation_sets` (`engine = 'kruize'`); no migration deletes `workload_metrics` — leftover rows are cleaned when their source is deleted (housekeeper source cleanup)
 3. **`recommendation_sets`** — rows with `engine = 'kruize'` coexist safely; native writes `engine = 'native'`
 
 ### 4. Verification checklist

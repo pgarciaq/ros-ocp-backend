@@ -22,8 +22,7 @@ import (
 )
 
 // The legacy handler has no CSV export (#536): requesting a CSV format must
-// fail closed with 406. This pins that handler directly, because it is what
-// Kruize mode registers (plugins/namespace/plugin.go) — the default native
+// fail closed with 406. This pins that handler directly: the default native
 // route never reaches it since #1169 retired the zero-row fallback. Empty
 // tables still reach the format switch, so no seeds are needed.
 func TestGetNamespaceRecommendationSetList_CSVFormat_Returns406(t *testing.T) {

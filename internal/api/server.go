@@ -25,22 +25,6 @@ import (
 var log *logrus.Entry = logging.GetLogger()
 var cfg *config.Config = config.GetConfig()
 
-func registerRecommendationRoutes(v1 *echo.Group) {
-	// Legacy container routes (retained for backward compatibility)
-	v1.GET("/recommendations/openshift", GetRecommendationSetList)
-	v1.GET("/recommendations/openshift/:recommendation-id", GetRecommendationSet)
-
-	// New container routes
-	v1.GET("/recommendations/openshift/container", GetRecommendationSetList)
-	v1.GET("/recommendations/openshift/container/:recommendation-id", GetRecommendationSet)
-
-	// Project/Namespace routes are registered by namespace.APIProvider, which is
-	// what makes them disappear when the plugin is disabled. They used to be
-	// registered here as well, unconditionally, so disabling the plugin left the
-	// list and detail answering 200 from the legacy handlers while ingestion and
-	// processing for it were off (#1065).
-}
-
 const businessHoursPluginName = "business-hours"
 
 // pluginRecommendationRoutesActive reports whether a plugin's HTTP surface is
@@ -240,11 +224,6 @@ type configGatedRoute struct {
 	// route is registered by RegisterV1Routes rather than a plugin.
 	plugin  string
 	configs []string
-	// nativeOnly marks routes RegisterV1Routes registers only when the native
-	// engine owns recommendations. In Kruize mode they are absent for that
-	// reason, not for the config switch, so the guard stays out of the way and
-	// that separate gap is not claimed here.
-	nativeOnly bool
 }
 
 // configGatedRoutes is the declared set: every documented path whose handler a
@@ -254,28 +233,25 @@ type configGatedRoute struct {
 // ship until it is declared in all three places.
 var configGatedRoutes = []configGatedRoute{
 	{http.MethodGet, "/recommendations/openshift/node/:id/hourly-utilization", "node",
-		[]string{"visual-insights", "hourly-node-digests"}, false},
+		[]string{"visual-insights", "hourly-node-digests"}},
 	{http.MethodGet, "/recommendations/openshift/snapshots/age-distribution", "snapshot",
-		[]string{"visual-insights"}, false},
+		[]string{"visual-insights"}},
 	{http.MethodGet, "/recommendations/openshift/snapshots/cost-by-type", "snapshot",
-		[]string{"visual-insights"}, false},
+		[]string{"visual-insights"}},
 	{http.MethodGet, "/recommendations/openshift/vm/hourly-activity", "vm",
-		[]string{"visual-insights", "hourly-vm-digests"}, false},
+		[]string{"visual-insights", "hourly-vm-digests"}},
 	{http.MethodGet, "/recommendations/openshift/fleet-heatmap", "",
-		[]string{"visual-insights"}, true},
+		[]string{"visual-insights"}},
 	{http.MethodGet, "/recommendations/openshift/containers/:recommendation-id/oom-timeline", "",
-		[]string{"visual-insights"}, true},
+		[]string{"visual-insights"}},
 	{http.MethodGet, "/recommendations/openshift/quota/:quota-id/trend", "quota",
-		[]string{"visual-insights"}, true},
+		[]string{"visual-insights"}},
 }
 
 // registerConfigGatedRouteGuards installs the guard for every config-gated route
 // whose handler this process does not register.
 func registerConfigGatedRouteGuards(v1 *echo.Group) {
 	for _, gated := range configGatedRoutes {
-		if gated.nativeOnly && !nativeRecommendationRoutesActive() {
-			continue
-		}
 		if gated.plugin != "" && !pluginRecommendationRoutesActive(gated.plugin) {
 			continue // the plugin guard already answers the documented 404
 		}
@@ -295,7 +271,7 @@ func registerConfigGatedRouteGuards(v1 *echo.Group) {
 }
 
 // registerBusinessHoursRouteGuards installs 404 handlers for business-hours settings paths when
-// ROS_BUSINESS_HOURS_ENABLED is false (or the native engine is off). Real handlers register in
+// ROS_BUSINESS_HOURS_ENABLED is false. Real handlers register in
 // Phase 3 when the feature is enabled.
 func registerBusinessHoursRouteGuards(v1 *echo.Group) {
 	if businessHoursRoutesActive() {
@@ -431,7 +407,7 @@ func StartAPIServer(ctx context.Context) {
 	// The business-hours reship poller is a background service, not routing, so it
 	// stays here: RegisterV1Routes must be callable from a route census without
 	// starting goroutines.
-	if nativeRecommendationRoutesActive() && businessHoursRoutesActive() {
+	if businessHoursRoutesActive() {
 		reship.StartPoller(ctx, db.GetPool(), cfg)
 	}
 

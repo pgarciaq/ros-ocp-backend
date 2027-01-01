@@ -314,15 +314,13 @@ func TestClusterAliasFilter_UnfilteredBaseline(t *testing.T) {
 // aliasFilterCompatApp registers the parseClusterParams paths: the compat
 // container list (the subquery shape with recommendation_sets.cluster_uuid)
 // and the namespace compat list (the direct-branch shape with column "").
-// NOTE on wiring: production binds GetNativeCompatRecommendationSetList on
-// /container (server.go) and GetRecommendationSetList on
-// /recommendations/openshift in plugin mode; this app registers
-// GetRecommendationSetList on /container directly. Both handlers share
-// mapContainerQueryParameters, so the parseClusterParams pin is identical —
-// but the handler here is not the production wiring of this path.
+// NOTE on wiring: production registers GetNativeCompatRecommendationSetList
+// on /container in RegisterV1Routes; this app mounts the same handler
+// directly. It shares mapContainerQueryParameters with the other compat
+// lists, so the parseClusterParams pin is identical.
 func aliasFilterCompatApp() *echo.Echo {
 	return permsApp(nil, func(v1 *echo.Group) {
-		v1.GET("/recommendations/openshift/container", api.GetRecommendationSetList)
+		v1.GET("/recommendations/openshift/container", api.GetNativeCompatRecommendationSetList)
 		v1.GET("/recommendations/openshift/namespace", api.GetNamespaceRecommendationSetList)
 	})
 }

@@ -226,10 +226,10 @@ func mapContainerQueryParameters(c echo.Context, dateColumn string, nativeDateWi
 	}
 	queryParams[dateColumn+" < ?"] = endTimestamp
 
-	// #874: the legacy list layer is reachable from four surfaces (namespace
-	// fallback, Kruize-mode container list, /container compatibility list, HCP
-	// list and its grouped views), and every one of them funnels its WHERE map
-	// through this function or MapNamespaceQueryParameters. Without this
+	// #874: the legacy list layer is reachable from three surfaces (namespace
+	// fallback, /container compatibility list, HCP list and its grouped views),
+	// and every one of them funnels its WHERE map through this function or
+	// MapNamespaceQueryParameters. Without this
 	// predicate an org whose rows are all stale — the state right after the
 	// sweep marks an abandoned cluster and prunes its catalog entries — gets
 	// them back from the fallback, and filter[stale]=only becomes

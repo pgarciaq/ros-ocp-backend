@@ -186,13 +186,13 @@ func TestBusinessHoursEnabled_RouteGuardsNotRegistered(t *testing.T) {
 }
 
 // #1065: the namespace list/detail used to be registered unconditionally by
-// registerRecommendationRoutes as well as by namespace.APIProvider, so
-// disabling the plugin left them answering 200 from the legacy handlers while
-// ingestion and processing for the plugin were off. The legacy registration is
-// gone and the guard covers every prefix the provider registers — including the
-// fall-through to /recommendations/openshift/:recommendation-id, which would
-// otherwise answer 400 ("namespace" is not a UUID) instead of the contract's
-// 404.
+// the legacy container registration helper as well as by
+// namespace.APIProvider, so disabling the plugin left them answering 200 from
+// the legacy handlers while ingestion and processing for the plugin were off.
+// The legacy registration is gone and the guard covers every prefix the
+// provider registers — including the fall-through to
+// /recommendations/openshift/:recommendation-id, which would otherwise answer
+// 400 ("namespace" is not a UUID) instead of the contract's 404.
 func TestDisabledPlugin_NamespaceRoutes_Return404NotLegacyHandlers(t *testing.T) {
 	t.Setenv("ROS_ENABLED_PLUGINS", "container")
 	config.ResetForTest()
@@ -204,8 +204,7 @@ func TestDisabledPlugin_NamespaceRoutes_Return404NotLegacyHandlers(t *testing.T)
 	// instead of stopping at 401: the defect is the legacy response, not the
 	// route's existence.
 	v1.Use(ros_middleware.Identity)
-	registerRecommendationRoutes(v1)
-	registerDisabledPluginRouteGuards(v1)
+	RegisterV1Routes(v1, nil)
 
 	for _, path := range []string{
 		"/api/cost-management/v1/recommendations/openshift/namespace",

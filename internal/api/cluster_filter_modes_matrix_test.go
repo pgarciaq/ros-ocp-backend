@@ -456,7 +456,7 @@ func TestClusterFilterModes_ORMListCaseInsensitive(t *testing.T) {
 	// bound value is already lower here, so mutating only the stored side
 	// leaves the other leg green.
 	compatApp := permsApp(nil, func(v1 *echo.Group) {
-		v1.GET("/recommendations/openshift/container", api.GetRecommendationSetList)
+		v1.GET("/recommendations/openshift/container", api.GetNativeCompatRecommendationSetList)
 	})
 	compatRows := func(t *testing.T, params url.Values) []any {
 		t.Helper()
