@@ -26,7 +26,7 @@ HCP correlator and ships no recommendations itself.
 | Requires | `container` (observer reads container rows) |
 | CSV types | `slo` — SLO rollup CSV `ros-openshift-slo-*.csv`; `hcp-capacity` — `ros-openshift-hcp-capacity-*` (the operator writes 25 columns; read name-based — order-insensitive, extra columns tolerated with a warning, missing names a named file-level error, #704) |
 | Terms | None — `hcp` is term-less by design (ADR-0346, [#793](https://github.com/pgarciaq/ros-ocp-backend/issues/793)); term windows belong to the operator's own capacity horizon |
-| History retention | `hosted_api_bucket_rollups`, `hosted_api_advisories`, `hcp_capacity_history` (history days via `ROS_HISTORY_RETENTION_DAYS`) |
+| History retention | `hosted_api_bucket_rollups`, `hcp_capacity_history` (history days via `ROS_HISTORY_RETENTION_DAYS`) |
 | Honors | `ROS_DISABLED_PLUGINS=hcp` — removes both registry CSV claims and the HCP routes; the core fallback writers keep ingesting both payload types (see [Enablement boundary](#enablement-boundary)) |
 
 ## Traits
@@ -35,8 +35,8 @@ HCP correlator and ships no recommendations itself.
 |-------|-----------|
 | CSVIngestor | Yes — claims the `slo` and `hcp-capacity` CSV types; type-aware dispatch (`IngestCSVTyped`) routes `slo` to `ingestion.ProcessSLOCSV` and `hcp-capacity` to `ingestion.ProcessHCPCapacityCSV`; rows are parsed and persisted as history by `internal/ingestion` (shared parser with the robne CLI, `librobne/csv`) |
 | IngestHook | Yes — observes every processed `container` file (`AfterIngest`); uses parsed rows when retained, otherwise the per-file digest-group coverage from the streaming path ([#1083](https://github.com/pgarciaq/ros-ocp-backend/issues/1083)) |
-| HistoryRetentionProvider | Yes — declares exactly `hosted_api_bucket_rollups`, `hosted_api_advisories`, `hcp_capacity_history`; swept by the core history sweep at the days cutoff by construction ([#701](https://github.com/pgarciaq/ros-ocp-backend/issues/701), [#1240](https://github.com/pgarciaq/ros-ocp-backend/issues/1240)) |
-| RetentionProvider | No — the three tables are history-days only; the retired `slo` plugin's digest-month declaration was deliberately not carried over, because a month sweep would drop data the history retention keeps |
+| HistoryRetentionProvider | Yes — declares exactly `hosted_api_bucket_rollups` and `hcp_capacity_history`; swept by the core history sweep at the days cutoff by construction ([#701](https://github.com/pgarciaq/ros-ocp-backend/issues/701), [#1240](https://github.com/pgarciaq/ros-ocp-backend/issues/1240)). `hcp_correlation_advisories` is deliberately NOT declared — it is unpartitioned and self-cleans by `expires_at` in the correlator job every run (the documented lifecycle boundary) |
+| RetentionProvider | No — the two declared tables are history-days only; the retired `slo` plugin's digest-month declaration was deliberately not carried over, because a month sweep would drop data the history retention keeps |
 | APIProvider | Yes — registers the dedicated HCP surface: `GET /recommendations/openshift/hcp`, `GET .../hcp/:recommendation-id`, plus the fleet-capacity endpoints `GET .../hcp/fleet-capacity` (latest per authorized management cluster; the cluster filter returns the union of every match) and `GET .../hcp/fleet-capacity/history` (per-cluster trend; the cluster must resolve to exactly one). Both read the three-mode cluster filter contract ([#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965)). Routes are absent when disabled |
 | TermProvider | No — term-less by design (ADR-0346, [#793](https://github.com/pgarciaq/ros-ocp-backend/issues/793)); a `TermProvider` scaffold was removed |
 
@@ -49,13 +49,14 @@ retired: the `slo` payload type and the `ros-openshift-slo-` prefix are stable
 1. Ingest per-cycle cumulative histogram snapshots (`hc_cluster_id | window_start | window_end | verb_group | le | bucket_count | collected_at | source`) into `hosted_api_bucket_rollups`, with idempotent hourly upserts. Verb groups are `mutating` / `read` / `other` with verb regexes baked in at collection; `WATCH`/`CONNECT`/`PROXY` are excluded at source. `source` is the Prometheus job (`kubernetes`, `metrics-server`, …) — one row set per job, since jobs compile different bucket schemas and per-job sets keep each progression a coherent cumulative histogram. Counts are stored verbatim; reset-aware deltas are computed at read (correlator).
 2. Worker pressure (`hosted_worker_pressure`) is backend-derived from node digests (codes `12` `NODE_OVERCOMMITTED` / `74` `NODE_POD_SCHEDULING_LIMIT` + freshness gate) — no operator CSV, no source dimension (per-HC). Absence/staleness never renders healthy. It stays a core-correlator table: the core history-retention fallback sweeps it, not this plugin's declaration.
 
-**Load-bearing behavior.** SLO ingest never permanently fails
-(skip-with-counters, always `Done`): a poisoned SLO file must not gate container
-recommendations via manifest completeness. The deferred recommendation switch
+**Load-bearing behavior.** SLO ingest never permanently fails on parse/ingest
+errors (skip-with-counters, marked `Done`): a poisoned SLO file must not gate
+container recommendations via manifest completeness. Transient fetch failures
+still retry — they are not marked `Done`. The deferred recommendation switch
 needs no `slo` case — unknown types skip.
 
-**Retention.** `hosted_api_bucket_rollups` is one of the three tables the
-fused plugin declares through `HistoryRetentionProvider`, so it is swept at the
+**Retention.** `hosted_api_bucket_rollups` is one of the two tables the fused
+plugin declares through `HistoryRetentionProvider`, so it is swept at the
 `ROS_HISTORY_RETENTION_DAYS` cutoff (default 90 days) by construction; the
 retired plugin's `RetentionProvider` declaration is deliberately not carried
 over.

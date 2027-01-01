@@ -84,9 +84,10 @@ interface.
 
 The matrix tracks `RetentionProvider` (digest-month cutoff). `hcp` additionally
 implements `HistoryRetentionProvider` — the fused `slo` plugin's history-days
-declaration — for `hosted_api_bucket_rollups`, `hosted_api_advisories` and
-`hcp_capacity_history`; those tables deliberately have no `RetentionProvider`
-row (#701, #1240).
+declaration — for `hosted_api_bucket_rollups` and `hcp_capacity_history`;
+those tables deliberately have no `RetentionProvider` row (#701, #1240).
+`hcp_correlation_advisories` is deliberately not in that declaration: it is
+unpartitioned and the correlator expires it by `expires_at` every run.
 
 ## Plugin dependencies
 

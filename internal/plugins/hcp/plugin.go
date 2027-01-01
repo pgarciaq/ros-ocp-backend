@@ -16,7 +16,8 @@
 //   - [plugin.CSVIngestor] — claims "slo" and "hcp-capacity" CSV types;
 //     [HCPPlugin.IngestCSVTyped] branches on the classified type, so the
 //     payload contract is enforced without header sniffing
-//   - [plugin.HistoryRetentionProvider] — declares all three history tables
+//   - [plugin.HistoryRetentionProvider] — declares the two fused history
+//     tables (hosted_api_bucket_rollups, hcp_capacity_history)
 //   - Term-less by design (ADR-0346): the fleet-capacity advisory is a
 //     snapshot-series model — no term windows. The HCP detail's term
 //     projection rides the native container-family machinery (the
@@ -26,14 +27,17 @@
 //     endpoint accept recommendation_type=hcp — a knob no computation
 //     read; removed.
 //
-// HistoryRetentionProvider (#701, #1240): hosted_api_bucket_rollups,
-// hosted_api_advisories and hcp_capacity_history are swept by the core
-// history sweep at the days cutoff via this declaration — by construction,
-// never the digest month cutoff. (The pre-#701 refusal note: the
-// RetentionProvider trait's month cutoff would have silently delivered the
-// digest retention instead of the history retention; the split declaration
-// closed that trap. The retired slo plugin's digest-month declaration of
-// hosted_api_bucket_rollups is deliberately NOT carried over.)
+// HistoryRetentionProvider (#701, #1240): hosted_api_bucket_rollups and
+// hcp_capacity_history are swept by the core history sweep at the days
+// cutoff via this declaration — by construction, never the digest month
+// cutoff. (The pre-#701 refusal note: the RetentionProvider trait's month
+// cutoff would have silently delivered the digest retention instead of the
+// history retention; the split declaration closed that trap. The retired
+// slo plugin's digest-month declaration of hosted_api_bucket_rollups is
+// deliberately NOT carried over.) hcp_correlation_advisories is
+// deliberately NOT declared: it is unpartitioned and self-cleans by
+// expires_at in the correlator job (internal/engine/correlate/job.go), its
+// documented lifecycle — there is no housekeeper sweep to join.
 package hcp
 
 import (
@@ -114,12 +118,12 @@ func (p *HCPPlugin) IngestCSVTyped(ctx context.Context, pool *pgxpool.Pool, csvT
 // RegisterRoutes serves the dedicated HCP surface (#638). The no-route guard
 // test from #630 retired with this method: routes exist exactly when enabled.
 func (p *HCPPlugin) HistoryRetentionTables() []string {
-	// The core list keeps these entries as the plugin-less fallback
-	// (overlap harmless). hosted_api_advisories is deliberately not in the
-	// core list: this declaration is what sweeps it.
+	// Both tables also sit in the core list as the plugin-less fallback
+	// (overlap harmless). hcp_correlation_advisories is deliberately not
+	// declared: it is unpartitioned and self-cleans by expires_at in the
+	// correlator job, so it needs no retention sweep.
 	return []string{
 		"hosted_api_bucket_rollups",
-		"hosted_api_advisories",
 		"hcp_capacity_history",
 	}
 }

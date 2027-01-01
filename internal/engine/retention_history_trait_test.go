@@ -170,22 +170,22 @@ func intersection(a, b []string) []string {
 	return out
 }
 
-// #1240: the fused hcp plugin owns all three history tables. The set is
-// exact — hosted_worker_pressure stays a core-correlator table, not an hcp
-// declaration, and hosted_api_advisories must not be lost.
+// #1240: the fused hcp plugin declares exactly the two real history tables.
+// The set is exact — hosted_worker_pressure stays a core-correlator table,
+// not an hcp declaration, and hcp_correlation_advisories stays
+// correlator-owned with expiry-based self-clean (no retention sweep).
 var fusedHistoryTables = []string{
 	"hosted_api_bucket_rollups",
-	"hosted_api_advisories",
 	"hcp_capacity_history",
 }
 
-func TestFusedHistoryRetention_ExactlyThreeTables(t *testing.T) {
+func TestFusedHistoryRetention_ExactSet(t *testing.T) {
 	t.Parallel()
 
 	hp, ok := registeredPluginNamed(t, "hcp").(plugin.HistoryRetentionProvider)
 	require.True(t, ok, "hcp must implement HistoryRetentionProvider")
 	assert.Equal(t, fusedHistoryTables, hp.HistoryRetentionTables(),
-		"hcp must declare exactly the three fused history tables")
+		"hcp must declare exactly the two fused history tables")
 }
 
 // registeredPluginNamed finds a production plugin through the registry.
@@ -213,10 +213,10 @@ func registeredPluginNames() []string {
 }
 
 // TestFusedRetention_NoRetentionProviderTables pins the owner's ruling that
-// the three history tables are swept by the history-days sweep only. SLO's
-// old RetentionProvider declaration put hosted_api_bucket_rollups on the
-// digest-month cutoff; after the fusion no enabled RetentionProvider may
-// claim any of the three.
+// the two fused history tables are swept by the history-days sweep only.
+// SLO's old RetentionProvider declaration put hosted_api_bucket_rollups on
+// the digest-month cutoff; after the fusion no enabled RetentionProvider may
+// claim either of them.
 func TestFusedRetention_NoRetentionProviderTables(t *testing.T) {
 	t.Setenv("ROS_ENABLED_PLUGINS", "")
 	t.Setenv("ROS_DISABLED_PLUGINS", "")
@@ -236,13 +236,13 @@ func TestFusedRetention_NoRetentionProviderTables(t *testing.T) {
 }
 
 // TestFusedHistoryRetention_DigestSweepDoesNotSatisfy uses disagreeing
-// cutoffs: ROS_HISTORY_RETENTION_DAYS=90 keeps a partition that a 1-month
-// digest cutoff would drop, while a partition older than 90 days must still
-// be swept by the history-days sweep. The gap partition is the discriminator:
-// it survives only if the table is history-class (not RetentionProvider) and
-// is swept only if the hcp declaration covers it — hosted_api_advisories is
-// deliberately absent from the core fallback list, so a "partition dropped"
-// assertion on the core-listed tables alone would pass through the fallback.
+// cutoffs to prove the two fused tables are history-class, not digest-class.
+// (a) gapMonth is older than the 1-month digest cutoff but inside the 90-day
+// history window: it survives the digest sweep precisely because nothing
+// claims these tables through RetentionProvider. (b) sweptMonth is older
+// than the history cutoff: the history-days sweep drops it. Both tables are
+// core-listed, so these assertions exercise the core fallback sweep; the
+// plugin declaration adds the same two names on top (overlap harmless).
 func TestFusedHistoryRetention_DigestSweepDoesNotSatisfy(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	ctx := context.Background()
@@ -301,9 +301,10 @@ func TestFusedHistoryRetention_DigestSweepDoesNotSatisfy(t *testing.T) {
 }
 
 // ensurePartitionedParent creates a minimal partitioned parent only when the
-// schema does not provide one, so the RED test can exercise the sweep before
-// the fusion's migration lands. A parent created here is dropped on cleanup;
-// a production/migration-owned table is left alone.
+// schema does not provide one. Both fused tables are migration-owned
+// partitioned parents, so this is a fixture-drift guard that should never
+// fire; a parent created here is dropped on cleanup, and a
+// production/migration-owned table is left alone.
 func ensurePartitionedParent(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table string) {
 	t.Helper()
 

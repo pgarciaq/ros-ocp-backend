@@ -158,14 +158,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   now owns both hosted-control-plane CSV claims (`slo` →
   `ros-openshift-slo-*.csv`, `hcp-capacity` →
   `ros-openshift-hcp-capacity-*.csv`) with type-aware dispatch, the HCP API and
-  the container observer, and declares all three history-retention tables
-  (`hosted_api_bucket_rollups`, `hosted_api_advisories`,
-  `hcp_capacity_history`). `slo` is no longer a registered plugin: an exact
-  `slo` entry in `ROS_ENABLED_PLUGINS` or `ROS_DISABLED_PLUGINS` is now
-  **fatal** (the message names the retired plugin and `hcp`), because a stale
-  allowlist would otherwise silently drop both fused CSV claims' plugin
-  dispatch and `hcp`'s history-retention declaration; the core fallback still
-  ingests both payloads, and only `hosted_api_advisories` loses its sweep.
+  the container observer, and declares both history-retention tables
+  (`hosted_api_bucket_rollups`, `hcp_capacity_history`). `slo` is no longer a
+  registered plugin: an exact `slo` entry in `ROS_ENABLED_PLUGINS` or
+  `ROS_DISABLED_PLUGINS` is now **fatal** (the message names the retired
+  plugin and `hcp`), because a stale allowlist would otherwise silently drop
+  both fused CSV claims' plugin dispatch and `hcp`'s history-retention
+  declaration; the core fallback still ingests both payloads and still sweeps
+  both declared tables (they are core-listed), and the correlator-owned
+  `hcp_correlation_advisories` keeps its `expires_at` self-clean either way.
   `slox`/`slo2` still warn. `/settings/capabilities` loses the `slo`
   row. Disabling `hcp` removes both registry claims, but the core per-type
   fallback writers keep ingesting both payloads — the documented boundary, not
