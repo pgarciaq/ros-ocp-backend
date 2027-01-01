@@ -5,7 +5,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
@@ -66,28 +65,12 @@ func TestQuotaPlugin_AllowlistRequiresQuota(t *testing.T) {
 	assert.False(t, p.Enabled())
 }
 
-func TestQuotaPlugin_RegisterRoutes_SkipsWhenKruizeEnabled(t *testing.T) {
-	t.Setenv("ROS_ENABLED_PLUGINS", "kruize")
-	t.Setenv("ROS_DISABLED_PLUGINS", "")
-	syncPluginConfigFromEnv(t)
-
-	p := &QuotaPlugin{}
-	require.True(t, plugin.EnabledFor(plugin.KruizePluginName))
-
-	e := echo.New()
-	v1 := e.Group("/api/cost-management/v1")
-	before := len(e.Routes())
-	p.RegisterRoutes(v1)
-	assert.Equal(t, before, len(e.Routes()), "quota routes must not register under kruize")
-}
-
 func TestQuotaPlugin_RegisterRoutes_RegistersWhenNativeEngine(t *testing.T) {
 	t.Setenv("ROS_ENABLED_PLUGINS", "")
 	t.Setenv("ROS_DISABLED_PLUGINS", "")
 	syncPluginConfigFromEnv(t)
 
 	p := &QuotaPlugin{}
-	require.False(t, plugin.EnabledFor(plugin.KruizePluginName))
 
 	e := echo.New()
 	v1 := e.Group("/api/cost-management/v1")

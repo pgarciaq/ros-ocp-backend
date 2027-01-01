@@ -11,9 +11,6 @@ import (
 )
 
 const (
-	// KruizePluginName is the registry name for the legacy Kruize engine plugin.
-	KruizePluginName = "kruize"
-
 	envEnabledPlugins  = "ROS_ENABLED_PLUGINS"
 	envDisabledPlugins = "ROS_DISABLED_PLUGINS"
 )
@@ -29,7 +26,6 @@ var (
 )
 
 // Register appends a plugin to the process-wide registry. Call from plugin init().
-// ADR-0104: Kruize plugin is mutually exclusive with native plugins at runtime.
 //
 // Registration order across packages is non-deterministic (Go spec does not
 // guarantee init() ordering). This is intentional: plugins are independent,
@@ -84,8 +80,8 @@ func All() []Plugin {
 	return out
 }
 
-// Enabled returns plugins that are active after env filtering and kruize exclusivity,
-// sorted by phase ascending, then priority ascending, then name ascending (see sortPluginsByPhase).
+// Enabled returns plugins that are active after env filtering, sorted by
+// phase ascending, then priority ascending, then name ascending (see sortPluginsByPhase).
 func Enabled() []Plugin {
 	regMu.RLock()
 	regCopy := make([]Plugin, len(registry))
@@ -97,20 +93,6 @@ func Enabled() []Plugin {
 		if p.Enabled() {
 			candidates = append(candidates, p)
 		}
-	}
-
-	var kruizePlugins []Plugin
-	var others []Plugin
-	for _, p := range candidates {
-		if p.Name() == KruizePluginName {
-			kruizePlugins = append(kruizePlugins, p)
-		} else {
-			others = append(others, p)
-		}
-	}
-
-	if len(kruizePlugins) > 0 && len(others) > 0 {
-		return sortPluginsByPhase(kruizePlugins)
 	}
 
 	return sortPluginsByPhase(candidates)
@@ -128,10 +110,9 @@ func ByTrait[T any]() []T {
 	return out
 }
 
-// APIProviders returns plugins implementing APIProvider from the full registry where each plugin's
-// Enabled() is true, without applying Kruize mutual exclusivity. Ingestion traits still use [Enabled]
-// (exclusive), but HTTP routes such as namespace listings must remain available when Kruize owns
-// container processing.
+// APIProviders returns plugins implementing APIProvider from the full registry
+// where each plugin's Enabled() is true. Ingestion traits still use [Enabled];
+// HTTP routes use the plugin's own enabled state.
 func APIProviders() []APIProvider {
 	regMu.RLock()
 	regCopy := make([]Plugin, len(registry))
@@ -151,12 +132,12 @@ func APIProviders() []APIProvider {
 }
 
 // EnabledFor reports whether a plugin name is enabled from ROS_ENABLED_PLUGINS /
-// ROS_DISABLED_PLUGINS before kruize exclusivity is applied.
+// ROS_DISABLED_PLUGINS.
 //
 // Semantics:
 //   - If ROS_ENABLED_PLUGINS is non-empty: only listed names are enabled (allowlist).
-//   - Otherwise: all plugins are enabled by default except "kruize", then
-//     ROS_DISABLED_PLUGINS is applied as a blocklist.
+//   - Otherwise: all plugins are enabled by default, then ROS_DISABLED_PLUGINS
+//     is applied as a blocklist.
 func EnabledFor(name string) bool {
 	allow := parsedAllowSet
 	deny := parsedDenySet
@@ -170,9 +151,6 @@ func EnabledFor(name string) bool {
 		return allow[name]
 	}
 	if deny[name] {
-		return false
-	}
-	if name == KruizePluginName {
 		return false
 	}
 	return true
@@ -190,8 +168,7 @@ func parsePluginSet(raw string) map[string]bool {
 }
 
 // Boot runs one-time plugin registry startup logic. Safe to call multiple times.
-// It validates plugin configuration (kruize exclusivity, CSV type claims) and
-// warns if the Kruize plugin is enabled without native plugins.
+// It validates plugin configuration (dependency graph, CSV type claims).
 func Boot() {
 	bootOnce.Do(func() {
 		cfg := config.GetConfig()
@@ -219,14 +196,10 @@ func Boot() {
 			logging.GetLogger().Fatalf("%v (ROS_ENABLED_PLUGINS=%q)", err, cfg.EnabledPlugins)
 		}
 
-		if err := validateKruizePluginExclusivity(); err != nil {
-			logging.GetLogger().Fatal(err.Error())
-		}
 		if err := validatePluginDAG(); err != nil {
 			logging.GetLogger().Fatal(err.Error())
 		}
 		validateCSVTypeClaims()
-		warnKruizeEnabled()
 	})
 }
 
@@ -293,8 +266,8 @@ func validateAllowlistNotEmpty(allow map[string]bool, registered []Plugin) error
 
 // validatePluginDAG returns an error when an enabled plugin's declared
 // requirements are not enabled. ByTrait yields enabled plugins only, so
-// unenabled declarers (and kruize mode, where natives are inactive) skip
-// by construction. Requirements are never enabled implicitly.
+// unenabled declarers skip by construction. Requirements are never enabled
+// implicitly.
 func validatePluginDAG() error {
 	var problems []string
 	for _, p := range ByTrait[DependencyDeclarer]() {
@@ -311,32 +284,6 @@ func validatePluginDAG() error {
 		"FATAL: plugin dependencies not satisfied (%s). "+
 			"Add the missing plugins to ROS_ENABLED_PLUGINS. Dependencies are never enabled implicitly (no auto-drag)",
 		strings.Join(problems, "; "),
-	)
-}
-
-// validateKruizePluginExclusivity returns an error when kruize and native plugins
-// are both enabled via ROS_ENABLED_PLUGINS / ROS_DISABLED_PLUGINS.
-func validateKruizePluginExclusivity() error {
-	if !EnabledFor(KruizePluginName) {
-		return nil
-	}
-	var native []string
-	for _, p := range All() {
-		name := p.Name()
-		if name == KruizePluginName {
-			continue
-		}
-		if EnabledFor(name) {
-			native = append(native, name)
-		}
-	}
-	if len(native) == 0 {
-		return nil
-	}
-	return fmt.Errorf(
-		"FATAL: kruize and native plugins are mutually exclusive. ROS_ENABLED_PLUGINS contains both 'kruize' and native plugins (%s). "+
-			"Set it to either 'kruize' OR native plugins (container, namespace, node, gpu, pvc, quota, cluster-quota, snapshot, vm, hcp), not both",
-		strings.Join(native, ", "),
 	)
 }
 
@@ -360,18 +307,4 @@ func validateCSVTypeClaims() {
 			claims[ct] = ing.Name()
 		}
 	}
-}
-
-// warnKruizeEnabled emits a startup warning when the Kruize plugin is enabled,
-// since it requires an external Kruize service to be reachable.
-func warnKruizeEnabled() {
-	if !EnabledFor(KruizePluginName) {
-		return
-	}
-	logging.GetLogger().Warn(
-		"plugin registry: Kruize plugin is enabled. " +
-			"The external Kruize/Autotune service must be reachable at KRUIZE_URL " +
-			"for recommendation processing to succeed. " +
-			"Native plugins are disabled (mutual exclusivity).",
-	)
 }

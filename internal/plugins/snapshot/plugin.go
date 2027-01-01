@@ -74,9 +74,6 @@ func (p *SnapshotPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io
 }
 
 func (p *SnapshotPlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return
-	}
 	g.GET("/recommendations/openshift/snapshots/summary", rosapi.GetSnapshotSummary)
 	if config.VisualInsightsEnabled() {
 		g.GET("/recommendations/openshift/snapshots/age-distribution", rosapi.GetSnapshotAgeDistribution)

@@ -97,9 +97,6 @@ func (p *GPUPlugin) EnrichResponse(ctx context.Context, resp interface{}) error 
 }
 
 func (p *GPUPlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return
-	}
 	g.GET("/recommendations/openshift/gpu", rosapi.GetGPUSummary)
 	g.GET("/recommendations/openshift/gpu/timeslicing", rosapi.GetNodeRecommendations)
 	g.GET("/recommendations/openshift/gpu/timeslicing/history", rosapi.GetNodeGPUTimeslicingRecommendationHistory)

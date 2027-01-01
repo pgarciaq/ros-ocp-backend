@@ -93,7 +93,7 @@ func isVMGPUDeviceCSVHeader(header string) bool { return ingestion.IsVMGPUDevice
 func isVMPVCCSVHeader(header string) bool { return ingestion.IsVMPVCCSVHeader(header) }
 
 func (p *VMPlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) || !plugin.EnabledFor(p.Name()) {
+	if !plugin.EnabledFor(p.Name()) {
 		return
 	}
 	g.GET("/recommendations/openshift/vm", rosapi.GetVMRecommendations)

@@ -75,22 +75,6 @@ func TestVMPlugin_RegisterRoutes_WhenDisabled_NoRoutes(t *testing.T) {
 	assert.Equal(t, before, len(e.Routes()), "VM routes must not register when vm plugin is disabled")
 }
 
-func TestVMPlugin_RegisterRoutes_WhenKruizeEnabled_NoRoutes(t *testing.T) {
-	t.Setenv("ROS_ENABLED_PLUGINS", "kruize")
-	t.Setenv("ROS_DISABLED_PLUGINS", "")
-	config.ResetForTest()
-	_ = config.GetConfig()
-
-	p := &VMPlugin{}
-	require.True(t, plugin.EnabledFor(plugin.KruizePluginName))
-
-	e := echo.New()
-	v1 := e.Group("/api/cost-management/v1")
-	before := len(e.Routes())
-	p.RegisterRoutes(v1)
-	assert.Equal(t, before, len(e.Routes()), "VM routes must not register when kruize is the active engine")
-}
-
 func TestVMPlugin_V1_NoAPIEnricher_DualWriteOnIngest(t *testing.T) {
 	t.Parallel()
 

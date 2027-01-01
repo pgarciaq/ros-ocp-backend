@@ -10,9 +10,10 @@ import (
 )
 
 // nativeRecommendationRoutesActive reports whether the native engine owns the
-// container recommendation routes. Kruize mode disables them.
+// container recommendation routes. The native engine is now the only engine.
+// The function itself is removed with the last of its call sites.
 func nativeRecommendationRoutesActive() bool {
-	return !plugin.EnabledFor(plugin.KruizePluginName)
+	return true
 }
 
 // RegisterInternalRoutes registers the internal platform endpoints on internal.

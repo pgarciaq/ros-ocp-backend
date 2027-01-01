@@ -84,9 +84,6 @@ func (p *PVCPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Read
 }
 
 func (p *PVCPlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return
-	}
 	g.GET("/recommendations/openshift/pvcs", rosapi.GetPVCRecommendations)
 	g.GET("/recommendations/openshift/pvcs/detail", rosapi.GetPVCRecommendationDetail)
 }

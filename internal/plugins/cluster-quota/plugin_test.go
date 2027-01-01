@@ -5,7 +5,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
@@ -38,7 +37,6 @@ func TestClusterQuotaPlugin_RegisterRoutes_NativeEngine(t *testing.T) {
 	syncPluginConfigFromEnv(t)
 
 	p := &ClusterQuotaPlugin{}
-	require.False(t, plugin.EnabledFor(plugin.KruizePluginName))
 
 	e := echo.New()
 	v1 := e.Group("/api/cost-management/v1")

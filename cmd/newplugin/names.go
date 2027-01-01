@@ -16,7 +16,6 @@ var reservedNames = map[string]struct{}{
 	"_example": {},
 	"plugin":   {},
 	"plugins":  {},
-	"kruize":   {}, // special mutual-exclusivity marker; do not scaffold replacements
 }
 
 // ValidateName checks NAME against the scaffolder rules.

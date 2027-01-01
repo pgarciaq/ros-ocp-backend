@@ -75,21 +75,13 @@ func init() {
 
 func (p *NamespacePlugin) Name() string { return "namespace" }
 
-// Enabled controls registry visibility for this plugin. Namespace HTTP routes must stay available
-// in Kruize mode; native CSV ingestion still respects mutual exclusivity via [plugin.Enabled].
-//
-// This is the single gate for namespace routes: [plugin.APIProviders] registers
-// them from it, and the disabled-plugin guards in internal/api/server.go read the
-// registry rather than re-deriving the answer, so registration and the 404 stub
-// always agree (#1172). The guard used to short-circuit on Kruize, which left an
-// allowlist of "kruize" answering 404 for the list while this plugin's
-// parameterized detail route won the match.
 func (p *NamespacePlugin) Priority() int { return 90 }
 
+// Enabled is the single gate for namespace routes: [plugin.APIProviders]
+// registers them from it, and the disabled-plugin guards in
+// internal/api/server.go read the registry rather than re-deriving the answer,
+// so registration and the 404 stub always agree (#1172).
 func (p *NamespacePlugin) Enabled() bool {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return true
-	}
 	return plugin.EnabledFor(p.Name())
 }
 
@@ -105,22 +97,12 @@ func (p *NamespacePlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r i
 }
 
 func (p *NamespacePlugin) RegisterRoutes(g *echo.Group) {
-	native := !plugin.EnabledFor(plugin.KruizePluginName)
-	if native {
-		g.GET("/recommendations/openshift/namespaces", rosapi.GetNamespaceRecommendationSetListWithFallback)
-		g.GET("/recommendations/openshift/namespace", rosapi.GetNamespaceRecommendationSetListWithFallback)
-		g.GET("/recommendations/openshift/namespaces/:recommendation-id", rosapi.GetNamespaceRecommendationSetWithFallback)
-		g.GET("/recommendations/openshift/namespaces/:recommendation-id/history", rosapi.GetNamespaceRecommendationHistoryWithFallback)
-		g.GET("/openshift/namespace/recommendations", rosapi.GetNamespaceRecommendationSetListWithFallback)
-		g.GET("/recommendations/openshift/namespace/:recommendation-id", rosapi.GetNamespaceRecommendationSetWithFallback)
-		return
-	}
-	g.GET("/recommendations/openshift/namespaces", rosapi.GetNamespaceRecommendationSetList)
-	g.GET("/recommendations/openshift/namespace", rosapi.GetNamespaceRecommendationSetList)
-	g.GET("/recommendations/openshift/namespaces/:recommendation-id", rosapi.GetNamespaceRecommendationSet)
-	g.GET("/recommendations/openshift/namespaces/:recommendation-id/history", rosapi.GetNamespaceRecommendationHistory)
-	g.GET("/openshift/namespace/recommendations", rosapi.GetNamespaceRecommendationSetList)
-	g.GET("/recommendations/openshift/namespace/:recommendation-id", rosapi.GetNamespaceRecommendationSet)
+	g.GET("/recommendations/openshift/namespaces", rosapi.GetNamespaceRecommendationSetListWithFallback)
+	g.GET("/recommendations/openshift/namespace", rosapi.GetNamespaceRecommendationSetListWithFallback)
+	g.GET("/recommendations/openshift/namespaces/:recommendation-id", rosapi.GetNamespaceRecommendationSetWithFallback)
+	g.GET("/recommendations/openshift/namespaces/:recommendation-id/history", rosapi.GetNamespaceRecommendationHistoryWithFallback)
+	g.GET("/openshift/namespace/recommendations", rosapi.GetNamespaceRecommendationSetListWithFallback)
+	g.GET("/recommendations/openshift/namespace/:recommendation-id", rosapi.GetNamespaceRecommendationSetWithFallback)
 }
 
 func (p *NamespacePlugin) RetentionTables() []string {

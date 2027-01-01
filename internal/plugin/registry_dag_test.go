@@ -60,16 +60,3 @@ func TestValidatePluginDAG_unregisteredRequirementErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "container")
 }
-
-func TestValidatePluginDAG_kruizeOnlySkips(t *testing.T) {
-	resetRegistry(t)
-	t.Setenv(envEnabledPlugins, "kruize")
-	t.Setenv(envDisabledPlugins, "")
-
-	Register(&stubPlugin{name: "kruize"})
-	Register(&stubPlugin{name: "gpu", requires: []string{"container"}})
-
-	// kruize mode runs no native plugins: DAG validation stays out of the way
-	// (kruize exclusivity is enforced separately).
-	require.NoError(t, validatePluginDAG())
-}

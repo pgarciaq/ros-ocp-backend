@@ -135,61 +135,10 @@ func TestEnabled_blocklist(t *testing.T) {
 
 	Register(&stubPlugin{name: "a"})
 	Register(&stubPlugin{name: "b"})
-	Register(&stubPlugin{name: "kruize"})
 
 	enabled := Enabled()
 	require.Len(t, enabled, 1)
 	assert.Equal(t, "a", enabled[0].Name())
-}
-
-func TestEnabled_kruizeDefaultOff(t *testing.T) {
-	resetRegistry(t)
-	t.Setenv(envEnabledPlugins, "")
-	t.Setenv(envDisabledPlugins, "")
-
-	Register(&stubPlugin{name: "kruize"})
-	Register(&stubPlugin{name: "container"})
-
-	enabled := Enabled()
-	require.Len(t, enabled, 1)
-	assert.Equal(t, "container", enabled[0].Name())
-}
-
-func TestValidateKruizePluginExclusivity_errorWhenBothEnabled(t *testing.T) {
-	resetRegistry(t)
-	t.Setenv(envEnabledPlugins, "kruize,container")
-	t.Setenv(envDisabledPlugins, "")
-
-	Register(&stubPlugin{name: "kruize"})
-	Register(&stubPlugin{name: "container"})
-
-	err := validateKruizePluginExclusivity()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mutually exclusive")
-	assert.Contains(t, err.Error(), "container")
-}
-
-func TestValidateKruizePluginExclusivity_okKruizeOnly(t *testing.T) {
-	resetRegistry(t)
-	t.Setenv(envEnabledPlugins, "kruize")
-	t.Setenv(envDisabledPlugins, "")
-
-	Register(&stubPlugin{name: "kruize"})
-	Register(&stubPlugin{name: "container"})
-
-	require.NoError(t, validateKruizePluginExclusivity())
-}
-
-func TestEnabled_kruizeAllowlistOnly(t *testing.T) {
-	resetRegistry(t)
-	t.Setenv(envEnabledPlugins, "kruize")
-	t.Setenv(envDisabledPlugins, "")
-
-	Register(&stubPlugin{name: "kruize"})
-
-	enabled := Enabled()
-	require.Len(t, enabled, 1)
-	assert.Equal(t, "kruize", enabled[0].Name())
 }
 
 func TestByTrait_CSVIngestor(t *testing.T) {
@@ -248,33 +197,6 @@ func TestValidateCSVTypeClaims_fatalsOnCollision(t *testing.T) {
 	ingestor := FindCSVIngestor("container")
 	assert.NotNil(t, ingestor)
 	assert.Equal(t, "a", ingestor.Name())
-}
-
-// --- #493: Kruize plugin warning ---
-
-func TestWarnKruizeEnabled_noWarningWhenDisabled(t *testing.T) {
-	resetRegistry(t)
-	t.Setenv(envEnabledPlugins, "container")
-	t.Setenv(envDisabledPlugins, "")
-
-	Register(&stubPlugin{name: "kruize"})
-	Register(&stubPlugin{name: "container"})
-
-	assert.NotPanics(t, func() {
-		warnKruizeEnabled()
-	})
-}
-
-func TestWarnKruizeEnabled_warnsWhenEnabled(t *testing.T) {
-	resetRegistry(t)
-	t.Setenv(envEnabledPlugins, "kruize")
-	t.Setenv(envDisabledPlugins, "")
-
-	Register(&stubPlugin{name: "kruize"})
-
-	assert.NotPanics(t, func() {
-		warnKruizeEnabled()
-	})
 }
 
 func TestEnabled_sortedByPhase(t *testing.T) {

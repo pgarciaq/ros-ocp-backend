@@ -26,7 +26,7 @@ type handlerReads struct {
 // A shape may have more than one handler: a plugin registers a default-mode
 // branch and, behind a flag, a compatibility branch for the same path
 //
-//	native := !plugin.EnabledFor(plugin.KruizePluginName)
+//	native := nativeRecommendationRoutesActive()
 //	if native { ...; return }
 //	g.GET("...", rosapi.GetNamespaceRecommendationSet) // Kruize mode
 //

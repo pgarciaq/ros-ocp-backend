@@ -20,7 +20,6 @@ func TestValidateName(t *testing.T) {
 	assert.Error(t, ValidateName("Foo"))
 	assert.Error(t, ValidateName("1bad"))
 	assert.Error(t, ValidateName("example"))
-	assert.Error(t, ValidateName("kruize"))
 	assert.Error(t, ValidateName("foo--bar"))
 	assert.Error(t, ValidateName("foo-"))
 }

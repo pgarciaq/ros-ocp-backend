@@ -43,9 +43,6 @@ func (p *ClusterQuotaPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, 
 }
 
 func (p *ClusterQuotaPlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return
-	}
 	g.GET("/recommendations/openshift/cluster-quota", rosapi.GetClusterQuotaRecommendations)
 	g.GET("/recommendations/openshift/cluster-quota/detail", rosapi.GetClusterQuotaRecommendationDetail)
 }

@@ -97,9 +97,6 @@ func (p *HCPPlugin) HistoryRetentionTables() []string {
 }
 
 func (p *HCPPlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return
-	}
 	g.GET("/recommendations/openshift/hcp", rosapi.GetHCPRecommendationSetList)
 	// W4 fleet-capacity advisory (#392). Static segments win over
 	// :recommendation-id in echo's router; registering first keeps that

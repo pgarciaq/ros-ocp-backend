@@ -22,15 +22,10 @@ type capabilitiesResponse struct {
 // It lists all registered production plugins, their enabled state, and whether they
 // support configurable recommendation terms. Disabled plugins are included so that
 // API consumers can discover what domains exist even if temporarily turned off.
-// The Kruize legacy plugin is excluded when disabled since it represents a mutually
-// exclusive engine mode rather than a feature domain.
 func GetCapabilities(c echo.Context) error {
 	allPlugins := plugin.All()
 	var items []capabilityItem
 	for _, p := range allPlugins {
-		if p.Name() == plugin.KruizePluginName && !p.Enabled() {
-			continue
-		}
 		_, supportTerms := p.(plugin.TermProvider)
 		items = append(items, capabilityItem{
 			Name:          p.Name(),

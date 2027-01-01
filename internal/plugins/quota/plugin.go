@@ -41,9 +41,6 @@ func (p *QuotaPlugin) Priority() int { return 35 }
 // because namespace CSV ingest hooks fire before container recommendation_sets exist.
 
 func (p *QuotaPlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return
-	}
 	g.GET("/recommendations/openshift/quota", rosapi.GetQuotaRecommendations)
 	g.GET("/recommendations/openshift/quota/detail", rosapi.GetQuotaRecommendationDetail)
 }

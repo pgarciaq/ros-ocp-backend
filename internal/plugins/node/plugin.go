@@ -100,9 +100,6 @@ func (p *NodePlugin) AfterIngest(ctx context.Context, pool *pgxpool.Pool, result
 }
 
 func (p *NodePlugin) RegisterRoutes(g *echo.Group) {
-	if plugin.EnabledFor(plugin.KruizePluginName) {
-		return
-	}
 	g.GET("/recommendations/openshift/nodes", rosapi.GetNodeUtilizationRecs)
 	g.GET("/recommendations/openshift/nodes/utilization", rosapi.GetNodeUtilizationRecsLegacyPath)
 	g.GET("/recommendations/openshift/nodes/:node", rosapi.GetNodeUtilizationDetail)
