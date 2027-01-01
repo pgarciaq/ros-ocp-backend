@@ -25,7 +25,7 @@ Package: [`internal/plugins/namespace`](https://github.com/pgarciaq/ros-ocp-back
 | RetentionProvider | Yes — sweeps `daily_namespace_digests` |
 | TermProvider | Yes — short/medium/long (max 90 days) |
 
-**Special behavior:** HTTP routes stay registered in Kruize mode so namespace APIs remain available; native CSV ingestion follows `plugin.Enabled` mutual exclusivity. The disabled-plugin guards read the same gate as registration, so a `kruize`-only allowlist serves the namespace list and its parameterized detail alike, and `kruize` beside a native plugin is still a fatal startup error.
+**Special behavior:** the disabled-plugin guards read the same gate as registration (`plugin.EnabledFor(p.Name())`), so the namespace list and its parameterized detail are always served or stubbed together.
 
 ## What it does
 

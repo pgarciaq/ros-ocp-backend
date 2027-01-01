@@ -58,8 +58,7 @@ func assertConfigurationPagePluginLists(t *testing.T, path string) {
 		"%s 'Available plugins' must list the registry exactly", path)
 
 	// 2. The allowlist example must be a namespace-only change: every registered
-	// plugin except namespace, and never kruize (allowlisting it beside natives is
-	// a fatal startup error the page documents two lines below).
+	// plugin except namespace.
 	m := docsAllowlistExample.FindStringSubmatch(body)
 	require.NotEmpty(t, m, "the page no longer shows a ROS_ENABLED_PLUGINS example; this guard must follow it")
 	example := sortedUnique(strings.Split(m[1], ","))
@@ -67,20 +66,18 @@ func assertConfigurationPagePluginLists(t *testing.T, path string) {
 		require.Contains(t, registered, name,
 			"allowlist example names %q, which is not a registered plugin", name)
 	}
-	assert.NotContains(t, example, plugin.KruizePluginName,
-		"allowlisting kruize beside native plugins is a fatal startup error; the example cannot include it")
 	assert.NotContains(t, example, "namespace",
 		"the example illustrates disabling namespace; it must omit it")
 
 	want := make([]string, 0, len(registered))
 	for _, name := range registered {
-		if name == "namespace" || name == plugin.KruizePluginName {
+		if name == "namespace" {
 			continue
 		}
 		want = append(want, name)
 	}
 	assert.Equal(t, want, example,
-		"%s ROS_ENABLED_PLUGINS example must be the registry minus namespace (and kruize): "+
+		"%s ROS_ENABLED_PLUGINS example must be the registry minus namespace: "+
 			"an allowlist enables only what it lists", path)
 }
 

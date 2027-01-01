@@ -119,9 +119,8 @@ Returns one row per container with nested `recommendations.recommendation_terms`
 short/medium/long windows and cost/performance engines.
 
 The compatibility list alias `/recommendations/openshift/container` retains its
-legacy response fields and UUID alias fallback. In native mode, its date window
-uses `updated_at` like the canonical list; in Kruize-only mode the legacy
-`monitoring_end_time` filter remains. Its detail alias remains on the legacy
+legacy response fields and UUID alias fallback. Its date window uses
+`updated_at` like the canonical list. Its detail alias remains on the legacy
 handler. Prefer the canonical path for new clients; see the
 [UI integration guide](../ui-integration-guide.md#2-recommendation-list-container--namespace)
 for the compatibility differences.

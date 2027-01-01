@@ -6,7 +6,7 @@
     **API:** `GET /api/cost-management/v1/recommendations/openshift/namespaces` (list),
     `GET .../namespaces/{id}` (detail),
     `GET .../namespaces/{id}/history` (per-term history)  
-    **Plugin:** `namespace` (priority 90; stays enabled in Kruize mode for HTTP routes)  
+    **Plugin:** `namespace` (priority 90; native HTTP routes)<br>
     **Configurable:** Per-org Settings API + admin env vars  
     **Engines:** cost, performance (both stored; `filter[engine]` limits list/detail)  
     **Savings:** Yes — `estimated_monthly_savings` (+ `cpu_savings` / `memory_savings` breakdown) and `estimated_monthly_waste` for idle/zombie namespaces when cost integration is enabled  

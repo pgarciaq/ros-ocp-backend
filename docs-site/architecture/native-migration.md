@@ -13,7 +13,7 @@ The native engine is the **default** for all new deployments. It covers containe
 
 ## Native plugins (current)
 
-When `ROS_ENABLED_PLUGINS` is empty, every native plugin is enabled except `kruize` (mutually exclusive). Plugins are sorted at runtime by [phase, priority, and name](plugin-phases.md)—not by the order in the env var.
+When `ROS_ENABLED_PLUGINS` is empty, every registered native plugin is enabled. Plugins are sorted at runtime by [phase, priority, and name](plugin-phases.md)—not by the order in the env var.
 
 | Plugin | Phase | Priority | Primary outputs |
 |--------|-------|----------|-----------------|
@@ -34,16 +34,16 @@ When `ROS_ENABLED_PLUGINS` is empty, every native plugin is enabled except `krui
 ### Example allowlists
 
 ```bash
-# Default (native only — all plugins above except kruize):
+# Default (all native plugins):
 # ROS_ENABLED_PLUGINS=   (empty)
 
 # Explicit minimal set (order does not matter):
 ROS_ENABLED_PLUGINS=container,namespace,node,gpu,pvc,quota,cluster-quota,snapshot,vm
 
-# Legacy Kruize only:
+# Retired name alone — warns, then fatals because it matches no registered plugin:
 ROS_ENABLED_PLUGINS=kruize
 
-# Invalid — fatal at startup (mutually exclusive):
+# Mixed with a retired name — warns and starts with the registered plugins:
 ROS_ENABLED_PLUGINS=kruize,container,namespace,node,gpu,pvc,snapshot
 ```
 
@@ -127,11 +127,7 @@ After enabling native plugins:
 
 ### 5. Rollback
 
-```bash
-ROS_ENABLED_PLUGINS=kruize
-```
-
-Native-era data remains in the database but is not served. Tables age out via retention. No data loss in either direction.
+The legacy Kruize engine was removed in #65, so rollback to it is no longer possible. Native-era data remains in the database; tables age out via retention.
 
 ## Stale data handling
 

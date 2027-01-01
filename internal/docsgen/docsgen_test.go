@@ -631,17 +631,9 @@ func TestPluginPageTermRowsMatchRegistry(t *testing.T) {
 
 	// Derive the expected pages from the registry instead of maintaining a
 	// second plugin list that can silently omit a page (quota and cluster-quota
-	// were both absent from the old literal map). Kruize is the one explicit
-	// exception: its legacy page documents migration, not the native trait
-	// matrix, and the page has no TermProvider row.
-	const legacyException = "kruize"
-	require.Contains(t, byName, legacyException, "the explicit legacy exception must stay tied to a registered plugin")
-
-	pages := make(map[string]string, len(rows)-1)
+	// were both absent from the old literal map).
+	pages := make(map[string]string, len(rows))
 	for _, row := range rows {
-		if row.Name == legacyException {
-			continue
-		}
 		pages[row.Name] = row.Name + ".md"
 	}
 	require.NotEmpty(t, pages)

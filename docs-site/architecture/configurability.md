@@ -173,7 +173,7 @@ whether each is currently enabled, so clients do not hard-code plugin lists.
 
 | Field | Meaning |
 |-------|---------|
-| `recommendation_types[]` | One entry per registered production plugin (except disabled legacy `kruize`). |
+| `recommendation_types[]` | One entry per registered production plugin. |
 | `recommendation_types[].name` | Plugin id used in URLs and `recommendation_type` query params (e.g. `container`, `quota`, `pvc`). |
 | `recommendation_types[].enabled` | Whether `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` currently expose routes for that plugin. |
 | `recommendation_types[].supports_terms` | Whether `GET/PUT/DELETE /settings/terms?recommendation_type=<name>` is valid for that plugin. |

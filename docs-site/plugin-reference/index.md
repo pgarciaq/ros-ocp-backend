@@ -38,7 +38,7 @@ signatures and design notes: [Plugin Architecture §4](../architecture/plugin-ar
 | Assemble `contributing.md` / `changelog.md` copies | `make docs-generate` (CI runs this before Pages build) |
 | Regenerate every marker-delimited `docsgen` block (all families listed in `CONTRIBUTING.md`) | `make docs-generate` (runs `cmd/docsgen`) |
 | Verify the committed copies were not overwritten | `make docs-check-generated` (CI runs this before Pages build) |
-| Optional gomarkdoc dump (maintainers only) | `DOC_GENERATE_GOMARKDOC=1 make docs-generate` — **overwrites** curated `plugin.md`, `kruize.md`, and `example.md`; review the diff carefully |
+| Optional gomarkdoc dump (maintainers only) | `DOC_GENERATE_GOMARKDOC=1 make docs-generate` — **overwrites** curated `plugin.md` and `example.md`; review the diff carefully |
 
 `scripts/generate-docs.sh` no longer copies `docs/architecture/` or `docs/operations/` over
 `docs-site/` — those trees are curated under `docs-site/`.
@@ -60,7 +60,6 @@ internal/plugins/
 ├── slo/                  ← HCP SLO rollup store (no recs)
 ├── hcp/                  ← HyperShift observer + fleet-capacity CSV ingest
 ├── vm/                   ← OpenShift Virtualization VM right-sizing
-├── kruize/               ← Legacy engine (mutual-exclusive)
 └── example/              ← Authoring template for new plugins
 ```
 
@@ -76,7 +75,6 @@ interface.
 | container | ✓ |  |  |  | ✓ | ✓ (max 90d) |
 | gpu |  | ✓ | ✓ | ✓ | ✓ | ✓ (max 90d) |
 | hcp | ✓ | ✓ | ✓ |  |  |  |
-| kruize |  |  |  |  |  |  |
 | namespace | ✓ |  | ✓ |  | ✓ | ✓ (max 90d) |
 | node |  | ✓ | ✓ |  | ✓ | ✓ (max 90d) |
 | pvc | ✓ |  | ✓ |  | ✓ | ✓ (max 365d) |
@@ -110,7 +108,7 @@ Read as "enabling X must also enable…". Container digestion is always-on (core
 - `gpu` ⇒ **container** (CSVs + recs) · `quota` ⇒ **container** (recs) · `node` ⇒ **container** (CSVs only)
 - `business-hours` ⇒ whichever entity's BH you want (container-BH→`container`, VM-BH→`vm`, node-BH→`node`, ns-BH→`namespace`, GPU-BH→`gpu`) + BH schedules
 - `container`, `namespace`, `vm`, `pvc`, `snapshot`, `cluster-quota`, `slo` ⇒ nothing
-- **Misconfiguration:** any `ROS_ENABLED_PLUGINS` allowlist with `gpu`, `quota`, or `node` but without `container` is silently degraded. Decided: **no auto-drag** — the allowlist is explicit intent, and container enablement has visible scope consequences (recs served, telemetry volume). Violations fail fast at startup (kruize precedent), naming the fix. The `robne` CLI already enforces this shape (`requireExplicitFilePlugins` errors on explicit selection, prunes silently on auto-detection); the server startup validation must mirror it.
+- **Misconfiguration:** any `ROS_ENABLED_PLUGINS` allowlist with `gpu`, `quota`, or `node` but without `container` is silently degraded. Decided: **no auto-drag** — the allowlist is explicit intent, and container enablement has visible scope consequences (recs served, telemetry volume). Violations fail fast at startup, naming the fix. The `robne` CLI already enforces this shape (`requireExplicitFilePlugins` errors on explicit selection, prunes silently on auto-detection); the server startup validation must mirror it.
 - **Per-object label gating, per-entity verdicts.** Namespace scope is the default collection-scoping unit, not the only conceivable one:
   - *VMs, PVCs, snapshots: coherent but unbuilt.* Independent units — excluding one doesn't falsify others' recs. VMs/PVCs would need per-entity label joins (~dozens of queries each); snapshots only a label selector on the existing API list call (cheapest of the three). All await demand, with documented semantics.
   - *GPUs: split.* Frame-buffer series already follow the namespace label (HCP branch included). Per-GPU labels are impossible — GPUs aren't Kubernetes objects, nothing carries the label. VM-GPU mapping follows VM policy.
@@ -164,7 +162,6 @@ and architecture docs.
 | slo | [slo](slo.md) |
 | hcp | [hcp](hcp.md) |
 | vm | [vm](vm.md) |
-| kruize (legacy) | [kruize](kruize.md) |
 | example (template) | [example](example.md) |
 | business-hours | [business-hours](business-hours.md) (cross-cutting enrichment, not a plugin) |
 | idle-detection | [idle-detection](idle-detection.md) |

@@ -168,7 +168,6 @@ nav:
       - slo: plugin-reference/slo.md
       - hcp: plugin-reference/hcp.md
       - vm: plugin-reference/vm.md
-      - kruize: plugin-reference/kruize.md
       - example (template): plugin-reference/example.md
       - Query Parameters: plugin-reference/query-parameters.md
   - API Specification:
@@ -195,6 +194,7 @@ nav:
       - Frontend Integration Guide: ui-integration-guide.md
   - Historical:
       - historical/index.md
+      - Kruize-era Upgrade Runbook: historical/upgrade-runbook.md
       - Feature Status Archive: historical/feature-status-archive.md
       - Adversarial Reviews: operations/adversarial-reviews.md
       - Performance Reviews: operations/performance-reviews.md

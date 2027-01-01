@@ -24,10 +24,10 @@ Canonical definitions: [`internal/plugin/plugin.go`](https://github.com/pgarciaq
 | **`Plugin` (base)** | Identity, enablement, phase, priority | Always (required) | All production plugins + `_example` |
 | **`CSVIngestor`** | Owns parsing one or more CSV / payload types; writes digests; may return `MetricRow`s or per-file `IngestCoverage` for hooks | New report type or columns this domain owns | `container`, `namespace`, `pvc`, `vm`, `snapshot`, `cluster-quota` |
 | **`IngestHook`** | Runs once per successfully ingested CSV; piggybacks without owning the file | Observe or derive data from someone else’s CSV | `gpu`, `node` (row-driven; return early when no rows), `hcp` (coverage-driven tripwire) |
-| **`APIProvider`** | Registers authenticated HTTP routes | List / detail / settings for this domain | Almost all; **not** `container` (legacy core handlers) or `kruize` (marker only) |
+| **`APIProvider`** | Registers authenticated HTTP routes | List / detail / settings for this domain | Almost all; **not** `container` (core handlers) |
 | **`APIEnricher`** | Decorates another handler’s response (type-assert; no-op if wrong type) | Cross-domain fields on an existing API | Mainly **`gpu`** → container payloads |
-| **`RetentionProvider`** | Declares tables + `SweepRetention` for the housekeeper | You own digest / recommendation tables that must age out | Most plugins with tables; **not** `kruize` (no tables here) or `snapshot` (inventory purge stays in core retention) |
-| **`TermProvider`** | Short / medium / long windows; settings capabilities + tenant/admin overrides | Multi-term sizing / trend engines | `container`, `namespace`, `gpu`, `node`, `pvc`, `vm`; **not** `snapshot` (threshold), `quota` / `cluster-quota` (derived), `kruize` (own windows) |
+| **`RetentionProvider`** | Declares tables + `SweepRetention` for the housekeeper | You own digest / recommendation tables that must age out | Most plugins with tables; **not** `snapshot` (inventory purge stays in core retention) |
+| **`TermProvider`** | Short / medium / long windows; settings capabilities + tenant/admin overrides | Multi-term sizing / trend engines | `container`, `namespace`, `gpu`, `node`, `pvc`, `vm`; **not** `snapshot` (threshold), `quota` / `cluster-quota` (derived) |
 | **`MigrationProvider`** | `OwnedTables()` only — **reserved** | Not for runtime today | **`_example` only**; DDL stays in root `migrations/` with `-- plugin:` headers |
 
 Phases (`produce` / `enrich` / `optimize`) and `Priority` are part of **base `Plugin`**, not separate traits. Defaults via [`BasePlugin`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/phases.go): produce + priority 50. Order is **phase → priority (lower first) → name**. See [Plugin Execution Phases](plugin-phases.md).
@@ -77,7 +77,7 @@ Registers routes on the authenticated Echo group via `RegisterRoutes`.
 
 New recommendation domains almost always need list/detail (and often settings) under `/recommendations/openshift/...`. Document paths in `openapi.json` with `x-plugin-required` so disabled plugins disappear from the served copy.
 
-**Exceptions today:** `container` routes still live in core `server.go`; `kruize` is a registry marker without `APIProvider`.
+**Exceptions today:** `container` routes still live in core `server.go`.
 
 ## APIEnricher
 
@@ -91,7 +91,7 @@ Declares `RetentionTables()` and implements `SweepRetention` for housekeeper swe
 
 If your plugin writes digests or recommendation sets, implement this so data expires with `ROS_RETENTION_*` policy. Empty stubs from the scaffolder are intentional until tables exist.
 
-**Exceptions:** `kruize` owns no tables in-process; `snapshot` inventory purge remains in core [`retention.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/retention.go).
+**Exceptions:** `snapshot` inventory purge remains in core [`retention.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/engine/retention.go).
 
 ## HistoryRetentionProvider
 

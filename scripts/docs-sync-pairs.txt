@@ -25,7 +25,6 @@ docs/architecture/hpa-vpa-deployment-modes.md|docs-site/architecture/hpa-vpa-dep
 docs/architecture/decay-weights.md|docs-site/architecture/decay-weights.md|-|depth differs intentionally
 docs/architecture/recommendation-math.md|docs-site/architecture/recommendation-math.md|-|depth differs intentionally
 docs/ui-integration-guide.md|docs-site/ui-integration-guide.md|-|UI/API contracts
-docs/upgrade-runbook.md|docs-site/operations/upgrade-runbook.md|-|ops upgrade
 docs/operations/configuration.md|docs-site/configuration.md|-|Class A config (depth differs)
 docs/operations/configuration.md|docs-site/operations/configuration.md|-|ops mirror of configuration
 docs/operations/monitoring.md|docs-site/monitoring.md|-|ops monitoring

@@ -62,10 +62,8 @@ cp .env.example .env
 
 Ensure `.env` points at your PostgreSQL instance (default `DB_PORT=15432` with compose).
 
-Native plugins run by default; `kruize` is the one that stays off unless you
-allowlist it. Do **not** enable it unless you intentionally want the legacy
-engine — Kruize and the native plugins cannot run together. To turn a native
-domain off for this deployment, use the denylist:
+All native plugins run by default. To turn a native domain off for this
+deployment, use the denylist:
 
 ```bash
 # .env

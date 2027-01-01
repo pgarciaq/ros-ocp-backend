@@ -227,11 +227,10 @@ Plugin toggles load into `Config.EnabledPlugins` / `Config.DisabledPlugins` via
 |----------|---------|-------------|
 | `ROS_ENABLED_PLUGINS` | (empty) | Comma-separated **allowlist**. Empty = all native plugins enabled. Non-empty = **only** listed plugins run. |
 | `ROS_DISABLED_PLUGINS` | (empty) | Comma-separated **denylist**. Used only when the allowlist is empty; removes plugins from the default set. Ignored when `ROS_ENABLED_PLUGINS` is set. |
-**Available plugins** (sorted by execution order): `container`, `kruize`, `gpu`, `node`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`, `namespace`
+**Available plugins** (sorted by execution order): `container`, `gpu`, `node`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`, `namespace`
 
-- **`kruize`** is mutually exclusive with native plugins (Kruize-only when enabled).
-- Listing **`kruize` together with native plugins** in `ROS_ENABLED_PLUGINS` causes a **fatal startup error** — the process exits before serving traffic.
-- With both lists unset, **`kruize` is off** unless explicitly allowlisted.
+- **Unknown names warn.** An allowlist entry that matches no registered plugin (for example the retired `kruize` name) logs a warning. If the allowlist matches **no** registered plugin at all, startup is **fatal**; a mixed list such as `kruize,container` warns and starts with the registered plugins.
+- **An unknown denylist entry is benign.** It logs a "no effect" warning and never blocks startup.
 
 **Disable namespace recommendations:**
 

@@ -27,8 +27,8 @@ set -euo pipefail
 #
 # Optional (maintainers only — overwrites curated plugin-ref pages):
 #   DOC_GENERATE_GOMARKDOC=1 ./scripts/generate-docs.sh
-#   Writes gomarkdoc output for plugin.md / kruize.md / example.md. Prefer editing
-#   the curated pages instead; see docs-site/plugin-reference/index.md.
+#   Writes gomarkdoc output for plugin.md / example.md. Prefer editing the
+#   curated pages instead; see docs-site/plugin-reference/index.md.
 #
 # Usage:
 #   ./scripts/generate-docs.sh
@@ -66,13 +66,13 @@ if [ "${DOC_GENERATE_GOMARKDOC:-}" = "1" ]; then
         ./internal/plugin/ 2>/dev/null || \
     gomarkdoc --output "$PLUGIN_REF_DIR/plugin.md" ./internal/plugin/
 
-    for pkg in kruize example; do
+    for pkg in example; do
         echo "  → internal/plugins/$pkg"
         gomarkdoc --output "$PLUGIN_REF_DIR/$pkg.md" "./internal/plugins/$pkg/" 2>/dev/null || \
         gomarkdoc --output "$PLUGIN_REF_DIR/$pkg.md" "./internal/plugins/$pkg/"
     done
 
-    for generated in "$PLUGIN_REF_DIR/plugin.md" "$PLUGIN_REF_DIR/kruize.md" "$PLUGIN_REF_DIR/example.md"; do
+    for generated in "$PLUGIN_REF_DIR/plugin.md" "$PLUGIN_REF_DIR/example.md"; do
         [ -f "$generated" ] && rewrite_github_links "$generated"
     done
 else

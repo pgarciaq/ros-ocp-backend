@@ -4,20 +4,14 @@ Backend for the Resource Optimization for OpenShift (ROS-OCP) service.
 Provides CPU, memory, and GPU rightsizing recommendations for containerized
 workloads running on OpenShift clusters.
 
-## Recommendation Engines
+## Recommendation Engine
 
-The service supports two modes:
-
-- **Native Go engine** (default) — built-in multi-term recommendation engine
-  with exponential decay weighting, OOM-aware feedback, GPU classification,
-  MIG profile selection, time-slicing analysis, and cost savings estimation.
-  Processes container-level CSV digests into daily aggregates, computes
-  short/medium/long term recommendations, and persists results in PostgreSQL.
-  Enabled whenever the **`kruize`** plugin is **not** active (see **Plugins** below).
-
-- **Kruize (legacy)** — delegates recommendation computation to the
-  [Kruize Autotune](https://github.com/kruize/autotune) service via HTTP.
-  Enable with **`ROS_ENABLED_PLUGINS=kruize`**.
+The service uses the **native Go engine** — a built-in multi-term recommendation
+engine with exponential decay weighting, OOM-aware feedback, GPU classification,
+MIG profile selection, time-slicing analysis, and cost savings estimation.
+It processes container-level CSV digests into daily aggregates, computes
+short/medium/long term recommendations, and persists results in PostgreSQL.
+There is no external recommendation-engine mode.
 
 ## Plugins
 
@@ -40,12 +34,11 @@ ros-ocp-backend uses a plugin architecture for recommendation domains. Plugins a
 | `cluster-quota` | CSVIngestor + APIProvider + RetentionProvider | Enabled | ClusterResourceQuota recommendations |
 | `vm` | CSVIngestor + APIProvider + RetentionProvider | Enabled | OpenShift Virtualization VM sizing (short/medium/long terms) |
 | `hcp` | IngestHook + CSVIngestor + APIProvider | Enabled | HyperShift HCP: fleet-capacity (#392), advisories (#717), HCP detail (the native container-family path); term-less by design (ADR-0346, #793) |
-| `kruize` | Legacy engine | **Disabled** | Legacy Kruize-based recommendations (mutually exclusive) |
 
 **Configuration:**
 
 ```bash
-# Default: all native plugins enabled, kruize disabled
+# Default: all native plugins enabled
 # (no env vars needed)
 
 # Enable specific plugins only:
@@ -53,17 +46,10 @@ ROS_ENABLED_PLUGINS=container,gpu,node
 
 # Disable specific plugins:
 ROS_DISABLED_PLUGINS=gpu
-
-# Switch to legacy Kruize engine (disables all native plugins):
-ROS_ENABLED_PLUGINS=kruize
-
-# Legacy Kruize-only mode (ROS_USE_NATIVE_ENGINE has been removed; use this instead):
-# ROS_ENABLED_PLUGINS=kruize
 ```
 
 **Rules:**
 
-- Enabling `kruize` automatically disables all other plugins (mutual exclusivity).
 - Native plugins can be individually enabled/disabled.
 - `ROS_ENABLED_PLUGINS` is an allowlist (only listed plugins active).
 - `ROS_DISABLED_PLUGINS` is a blocklist (all plugins active except listed).

@@ -1,6 +1,6 @@
 # Known Limitations
 
-> **Last verified:** 2026-12-22
+> **Last verified:** 2027-01-01
 
 Current product and operational caveats for the native recommendation engine.
 This is **not** a full feature-status matrix.
@@ -21,7 +21,7 @@ This is **not** a full feature-status matrix.
 | Node recommendation cold start (~3 days) | `GET .../nodes` empty until enough digest history | Low — by design |
 | No recommendations while every pod looks green | CSV `Succeeded` + pod `Running` only prove OLM installed the bundle; the operator can still have never reconciled. An empty `CostManagementMetricsConfig` `.status` means nothing was uploaded — see [Operator looks green but nothing uploads](testing/validating-native-engine.md#operator-looks-green-but-nothing-uploads) | Medium — check `.status` before debugging the engine |
 | Operator log repeats `is forbidden: … cannot list resource` | Only the logger field decides: `collector.*` is best-effort (one CSV column stays empty, e.g. `machineset_name` → [#739](https://github.com/pgarciaq/ros-ocp-backend/issues/739)); any other logger is a reconcile stall that blocks uploads | Low (best-effort) → High (stall) |
-| Legacy Kruize code still present | Optional path / dual-write work; native is default when enabled | Low when native-only |
+| Legacy Kruize engine path | **Retired in #65:** the optional plugin and dual-write path are gone; native is the only engine. Kruize-shaped response compatibility remains live under [#604](https://github.com/pgarciaq/ros-ocp-backend/issues/604) | Historical — compatibility only |
 | `workload_metrics` JSONB not dropped | Bypassed by native ingest; leftover schema | Low |
 | Replica count fallback for old operators | `"source": "derived"` when CSV lacks `desired_replicas` | Low |
 | Replica count missing if all pods die before scrape | Falls back to derived pod count | Very low |
@@ -51,7 +51,7 @@ This is **not** a full feature-status matrix.
 | Redact presigned URLs in Kafka error logs | [#82](https://github.com/pgarciaq/ros-ocp-backend/issues/82) |
 | MIG + time-slicing combined strategy | [#28](https://github.com/pgarciaq/ros-ocp-backend/issues/28) |
 | Materialize GPU time-slicing recommendations | [#29](https://github.com/pgarciaq/ros-ocp-backend/issues/29) |
-| Retire / dual-write Kruize path | [#352](https://github.com/pgarciaq/ros-ocp-backend/issues/352) (and children) |
+| ~~Retire / dual-write Kruize path~~ | [#352](https://github.com/pgarciaq/ros-ocp-backend/issues/352) (and children) — **retirement completed in #65**; the remaining Kruize-shaped response compatibility is tracked separately by [#604](https://github.com/pgarciaq/ros-ocp-backend/issues/604) |
 | Java / JVM recommendations | [#340](https://github.com/pgarciaq/ros-ocp-backend/issues/340) |
 | Stream-path digest flush can replace a complete container-day with a fragment | [#822](https://github.com/pgarciaq/ros-ocp-backend/issues/822) |
 | Kafka commit protocol: failed-but-uncommitted reports can be acked by later commits | [#803](https://github.com/pgarciaq/ros-ocp-backend/issues/803) |

@@ -235,11 +235,10 @@ central `Config` struct). See [Environment variables outside Config](#environmen
 | `ROS_ENABLED_PLUGINS` | (empty) | Comma-separated **allowlist**. When empty, all native plugins run. When non-empty, **only** listed plugins run. |
 | `ROS_DISABLED_PLUGINS` | (empty) | Comma-separated **denylist**. Applied only when the allowlist is **empty**: subtracts plugins from the default set. Ignored when `ROS_ENABLED_PLUGINS` is set. |
 
-**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`, `kruize`
+**Available plugins:** `container`, `namespace`, `node`, `gpu`, `pvc`, `quota`, `cluster-quota`, `snapshot`, `vm`, `hcp`, `slo`
 
-- **`kruize`** is mutually exclusive with native plugins. When enabled, only Kruize runs.
-- **`kruize` plus native plugins** in `ROS_ENABLED_PLUGINS` causes a **fatal startup error** (process exits).
-- With both allowlist and denylist unset, **`kruize` is off** unless explicitly allowlisted.
+- **Unknown names warn.** An allowlist entry that matches no registered plugin (for example the retired `kruize` name) logs a warning. If the allowlist matches **no** registered plugin at all, startup is **fatal**; a mixed list such as `kruize,container` warns and starts with the registered plugins.
+- **An unknown denylist entry is benign.** It logs a "no effect" warning and never blocks startup.
 
 **Disable namespace recommendations** (either approach):
 

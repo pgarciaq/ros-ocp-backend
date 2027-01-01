@@ -114,7 +114,7 @@ curation folded each into a surviving record, which names the former number
 | [0101](0101-ingest-hook-metric-rows-not-db-reread.md) | Pass []MetricRow to IngestHook, not DB re-read | Plugins | 1 | Accepted |
 | [0102](0102-ingest-hook-failures-non-fatal.md) | Treat IngestHook failures as non-fatal | Plugins | 1 | Accepted |
 | [0103](0103-phased-execution-produce-enrich-optimize.md) | Use phased execution (Produce/Enrich/Optimize) with priority ordering | Plugins | 1 | Accepted |
-| [0104](0104-kruize-mutually-exclusive-native.md) | Make Kruize mutually exclusive with native plugins | Plugins | 1 | Accepted |
+| [0104](0104-kruize-mutually-exclusive-native.md) | Make Kruize mutually exclusive with native plugins | Plugins | 1 | Retired by #65 |
 | [0105](0105-container-handlers-in-core.md) | Keep container handlers in core; plugins register domain routes | Plugins | 1 | Accepted |
 | [0106](0106-gpu-api-enricher-on-container.md) | Use GPU as APIEnricher on container responses | Plugins | 7 | Accepted |
 | [0107](0107-retention-provider-per-plugin.md) | Use RetentionProvider per plugin with core fallback slice | Plugins | 1–12 | Accepted |
@@ -170,7 +170,7 @@ curation folded each into a surviving record, which names the former number
 | [0160](0160-savings-estimates-kill-switch.md) | Use ROS_SAVINGS_ESTIMATES_ENABLED global kill-switch | Configuration | 7 | Accepted |
 | [0161](0161-staleness-threshold-hours-alias.md) | Use ROS_STALENESS_THRESHOLD_HOURS=48 with alias | Configuration | 11 | Accepted |
 | [0162](0162-housekeeper-graceful-shutdown.md) | Use housekeeper graceful shutdown with configurable grace period | Configuration | 12 | Accepted |
-| [0163](0163-deprecate-kruize-plugin.md) | Deprecate and remove the Kruize plugin | Plugins | 1–12 | Accepted |
+| [0163](0163-deprecate-kruize-plugin.md) | Deprecate and remove the Kruize plugin | Plugins | 1–12 | Accepted — implemented in #65 |
 | [0164](0164-sparse-data-notification-orthogonal-to-low-confidence.md) | Add SPARSE_DATA notification orthogonal to LOW_CONFIDENCE | Engine / Algorithm | 4 | Accepted |
 | [0165](0165-defer-recommendations-for-synthesized-manifests.md) | Defer recommendations for synthesized manifests until quiet period expires | Ingestion | 10 | Accepted |
 | [0166](0166-report-file-status-manifest-gating.md) | Per-file report_file_status tracking with manifest completeness gating | Ingestion | 10 | Accepted |
@@ -254,7 +254,7 @@ curation folded each into a surviving record, which names the former number
 | [0244](0244-request-correlation-echo-request-id.md) | Request correlation via Echo request_id (no OpenTelemetry) | Deployment / Ops | Pre-0–12 | Accepted |
 | [0245](0245-plugin-init-registration-order-undefined.md) | Plugin init() registration order intentionally undefined | Plugins | 1 | Accepted |
 | [0246](0246-boot-fatal-csv-type-collision.md) | Boot fatal on CSV type collision between plugins | Plugins | 1 | Accepted |
-| [0247](0247-apiproviders-bypass-kruize-exclusivity.md) | APIProviders() bypasses Kruize exclusivity for namespace routes | Plugins | 6 | Accepted |
+| [0247](0247-apiproviders-bypass-kruize-exclusivity.md) | APIProviders() bypasses Kruize exclusivity for namespace routes | Plugins | 6 | Retired by #65 |
 | [0248](0248-v1-only-api-no-v2-migration-policy.md) | v1-only API namespace with no v2 migration policy | API Design | 2 | Accepted |
 | [0249](0249-advisory-openapi-changelog-ci-non-blocking.md) | Advisory OpenAPI changelog CI is non-blocking | Testing | 12 | Accepted |
 | [0250](0250-pagination-meta-contract.md) | Pagination meta contract — count, limit, offset, has_next, next link | API Design | 6–8 | Accepted |

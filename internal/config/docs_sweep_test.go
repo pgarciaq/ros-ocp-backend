@@ -110,14 +110,6 @@ func TestDocsEnvSweepIsBound(t *testing.T) {
 				if _, declared := docsSweepNotOurVariable[token]; declared {
 					continue
 				}
-				// Exact page-and-token exception (#65 phase 2): the plugin
-				// reference page for the (still-registered, P2-scope) kruize
-				// plugin advertises its legacy endpoint. The page goes with
-				// the plugin in P2, and the exception goes with the page —
-				// a KRUIZE_URL mention anywhere else still fails here.
-				if token == "KRUIZE_URL" && strings.HasSuffix(path, "plugin-reference/kruize.md") { //nolint:gosec // G101: env *name*, not a credential
-					continue
-				}
 				violations = append(violations, fmt.Sprintf("%s:%d  %s is not read by this service (viper would ignore it)", path, i+1, token))
 			}
 		}

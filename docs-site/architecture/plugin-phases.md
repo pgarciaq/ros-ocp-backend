@@ -34,7 +34,6 @@ and can theoretically run in parallel.
 | cluster-quota | OpenShift ClusterResourceQuota right-sizing from `openshift_clusterresourcequota_*` metrics ([cluster-resource-quota.md](../features/cluster-resource-quota.md)) |
 | snapshot | VolumeSnapshot staleness and recoverable cost |
 | vm | OpenShift Virtualization VM rightsizing (CPU, memory, disk, I/O, instance types, idle/abandoned, guest GPU) |
-| kruize | Legacy Kruize engine (mutually exclusive with native plugins) |
 | instance-type (future) | Cloud instance type optimization for worker nodes |
 
 ## Phase 2: Enrich
@@ -92,12 +91,11 @@ Choose priority when one plugin must read or update rows another plugin writes i
 
 ### Current plugins (Phase and Priority)
 
-All production plugins today use Phase 1 via embedded [`BasePlugin`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/phases.go) (none override `Phase()`). The `kruize` plugin is never enabled alongside native plugins.
+All production plugins today use Phase 1 via embedded [`BasePlugin`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/phases.go) (none override `Phase()`).
 
 | Plugin | Phase | Priority | Rationale |
 |--------|-------|----------|-----------|
 | container | 1 | 10 | Writes `idle_state` on `recommendation_sets`; downstream plugins depend on container rows |
-| kruize | 1 | 10 | Legacy container path (mutually exclusive with native plugins) |
 | gpu | 1 | 20 | Ingest hooks and recommendations after container rows exist; sets `gpu_idle_state` |
 | node | 1 | 30 | Independent; ingest hook after container CSV |
 | pvc | 1 | 30 | Independent; owns storage CSV ingest |

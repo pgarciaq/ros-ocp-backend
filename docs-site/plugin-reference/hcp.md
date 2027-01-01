@@ -19,7 +19,7 @@ it as capacity history rows via `internal/ingestion`.
 | Requires | `container` (observer reads container rows) |
 | CSV types | `hcp-capacity` — `ros-openshift-hcp-capacity-*` (the operator writes 25 columns; read name-based — order-insensitive, extra columns tolerated with a warning, missing names a named file-level error, #704) |
 | Terms | None — `hcp` is term-less by design (ADR-0346, [#793](https://github.com/pgarciaq/ros-ocp-backend/issues/793)); term windows belong to the operator's own capacity horizon |
-| Honors | `ROS_DISABLED_PLUGINS=hcp`, Kruize mutual exclusivity |
+| Honors | `ROS_DISABLED_PLUGINS=hcp` |
 
 ## Traits
 
@@ -28,7 +28,7 @@ it as capacity history rows via `internal/ingestion`.
 | CSVIngestor | Yes — claims the `hcp-capacity` CSV type; rows are parsed and persisted as history by `internal/ingestion` (shared parser with the robne CLI, `librobne/csv`) |
 | IngestHook | Yes — observes every processed `container` file (`AfterIngest`); uses parsed rows when retained, otherwise the per-file digest-group coverage from the streaming path ([#1083](https://github.com/pgarciaq/ros-ocp-backend/issues/1083)) |
 | HistoryRetentionProvider | Yes — declares `hcp_capacity_history`; swept by the core history sweep at the days cutoff by construction ([#701](https://github.com/pgarciaq/ros-ocp-backend/issues/701)) |
-| APIProvider | Yes — registers the dedicated HCP surface: `GET /recommendations/openshift/hcp`, `GET .../hcp/:recommendation-id`, plus the fleet-capacity endpoints `GET .../hcp/fleet-capacity` (latest per authorized management cluster; the cluster filter returns the union of every match) and `GET .../hcp/fleet-capacity/history` (per-cluster trend; the cluster must resolve to exactly one). Both read the three-mode cluster filter contract ([#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965)). Routes are absent under Kruize or when disabled |
+| APIProvider | Yes — registers the dedicated HCP surface: `GET /recommendations/openshift/hcp`, `GET .../hcp/:recommendation-id`, plus the fleet-capacity endpoints `GET .../hcp/fleet-capacity` (latest per authorized management cluster; the cluster filter returns the union of every match) and `GET .../hcp/fleet-capacity/history` (per-cluster trend; the cluster must resolve to exactly one). Both read the three-mode cluster filter contract ([#965](https://github.com/pgarciaq/ros-ocp-backend/issues/965)). Routes are absent when disabled |
 | TermProvider | No — term-less by design (ADR-0346, [#793](https://github.com/pgarciaq/ros-ocp-backend/issues/793)); a `TermProvider` scaffold was removed |
 
 ## Observability

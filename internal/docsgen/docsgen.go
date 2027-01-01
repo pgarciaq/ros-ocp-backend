@@ -90,7 +90,6 @@ var pluginDisplayName = map[string]string{
 	"container":     "Container",
 	"gpu":           "GPU",
 	"hcp":           "HCP",
-	"kruize":        "Kruize",
 	"namespace":     "Namespace",
 	"node":          "Node",
 	"pvc":           "PVC",

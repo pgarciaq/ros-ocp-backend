@@ -28,7 +28,6 @@ This document describes **compile-time, in-process plugins** behind small Go int
 
 - The outer `for _, file` loop in `ProcessReport` keys off `DetermineCSVType` and `PayloadType` constants.
 - Dispatches to `processContainerCSVNative`, `processNamespaceCSVNative`, `processStorageCSVNative`, or `processSnapshotCSVNative` when native ingest is active.
-- Native ingest gate: `useNativeCSVIngest := !plugin.EnabledFor(plugin.KruizePluginName)`.
 
 **Inside `processContainerCSVNative`:**
 
@@ -55,7 +54,7 @@ This document describes **compile-time, in-process plugins** behind small Go int
 
 **HTTP routes:**
 
-- `gpu`, `node`, `namespace`, `pvc`, `quota`, `cluster-quota`, `snapshot`, and `vm` register `APIProvider` routes from their plugins (`container` routes stay in core handlers; `kruize` registers no routes).
+- `gpu`, `node`, `namespace`, `pvc`, `quota`, `cluster-quota`, `snapshot`, and `vm` register `APIProvider` routes from their plugins (`container` routes stay in core handlers).
 - `internal/api/server.go` registers in order:
     1. Container list/detail (with Kruize fallback)
     2. Settings/terms/history/quality/fleet-summary native gates
@@ -235,12 +234,12 @@ Implementation: **[`internal/plugin/registry.go`](https://github.com/pgarciaq/ro
 
 - **`Register(p Plugin)`** — appends to a package-level slice; called from each plugin’s **`init()`**. **`Register(nil)` panics** with a clear message — accidental nil registration is a programmer error. **A duplicate `Name()` also panics at registration**, naming both implementations: names are the only handle the enable/disable sets have, so duplicates would make two plugins inseparable and run every dispatch twice (#1078).
 - **Convention:** Always register **pointer receivers** so embedding/`interface` satisfaction works as intended, e.g. **`plugin.Register(&MyPlugin{})`**.
-- **`Enabled()`** — returns plugins that pass **`p.Enabled()`** (implementations usually delegate to **`EnabledFor(Name())`** per plugin rules), then applies **kruize exclusivity**: if any plugin named **`kruize`** is enabled, only kruize plugins are returned and others are skipped. Note this skip is a backstop — in production `Boot()` runs first and **`validateKruizePluginExclusivity` fatals at startup** when `ROS_ENABLED_PLUGINS`/`ROS_DISABLED_PLUGINS` enable `kruize` alongside native plugins; a boot warning (`warnKruizeEnabled`) is logged when kruize is on.
+- **`Enabled()`** — returns plugins that pass **`p.Enabled()`** (implementations usually delegate to **`EnabledFor(Name())`** per plugin rules), sorted by phase, priority, and name.
 
 Env semantics (**[`EnabledFor`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go)**):
 
 - If **`ROS_ENABLED_PLUGINS`** is non-empty: **allowlist** only (comma-separated names matching **`Plugin.Name()`**).
-- If empty: every plugin is eligible except **`kruize`** (off unless allowlisted), then **`ROS_DISABLED_PLUGINS`** applies as a blocklist.
+- If empty: every registered plugin is eligible, then **`ROS_DISABLED_PLUGINS`** applies as a blocklist.
 - **Unknown names are reported at `Boot()`**: each allowlist/denylist entry with no registered plugin is logged as a warning, and a non-empty allowlist that matches **no** plugin refuses to start — a typo must not boot a server with no plugin routes (#1078).
 
 - **Ordering** — [`Enabled()`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) returns plugins sorted by **execution phase** (1→2→3), then **priority** ascending within a phase, then **name** ascending for ties. Registration order and `ROS_ENABLED_PLUGINS` list order do not affect execution. See **[`plugin-phases.md`](plugin-phases.md)** (priority table and examples). [`ExecuteInPhases`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/phases.go) runs callbacks with barriers between phases; retention sweeps and [`ByTrait`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) use this ordering.
@@ -252,7 +251,6 @@ import (
 	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/cluster-quota"
 	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/container"
 	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/gpu"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/kruize"
 	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/namespace"
 	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/node"
 	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/pvc"
@@ -316,7 +314,7 @@ Domains: `gpu`, `gpu_business_hours`, `node`, `node_business_hours`, `node_hourl
 
 ### 6.2 API (`server.go` / handlers)
 
-[`plugin.APIProviders`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) registers **`APIProvider`** routes **without** Kruize mutual exclusivity so reads (for example namespace listings) stay available in legacy mode; ingest hooks still use **`plugin.Enabled()`**, which **is** exclusive when **`kruize`** is on.
+[`plugin.APIProviders`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) registers **`APIProvider`** routes for each plugin whose own `Enabled()` is true. The disabled-plugin guards read the same registry state, so registration and 404 behavior agree; there is no Kruize exclusivity mode.
 
 **Route ordering:** Echo matches **`static > param > any`**, so concrete paths such as **`/recommendations/openshift/gpu`** win over **`/:recommendation-id`**. Core registers parameterized container detail routes **after** the **`APIProviders()`** loop.
 
@@ -353,33 +351,26 @@ for _, rp := range plugin.ByTrait[plugin.RetentionProvider]() {
 
 The golang-migrate driver loads **one** sequential chain (core + plugin contributions in numeric order). Disabled plugins still imply an operational constraint: operators must not enable a domain on an existing cluster until its numbered migrations have been applied—same as today when toggling features.
 
-### 6.5 Legacy Kruize engine (optional plugin — confirmed stance)
+### 6.5 Legacy Kruize engine (retired)
 
-The Kruize-facing surface comprises roughly **2.5k+ lines**:
+Before removal, the Kruize-facing surface comprised roughly **2.5k+ lines**:
 
 - HTTP client: `internal/utils/kruize/`
 - Payload types: `internal/types/kruizePayload/`
 - Recommendation poller: `recommendation_poller.go`
 - Legacy ingestion plumbing and handler fallback branches
 
-**External dependencies:**
+**Former external dependencies:**
 
 - HTTP calls to the Kruize server
 - Consumption/production on the Kafka recommendation topic
 - `KRUIZE_*` configuration variables
 
-**Decision:** Treat Kruize as an **optional legacy plugin** behind the same registry.
+**Historical decision:** Kruize was an **optional legacy plugin** behind the same registry.
 
 - `ROS_USE_NATIVE_ENGINE` has been **removed** (see §11.1 and ADR-0157). Native engine is unconditionally active.
-- `plugin.EnabledFor(plugin.KruizePluginName)` is the unified runtime signal.
-- Remove Kruize-only codepaths only when product commits to native-only operation **and** all tenants are migrated.
 
-**Mutual exclusivity with native plugins:**
-
-- **Disabled by default** — deployments run native plugins unless `ROS_ENABLED_PLUGINS` lists `kruize`.
-- **Enabling `kruize` automatically disables all other plugins.** The two engines are mutually exclusive.
-- **Startup enforcement:** `Boot()` **fatals** when the allow/blocklists enable `kruize` alongside native plugins (`validateKruizePluginExclusivity`); `Enabled()` additionally returns only kruize plugins as a backstop, with a boot warning logged.
-- **Rationale:** Running both would emit conflicting/duplicate recommendations and risk double-counting savings.
+**Retirement (#65):** the former optional-plugin decision above was executed through removal. The plugin, its unified runtime signal, and the mutual-exclusivity machinery are gone; native plugins are the only recommendation path.
 
 ---
 
@@ -435,8 +426,6 @@ internal/plugins/
   snapshot/
     plugin.go            # CSVIngestor + APIProvider (+ tests)
 
-  kruize/
-    plugin.go            # legacy engine registration (+ tests)
 ```
 
 Engine math under `internal/engine/` is shared across plugins. Domain-specific sub-packages have been extracted incrementally: `engine/vm/` and `engine/snapshot/` ([#310](https://github.com/pgarciaq/ros-ocp-backend/issues/310)). Type aliases in the root `engine` package maintain backward compatibility.
@@ -459,7 +448,6 @@ Sorted by execution order (Phase → Priority → Name):
 | Domain | Plugin name | Phase | Priority | CSVIngestor | IngestHook | APIProvider | APIEnricher | RetentionProvider | MigrationProvider | TermProvider |
 |--------|-------------|:-----:|:--------:|:-----------:|:----------:|:-----------:|:-----------:|:-----------------:|:-----------------:|:------------:|
 | Container CPU/memory | `container` | 1 | 10 | ✅ Primary ros CSV | — | — (core handlers) | — | ✅ Container digests | — | ✅ (max 90d) |
-| Legacy Kruize | `kruize` | 1 | 10 | — | — | — (core handlers) | — | — | — | — |
 | GPU (MIG / time-slicing) | `gpu` | 1 | 20 | — | ✅ After `container` | ✅ Summary + subroutes | ✅ Container payloads | ✅ `gpu_container_digests`, `node_gpu_timeslicing_recommendations` (+ history) | — | ✅ (max 90d) |
 | Node utilization | `node` | 1 | 30 | — | ✅ After `container` | ✅ Nodes routes | — | ✅ `daily_node_digests` (+ `node_recommendations` via date DELETE) | — | ✅ (max 90d) |
 | PVC | `pvc` | 1 | 30 | ✅ Storage CSV | — | ✅ `/pvcs` | — | ✅ `daily_pvc_digests` | — | ✅ (max 365d) |
@@ -527,19 +515,19 @@ No edits to `server.go`’s route list should be required beyond the generic reg
 |----------|-----------|
 | **`ROS_ENABLED_PLUGINS`** | Comma-separated allowlist. When set, **only** these plugins run (names match `Plugin.Name()`). |
 | **`ROS_DISABLED_PLUGINS`** | Comma-separated blocklist applied when **allowlist is unset**: defaults minus blocked names. |
-| **Both unset** | Plugins use **`Plugin.Enabled()`** (typically **`EnabledFor(Name())`**); **`kruize`** stays off unless allowlisted; **`ROS_DISABLED_PLUGINS`** subtracts from that default set (see §5). |
+| **Both unset** | Plugins use **`Plugin.Enabled()`** (typically **`EnabledFor(Name())`**); every registered plugin is eligible by default, then **`ROS_DISABLED_PLUGINS`** subtracts from that set (see §5). |
 
 ### 11.1 Native vs. legacy Kruize (unified switch)
 
-The native engine is unconditionally active by default. Legacy Kruize dispatch is selected exclusively via `ROS_ENABLED_PLUGINS=kruize`:
+The native engine is the only recommendation path:
 
-- **Runtime signal:** [`report_processor.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/services/report_processor.go) and [`server.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/api/server.go) use **`!plugin.EnabledFor(plugin.KruizePluginName)`** (native CSV ingest paths and native HTTP routes when the **`kruize`** plugin is off).
-- **Preferred configuration:** `ROS_ENABLED_PLUGINS=kruize` to run legacy Kruize only (native plugins excluded by registry exclusivity).
+- **Runtime:** native CSV ingest paths and native HTTP routes are the only path. There is no legacy-engine runtime signal or Kruize-only configuration.
 
 > **Note:** The former `ROS_USE_NATIVE_ENGINE` flag and its compatibility bridge
 > (`ApplyLegacyUseNativeEngineEnv`) have been removed (see ADR-0157). Deployments
-> that previously set `ROS_USE_NATIVE_ENGINE=false` must migrate to
-> `ROS_ENABLED_PLUGINS=kruize`.
+> that previously set `ROS_USE_NATIVE_ENGINE=false` must migrate to the native
+> plugin configuration. `ROS_ENABLED_PLUGINS=kruize` is not a fallback: the name
+> is retired, so an allowlist containing only `kruize` warns and refuses to start.
 
 Examples:
 
@@ -635,7 +623,7 @@ A **trait-based, compile-time plugin model** with `ROS_ENABLED_PLUGINS` / `ROS_D
 - Hook failures are **non-fatal** and increment `ros_ocp_plugin_hook_errors_total` (§6.1.1)
 - Migrations remain **one central numbered directory** with `-- plugin:` headers (§6.4)
 - Echo **static-before-param** routing; core registers catch-alls last (§6.2)
-- Kruize stays an **optional legacy path** (§6.5)
+- The Kruize integration is retired; only the #604 response-shape compatibility surface remains (§6.5)
 - `PluginContext` is defined for future lifecycle injection but not consumed by dispatch yet
 - Plugins use `config.GetConfig()` / `logging.GetLogger()` like other packages (§3.1)
 - The compilable `internal/plugins/example` template (plugin id `_example`) documents traits at compile time (§8.1)

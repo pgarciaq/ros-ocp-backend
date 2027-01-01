@@ -23,4 +23,4 @@ Consistent dual-engine pattern across resource types. UI handles both engines un
 
 ## References
 
-- [docs/upgrade-runbook.md](docs/upgrade-runbook.md)
+- [Upgrade Runbook](../../docs-site/operations/upgrade-runbook.md)

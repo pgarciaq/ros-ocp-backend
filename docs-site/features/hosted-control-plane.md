@@ -291,7 +291,7 @@ overrides under global lock. Full reference:
 
 - HCP namespaces keep a control-plane floor profile; no replica
   recommendations for control-plane components.
-- The plugin honors `ROS_DISABLED_PLUGINS=hcp` and Kruize mutual exclusivity.
+- The plugin honors `ROS_DISABLED_PLUGINS=hcp`; its routes register only when it is enabled.
 - SLO ingest never permanently fails (skip-with-counters, always `Done`) so a
   poisoned rollup file cannot gate container recommendations.
 
