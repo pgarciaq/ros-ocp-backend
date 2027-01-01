@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -73,10 +74,17 @@ func TestNamespaceList_ExhaustedCursor_ReturnsEmptyPage(t *testing.T) {
 
 	app := setupNamespaceListEcho()
 
+	// The list's default start_date is the first of the current month
+	// (MapNativeNamespaceQueryParameters); the fixture anchors its rows at
+	// now-1h, which on the 1st of a month falls outside that default window
+	// and fails the baseline. Pass an explicit start_date that always covers
+	// the anchor, so the window is deterministic on every day of the year.
+	startDate := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+
 	get := func(t *testing.T, rawQuery string) namespaceListPage {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet,
-			"/api/cost-management/v1/recommendations/openshift/namespaces?"+rawQuery, nil)
+			"/api/cost-management/v1/recommendations/openshift/namespaces?"+rawQuery+"&start_date="+startDate, nil)
 		req.Header.Set("X-Rh-Identity", makeIdentityHeader(orgID))
 		rec := httptest.NewRecorder()
 		app.ServeHTTP(rec, req)

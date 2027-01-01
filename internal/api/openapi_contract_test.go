@@ -2915,12 +2915,19 @@ func TestOpenAPI_NamespaceAliasPaths_ResponseFields(t *testing.T) {
 	rowSchema := spec.componentSchema("NamespaceRecommendation")
 	linkSchema := spec.componentSchema("PaginationLinks")
 
+	// The list's default start_date is the first of the current month
+	// (MapNativeNamespaceQueryParameters); the seed's recommendations carry
+	// monitoring_end_time = BaseDate+6 (yesterday midnight), which on the 1st
+	// of a month falls outside that default window. Pass an explicit
+	// start_date that always covers the seed.
+	startDate := testutil.BaseDate.AddDate(0, 0, 6).Format("2006-01-02")
+
 	for _, path := range []string{
 		"/recommendations/openshift/namespace",
 		"/openshift/namespace/recommendations",
 	} {
 		t.Run(path, func(t *testing.T) {
-			rec := makeContractRequest(t, e, apiV1Prefix+path+"?limit=1")
+			rec := makeContractRequest(t, e, apiV1Prefix+path+"?limit=1&start_date="+startDate)
 			require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 
 			schema := getResponseSchema(spec, path)

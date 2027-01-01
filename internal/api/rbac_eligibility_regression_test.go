@@ -273,12 +273,17 @@ func TestRBAC_Eligibility_CompatContainerList(t *testing.T) {
 		pgrec.NativeContainerID(testutil.TestClusterUUID, "ns-el", "wl-el", "Deployment", "ctr-el"))
 	require.NoError(t, err)
 
+	// The compat list's default start_date is the first of the current month;
+	// the seeded row's monitoring_end_time is now-1h, which on the 1st of a
+	// month falls outside that default and breaks the positive control. Pass
+	// an explicit start_date that always covers the seed.
+	startDate := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
 	getCount := func(perms map[string][]string) int {
 		app := permsApp(perms, func(v1 *echo.Group) {
 			v1.GET("/recommendations/openshift/container", api.GetRecommendationSetList)
 		})
 		req := httptest.NewRequest(http.MethodGet,
-			"/api/cost-management/v1/recommendations/openshift/container?filter[limit]=10", nil)
+			"/api/cost-management/v1/recommendations/openshift/container?filter[limit]=10&start_date="+startDate, nil)
 		req.Header.Set("X-Rh-Identity", makeIdentityHeader(testutil.TestOrgID))
 		rec := httptest.NewRecorder()
 		app.ServeHTTP(rec, req)
