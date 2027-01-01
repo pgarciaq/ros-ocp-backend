@@ -84,8 +84,13 @@ The tool spins up three containers via testcontainers-go:
 
 ## Usage
 
+> **This line no longer carries the CLI** (removed with the Kruize integration,
+> #65 phase 2). The commands below are historical: run them from a checkout of
+> the **legacy** [`RedHatInsights/ros-ocp-backend`](https://github.com/RedHatInsights/ros-ocp-backend)
+> repository, which retains `cmd/compare`.
+
 ```bash
-cd ~/dev/koku/ros-ocp-backend
+cd ~/dev/koku/ros-ocp-backend   # a LEGACY-line checkout
 
 go run ./cmd/compare/ <nise-ros-csv-path> [cluster-id] [org-id] [cluster-uuid]
 ```

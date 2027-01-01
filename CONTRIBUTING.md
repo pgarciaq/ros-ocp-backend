@@ -279,7 +279,6 @@ go run rosocp.go start api
 | `KAFKA_CONSUMER_GROUP_ID` | `ros-ocp` | Consumer group |
 | `KAFKA_AUTO_COMMIT` | `false` | Auto-commit offsets (manual commit-on-success) |
 | `UPLOAD_TOPIC` | `hccm.ros.events` | Upload notification topic |
-| `RECOMMENDATION_TOPIC` | `rosocp.kruize.recommendations` | Recommendation trigger topic |
 | `SOURCES_EVENT_TOPIC` | `platform.sources.event-stream` | Source lifecycle events |
 
 ### Recommendation Engine

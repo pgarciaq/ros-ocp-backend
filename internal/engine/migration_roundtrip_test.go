@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -57,17 +59,29 @@ func TestMigrationRoundtrip(t *testing.T) {
 	// 26 through latest — on the EMPTY schema; populated downgrade
 	// behavior is covered by migration_down_populated_test.go).
 	// #65 phase 2: 241 is retired (its up/down files are deleted with the
-	// Kruize integration); the down walk Force-jumps from 242 to 240 — on
-	// this fresh chain nothing exists at 241 to undo, and a pre-existing
-	// orphan table is accepted by the owner ruling.
+	// Kruize integration). The file source's Prev() walks across the hole
+	// (242.down → 240.down), so the normal down walk still exercises every
+	// surviving rollback including 242's — only 241's is gone, and on this
+	// fresh chain nothing exists at 241 to undo (a pre-existing orphan
+	// table is accepted by the owner ruling).
 	m, err = migrate.New("file://"+migrationsDir, connStr)
 	require.NoError(t, err)
-	require.NoError(t, m.Migrate(242))
-	require.NoError(t, m.Force(240))
 	require.NoError(t, m.Migrate(25))
 	srcErr, dbErr = m.Close()
 	require.NoError(t, srcErr)
 	require.NoError(t, dbErr)
+
+	// The down walk must have executed 242's rollback, not skipped it:
+	// the zombie rollup read index is gone before the re-up.
+	var idxExists bool
+	db, err := sql.Open("pgx", connStr)
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRow(
+		`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'idx_hosted_api_bucket_rollups_org_cluster_hc_collected')`,
+	).Scan(&idxExists))
+	require.NoError(t, db.Close())
+	assert.False(t, idxExists,
+		"the down walk skipped 242's rollback; the retired 241 hole must not shortcut other down migrations")
 
 	// Step 3: Run all migrations up again.
 	m, err = migrate.New("file://"+migrationsDir, connStr)

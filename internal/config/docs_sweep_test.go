@@ -32,7 +32,6 @@ var docsSweepNotOurVariable = map[string]string{ //nolint:gosec // G101: env *na
 	"ROS_EXTRA_PATTERNS":        "Koku pipeline option that forwards operator CSVs (internal/utils comment)",
 	"ROS_RECOMMENDATION_ENGINE": "Negative claim: the page states this variable does not exist",
 	"ROS_SAMPLE_RETENTION_DAYS": "Removed in migration 000172; live pages describe the removal",
-	"KRUIZE_URL":                "plugin-reference/kruize.md advertises the legacy engine's endpoint; the page itself is P2 scope (removed with the kruize plugin) — #65 phase 2",
 }
 
 // docsSweepSourceEnv matches a literal env name read directly by Go code, e.g.
@@ -109,6 +108,14 @@ func TestDocsEnvSweepIsBound(t *testing.T) {
 					continue
 				}
 				if _, declared := docsSweepNotOurVariable[token]; declared {
+					continue
+				}
+				// Exact page-and-token exception (#65 phase 2): the plugin
+				// reference page for the (still-registered, P2-scope) kruize
+				// plugin advertises its legacy endpoint. The page goes with
+				// the plugin in P2, and the exception goes with the page —
+				// a KRUIZE_URL mention anywhere else still fails here.
+				if token == "KRUIZE_URL" && strings.HasSuffix(path, "plugin-reference/kruize.md") { //nolint:gosec // G101: env *name*, not a credential
 					continue
 				}
 				violations = append(violations, fmt.Sprintf("%s:%d  %s is not read by this service (viper would ignore it)", path, i+1, token))

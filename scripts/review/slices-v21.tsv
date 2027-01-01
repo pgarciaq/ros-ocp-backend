@@ -136,6 +136,7 @@ S27	ros-ocp-backend	internal/integration/*
 S27	ros-ocp-backend	internal/logging/*
 S27	ros-ocp-backend	internal/asyncjobs/*
 S27	ros-ocp-backend	internal/fleetsummary/*
+S38	ros-ocp-backend	cmd/compare/*
 S38	ros-ocp-backend	cmd/newplugin/*
 S38	ros-ocp-backend	cmd/bench/*
 S38	ros-ocp-backend	cmd/*.go

@@ -85,7 +85,6 @@ to **28000ms**. On-prem deployments retain **45000ms**. An explicit
 | `CSV_STREAM_INTERVAL` | `100` | Rows between CSV stream flush intervals. |
 | `MAXIMUM_COUNT_PER_QUERY_PARAM` | `5` | Max values allowed per repeated query parameter. |
 | `GLOBAL_HTTP_CLIENT_TIMEOUT_SECS` | `30` | Default timeout for outbound HTTP clients (RBAC, masu, sources). |
-| `RECOMMENDATION_POLL_INTERVAL_HOURS` | `24` | Legacy Kruize poller interval (hours). |
 | `DATA_RETENTION_PERIOD` | `15` | Legacy data retention period (days). |
 
 ---

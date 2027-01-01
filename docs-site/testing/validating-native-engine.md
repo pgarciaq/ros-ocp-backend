@@ -208,8 +208,10 @@ flowchart TD
 
 | Mode | Env / config | Processes required |
 |------|----------------|-------------------|
-| **Native (default)** | Native plugins enabled (default), **do not** set `ROS_ENABLED_PLUGINS=kruize` | `api` + `processor` |
-| **Kruize legacy** | `ROS_ENABLED_PLUGINS=kruize` only | `api` + `processor` + `recommendation-poller` + Kruize service |
+| **Native (default)** | Native plugins enabled (default) | `api` + `processor` |
+
+(The Kruize legacy mode — poller + Java sidecar — is gone from this line; the
+legacy `RedHatInsights/ros-ocp-backend` repo retains it.)
 
 Native recommendations run in the **processor** after CSV ingestion (`process*CSVNative`, `RunVMRecommendations`, etc.). Expect log lines such as `native engine:` or `native VM engine:`.
 
