@@ -196,12 +196,19 @@ func seedSleepSchedule(t *testing.T, ctx context.Context, pool *pgxpool.Pool, or
 func seedNodepoolRollup(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID, hc string) {
 	t.Helper()
 	// The rollup lands in the month of its own window, and that month must have
-	// a partition: at the top of a month now()-1h is the previous month, which a
-	// partition created for "this month" does not cover. Bind the window so the
-	// ensure and the insert cannot disagree about the month.
+	// a partition. The table routes rows by window_start, so the ensure must
+	// cover window_start's month — which, during the first hour of a month, is
+	// the PREVIOUS one (end = now-1h sits in the new month while
+	// window_start = end-1h still sits in the old). Ensure both months so the
+	// boundary can point either way.
 	end := time.Now().UTC().Add(-time.Hour)
-	monthStart := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, ingestion.EnsureNodepoolPartitionsForMonth(ctx, pool, monthStart))
+	start := end.Add(-time.Hour)
+	for _, ms := range []time.Time{
+		time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC),
+		time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC),
+	} {
+		require.NoError(t, ingestion.EnsureNodepoolPartitionsForMonth(ctx, pool, ms))
+	}
 	_, err := pool.Exec(ctx, `
 		INSERT INTO hosted_nodepool_rollups (
 			window_start, window_end, org_id, cluster_uuid, hc_cluster_id,
