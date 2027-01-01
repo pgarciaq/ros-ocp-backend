@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -167,4 +168,182 @@ func intersection(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+// #1240: the fused hcp plugin owns all three history tables. The set is
+// exact — hosted_worker_pressure stays a core-correlator table, not an hcp
+// declaration, and hosted_api_advisories must not be lost.
+var fusedHistoryTables = []string{
+	"hosted_api_bucket_rollups",
+	"hosted_api_advisories",
+	"hcp_capacity_history",
+}
+
+func TestFusedHistoryRetention_ExactlyThreeTables(t *testing.T) {
+	t.Parallel()
+
+	hp, ok := registeredPluginNamed(t, "hcp").(plugin.HistoryRetentionProvider)
+	require.True(t, ok, "hcp must implement HistoryRetentionProvider")
+	assert.Equal(t, fusedHistoryTables, hp.HistoryRetentionTables(),
+		"hcp must declare exactly the three fused history tables")
+}
+
+// registeredPluginNamed finds a production plugin through the registry.
+// This package's test binary registers the production set via the external
+// engine_test package's blank import of internal/plugins; importing hcp
+// directly here would cycle (hcp → api → engine).
+func registeredPluginNamed(t *testing.T, name string) plugin.Plugin {
+	t.Helper()
+	for _, p := range plugin.All() {
+		if p.Name() == name {
+			return p
+		}
+	}
+	t.Fatalf("plugin %q is not registered; registered: %v", name, registeredPluginNames())
+	return nil
+}
+
+func registeredPluginNames() []string {
+	all := plugin.All()
+	names := make([]string, 0, len(all))
+	for _, p := range all {
+		names = append(names, p.Name())
+	}
+	return names
+}
+
+// TestFusedRetention_NoRetentionProviderTables pins the owner's ruling that
+// the three history tables are swept by the history-days sweep only. SLO's
+// old RetentionProvider declaration put hosted_api_bucket_rollups on the
+// digest-month cutoff; after the fusion no enabled RetentionProvider may
+// claim any of the three.
+func TestFusedRetention_NoRetentionProviderTables(t *testing.T) {
+	t.Setenv("ROS_ENABLED_PLUGINS", "")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	config.ResetForTest()
+	_ = config.GetConfig()
+
+	_, isDigestProvider := registeredPluginNamed(t, "hcp").(plugin.RetentionProvider)
+	assert.False(t, isDigestProvider,
+		"hcp must not implement RetentionProvider: its tables are history-days only")
+
+	for _, rp := range plugin.ByTrait[plugin.RetentionProvider]() {
+		for _, table := range rp.RetentionTables() {
+			assert.NotContains(t, fusedHistoryTables, table,
+				"%s declares %s via RetentionProvider; the fused history tables must not ride the digest-month sweep", rp.Name(), table)
+		}
+	}
+}
+
+// TestFusedHistoryRetention_DigestSweepDoesNotSatisfy uses disagreeing
+// cutoffs: ROS_HISTORY_RETENTION_DAYS=90 keeps a partition that a 1-month
+// digest cutoff would drop, while a partition older than 90 days must still
+// be swept by the history-days sweep. The gap partition is the discriminator:
+// it survives only if the table is history-class (not RetentionProvider) and
+// is swept only if the hcp declaration covers it — hosted_api_advisories is
+// deliberately absent from the core fallback list, so a "partition dropped"
+// assertion on the core-listed tables alone would pass through the fallback.
+func TestFusedHistoryRetention_DigestSweepDoesNotSatisfy(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+
+	const (
+		historyDays  = 90
+		digestMonths = 1
+	)
+
+	t.Setenv("ROS_ENABLED_PLUGINS", "")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	t.Setenv("ROS_HISTORY_RETENTION_DAYS", "90")
+	config.ResetForTest()
+	_ = config.GetConfig()
+
+	now := time.Now().UTC()
+	histCutoff := now.AddDate(0, 0, -historyDays)
+	digestCutoff := now.AddDate(0, -digestMonths, 0)
+
+	// gapMonth: older than the digest cutoff (the digest sweep would drop it)
+	// but inside the 90-day history window (the history sweep must keep it).
+	gapMonth := time.Date(digestCutoff.Year(), digestCutoff.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+	// sweptMonth: older than the history cutoff (the history sweep must drop it).
+	sweptMonth := time.Date(histCutoff.Year(), histCutoff.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+
+	require.Less(t, gapMonth.Format("200601"), digestCutoff.Format("200601"),
+		"the gap fixture must sit where the digest-month cutoff would sweep it")
+	require.GreaterOrEqual(t, gapMonth.Format("200601"), histCutoff.Format("200601"),
+		"the gap fixture must sit inside the history-days window")
+	require.Less(t, sweptMonth.Format("200601"), histCutoff.Format("200601"),
+		"the old fixture must sit outside the history-days window")
+
+	gapPartitions := make(map[string]string, len(fusedHistoryTables))
+	sweptPartitions := make(map[string]string, len(fusedHistoryTables))
+	for _, table := range fusedHistoryTables {
+		ensurePartitionedParent(t, ctx, pool, table)
+		gapPartitions[table] = ensureMonthPartition(t, ctx, pool, table, gapMonth)
+		sweptPartitions[table] = ensureMonthPartition(t, ctx, pool, table, sweptMonth)
+	}
+
+	// #1233 Task 6: production quota retention is fenced. Activate the real
+	// fence so the rest of the sweep runs.
+	require.True(t, testutil.ActivateQuotaUsedWriterFenceForTest(t, pool))
+	require.NoError(t, RunRetentionSweep(ctx, pool, digestMonths))
+
+	for _, table := range fusedHistoryTables {
+		partitions, err := listPartitions(ctx, pool, table)
+		require.NoError(t, err)
+		assert.Contains(t, partitions, gapPartitions[table],
+			"%s: a partition inside the %d-day history window must survive the %d-month digest sweep",
+			table, historyDays, digestMonths)
+		assert.NotContains(t, partitions, sweptPartitions[table],
+			"%s: a partition older than %d days must be swept by the history-days sweep",
+			table, historyDays)
+	}
+}
+
+// ensurePartitionedParent creates a minimal partitioned parent only when the
+// schema does not provide one, so the RED test can exercise the sweep before
+// the fusion's migration lands. A parent created here is dropped on cleanup;
+// a production/migration-owned table is left alone.
+func ensurePartitionedParent(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table string) {
+	t.Helper()
+
+	var exists bool
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT to_regclass($1) IS NOT NULL`, "public."+table).Scan(&exists))
+	if exists {
+		return
+	}
+
+	_, err := pool.Exec(ctx, fmt.Sprintf(
+		`CREATE TABLE %s (observed_at timestamptz NOT NULL) PARTITION BY RANGE (observed_at)`, table))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DROP TABLE IF EXISTS "+table+" CASCADE")
+	})
+}
+
+// ensureMonthPartition creates the table's YYYYMM partition if absent and
+// returns its name. Only a partition created here is dropped on cleanup.
+func ensureMonthPartition(t *testing.T, ctx context.Context, pool *pgxpool.Pool, table string, month time.Time) string {
+	t.Helper()
+
+	monthStart := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+	monthEnd := monthStart.AddDate(0, 1, 0)
+	partName := fmt.Sprintf("%s_%s", table, monthStart.Format("200601"))
+
+	var exists bool
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT to_regclass($1) IS NOT NULL`, "public."+partName).Scan(&exists))
+	if exists {
+		return partName
+	}
+
+	_, err := pool.Exec(ctx, fmt.Sprintf(
+		`CREATE TABLE %s PARTITION OF %s FOR VALUES FROM ('%s') TO ('%s')`,
+		partName, table, monthStart.Format("2006-01-02"), monthEnd.Format("2006-01-02")))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DROP TABLE IF EXISTS "+partName)
+	})
+	return partName
 }

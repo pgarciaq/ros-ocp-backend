@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,6 +83,104 @@ func TestUnknownPluginNames_noneWhenAllMatch(t *testing.T) {
 	)
 	assert.Empty(t, allowUnknown)
 	assert.Empty(t, denyUnknown)
+}
+
+// #1240: the slo plugin name retires into hcp. The rejection is an exact-name
+// fatal in either env var; the generic unknown-name path (slox, slo2) stays a
+// warning. Boot fatals through log.Fatalf/os.Exit, so the cases re-execute
+// this test binary in a subprocess, the same shape as the env preflight tests.
+// The helper lives in TestMain rather than a test so the only standalone test
+// outcomes are the three cases below.
+func TestMain(m *testing.M) {
+	if os.Getenv("ROS_PLUGIN_RETIRED_NAME_HELPER") != "1" {
+		os.Exit(m.Run())
+	}
+
+	// The external plugin_test package imports the production hcp, gpu, node
+	// and quota plugins, but not container. Add the one missing name so the
+	// allowlists below are valid and the DAG's container dependency resolves.
+	hasContainer := false
+	for _, p := range All() {
+		if p.Name() == "container" {
+			hasContainer = true
+			break
+		}
+	}
+	if !hasContainer {
+		Register(&stubPlugin{name: "container"})
+	}
+
+	Boot()
+	for _, p := range Enabled() {
+		fmt.Printf("ENABLED_PLUGIN=%s\n", p.Name())
+	}
+	os.Exit(0)
+}
+
+func runRetiredNameBoot(t *testing.T) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:gosec // G204: re-runs this test binary with fixed args
+	cmd.Env = append(os.Environ(), "ROS_PLUGIN_RETIRED_NAME_HELPER=1")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// lineContainingAll returns the first output line carrying every token. It
+// keeps a diagnostic assertion on one log record: a warning and an unrelated
+// fatal must not satisfy the retired-name contract together. The fatal cases
+// include "level=fatal" so the same record must be the fatal itself.
+func lineContainingAll(out string, tokens ...string) string {
+	for _, line := range strings.Split(out, "\n") {
+		lower := strings.ToLower(line)
+		matched := true
+		for _, token := range tokens {
+			if !strings.Contains(lower, strings.ToLower(token)) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return line
+		}
+	}
+	return ""
+}
+
+func TestRetiredName_SloFatalInAllowlist(t *testing.T) {
+	t.Setenv(envEnabledPlugins, "container,hcp,slo")
+	t.Setenv(envDisabledPlugins, "")
+
+	out, err := runRetiredNameBoot(t)
+	require.Error(t, err, "slo in ROS_ENABLED_PLUGINS must refuse startup: %s", out)
+	assert.NotEmpty(t, lineContainingAll(out, "level=fatal", "slo", "retired"),
+		"the FATAL-level diagnostic itself must identify slo as retired: %s", out)
+}
+
+func TestRetiredName_SloFatalInDenylist(t *testing.T) {
+	t.Setenv(envEnabledPlugins, "")
+	t.Setenv(envDisabledPlugins, "slo")
+
+	out, err := runRetiredNameBoot(t)
+	require.Error(t, err, "slo in ROS_DISABLED_PLUGINS must refuse startup: %s", out)
+	assert.NotEmpty(t, lineContainingAll(out, "level=fatal", "slo", "retired"),
+		"the FATAL-level diagnostic itself must identify slo as retired: %s", out)
+}
+
+func TestRetiredName_UnknownStillWarns(t *testing.T) {
+	t.Setenv(envEnabledPlugins, "container,slox")
+	t.Setenv(envDisabledPlugins, "")
+
+	out, err := runRetiredNameBoot(t)
+	require.NoError(t, err, "an unknown non-retired name must warn, not fatal: %s", out)
+	assert.NotEmpty(t,
+		lineContainingAll(out,
+			"level=warning", "ROS_ENABLED_PLUGINS", "slox",
+			"no registered plugin has that name"),
+		"the generic unknown-name warning must itself name slox: %s", out)
+	assert.Contains(t, out, "ENABLED_PLUGIN=container",
+		"the valid allowlist entry must still boot")
+	assert.NotContains(t, strings.ToLower(out), "retired",
+		"slox must not be treated as the retired slo name")
 }
 
 // #1078: internal/plugin used to import "testing" in a non-test file, so the
