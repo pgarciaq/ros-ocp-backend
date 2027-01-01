@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -203,4 +204,97 @@ func verifyRowShape(t *testing.T, row ingestion.MetricRow) {
 	assert.NotEmpty(t, row.ContainerName)
 	assert.False(t, row.IntervalStart.IsZero())
 	assert.False(t, row.IntervalEnd.IsZero())
+}
+
+// #1240: the fused hcp plugin owns both CSV claims, and DispatchCSV must route
+// each classified type to its parser. A parser-only test cannot catch a
+// dispatch that sends the SLO payload to the capacity parser (or vice versa).
+const (
+	fusedSLOCSV = "hc_cluster_id,window_start,window_end,verb_group,le,bucket_count,collected_at,source\n" +
+		"hc-fused-1,2026-09-29 10:00:00 +0000 UTC,2026-09-29 11:00:00 +0000 UTC,read,0.1,45,2026-09-29 11:00:30 +0000 UTC,kubernetes\n"
+
+	fusedHCPCapacityCSV = "observed_at,mce_sampled_at,operator_version,ocp_version,mce_version," +
+		"native_model_version,collection_interval_minutes,upload_cycle_minutes," +
+		"inventory_complete,current_hc_count,ready_hcp_count," +
+		"average_ready_hcp_qps,ready_hcp_qps_known,hosted_availability_basis," +
+		"eligible_worker_cpu_allocatable_millicores,eligible_worker_memory_allocatable_bytes," +
+		"eligible_worker_max_pods,worker_placement_known,pressure_state," +
+		"mce_request_max_hcs,mce_low_qps_max_hcs,mce_average_qps_max_hcs," +
+		"mce_medium_qps_max_hcs,mce_high_qps_max_hcs,shared_infrastructure\n" +
+		"2026-10-25T14:59:59Z,2026-10-25T14:59:00Z,deadbeef,4.22.17,," +
+		"hcp-published-sizing-v1,60,360,true,4,2,300,true,highly_available," +
+		"64000,137438953472,1500,true,unknown,8,,8,4,2,false\n"
+)
+
+func TestPluginLifecycle_FusedHCPClaimsDispatch(t *testing.T) {
+	t.Setenv("ROS_ENABLED_PLUGINS", "")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	syncPluginConfigFromEnv(t)
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-plugin-lifecycle-fused-hcp"
+	clusterUUID := "cccccccc-1111-2222-3333-444444444444"
+
+	// The SLO upsert does not create its own partitions; provision the
+	// fixture month explicitly instead of depending on the wall clock.
+	require.NoError(t, ingestion.EnsureSLOPartitionsForMonth(ctx, pool,
+		time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)))
+
+	handled, _, hookErrs, err := plugin.DispatchCSV(ctx, pool,
+		strings.NewReader(fusedSLOCSV), orgID, clusterUUID, "slo")
+	require.NoError(t, err)
+	assert.True(t, handled, "the fused hcp plugin must claim the slo payload type")
+	assert.Empty(t, hookErrs)
+
+	var sloRows int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT count(*) FROM hosted_api_bucket_rollups WHERE org_id = $1 AND cluster_uuid = $2`,
+		orgID, clusterUUID).Scan(&sloRows))
+	assert.Positive(t, sloRows, "an slo CSV dispatched through hcp must land in hosted_api_bucket_rollups")
+
+	handled, _, hookErrs, err = plugin.DispatchCSV(ctx, pool,
+		strings.NewReader(fusedHCPCapacityCSV), orgID, clusterUUID, "hcp-capacity")
+	require.NoError(t, err)
+	assert.True(t, handled, "the fused hcp plugin must claim the hcp-capacity payload type")
+	assert.Empty(t, hookErrs)
+
+	var capacityRows int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT count(*) FROM hcp_capacity_history WHERE org_id = $1 AND cluster_uuid = $2`,
+		orgID, clusterUUID).Scan(&capacityRows))
+	assert.Positive(t, capacityRows, "an hcp-capacity CSV dispatched through hcp must land in hcp_capacity_history")
+}
+
+// TestPluginLifecycle_FusedHCPDispatchUsesClassifiedTypeNotHeader pins the
+// contract that the classified type selects the parser, not the header. A
+// capacity-shaped payload dispatched as "slo" must reach the SLO parser and
+// fail its header validation; header sniffing would instead route it to the
+// capacity parser, which would accept it and write hcp_capacity_history.
+func TestPluginLifecycle_FusedHCPDispatchUsesClassifiedTypeNotHeader(t *testing.T) {
+	t.Setenv("ROS_ENABLED_PLUGINS", "")
+	t.Setenv("ROS_DISABLED_PLUGINS", "")
+	syncPluginConfigFromEnv(t)
+
+	pool := testutil.SetupTestDB(t)
+	ctx := context.Background()
+	orgID := "org-plugin-lifecycle-fused-type-contract"
+	clusterUUID := "dddddddd-1111-2222-3333-444444444444"
+
+	handled, _, hookErrs, err := plugin.DispatchCSV(ctx, pool,
+		strings.NewReader(fusedHCPCapacityCSV), orgID, clusterUUID, "slo")
+	require.True(t, handled, "hcp claims the classified slo type")
+	require.Error(t, err, "the SLO parser must reject a capacity header")
+	assert.Empty(t, hookErrs, "a parser error aborts before hook fan-out")
+	assert.Contains(t, err.Error(), "not an SLO CSV (missing columns:",
+		"the error must come from SLO header validation, proving the classified type selected the parser")
+
+	var sloRows, capacityRows int
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT
+			(SELECT count(*) FROM hosted_api_bucket_rollups WHERE org_id = $1 AND cluster_uuid = $2),
+			(SELECT count(*) FROM hcp_capacity_history WHERE org_id = $1 AND cluster_uuid = $2)`,
+		orgID, clusterUUID).Scan(&sloRows, &capacityRows))
+	assert.Zero(t, sloRows, "the mismatched payload must not write SLO rows")
+	assert.Zero(t, capacityRows, "the mismatched payload must not be rescued into the capacity table")
 }

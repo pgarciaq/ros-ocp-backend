@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,6 +37,12 @@ func FindCSVIngestor(csvType string) CSVIngestor {
 //
 // Hook errors are collected in hookErrs (non-fatal by convention). The ingest
 // error (if any) is returned as err.
+//
+// The classified csvType is passed to IngestCSVTyped. Ingestors that only
+// implement the legacy parsing path inherit [BasePlugin]'s default, which
+// returns [ErrUseLegacyCSVIngest]; the dispatcher then calls IngestCSV and
+// preserves its [IngestResult] for hooks. The fallback is explicit control
+// flow, not a second parse: exactly one of the two methods performs the work.
 func DispatchCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID, csvType string) (handled bool, result IngestResult, hookErrs []HookError, err error) {
 	return dispatchCSVWith(
 		ctx, pool, r, orgID, clusterUUID, csvType,
@@ -60,7 +67,16 @@ func dispatchCSVWith(
 		return false, IngestResult{}, nil, nil
 	}
 
-	result, err = matched.IngestCSV(ctx, pool, r, orgID, clusterUUID)
+	// The type-aware call is the primary contract. BasePlugin's default returns
+	// ErrUseLegacyCSVIngest; only then does the legacy path run, so a CSV is
+	// never parsed twice.
+	err = matched.IngestCSVTyped(ctx, pool, csvType, r, orgID, "", clusterUUID)
+	if errors.Is(err, ErrUseLegacyCSVIngest) {
+		// Backward-compatible default for legacy ingestors: the classified
+		// type is irrelevant to them, and their IngestResult must still reach
+		// the hook fan-out.
+		result, err = matched.IngestCSV(ctx, pool, r, orgID, clusterUUID)
+	}
 	if err != nil {
 		return true, result, nil, err
 	}

@@ -1,18 +1,22 @@
-// Package hcp implements the HCP (HyperShift hosted control plane) plugin (#630).
+// Package hcp implements the fused HCP (HyperShift hosted control plane) and
+// SLO rollup plugin (#630, #1240).
 //
 // HCP control-plane pods run as ordinary pods in per-hosted-cluster namespaces
 // on a management cluster. This plugin observes container CSV ingestion and
-// counts HCP-namespace rows plus workload-inventory tripwire misses; it writes
-// nothing. Guardrail floors live in librobne/hcp (pure helpers) and are
-// applied at recommend time by librobne/engine (CLI) and the server container
-// path (#631 owns threading the HCP set server-side).
+// counts HCP-namespace rows plus workload-inventory tripwire misses. It also
+// owns both hosted-control-plane CSV payloads: the SLO bucket rollups
+// (ros-openshift-slo-) and the W4 fleet-capacity snapshots
+// (ros-openshift-hcp-capacity-). Guardrail floors live in librobne/hcp (pure
+// helpers) and are applied at recommend time by librobne/engine (CLI) and the
+// server container path (#631 owns threading the HCP set server-side).
 //
 // # Traits Implemented
 //
 //   - [plugin.IngestHook] — observes "container" rows after ingestion
-//   - [plugin.CSVIngestor] — claims "hcp-capacity" CSV type
-//     (ros-openshift-hcp-capacity-): W4 fleet-capacity snapshots (#392),
-//     parsed and persisted as history rows by internal/ingestion
+//   - [plugin.CSVIngestor] — claims "slo" and "hcp-capacity" CSV types;
+//     [HCPPlugin.IngestCSVTyped] branches on the classified type, so the
+//     payload contract is enforced without header sniffing
+//   - [plugin.HistoryRetentionProvider] — declares all three history tables
 //   - Term-less by design (ADR-0346): the fleet-capacity advisory is a
 //     snapshot-series model — no term windows. The HCP detail's term
 //     projection rides the native container-family machinery (the
@@ -22,16 +26,19 @@
 //     endpoint accept recommendation_type=hcp — a knob no computation
 //     read; removed.
 //
-// HistoryRetentionProvider (#701): hcp_capacity_history is swept by the
-// core history sweep at the days cutoff via this declaration — by
-// construction, never the digest month cutoff. (The pre-#701 refusal note:
-// the RetentionProvider trait's month cutoff would have silently delivered
-// the digest retention instead of the history retention; the split
-// declaration closed that trap.)
+// HistoryRetentionProvider (#701, #1240): hosted_api_bucket_rollups,
+// hosted_api_advisories and hcp_capacity_history are swept by the core
+// history sweep at the days cutoff via this declaration — by construction,
+// never the digest month cutoff. (The pre-#701 refusal note: the
+// RetentionProvider trait's month cutoff would have silently delivered the
+// digest retention instead of the history retention; the split declaration
+// closed that trap. The retired slo plugin's digest-month declaration of
+// hosted_api_bucket_rollups is deliberately NOT carried over.)
 package hcp
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"time"
 
@@ -72,28 +79,49 @@ func (p *HCPPlugin) HookAfterCSVTypes() []string {
 	return []string{"container"}
 }
 
-// SupportedCSVTypes claims the W4 fleet-capacity snapshot (#392). The
-// registry's collision check (validateCSVTypeClaims) guarantees no other
-// plugin claims this type.
+// SupportedCSVTypes claims both fused payloads: the SLO bucket rollups
+// (#644) and the W4 fleet-capacity snapshot (#392). The registry's collision
+// check (validateCSVTypeClaims) guarantees no other plugin claims them.
 func (p *HCPPlugin) SupportedCSVTypes() []string {
-	return []string{string(types.PayloadTypeHCPCapacity)}
+	return []string{string(types.PayloadTypeSLO), string(types.PayloadTypeHCPCapacity)}
 }
 
-// IngestCSV parses the W4 fleet-capacity snapshot and persists history
-// rows; no hooks consume the data, so no MetricRow output.
+// IngestCSV is the backward-compatible default for direct callers: it routes
+// through IngestCSVTyped with an empty type, which means the historical
+// hcp-capacity behavior. Type-aware dispatch goes through IngestCSVTyped.
 func (p *HCPPlugin) IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (plugin.IngestResult, error) {
-	if err := ingestion.ProcessHCPCapacityCSV(ctx, pool, r, orgID, clusterUUID); err != nil {
+	if err := p.IngestCSVTyped(ctx, pool, "", r, orgID, "", clusterUUID); err != nil {
 		return plugin.IngestResult{}, err
 	}
 	return plugin.IngestResult{}, nil
 }
 
+// IngestCSVTyped branches on the classified payload type. The CSV prefixes
+// are stable (KMO keys on them); the two parsers stay separate. Neither
+// parser retains per-file rows, so there is no IngestResult to report.
+func (p *HCPPlugin) IngestCSVTyped(ctx context.Context, pool *pgxpool.Pool, csvType string, reader io.Reader, orgID, clusterID, clusterUUID string) error {
+	switch csvType {
+	case "", string(types.PayloadTypeHCPCapacity):
+		// Empty type preserves the pre-fusion IngestCSV default.
+		return ingestion.ProcessHCPCapacityCSV(ctx, pool, reader, orgID, clusterUUID)
+	case string(types.PayloadTypeSLO):
+		return ingestion.ProcessSLOCSV(ctx, pool, reader, orgID, clusterUUID)
+	default:
+		return fmt.Errorf("hcp: unsupported CSV type %q", csvType)
+	}
+}
+
 // RegisterRoutes serves the dedicated HCP surface (#638). The no-route guard
 // test from #630 retired with this method: routes exist exactly when enabled.
 func (p *HCPPlugin) HistoryRetentionTables() []string {
-	// The core list keeps this entry as the plugin-less fallback
-	// (overlap harmless).
-	return []string{"hcp_capacity_history"}
+	// The core list keeps these entries as the plugin-less fallback
+	// (overlap harmless). hosted_api_advisories is deliberately not in the
+	// core list: this declaration is what sweeps it.
+	return []string{
+		"hosted_api_bucket_rollups",
+		"hosted_api_advisories",
+		"hcp_capacity_history",
+	}
 }
 
 func (p *HCPPlugin) RegisterRoutes(g *echo.Group) {

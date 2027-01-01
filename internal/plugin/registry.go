@@ -13,6 +13,10 @@ import (
 const (
 	envEnabledPlugins  = "ROS_ENABLED_PLUGINS"
 	envDisabledPlugins = "ROS_DISABLED_PLUGINS"
+
+	// retiredSLOPlugin is the pre-fusion plugin name. It is rejected exactly:
+	// the payload type "slo" remains, but no plugin answers to the name.
+	retiredSLOPlugin = "slo"
 )
 
 var (
@@ -167,6 +171,28 @@ func parsePluginSet(raw string) map[string]bool {
 	return out
 }
 
+// fatalOnRetiredPluginNames rejects exact retired plugin names in either
+// environment variable. The retired name must not fall through to the generic
+// unknown-name warning: an operator who still lists it would silently lose the
+// fused plugin's CSV claims and history retention. Matching is exact, so
+// slox/slo2 keep the benign warning path.
+func fatalOnRetiredPluginNames(allow, deny map[string]bool) {
+	for _, set := range []struct {
+		env   string
+		names map[string]bool
+	}{
+		{env: envEnabledPlugins, names: allow},
+		{env: envDisabledPlugins, names: deny},
+	} {
+		if set.names[retiredSLOPlugin] {
+			logging.GetLogger().Fatalf(
+				"plugin registry: %s lists %q, a retired plugin name (fused into %q); remove it",
+				set.env, retiredSLOPlugin, "hcp",
+			)
+		}
+	}
+}
+
 // Boot runs one-time plugin registry startup logic. Safe to call multiple times.
 // It validates plugin configuration (dependency graph, CSV type claims).
 func Boot() {
@@ -174,6 +200,11 @@ func Boot() {
 		cfg := config.GetConfig()
 		parsedAllowSet = parsePluginSet(cfg.EnabledPlugins)
 		parsedDenySet = parsePluginSet(cfg.DisabledPlugins)
+
+		// Retired names are fatal before the generic unknown-name warnings:
+		// "slo" is no longer registered, so it would otherwise look like a
+		// benign typo while silently dropping the fused claims.
+		fatalOnRetiredPluginNames(parsedAllowSet, parsedDenySet)
 
 		logging.GetLogger().WithField("registered_plugin_count", len(All())).Info("plugin registry bootstrapped")
 

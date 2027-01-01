@@ -46,6 +46,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -96,7 +97,16 @@ type IngestResult struct {
 
 // CSVIngestor plugins own CSV parsing for one or more logical CSV report types.
 // When a Kafka message arrives with a CSV matching one of the declared types,
-// the report processor routes the reader to this plugin's IngestCSV method.
+// the report processor routes the reader to this plugin's type-aware ingest.
+//
+// Both ingest methods are part of the contract so [DispatchCSV] can always
+// pass the classified type. Go has no default interface methods, so the
+// backward-compatible default is supplied by [BasePlugin]: its
+// IngestCSVTyped returns [ErrUseLegacyCSVIngest], which the dispatcher
+// translates into a call to IngestCSV (preserving the [IngestResult] for
+// hooks). Plugins that branch on the payload type override IngestCSVTyped
+// (the fused hcp plugin owns "slo" and "hcp-capacity"); their IngestCSV
+// delegates to IngestCSVTyped with an empty type for direct callers.
 type CSVIngestor interface {
 	Plugin
 	// SupportedCSVTypes returns the CSV type identifiers this plugin handles
@@ -106,6 +116,29 @@ type CSVIngestor interface {
 	// digest tables, and reports what it retained or covered so downstream
 	// IngestHook plugins can observe the file.
 	IngestCSV(ctx context.Context, pool *pgxpool.Pool, r io.Reader, orgID, clusterUUID string) (IngestResult, error)
+	// IngestCSVTyped parses the CSV content using the classified csvType.
+	// Implementations must honor the type rather than sniff headers: the
+	// filename/header contract belongs to the classifier. clusterID is
+	// reserved for callers that have the operator's cluster identifier
+	// distinct from clusterUUID; DispatchCSV currently passes an empty string.
+	IngestCSVTyped(ctx context.Context, pool *pgxpool.Pool, csvType string, reader io.Reader, orgID, clusterID, clusterUUID string) error
+}
+
+// ErrUseLegacyCSVIngest is the default [BasePlugin.IngestCSVTyped] result.
+// It tells [DispatchCSV] that the plugin has no type-aware implementation and
+// the legacy IngestCSV path must run instead. A type-aware plugin may also
+// return it for types it deliberately leaves to its legacy path, but only
+// before reading from the stream or producing side effects: the dispatcher
+// passes the same reader to IngestCSV, so a late sentinel would mean a
+// partial read or duplicate writes.
+var ErrUseLegacyCSVIngest = errors.New("plugin: use legacy IngestCSV")
+
+// IngestCSVTyped is the backward-compatible default for CSV ingestors. It
+// exists on BasePlugin so every plugin (and the generated scaffold) satisfies
+// [CSVIngestor] without growing a method it does not need; the dispatcher
+// recognizes the sentinel and calls the plugin's IngestCSV instead.
+func (BasePlugin) IngestCSVTyped(context.Context, *pgxpool.Pool, string, io.Reader, string, string, string) error {
+	return ErrUseLegacyCSVIngest
 }
 
 // IngestHook runs once per successfully ingested CSV of a matching type, even
