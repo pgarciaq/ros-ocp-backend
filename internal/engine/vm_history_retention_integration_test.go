@@ -22,6 +22,12 @@ func TestVMRecHistory_Retention_PreservesRecentRows(t *testing.T) {
 	t.Setenv("ROS_VM_REC_HISTORY_RETENTION_DAYS", "30")
 	config.ResetForTest()
 	_ = config.GetConfig()
+	// #1258: t.Setenv restores the process env at test end, but the config
+	// singleton keeps the 30 it loaded here. Without this cleanup, any later
+	// test in the same binary that reads config without its own reset sees
+	// the stale value (TestGetVMSettingsForAPI_IncludesHistoryRetentionDays
+	// got 30 instead of the 90 default in narrowed -run selections).
+	t.Cleanup(config.ResetForTest)
 
 	_, err := pool.Exec(ctx, `
 		INSERT INTO vm_recommendation_history (

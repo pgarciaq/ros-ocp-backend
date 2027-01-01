@@ -25,6 +25,7 @@ import (
 
 	"github.com/redhatinsights/ros-ocp-backend/internal/asyncjobs"
 	"github.com/redhatinsights/ros-ocp-backend/internal/clustercache"
+	"github.com/redhatinsights/ros-ocp-backend/internal/config"
 	database "github.com/redhatinsights/ros-ocp-backend/internal/db"
 	"github.com/redhatinsights/ros-ocp-backend/internal/fleetheatmap"
 )
@@ -87,6 +88,13 @@ func resetSharedTestState(tb testing.TB, pool *pgxpool.Pool) {
 	EnsureInactiveQuotaUsedWriterFence(tb, pool)
 	clustercache.ResetForTest()
 	fleetheatmap.ResetForTest()
+	// #1258: the config singleton is process-global and outlives t.Setenv's
+	// env restore — a test that loads config under its own t.Setenv leaves
+	// the value cached for every later test in the binary. Resetting here
+	// makes each DB test start from a fresh singleton, lazy-loaded from its
+	// own environment; tests still pair their own t.Setenv with
+	// config.ResetForTest() to load mid-test overrides.
+	config.ResetForTest()
 }
 
 func waitForAsyncJobsBeforeTruncate(tb testing.TB) {

@@ -123,12 +123,18 @@ func TestGetVMSettingsForAPI_IncludesHistoryRetentionDays(t *testing.T) {
 	ctx := context.Background()
 	orgID := "org-vm-history-retention-api"
 
+	// #1258: HistoryRetentionDays reads the config singleton, so reset it
+	// first — a sibling test's t.Setenv value must not leak in here (and in
+	// this test's own second phase, the 45 must not leak out).
+	config.ResetForTest()
+
 	resp, err := vm.GetVMSettingsForAPI(ctx, pool, orgID)
 	require.NoError(t, err)
 	assert.Equal(t, 90, resp.HistoryRetentionDays)
 
 	t.Setenv("ROS_VM_REC_HISTORY_RETENTION_DAYS", "45")
 	config.ResetForTest()
+	t.Cleanup(config.ResetForTest)
 
 	resp, err = vm.GetVMSettingsForAPI(ctx, pool, orgID)
 	require.NoError(t, err)
