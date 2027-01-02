@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -80,10 +82,22 @@ func TestPlugins_BinaryInspectsAndFormats(t *testing.T) {
 }
 
 func TestPlugins_JsonFormatIsByteExactPassthrough(t *testing.T) {
-	stub := stubExecutable(t, "printf '%s\\n' '"+fullInspectJSON+"'")
-	out, _, err := runPluginsCmd(t, "--binary", stub, "--format", "json")
-	require.NoError(t, err)
-	assert.Equal(t, fullInspectJSON+"\n", out)
+	// Exactly the server's stdout, unmodified — including its trailing
+	// newline, its absence, or its excess.
+	cases := []struct {
+		name string
+		out  string
+	}{
+		{"one newline", fullInspectJSON + "\n"},
+		{"no trailing newline", fullInspectJSON},
+		{"excess newlines", fullInspectJSON + "\n\n\n"},
+	}
+	for _, tc := range cases {
+		stub := stubExecutable(t, "printf '%s' '"+tc.out+"'")
+		out, _, err := runPluginsCmd(t, "--binary", stub, "--format", "json")
+		require.NoError(t, err, tc.name)
+		assert.Equal(t, tc.out, out, tc.name)
+	}
 }
 
 func TestPlugins_ExpectExactMatch(t *testing.T) {
@@ -111,7 +125,6 @@ func TestPlugins_ExpectExactMatch(t *testing.T) {
 func TestPlugins_ExpectTagsSemantics(t *testing.T) {
 	// The universe oracle for these stubs is compiled_in ∪ unavailable =
 	// the 10-name catalog.
-	fullStub := stubExecutable(t, "printf '%s\\n' '"+fullInspectJSON+"'")
 	// A minimal+vm build: compiled_in {container, namespace, vm}.
 	minVmStub := stubExecutable(t, `printf '{"compiled_in":["container","namespace","vm"],"unavailable":["cluster-quota","gpu","hcp","node","pvc","quota","snapshot"]}'`)
 	// A bare-minimal build: compiled_in {container, namespace}.
@@ -148,16 +161,40 @@ func TestPlugins_ExpectTagsSemantics(t *testing.T) {
 	require.Error(t, err)
 
 	// Unknown tag shape: actionably rejected.
-	_, _, err = runPluginsCmd(t, "--binary", fullStub,
+	_, _, err = runPluginsCmd(t, "--binary", universeStub,
 		"--expect-tags", "turbo")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown build tag")
 
-	// A tag naming a plugin outside the inspected universe: rejected.
+	// A tag naming a plugin outside the inspected universe: rejected by
+	// the accept-list (no alias guessing).
 	_, _, err = runPluginsCmd(t, "--binary", minStub,
 		"--expect-tags", "ros_plugin_turbo")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "does not know")
+	assert.Contains(t, err.Error(), "unknown build tag")
+
+	// A hyphenated tag form is NOT an alias for the underscore spelling —
+	// grammar parity with scripts/expected_plugin_set.sh, which derives
+	// exact underscore forms and knows no hyphen form.
+	_, _, err = runPluginsCmd(t, "--binary", universeStub,
+		"--expect-tags", "ros_plugin_cluster-quota")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown build tag")
+	assert.Contains(t, err.Error(), "underscore spelling")
+
+	// Tab- and newline-separated tags parse like the shell's IFS
+	// word-splitting.
+	_, _, err = runPluginsCmd(t, "--binary", minVmStub,
+		"--expect-tags", "ros_plugins_minimal\tros_plugin_vm")
+	require.NoError(t, err)
+	_, _, err = runPluginsCmd(t, "--binary", minVmStub,
+		"--expect-tags", "ros_plugins_minimal\nros_plugin_vm")
+	require.NoError(t, err)
+
+	// Duplicate tags collapse.
+	_, _, err = runPluginsCmd(t, "--binary", minVmStub,
+		"--expect-tags", "ros_plugins_minimal,ros_plugin_vm, ros_plugin_vm")
+	require.NoError(t, err)
 }
 
 func TestPlugins_BinaryGarbageStdoutIsExplained(t *testing.T) {
@@ -274,6 +311,58 @@ func TestPlugins_FlagValidation(t *testing.T) {
 	_, _, err = runPluginsCmd(t, "--image", "a", "--binary", "b")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only one of --image or --binary")
+}
+
+// TestPlugins_ExpectTagsParityWithShellHelper pins grammar parity between
+// the CLI's Go parser and scripts/expected_plugin_set.sh (#1261 review): the
+// same vectors must agree accept-for-accept and reject-for-reject, and
+// accepting vectors must produce the same expected set. The shell helper is
+// the repo-side authority (it derives the plugin universe from the real
+// import files); the CLI derives its universe from the inspected binary.
+func TestPlugins_ExpectTagsParityWithShellHelper(t *testing.T) {
+	if testing.Short() {
+		t.Skip("executes the shell helper (repo context)")
+	}
+	script := filepath.Join("..", "..", "scripts", "expected_plugin_set.sh")
+
+	// The synthetic inspect's universe = the helper's full catalog.
+	fullJSONOut, err := exec.Command(script, "").Output() //nolint:gosec // G304: repo-relative fixed path
+	require.NoError(t, err, "helper must accept empty tags")
+	var universe pluginsInspect
+	require.NoError(t, json.Unmarshal(fullJSONOut, &universe))
+	require.NotEmpty(t, universe.CompiledIn)
+	synthetic := &pluginsInspect{CompiledIn: universe.CompiledIn, Unavailable: []string{}}
+
+	vectors := []string{
+		"",
+		"ros_plugins_minimal",
+		"ros_plugins_minimal,ros_plugin_vm",
+		"ros_plugins_minimal ros_plugin_gpu ros_plugin_vm",
+		"ros_plugin_vm",            // footgun: full build
+		"ros_plugin_cluster_quota", // underscore spelling accepted
+		"ros_plugin_cluster-quota", // hyphen form rejected
+		"ros_plugin_turbo",         // not a plugin
+		"turbo",                    // not a tag
+		"ros_plugins_minimal,ros_plugin_vm,ros_plugin_vm", // duplicates collapse
+		"ros_plugins_minimal,,ros_plugin_vm",              // repeated commas collapse
+		"ros_plugins_minimal\tros_plugin_vm",              // tab-separated
+		"ros_plugins_minimal\nros_plugin_vm",              // newline-separated
+		"ros_plugins_minimal\rros_plugin_vm",              // CR is NOT a separator
+	}
+	for _, tags := range vectors {
+		shellOut, shellErr := exec.Command(script, tags).Output() //nolint:gosec // G304: repo-relative fixed path
+		shellAccepted := shellErr == nil
+		goSet, goErr := expectedSetFromTags(synthetic, tags)
+		goAccepted := goErr == nil
+
+		assert.Equal(t, shellAccepted, goAccepted, "vector %q: accept/reject parity", tags)
+		if !shellAccepted {
+			continue
+		}
+		var shellSet pluginsInspect
+		require.NoError(t, json.Unmarshal(shellOut, &shellSet), "vector %q", tags)
+		assert.Equal(t, shellSet.CompiledIn, goSet, "vector %q: expected-set parity", tags)
+	}
 }
 
 func TestPlugins_StdoutStaysParseable(t *testing.T) {

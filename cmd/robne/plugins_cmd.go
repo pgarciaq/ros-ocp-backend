@@ -73,7 +73,9 @@ func runPluginsInspect(argv []string, stderrNote string, stderr io.Writer) (*plu
 	if err != nil {
 		return nil, "", err
 	}
-	return insp, strings.TrimRight(stdout.String(), "\n"), nil
+	// Raw stdout, byte-exact, for --format json passthrough — no trailing
+	// newline normalization.
+	return insp, stdout.String(), nil
 }
 
 func parsePluginsJSON(raw []byte) (*pluginsInspect, error) {
@@ -132,11 +134,11 @@ func writePluginsBare(w io.Writer) error {
 	return tw.Flush()
 }
 
-func writePluginsInspect(w io.Writer, insp *pluginsInspect, rawJSON, format string) error {
+func writePluginsInspect(w io.Writer, insp *pluginsInspect, rawStdout, format string) error {
 	if format == "json" {
-		// Passthrough of the validated server payload: the server's exact
-		// shape, byte-for-byte, not a re-encoding.
-		_, err := fmt.Fprintln(w, rawJSON)
+		// Byte-exact passthrough of the validated server payload: the
+		// server's stdout, unmodified — no trailing-newline normalization.
+		_, err := io.WriteString(w, rawStdout)
 		return err
 	}
 	if _, err := fmt.Fprintln(w, "compiled_in:"); err != nil {
@@ -201,7 +203,11 @@ func assertExpected(insp *pluginsInspect, expect string) error {
 
 // expectedSetFromTags translates a PLUGIN_TAGS-style tag string into the
 // expected compiled_in set, using the INSPECTED binary's universe as the
-// validity oracle (no second catalog ships in this CLI):
+// validity oracle (no second catalog ships in this CLI). The grammar mirrors
+// scripts/expected_plugin_set.sh exactly: comma/whitespace-separated tokens;
+// a plugin tag must EXACTLY equal ros_plugin_<underscore-form> of a universe
+// name (a hyphenated form like ros_plugin_cluster-quota is unknown, not an
+// alias); duplicates collapse; unknown tokens fail actionably.
 //
 //   - empty tag string (flag explicitly passed as empty) = full build;
 //   - ros_plugins_minimal present = {container, namespace} ∪ additions;
@@ -209,39 +215,37 @@ func assertExpected(insp *pluginsInspect, expect string) error {
 //     design-point-6 footgun, asserted rather than warned);
 //   - a tag naming a plugin outside the inspected universe fails actionably.
 func expectedSetFromTags(insp *pluginsInspect, tags string) ([]string, error) {
-	universe := map[string]bool{}
+	// The accept-list: canonical tag spellings derived from the oracle.
+	canonical := map[string]string{} // tag -> plugin name
 	for _, name := range insp.universe() {
-		universe[name] = true
+		canonical["ros_plugin_"+strings.ReplaceAll(name, "-", "_")] = name
 	}
 	hasMinimal := false
-	var additions []string
-	for _, tag := range strings.FieldsFunc(tags, func(r rune) bool { return r == ',' || r == ' ' }) {
+	want := map[string]bool{}
+	// Separators mirror the shell helper exactly: tr ',' ' ' followed by
+	// default IFS word-splitting (space/tab/newline). CR is deliberately
+	// NOT a separator — the shell's IFS does not split on it, so a
+	// CR-joined pair is one unknown token in both implementations.
+	for _, tag := range strings.FieldsFunc(tags, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	}) {
 		switch {
-		case tag == "":
-			continue
 		case tag == "ros_plugins_minimal":
 			hasMinimal = true
-		case strings.HasPrefix(tag, "ros_plugin_"):
-			name := strings.ReplaceAll(strings.TrimPrefix(tag, "ros_plugin_"), "_", "-")
-			if !universe[name] {
-				return nil, fmt.Errorf(
-					"--expect-tags names %q, which the inspected binary does not know "+
-						"(not in its compiled_in ∪ unavailable catalog)", tag)
-			}
-			additions = append(additions, name)
+		case canonical[tag] != "":
+			want[canonical[tag]] = true
 		default:
 			return nil, fmt.Errorf("unknown build tag %q in --expect-tags; expected "+
-				"ros_plugins_minimal and/or ros_plugin_<name> tags", tag)
+				"ros_plugins_minimal and/or ros_plugin_<name> tags (underscore spelling: "+
+				"ros_plugin_cluster_quota, not ros_plugin_cluster-quota)", tag)
 		}
 	}
 	if !hasMinimal {
 		// No minimal base: the build is full, regardless of per-plugin tags.
 		return insp.universe(), nil
 	}
-	want := map[string]bool{"container": true, "namespace": true}
-	for _, name := range additions {
-		want[name] = true
-	}
+	want["container"] = true
+	want["namespace"] = true
 	out := make([]string, 0, len(want))
 	for name := range want {
 		out = append(out, name)
