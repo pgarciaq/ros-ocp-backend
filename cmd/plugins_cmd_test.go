@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -21,17 +22,41 @@ type pluginsCommandOutput struct {
 
 func runPluginsCommand(t *testing.T) (string, error) {
 	t.Helper()
-	var out bytes.Buffer
-	pluginsCmd.SetOut(&out)
-	t.Cleanup(func() { pluginsCmd.SetOut(nil) })
-	err := pluginsCmd.RunE(pluginsCmd, nil)
-	return out.String(), err
+
+	// Execute through the root command with the same default output wiring as
+	// production, but redirect os.Stdout itself. Unlike SetOut on the leaf
+	// command, this catches root lifecycle output and direct fmt.Print* writes
+	// to fd 1, not just Cobra's configured writer. A temp file avoids pipe-buffer
+	// deadlock if a regression starts logging a lot.
+	stdoutFile, err := os.CreateTemp(t.TempDir(), "plugins-stdout-*.json")
+	require.NoError(t, err)
+	originalStdout := os.Stdout
+	os.Stdout = stdoutFile
+	defer func() { os.Stdout = originalStdout }()
+
+	rootCmd.SetArgs([]string{"plugins"})
+	rootCmd.SetOut(nil)
+	rootCmd.SetErr(nil)
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+
+	execErr := rootCmd.Execute()
+	os.Stdout = originalStdout
+	require.NoError(t, stdoutFile.Close())
+	stdout, err := os.ReadFile(stdoutFile.Name())
+	require.NoError(t, err)
+	return string(stdout), execErr
 }
 
 // #1239: the inspection command reads the init-populated registry directly.
-// It must not call Boot/Init: the env below is the one whose known-but-omitted
-// fatal points operators at this command in a minimal build, and a full build
-// still must not emit Boot's stdout log records before the JSON.
+// The env below is the one whose known-but-omitted fatal points operators at
+// this command in a minimal build; the command must not call Boot/Init and must
+// leave stdout as exactly one JSON document. Executing through root with
+// os.Stdout redirected also makes lifecycle hooks and direct stdout writes
+// part of that assertion.
 func TestPluginsCommand_JSONShapeFromInitRegistry(t *testing.T) {
 	t.Setenv("ROS_ENABLED_PLUGINS", "container,vm")
 	t.Setenv("ROS_DISABLED_PLUGINS", "")

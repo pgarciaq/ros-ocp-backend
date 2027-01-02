@@ -144,7 +144,35 @@ func TestEnabledFor_RegistryAwareArmIsAllocationFree(t *testing.T) {
 	assert.False(t, enabledForSink)
 }
 
+// preserveRegistry restores the exact registry contents after a test/benchmark
+// that replaces them. It uses the public registration seams so cleanup also
+// covers direct registry mutations.
+func preserveRegistry(t testing.TB) {
+	t.Helper()
+	saved := All()
+	t.Cleanup(func() {
+		for _, p := range All() {
+			Unregister(p)
+		}
+		for _, p := range saved {
+			Register(p)
+		}
+	})
+}
+
+// BenchmarkEnabledFor_RegistryAware measures the openapi per-operation lookup
+// for a registered plugin and a catalog name compiled out of the registry.
+//
+// Sample (linux/amd64, Intel Core Ultra 7 165H, 2027-01-02):
+//
+//	registered:    29.63 ns/op, 0 B/op, 0 allocs/op
+//	known_omitted: 42.52 ns/op, 0 B/op, 0 allocs/op
+//
+// Reproduce:
+//
+//	go test ./internal/plugin/ -run '^$' -bench BenchmarkEnabledFor_RegistryAware -benchmem -count=1
 func BenchmarkEnabledFor_RegistryAware(b *testing.B) {
+	preserveRegistry(b)
 	oldAllow, oldDeny := parsedAllowSet, parsedDenySet
 	parsedAllowSet, parsedDenySet = map[string]bool{}, map[string]bool{}
 	oldLinked := aggregatorLinkedFlag
