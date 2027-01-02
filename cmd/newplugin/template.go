@@ -360,7 +360,10 @@ func checklist(o Options) string {
 	b.WriteString("     " + importFileName(o.Name) + " compiles it into full builds; for a\n")
 	b.WriteString("     ros_plugins_minimal build, add -tags " + importTagName(o.Name) + ".\n")
 	b.WriteString("  6. Add docs-site/plugin-reference/" + o.Name + ".md and mkdocs.yml nav when ready.\n")
-	b.WriteString("  7. IQE / UI follow-ups as needed for the new recommendation type.\n")
+	b.WriteString("  7. If this plugin adds a CORE FALLBACK writer (a legacy per-file fallback in core),\n")
+	b.WriteString("     add its payload type to coreFallbackOwner in internal/services/report_processor.go —\n")
+	b.WriteString("     a missing entry silently permits the fallback in reduced builds.\n")
+	b.WriteString("  8. IQE / UI follow-ups as needed for the new recommendation type.\n")
 	b.WriteString("\nTrait reference: https://pgarciaq.github.io/ros-ocp-backend/plugin-reference/traits/\n")
 	return b.String()
 }

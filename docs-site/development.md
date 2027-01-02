@@ -1,6 +1,6 @@
 # Local Development
 
-> **Last verified:** 2026-09-17
+> **Last verified:** 2027-01-02
 
 This guide covers day-to-day development for **ros-ocp-backend** (ROBNE — the ROS-OCP
 Backend Native Engine). For contribution workflow, PR expectations, and architecture
@@ -175,6 +175,12 @@ Manual checklist (also printed by the tool):
    `ROS_ENABLED_PLUGINS=container,gpu,...,<name>`.
 
 > **Tooling:** `make new-plugin` / `go run ./cmd/newplugin` — see [#410](https://github.com/pgarciaq/ros-ocp-backend/issues/410).
+
+> **Build-set readiness boundary:** per-push CI proves the registration sets
+> and the negative boot case only. Full API readiness is a ship-time
+> escalation: a restricted profile shipping for real should get a one-time
+> readiness smoke in the image pipeline plus the lab rollout's operational
+> proof.
 
 ### Adding an API endpoint
 

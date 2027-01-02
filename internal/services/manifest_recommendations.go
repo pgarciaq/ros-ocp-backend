@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	runManifestRecommendationsHook func(context.Context, *pgxpool.Pool, types.KafkaMsg) error
-	runVMRecommendationsHook       func(context.Context, types.KafkaMsg) error
+	runManifestRecommendationsHook     func(context.Context, *pgxpool.Pool, types.KafkaMsg) error
+	runVMRecommendationsHook           func(context.Context, types.KafkaMsg) error
+	runClusterQuotaRecommendationsHook func(context.Context, types.KafkaMsg) error
 )
 
 // runManifestRecommendations executes recommendation engines after all expected
@@ -57,7 +58,13 @@ func runManifestRecommendations(ctx context.Context, pool *pgxpool.Pool, kafkaMs
 	log.Infof("manifest %s complete — running deferred recommendation engines", manifestID)
 
 	for rt := range typeSet {
-		switch types.PayloadType(rt) {
+		payloadType := types.PayloadType(rt)
+		if !deferredRecommendationCompiledIn(payloadType) {
+			log.Infof("manifest %s: %s plugin is not compiled into this build — skipping deferred recommendations",
+				manifestID, rt)
+			continue
+		}
+		switch payloadType {
 		case types.PayloadTypeContainer:
 			if err := runContainerRecommendations(ctx, kafkaMsg); err != nil {
 				return false, err
@@ -89,7 +96,33 @@ func runManifestRecommendations(ctx context.Context, pool *pgxpool.Pool, kafkaMs
 	return true, nil
 }
 
+// deferredRecommendationCompiledIn reports whether the plugin that owns the
+// deferred recommendation engine for rt is compiled into this build.
+//
+// Manifest completion dispatches engines from stored snapshots, so a
+// compiled-out plugin must not leave a live engine behind in core. This is the
+// ruling-7 gate: registration presence, NOT EnabledFor — a full build with the
+// plugin env-disabled still dispatches exactly as before. Container and
+// namespace are always compiled in. VM is deliberately absent: its dispatcher
+// already gates on EnabledFor, which is registry-aware under aggregator
+// linkage and therefore already false for a compiled-out vm.
+func deferredRecommendationCompiledIn(rt types.PayloadType) bool {
+	switch rt {
+	case types.PayloadTypeStorage:
+		return plugin.CompiledIn("pvc")
+	case types.PayloadTypeSnapshot:
+		return plugin.CompiledIn("snapshot")
+	case types.PayloadTypeClusterQuota:
+		return plugin.CompiledIn("cluster-quota")
+	default:
+		return true
+	}
+}
+
 func runClusterQuotaRecommendations(ctx context.Context, kafkaMsg types.KafkaMsg) error {
+	if runClusterQuotaRecommendationsHook != nil {
+		return runClusterQuotaRecommendationsHook(ctx, kafkaMsg)
+	}
 	pool := db.GetPool()
 	orgID := kafkaMsg.Metadata.Org_id
 	clusterUUID := kafkaMsg.Metadata.Cluster_uuid

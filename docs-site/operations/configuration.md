@@ -225,18 +225,22 @@ disable them.
   when their plugin is compiled out. The gate is registration presence, not env
   enablement: in a full build every plugin is registered, so env-disabling one
   leaves its previous fallback behavior unchanged; a minimal build stops those
-  writes, so dormant tables stay bounded by the normal retention sweep. The
-  exception is HCP: its SLO and HCP-capacity fallback writers stay alive unconditionally
-  because core sweeps their tables (#1240 ruling 3), so omitting `hcp` is not a
-  feature-wide exclusion of HCP payload ingest.
+  writes. Retention is not uniform: digest-class tables are swept by their
+  owning plugin's `RetentionProvider`, so an omitted plugin's digest tables
+  freeze (the generic core fallback does not adopt them), while core-owned
+  history tables keep aging unconditionally. The exception is HCP: its SLO and
+  HCP-capacity fallback writers stay alive unconditionally because core sweeps
+  their tables (#1240 ruling 3), so omitting `hcp` is not a feature-wide
+  exclusion of HCP payload ingest.
 - **Incremental-only policy.** Build sets and env sets only ever **gain**
   plugins. Rollback and disaster-recovery restore require a **compatible build
   AND env set**: either can shrink effective membership (an older/smaller image
   or a narrower allowlist). Data written before a shrink is not adopted or
-  migrated; it ages out under the normal retention policy (a bounded
-  `ROS_RETENTION_MONTHS` backlog), and the omitted plugin's own tables stop
-  receiving new rows outside the HCP fallback exception above. Decremental
-  support (orphan adoption) is tracked in
+  migrated: core-owned history tables keep aging under the normal retention
+  policy, but an omitted plugin's digest tables freeze instead of aging out,
+  leaving a frozen backlog (no `RetentionProvider`, no core adoption). The
+  omitted plugin's own tables stop receiving new rows outside the HCP fallback
+  exception above. Decremental support (orphan adoption/cleanup) is tracked in
   [#1260](https://github.com/pgarciaq/ros-ocp-backend/issues/1260), not here.
 - **Docs builds reject tagged `GOFLAGS`.** `make docs-generate`,
   `make docs-lint`, `make docs-drift`, `make docs-sync-check`,
