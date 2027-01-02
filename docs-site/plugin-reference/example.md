@@ -23,7 +23,7 @@ Source: [`internal/plugins/example/`](https://github.com/pgarciaq/ros-ocp-backen
 1. Copy `internal/plugins/example/` to `internal/plugins/<your-plugin>/`
 2. Rename the struct and update `Name()` to return your plugin's identifier
 3. Implement your recommendation logic
-4. Add a blank import in `internal/plugins/plugins.go`
+4. Add a per-plugin blank import file `internal/plugins/import_<name>.go` and list the name in `KnownPlugins` (`internal/plugin/catalog.go`) — the example itself stays out of production builds
 5. Override `Phase()` and `Priority()` if needed (defaults: Phase 1, Priority 50)
 
 ## Plugin Lifecycle

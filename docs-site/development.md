@@ -140,9 +140,12 @@ make new-plugin NAME=myplugin
 
 Defaults create a compiling stub under `internal/plugins/<name>/` with live
 **Plugin** + **APIProvider** + **RetentionProvider**, other traits **commented**
-for discovery, a blank import in [`plugins.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/plugins.go)
-(sorted), and a checklist. Hyphenated names are allowed (`cluster-quota`); the
-Go package name strips hyphens.
+for discovery, a per-plugin blank import file
+[`internal/plugins/import_<name>.go`](https://github.com/pgarciaq/ros-ocp-backend/tree/{{ git_branch }}/internal/plugins)
+(with the `ros_plugin_<name> || !ros_plugins_minimal` constraint), a sorted
+`KnownPlugins` entry in `internal/plugin/catalog.go`, and a checklist.
+Hyphenated names are allowed (`cluster-quota`); the Go package name strips
+hyphens, and only the build-tag/import-file spelling uses underscores.
 
 Manual checklist (also printed by the tool):
 
@@ -156,8 +159,12 @@ Manual checklist (also printed by the tool):
    [Plugin Traits](architecture/plugin-traits.md) (role / when to use / who
    implements). Go signatures: [Plugin Architecture §4](architecture/plugin-architecture.md#4-plugin-interfaces-trait-based).
    Checklist matrix: [plugin-reference overview](plugin-reference/index.md#trait-matrix).
-5. Blank import belongs in [`internal/plugins/plugins.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/plugins.go)
-   — do **not** edit `internal/plugin/registry.go` for the plugin list.
+5. Blank import belongs in a new per-plugin file
+   `internal/plugins/import_<name>.go` (tagged
+   `ros_plugin_<name> || !ros_plugins_minimal`; `container` and `namespace` are
+   the unconditional exceptions) and the name belongs in `KnownPlugins` in
+   `internal/plugin/catalog.go` — do **not** edit
+   `internal/plugin/registry.go` for the plugin list.
 6. Add migrations under `migrations/` with a `-- plugin: <name>` header when you
    own new tables.
 7. Register HTTP routes via `RegisterRoutes` and document them in `openapi.json`

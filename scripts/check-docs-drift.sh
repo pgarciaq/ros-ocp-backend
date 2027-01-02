@@ -52,37 +52,90 @@ for f in docs-site/quickstart.md docs-site/configuration.md; do
   fi
 done
 
-# --- Plugin registration: blank import belongs in plugins.go, not registry.go ---
+# --- Plugin registration: blank imports belong in per-plugin import files ---
+# The import-file mechanism is the source of truth for the production set, so
+# the development guide must keep pointing at it (and away from registry.go).
 if ! rg -q '### Adding a plugin' docs-site/development.md; then
   err "docs-site/development.md missing '### Adding a plugin' section"
 elif ! awk '/### Adding a plugin/{p=1} p&&/^### / && !/### Adding a plugin/{exit} p' docs-site/development.md \
-  | rg -q 'plugins\.go'; then
-  err "development.md 'Adding a plugin' must mention plugins.go (blank import)"
+  | rg -q 'import_<name>\.go|import_\*\.go|import_[a-z0-9_]+\.go'; then
+  err "development.md 'Adding a plugin' must mention internal/plugins/import_<name>.go (per-plugin blank import)"
 elif awk '/### Adding a plugin/{p=1} p&&/^### / && !/### Adding a plugin/{exit} p' docs-site/development.md \
   | rg -q 'Do \*\*not\*\* edit.*registry\.go|not edit.*registry\.go'; then
-  ok "development.md Adding a plugin mentions plugins.go and warns off registry.go"
+  ok "development.md Adding a plugin mentions the import-file mechanism and warns off registry.go"
 else
-  # plugins.go present is the hard requirement; registry warning is soft-ok if phrasing drifts
+  # import_<name>.go present is the hard requirement; registry warning is soft-ok if phrasing drifts
   if awk '/### Adding a plugin/{p=1} p&&/^### / && !/### Adding a plugin/{exit} p' docs-site/development.md \
     | rg -q 'registry\.go'; then
-    ok "development.md Adding a plugin mentions plugins.go (and registry.go)"
+    ok "development.md Adding a plugin mentions the import-file mechanism (and registry.go)"
   else
-    ok "development.md Adding a plugin mentions plugins.go"
+    ok "development.md Adding a plugin mentions the import-file mechanism"
   fi
 fi
 
-# --- README plugin table covers every production plugin in plugins.go (#529) ---
-# plugins.go blank imports are the source of truth; the example plugin is
-# intentionally excluded from production. Endpoint tables are prose and stay
-# manually maintained — do not try to lint them here.
-while IFS= read -r p; do
+# --- README plugin table covers every production plugin import file (#529) ---
+# internal/plugins/import_*.go blank imports are the source of truth; the
+# example plugin is intentionally excluded from production. Derive the name
+# from each filename (underscore → hyphen) and verify the file's blank import
+# matches it. Fail closed: no glob match, a literal unmatched glob, zero derived
+# names, or a malformed/mismatched import must all be errors — an empty success
+# here would silently stop checking the README table.
+plugin_import_dir="internal/plugins"
+shopt -s nullglob
+plugin_import_files=("$plugin_import_dir"/import_*.go)
+shopt -u nullglob
+if [ "${#plugin_import_files[@]}" -eq 0 ]; then
+  err "no $plugin_import_dir/import_*.go files found — aggregator import files missing"
+fi
+
+plugin_names=()
+for f in "${plugin_import_files[@]}"; do
+  base="${f##*/}"
+  stem="${base#import_}"
+  stem="${stem%.go}"
+  if [ -z "$stem" ] || [ "$stem" = "$base" ]; then
+    err "malformed plugin import filename: $f"
+    continue
+  fi
+  name="${stem//_/-}"
+  expected="github.com/redhatinsights/ros-ocp-backend/internal/plugins/$name"
+  # The import must be the complete declaration line, not a quoted path
+  # followed by trailing garbage. Match the whole line, and reject any
+  # blank-import-looking line that does not match so a malformed extra line
+  # cannot hide behind one well-formed import.
+  blank_import_re='^[[:space:]]*(import[[:space:]]+)?_[[:space:]]*"([^"]+)"([[:space:]]*(//.*|/\*.*\*/))?[[:space:]]*$'
+  blank_import_prefix_re='^[[:space:]]*(import[[:space:]]+)?_[[:space:]]*"'
+  blanks=()
+  malformed=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" =~ $blank_import_re ]]; then
+      blanks+=("${BASH_REMATCH[2]}")
+    elif [[ "$line" =~ $blank_import_prefix_re ]]; then
+      malformed=1
+    fi
+  done < "$f"
+  if [ "$malformed" -ne 0 ]; then
+    err "$f contains a malformed blank import declaration"
+    continue
+  fi
+  if [ "${#blanks[@]}" -ne 1 ] || [ "${blanks[0]}" != "$expected" ]; then
+    err "$f must contain exactly one blank import of $expected (found: ${blanks[*]:-none})"
+    continue
+  fi
+  plugin_names+=("$name")
+done
+if [ "${#plugin_names[@]}" -eq 0 ]; then
+  err "no production plugin names derived from $plugin_import_dir/import_*.go"
+fi
+
+for p in "${plugin_names[@]}"; do
   [ "$p" = "example" ] && continue
   if rg -q "^\| \`$p\` \|" README.md; then
     ok "README plugin table covers $p"
   else
-    err "README plugin table missing plugin $p (see internal/plugins/plugins.go)"
+    err "README plugin table missing plugin $p (see $plugin_import_dir/import_*.go)"
   fi
-done < <(sed -n 's|.*internal/plugins/\([a-z-]*\)".*|\1|p' internal/plugins/plugins.go | sort -u)
+done
 
 # Convention documented for contributors
 if ! rg -q 'Last-verified convention' CONTRIBUTING.md; then

@@ -146,7 +146,7 @@ Suppose two Phase 1 plugins share priority 30:
 1. Create package under `internal/plugins/<name>/`
 2. Implement the [`Plugin`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/plugin.go) interface: `Name()`, `Enabled()`, and optionally override `Phase()` / `Priority()`
 3. Register with `plugin.Register(&MyPlugin{})` in `init()`
-4. Add a blank import to [`internal/plugins/plugins.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/plugins.go)
+4. Add a blank import in a per-plugin `internal/plugins/import_<name>.go` file (the scaffolder writes it; [`import_vm.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/import_vm.go) shows the tagged form, [`import_container.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/import_container.go) the unconditional form)
 5. **Phase 1:** embed `plugin.BasePlugin` (default phase and priority 50)
 6. **Phase 2:** implement `Phase() int { return plugin.PhaseEnrich }` and set `Priority()` relative to other Enrich plugins
 7. **Phase 3:** implement `Phase() int { return plugin.PhaseOptimize }`

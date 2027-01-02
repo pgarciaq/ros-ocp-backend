@@ -1,10 +1,14 @@
 package main
 
 import (
+	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,24 +36,17 @@ func TestPackageAndTypeName(t *testing.T) {
 	assert.Equal(t, "MachinesetPlugin", TypeName("machineset"))
 }
 
-func TestInsertBlankImportSorted(t *testing.T) {
+func TestGenerateImportFile(t *testing.T) {
 	t.Parallel()
-	in := `package plugins
-
-import (
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/container"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/gpu"
-)
-`
-	out, err := InsertBlankImport(in, "aaa")
-	require.NoError(t, err)
-	assert.Contains(t, out, `plugins/aaa"`)
-	// aaa before container
-	assert.Less(t, strings.Index(out, "plugins/aaa"), strings.Index(out, "plugins/container"))
-
-	out2, err := InsertBlankImport(out, "aaa")
-	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(out2, `plugins/aaa"`))
+	out := generateImportFile("foo-bar")
+	assert.Contains(t, out, "//go:build ros_plugin_foo_bar || !ros_plugins_minimal")
+	assert.Contains(t, out, `import _ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/foo-bar"`)
+	assert.Contains(t, out, "package plugins")
+	assert.NotContains(t, out, "MarkAggregatorLinked",
+		"only the unconditional container/namespace import files set the linkage flag")
+	if _, err := parser.ParseFile(token.NewFileSet(), "import_foo_bar.go", out, parser.ParseComments); err != nil {
+		t.Fatalf("generated import file does not parse: %v\n%s", err, out)
+	}
 }
 
 func TestGenerateDefaultTraits(t *testing.T) {
@@ -77,7 +74,7 @@ func TestGenerateExtraTraits(t *testing.T) {
 	src := generatePluginGo(o)
 	assert.Contains(t, src, "package foobar")
 	assert.Contains(t, src, "type FooBarPlugin struct")
-	assert.Contains(t, src, "return \"foo-bar\"")
+	assert.Contains(t, src, `return "foo-bar"`)
 	assert.Contains(t, src, "plugin.PhaseEnrich")
 	assert.Contains(t, src, "return 20")
 	assert.Contains(t, src, "func (p *FooBarPlugin) SupportedCSVTypes()")
@@ -87,123 +84,146 @@ func TestGenerateExtraTraits(t *testing.T) {
 
 func TestBuildPlanDryRunAndApply(t *testing.T) {
 	root := t.TempDir()
-	// Minimal fake repo
+	// Minimal fake repo: the aggregator directory and the catalog are the only
+	// pre-existing files the scaffolder needs.
 	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/redhatinsights/ros-ocp-backend\n"), 0o600))
 	pluginsDir := filepath.Join(root, "internal", "plugins")
 	require.NoError(t, os.MkdirAll(pluginsDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(pluginsDir, "plugins.go"), []byte(`package plugins
+	pluginDir := filepath.Join(root, "internal", "plugin")
+	require.NoError(t, os.MkdirAll(pluginDir, 0o750))
+	catalogPath := filepath.Join(pluginDir, "catalog.go")
+	require.NoError(t, os.WriteFile(catalogPath, []byte(`package plugin
 
-import (
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/container"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/vm"
-)
+// KnownPlugins is the build-time universe.
+var KnownPlugins = []string{
+	"container",
+	"vm",
+}
 `), 0o600))
 
 	plan, err := BuildPlan(root, "zzz-demo", "produce", 50, "")
 	require.NoError(t, err)
 	_, err = os.Stat(plan.PluginDir)
 	assert.True(t, os.IsNotExist(err))
+	assert.Equal(t, filepath.Join(pluginsDir, "import_zzz_demo.go"), plan.ImportPath)
+	assert.Contains(t, plan.ImportGo, "//go:build ros_plugin_zzz_demo || !ros_plugins_minimal")
+	assert.Contains(t, plan.ImportGo, `import _ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/zzz-demo"`)
+	assert.NotContains(t, plan.ImportGo, "MarkAggregatorLinked")
 	require.NoError(t, plan.Apply())
 	_, err = os.Stat(plan.PluginGoPath)
 	require.NoError(t, err)
 	_, err = os.Stat(plan.PluginTestPath)
 	require.NoError(t, err)
-
-	updated, err := os.ReadFile(plan.PluginsGoPath)
+	_, err = os.Stat(plan.ImportPath)
 	require.NoError(t, err)
-	assert.Contains(t, string(updated), `plugins/zzz-demo"`)
-	// sorted: container, vm, zzz-demo
-	s := string(updated)
-	assert.Less(t, strings.Index(s, "container"), strings.Index(s, "zzz-demo"))
+
+	s, err := readFile(catalogPath)
+	require.NoError(t, err)
+	assert.Contains(t, s, `"zzz-demo"`)
+	assert.Less(t, strings.Index(s, `"container"`), strings.Index(s, `"vm"`))
+	assert.Less(t, strings.Index(s, `"vm"`), strings.Index(s, `"zzz-demo"`))
+	assert.Contains(t, s, "// KnownPlugins is the build-time universe.",
+		"the catalog edit must preserve comments")
 
 	_, err = BuildPlan(root, "zzz-demo", "produce", 50, "")
 	assert.Error(t, err) // conflict
 }
 
-// #1082: the regex rebuild dropped every import in the registration block that
-// it did not recognise — a named import, a blank import from another module, a
-// differently indented line — while inserting the new one, so the build broke
-// or a plugin silently unregistered. The AST edit must keep all of them.
-func TestInsertBlankImport_PreservesUnrecognizedImports(t *testing.T) {
+func TestInsertKnownPlugin_SortedPreservesFile(t *testing.T) {
 	t.Parallel()
-	in := `package plugins
+	in := `// Package plugin docs.
+package plugin
 
-import (
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/container"
-	// keep this comment with the named import
-	astutil "example.com/other/thing"
-	_ "github.com/other/module/registration"
-	   _ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/vm"
-)
-`
-	out, err := InsertBlankImport(in, "kafka")
-	require.NoError(t, err)
-	for _, want := range []string{
-		`_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/container"`,
-		`astutil "example.com/other/thing"`,
-		`_ "github.com/other/module/registration"`,
-		`_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/vm"`,
-		`_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/kafka"`,
-		`// keep this comment with the named import`,
-	} {
-		assert.Contains(t, out, want, "the scaffold must not drop %q", want)
-	}
-	// The result must still be valid Go, not just a string that looks right.
-	if _, err := parser.ParseFile(token.NewFileSet(), "plugins.go", out, parser.ParseComments); err != nil {
-		t.Fatalf("scaffolded plugins.go does not parse: %v\n%s", err, out)
-	}
-	// The new plugin import joins the registration group in sorted position.
-	assert.Less(t, strings.Index(out, "plugins/container"), strings.Index(out, "plugins/kafka"))
-	assert.Less(t, strings.Index(out, "plugins/kafka"), strings.Index(out, "plugins/vm"))
+import "sort"
+
+// KnownPlugins is the build-time universe.
+var KnownPlugins = []string{
+	"container",
+	"vm",
 }
 
-// The real registration file survives an insertion with every import intact.
-func TestInsertBlankImport_RealRegistrationFile(t *testing.T) {
+var other = map[string]bool{"keep": true}
+
+func helper() { _ = sort.Strings }
+`
+	out, err := InsertKnownPlugin(in, "kafka")
+	require.NoError(t, err)
+	assert.Contains(t, out, "// KnownPlugins is the build-time universe.")
+	assert.Contains(t, out, `var other = map[string]bool{"keep": true}`)
+	assert.Contains(t, out, "func helper() { _ = sort.Strings }")
+	assert.Less(t, strings.Index(out, `"container"`), strings.Index(out, `"kafka"`))
+	assert.Less(t, strings.Index(out, `"kafka"`), strings.Index(out, `"vm"`))
+	if _, err := parser.ParseFile(token.NewFileSet(), "catalog.go", out, parser.ParseComments); err != nil {
+		t.Fatalf("catalog does not parse after insertion: %v\n%s", err, out)
+	}
+
+	dup, err := InsertKnownPlugin(out, "kafka")
+	assert.Error(t, err)
+	assert.Empty(t, dup)
+}
+
+func TestInsertKnownPlugin_OneLineLiteral(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join("..", "..", "internal", "plugins", "plugins.go")
+	out, err := InsertKnownPlugin(`package plugin
+
+var KnownPlugins = []string{"container", "vm"}
+`, "kafka")
+	require.NoError(t, err)
+	assert.Equal(t, `package plugin
+
+var KnownPlugins = []string{"container", "kafka", "vm"}
+`, out)
+
+	out, err = InsertKnownPlugin(`package plugin
+
+var KnownPlugins = []string{"container", "vm"}
+`, "zzz")
+	require.NoError(t, err)
+	assert.Equal(t, `package plugin
+
+var KnownPlugins = []string{"container", "vm", "zzz"}
+`, out)
+}
+
+func TestInsertKnownPlugin_RealCatalog(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join("..", "..", "internal", "plugin", "catalog.go")
 	content, err := readFile(path)
 	require.NoError(t, err)
 
-	out, err := InsertBlankImport(content, "zzz-probe")
+	out, err := InsertKnownPlugin(content, "zzz-probe")
 	require.NoError(t, err)
 
 	before, err := parser.ParseFile(token.NewFileSet(), path, content, parser.ParseComments)
 	require.NoError(t, err)
-	reread := func(src string) map[string]bool {
-		f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.ParseComments)
-		require.NoError(t, err)
-		have := map[string]bool{}
-		for _, imp := range f.Imports {
-			have[imp.Path.Value] = true
-		}
-		return have
-	}
-	after := reread(out)
-	for _, imp := range before.Imports {
-		assert.True(t, after[imp.Path.Value], "import %s was dropped by the scaffold", imp.Path.Value)
-	}
-	assert.Len(t, after, len(before.Imports)+1)
-	assert.True(t, after[`"github.com/redhatinsights/ros-ocp-backend/internal/plugins/zzz-probe"`])
-}
-
-// A single unparenthesized import is still a registration block once a second
-// plugin is added.
-func TestInsertBlankImport_SingleUnparenthesizedImport(t *testing.T) {
-	t.Parallel()
-	in := `package plugins
-
-import _ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/container"
-`
-	out, err := InsertBlankImport(in, "vm")
+	after, err := parser.ParseFile(token.NewFileSet(), path, out, parser.ParseComments)
 	require.NoError(t, err)
-	f, err := parser.ParseFile(token.NewFileSet(), "plugins.go", out, parser.ParseComments)
-	require.NoError(t, err, "result must parse:\n%s", out)
-	assert.Len(t, f.Imports, 2)
+	assert.Len(t, after.Imports, len(before.Imports))
+
+	// The real catalog is gofmt-formatted; the insertion must be too.
+	formatted, err := format.Source([]byte(out))
+	require.NoError(t, err)
+	assert.Equal(t, string(formatted), out, "catalog insertion must preserve gofmt layout")
+
+	values := knownPluginValues(t, out)
+	original := knownPluginValues(t, content)
+	assert.Len(t, values, len(original)+1)
+	assert.Contains(t, values, "zzz-probe")
+	assert.True(t, sort.StringsAreSorted(values), "KnownPlugins must stay sorted: %v", values)
+	for _, name := range original {
+		assert.Contains(t, values, name)
+	}
 }
 
-func TestInsertBlankImport_UnparsableContent(t *testing.T) {
+func TestInsertKnownPlugin_Errors(t *testing.T) {
 	t.Parallel()
-	_, err := InsertBlankImport("package plugins\n\nimport (\n", "vm")
+	_, err := InsertKnownPlugin("package plugin\n\nvar KnownPlugins = []string{\n", "vm")
+	assert.Error(t, err)
+
+	_, err = InsertKnownPlugin("package plugin\n\nvar Other = []string{\"vm\"}\n", "vm")
+	assert.Error(t, err)
+
+	_, err = InsertKnownPlugin("package plugin\n\nvar KnownPlugins = []string{\"vm\", 3}\n", "aaa")
 	assert.Error(t, err)
 }
 
@@ -225,4 +245,50 @@ func TestValidateName_RejectsGoKeywords(t *testing.T) {
 	for _, ok := range []string{"typewriter", "gopher", "ranger", "maptile"} {
 		assert.NoError(t, ValidateName(ok), "%q is a legal package name", ok)
 	}
+}
+
+// The generated import filename must not end in a suffix Go treats specially:
+// a _test file is test-only, and _<GOOS>/_<GOARCH> files are implicitly
+// build-constrained (review focus #5).
+func TestValidateImportFilename_RejectsSpecialFilenameSuffixes(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{
+		"test", "foo-test", "linux", "foo-linux", "foo-amd64", "foo-arm64",
+		"foo-386", "foo-wasip1", "foo-wasm", "foo-zos", "foo-ppc64le",
+	} {
+		assert.Error(t, validateImportFilename(bad), "%q must not generate a Go-special filename", bad)
+	}
+	for _, ok := range []string{
+		"foo-bar", "contest", "latest", "foo-testable", "linuxoid",
+		"linux-tools", "foo-amd64-tools", "armchair", "darwinian",
+	} {
+		assert.NoError(t, validateImportFilename(ok), "%q has a safe import filename", ok)
+	}
+}
+
+// The rejection belongs to the scaffold path: BuildPlan must fail before it
+// stats or writes anything, even when the repo root is empty.
+func TestBuildPlan_RejectsUnsafeImportFilename(t *testing.T) {
+	t.Parallel()
+	_, err := BuildPlan(t.TempDir(), "foo-linux", "produce", 50, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "import_foo_linux.go")
+}
+
+func knownPluginValues(t *testing.T, src string) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "catalog.go", src, parser.ParseComments)
+	require.NoError(t, err)
+	lit := knownPluginsLiteral(file)
+	require.NotNil(t, lit)
+	out := make([]string, 0, len(lit.Elts))
+	for _, elt := range lit.Elts {
+		bl, ok := elt.(*ast.BasicLit)
+		require.True(t, ok)
+		value, err := strconv.Unquote(bl.Value)
+		require.NoError(t, err)
+		out = append(out, value)
+	}
+	return out
 }

@@ -32,8 +32,9 @@
 //  1. Create a package under internal/plugins/<name>/
 //  2. Define a struct implementing [Plugin] + desired trait interfaces (embed [BasePlugin] for Phase 1 / priority 50)
 //  3. Call [Register] in init()
-//  4. Add your blank import to internal/plugins/plugins.go
-//  5. If implementing [TermProvider], choose appropriate default terms and MaxWindowDays
+//  4. Add internal/plugins/import_<name>.go with the blank import and its build constraint
+//  5. Add the name to KnownPlugins in internal/plugin/catalog.go (sorted)
+//  6. If implementing [TermProvider], choose appropriate default terms and MaxWindowDays
 //
 // # Runtime Configuration
 //

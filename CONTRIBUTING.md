@@ -489,11 +489,17 @@ make new-plugin NAME=myplugin
 
 This creates `internal/plugins/<name>/{plugin.go,plugin_test.go}` with live
 **Plugin** + **APIProvider** + **RetentionProvider** (other traits commented),
-appends a sorted blank import to `internal/plugins/plugins.go`, and prints a
-checklist. `NAME` must be a valid Go package identifier once hyphens are
-removed: lowercase, and not a Go keyword (`type`, `func`, `range`, … are
-rejected before anything is written). The scaffolder edits the registration
-block through `go/ast`, so imports it does not recognize are preserved. See [Local Development — Adding a plugin](docs-site/development.md)
+writes a per-plugin blank import to `internal/plugins/import_<name>.go`, inserts
+the name in sorted order into `KnownPlugins` (`internal/plugin/catalog.go`), and
+prints a checklist. The generated import file carries the
+`//go:build ros_plugin_<name> || !ros_plugins_minimal` constraint (underscored
+tag spelling), so full builds include it and `ros_plugins_minimal` builds
+include only the plugins whose tags are set. `NAME` must be a valid Go package
+identifier once hyphens are removed: lowercase, and not a Go keyword (`type`,
+`func`, `range`, … are rejected before anything is written). Names whose
+generated filename would end in `_test`, `_<GOOS>`, or `_<GOARCH>` are rejected
+too — Go would treat those files specially. The scaffolder locates the catalog
+entry through `go/ast`, so unrelated declarations are preserved. See [Local Development — Adding a plugin](docs-site/development.md)
 and issue [#410](https://github.com/pgarciaq/ros-ocp-backend/issues/410).
 
 Trait explanations: [Plugin Traits](docs-site/architecture/plugin-traits.md)
@@ -540,12 +546,21 @@ func init() {
 
 ### 3. Import the plugin (blank import)
 
-In `internal/plugins/plugins.go` (do **not** edit `internal/plugin/registry.go`
-for the plugin list):
+Add a per-plugin file `internal/plugins/import_myplugin.go` (do **not** edit
+`internal/plugin/registry.go` for the plugin list). The scaffolder writes this
+for you; the tagged form is:
 
 ```go
+//go:build ros_plugin_myplugin || !ros_plugins_minimal
+
+package plugins
+
 import _ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/myplugin"
 ```
+
+Also add the name to `KnownPlugins` in `internal/plugin/catalog.go` (the
+scaffolder does this in sorted order), so `ros_plugins_minimal` builds report it
+as known-but-not-compiled instead of silently accepting it.
 
 ### 4. Enable/disable via env var
 

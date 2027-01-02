@@ -388,7 +388,7 @@ Go model: extend [`internal/model/machineset_recommendation.go`](../../internal/
 #### Upsert cadence
 
 Run after `RecommendNodes` completes for a cluster (same batch as node recalc).
-Register plugin in [`internal/plugins/plugins.go`](../../internal/plugins/plugins.go)
+Register the plugin with a per-plugin blank import file `internal/plugins/import_<name>.go` (see [`import_vm.go`](../../internal/plugins/import_vm.go)) and add it to `KnownPlugins` in [`internal/plugin/catalog.go`](../../internal/plugin/catalog.go).
 Phase 3 Optimize group.
 
 ```sql

@@ -46,7 +46,7 @@ func init() {
 }
 ```
 
-Then add a blank import in [`internal/plugins/plugins.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/plugins.go).
+Then add a per-plugin blank import file `internal/plugins/import_<name>.go` (the scaffolder writes it) and add the name to `KnownPlugins` in `internal/plugin/catalog.go`. Full builds include the plugin; a `ros_plugins_minimal` build includes it only when its `ros_plugin_<name>` tag is set.
 
 ## Related Documentation
 

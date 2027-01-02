@@ -53,7 +53,7 @@ See [#410](https://github.com/pgarciaq/ros-ocp-backend/issues/410).
 - **`Enabled()`** — almost always `plugin.EnabledFor(p.Name())`. Do **not** copy the example’s always-`false` stub.
 - **`Phase()` / `Priority()`** — embed `BasePlugin` for produce/50, or override for enrich/optimize or earlier/later within a phase.
 
-Registration is a blank import in [`internal/plugins/plugins.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/plugins.go) whose `init()` calls `plugin.Register` — **not** editing `internal/plugin/registry.go`.
+Registration is a blank import in a per-plugin `internal/plugins/import_<name>.go` file (e.g. [`import_container.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/import_container.go)). The blank import loads the leaf plugin package, whose own `init()` calls `plugin.Register`; the aggregator file itself does not register anything — **not** editing `internal/plugin/registry.go`. The catalog of buildable names is `KnownPlugins` in `internal/plugin/catalog.go`.
 
 ## CSVIngestor
 

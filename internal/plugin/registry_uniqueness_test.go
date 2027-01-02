@@ -92,6 +92,14 @@ func TestUnknownPluginNames_noneWhenAllMatch(t *testing.T) {
 // The helper lives in TestMain rather than a test so the only standalone test
 // outcomes are the three cases below.
 func TestMain(m *testing.M) {
+	// The external plugin_test package imports the production aggregator for
+	// the import-file/catalog/registry consistency gate (#1239), whose init
+	// sets the linkage flag for this whole test binary. Registry-mechanics
+	// tests must start from the deterministic unlinked state; the subprocess
+	// modes and the tests that need registry-aware behavior call
+	// MarkAggregatorLinked explicitly.
+	aggregatorLinkedFlag = false
+
 	// #1239: the three-mode registry harness (registry_subprocess_test.go)
 	// re-executes this binary with a deterministic registry. It must dispatch
 	// before the legacy retired-name helper below, which keeps its original

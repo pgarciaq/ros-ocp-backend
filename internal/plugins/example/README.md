@@ -22,7 +22,7 @@ See [Local Development](../../docs-site/development.md#adding-a-plugin) and [#41
 1. Copy this directory to `internal/plugins/<yourname>/` (use a lowercase stable name; it must match `ROS_ENABLED_PLUGINS` / `ROS_DISABLED_PLUGINS` entries). Hyphenated ids are fine (`cluster-quota`); the Go package name must strip hyphens (`clusterquota`).
 2. Rename `ExamplePlugin`, update [`Name()`](plugin.go), and set [`Enabled()`](plugin.go) to `plugin.EnabledFor(p.Name())` (do **not** leave the always-`false` stub).
 3. Implement only the **trait interfaces** you need (see below). Real plugins typically define a struct with methods only for the traits they support — this template implements every trait as a compile-time check, which is intentional for the example only.
-4. Add a blank import in [`internal/plugins/plugins.go`](../plugins.go) so `init()` runs and calls `plugin.Register`. Do **not** edit `internal/plugin/registry.go` for the plugin list (that file owns registry helpers, not the list of plugins).
+4. Add a per-plugin blank import file `internal/plugins/import_<name>.go` so `init()` runs and calls `plugin.Register` (the scaffolder writes it, including the `ros_plugin_<name> || !ros_plugins_minimal` build constraint), and add the name to `KnownPlugins` in `internal/plugin/catalog.go`. Do **not** add `import_example.go` — the example stays out of production builds. Do **not** edit `internal/plugin/registry.go` for the plugin list (that file owns registry helpers, not the list of plugins).
 5. Ship SQL as numbered files under the repo root `migrations/` directory with a `-- plugin: <yourname>` header (no per-plugin migrate subtrees).
 
 ## Trait interfaces (`internal/plugin`)

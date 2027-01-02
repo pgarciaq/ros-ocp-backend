@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"go/ast"
-	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
@@ -15,103 +13,149 @@ import (
 
 const pluginImportPrefix = "github.com/redhatinsights/ros-ocp-backend/internal/plugins/"
 
-// InsertBlankImport adds a blank import for pluginDir into plugins.go content,
-// keeping the plugin imports sorted alphabetically by directory name. Idempotent.
-//
-// The registration block is edited through go/ast rather than by re-matching
-// its lines (#1082): the previous regex rebuilt the whole import block from the
-// lines it recognised, so a named import, a blank import from another module or
-// an oddly indented line inside that block was silently deleted while the new
-// one was added — breaking the build or unregistering a plugin.
-func InsertBlankImport(content, pluginDir string) (string, error) {
-	importPath := pluginImportPrefix + pluginDir
-
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "plugins.go", content, parser.ParseComments)
-	if err != nil {
-		return "", fmt.Errorf("parse plugins.go: %w", err)
-	}
-	for _, imp := range file.Imports {
-		if p, err := strconv.Unquote(imp.Path.Value); err == nil && p == importPath {
-			return content, nil
-		}
-	}
-
-	decl := pluginImportDecl(file)
-	if decl == nil {
-		return "", fmt.Errorf("no blank plugin imports found in plugins.go")
-	}
-
-	pluginIdx := make([]int, 0, len(decl.Specs))
-	for i, spec := range decl.Specs {
-		if isPluginBlankImport(spec) {
-			pluginIdx = append(pluginIdx, i)
-		}
-	}
-
-	insertAt := pluginIdx[len(pluginIdx)-1] + 1
-	for _, i := range pluginIdx {
-		if importSpecPath(decl.Specs[i]) > importPath {
-			insertAt = i
-			break
-		}
-	}
-	if decl.Lparen == token.NoPos {
-		// A single unparenthesized import cannot hold a second spec; force the
-		// block form the printer needs.
-		decl.Lparen = decl.Pos()
-	}
-	decl.Specs = append(decl.Specs, nil)
-	copy(decl.Specs[insertAt+1:], decl.Specs[insertAt:])
-	decl.Specs[insertAt] = &ast.ImportSpec{
-		Name: ast.NewIdent("_"),
-		Path: &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(importPath)},
-	}
-
-	var buf bytes.Buffer
-	if err := format.Node(&buf, fset, file); err != nil {
-		return "", fmt.Errorf("format plugins.go: %w", err)
-	}
-	return buf.String(), nil
+// importFileName returns the aggregator import file for a plugin id. Hyphens
+// become underscores because the same spelling is used in the build tag.
+func importFileName(name string) string {
+	return "import_" + strings.ReplaceAll(name, "-", "_") + ".go"
 }
 
-// pluginImportDecl returns the import declaration holding the plugin
-// registration blanks, or nil when the file has none.
-func pluginImportDecl(file *ast.File) *ast.GenDecl {
-	for _, d := range file.Decls {
-		decl, ok := d.(*ast.GenDecl)
-		if !ok || decl.Tok != token.IMPORT {
+// importTagName returns the build-tag spelling for a plugin id.
+func importTagName(name string) string {
+	return "ros_plugin_" + strings.ReplaceAll(name, "-", "_")
+}
+
+// generateImportFile returns the per-plugin aggregator file: one blank import
+// behind the compile-time tag. It deliberately does not call
+// MarkAggregatorLinked; the unconditional container/namespace files own that
+// flag for every build.
+func generateImportFile(name string) string {
+	return fmt.Sprintf(`//go:build %s || !ros_plugins_minimal
+
+package plugins
+
+import _ %q
+`, importTagName(name), pluginImportPrefix+name)
+}
+
+// InsertKnownPlugin adds name to the KnownPlugins composite literal in
+// catalog.go content, keeping the list sorted. The insertion point is located
+// through go/ast but applied to the original source text, so unrelated
+// declarations, comments, and formatting survive untouched. Duplicate names
+// are an error: a duplicate catalog entry would corrupt known/omitted
+// reporting.
+func InsertKnownPlugin(content, name string) (string, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "catalog.go", content, parser.ParseComments)
+	if err != nil {
+		return "", fmt.Errorf("parse catalog.go: %w", err)
+	}
+	lit := knownPluginsLiteral(file)
+	if lit == nil {
+		return "", fmt.Errorf("KnownPlugins literal not found in catalog.go")
+	}
+
+	insertAt := -1 // byte offset in content
+	insertText := ""
+	for _, elt := range lit.Elts {
+		bl, ok := elt.(*ast.BasicLit)
+		if !ok || bl.Kind != token.STRING {
+			return "", fmt.Errorf("KnownPlugins must contain only string literals")
+		}
+		value, err := strconv.Unquote(bl.Value)
+		if err != nil {
+			return "", fmt.Errorf("KnownPlugins contains invalid string literal %s: %w", bl.Value, err)
+		}
+		if value == name {
+			return "", fmt.Errorf("plugin %q is already in KnownPlugins", name)
+		}
+		if insertAt == -1 && value > name {
+			offset := fset.Position(bl.Pos()).Offset
+			insertAt, insertText = insertionBefore(content, offset, bl.Value, name)
+		}
+	}
+	if insertAt == -1 {
+		offset := fset.Position(lit.Rbrace).Offset
+		insertAt, insertText = insertionAtEnd(content, lit, fset, offset, name)
+	}
+	if insertAt < 0 || insertAt > len(content) {
+		return "", fmt.Errorf("cannot locate KnownPlugins insertion point")
+	}
+	return content[:insertAt] + insertText + content[insertAt:], nil
+}
+
+// knownPluginsLiteral finds the []string literal assigned to KnownPlugins.
+func knownPluginsLiteral(file *ast.File) *ast.CompositeLit {
+	var out *ast.CompositeLit
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
 			continue
 		}
-		for _, spec := range decl.Specs {
-			if isPluginBlankImport(spec) {
-				return decl
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, ident := range vs.Names {
+				if ident.Name != "KnownPlugins" || i >= len(vs.Values) {
+					continue
+				}
+				if lit, ok := vs.Values[i].(*ast.CompositeLit); ok {
+					out = lit
+				}
 			}
 		}
 	}
-	return nil
+	return out
 }
 
-func isPluginBlankImport(spec ast.Spec) bool {
-	is, ok := spec.(*ast.ImportSpec)
-	if !ok || is.Name == nil || is.Name.Name != "_" {
-		return false
+// insertionBefore places name on its own line before an element that starts a
+// line; otherwise it inserts inline. Line insertion keeps the repo's one-name-
+// per-line catalog shape; inline insertion keeps unusual but valid literals
+// parseable.
+func insertionBefore(content string, offset int, existingLiteral, name string) (int, string) {
+	lineStart := strings.LastIndex(content[:offset], "\n") + 1
+	lineEnd := len(content)
+	if next := strings.IndexByte(content[offset:], '\n'); next >= 0 {
+		lineEnd = offset + next
 	}
-	return strings.HasPrefix(importSpecPath(is), pluginImportPrefix)
+	quoted := strconv.Quote(name)
+	if strings.TrimSpace(content[lineStart:offset]) == "" {
+		rest := strings.TrimSpace(content[offset:lineEnd])
+		if rest == existingLiteral || rest == existingLiteral+"," {
+			indent := content[lineStart:offset]
+			return lineStart, indent + quoted + ",\n"
+		}
+	}
+	return offset, quoted + ", "
 }
 
-// importSpecPath returns the unquoted import path, or "" when it cannot be read
-// (the parser already rejects that, so it only guards the sort comparator).
-func importSpecPath(spec ast.Spec) string {
-	is, ok := spec.(*ast.ImportSpec)
-	if !ok || is.Path == nil {
-		return ""
+// insertionAtEnd appends name before the closing brace, preserving the
+// literal's line style.
+func insertionAtEnd(content string, lit *ast.CompositeLit, fset *token.FileSet, offset int, name string) (int, string) {
+	lineStart := strings.LastIndex(content[:offset], "\n") + 1
+	quoted := strconv.Quote(name)
+
+	if strings.TrimSpace(content[lineStart:offset]) == "" {
+		indent := "\t"
+		if n := len(lit.Elts); n > 0 {
+			last := lit.Elts[n-1]
+			lastOffset := fset.Position(last.Pos()).Offset
+			lastLineStart := strings.LastIndex(content[:lastOffset], "\n") + 1
+			indent = content[lastLineStart:lastOffset]
+		}
+		return lineStart, indent + quoted + ",\n"
 	}
-	p, err := strconv.Unquote(is.Path.Value)
-	if err != nil {
-		return ""
+
+	before := strings.TrimRight(content[:offset], " \t")
+	switch {
+	case strings.HasSuffix(before, "{"):
+		return offset, quoted
+	case strings.HasSuffix(before, ","):
+		return offset, quoted + ", "
+	default:
+		return offset, ", " + quoted
 	}
-	return p
 }
 
 func readFile(path string) (string, error) {

@@ -1,6 +1,7 @@
 // Command newplugin scaffolds a production recommendation plugin under
-// internal/plugins/<name>/, wires a blank import in internal/plugins/plugins.go,
-// and prints a post-scaffold checklist.
+// internal/plugins/<name>/, writes its tagged blank import file
+// (internal/plugins/import_<name>.go), adds the name to KnownPlugins in
+// internal/plugin/catalog.go, and prints a post-scaffold checklist.
 //
 // Usage:
 //

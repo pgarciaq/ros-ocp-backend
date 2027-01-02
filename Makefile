@@ -322,16 +322,26 @@ docs-pdf-install: docs-install ## Install pinned PDF book dependencies (WeasyPri
 	 command -v chromium >/dev/null 2>&1 || \
 		echo "NOTE: install Chrome/Chromium for mmdc (or set DOCS_PDF_CHROME)"
 
+# #1239: cmd/docsgen links the internal/plugins aggregator, so a tag-bearing
+# GOFLAGS would silently render a partial plugin matrix. Every docs target that
+# reads the registry (the generator and the five guards) fails closed instead.
+# The helper reads `go env GOFLAGS` because make's $(GOFLAGS) misses --tags
+# forms, quoting, and settings persisted with `go env -w`.
+DOCS_GOFLAGS_GUARD = @./scripts/check-docs-goflags.sh
+
 .PHONY: docs-pdf-nav-check
 docs-pdf-nav-check: ## Verify every mkdocs.yml nav page exists and every section has a PDF slug (#383)
+	$(DOCS_GOFLAGS_GUARD)
 	python3 scripts/docs_pdf_nav.py verify
 
 .PHONY: docs-generate
 docs-generate: ## Assemble docs-site/contributing.md and changelog.md from their repo-root sources (optional gomarkdoc via DOC_GENERATE_GOMARKDOC=1)
+	$(DOCS_GOFLAGS_GUARD)
 	./scripts/generate-docs.sh
 
 .PHONY: docs-check-generated
 docs-check-generated: ## Verify the generator does not overwrite committed docs-site pages, and Known Limitations is still the real page (#777)
+	$(DOCS_GOFLAGS_GUARD)
 	go run ./cmd/docsgen -check
 	./scripts/check-generated-docs.sh
 
@@ -340,15 +350,18 @@ docs-check-rendered: ## Verify the built Known Limitations page still carries th
 	./scripts/check-generated-docs.sh --site-dir _site
 
 .PHONY: docs-drift
-docs-drift: ## Lightweight Class A docs footgun checks (tags default, plugins.go, Last verified)
+docs-drift: ## Lightweight Class A docs footgun checks (tags default, plugin import files, Last verified)
+	$(DOCS_GOFLAGS_GUARD)
 	./scripts/check-docs-drift.sh
 
 .PHONY: docs-sync-check
 docs-sync-check: ## List known docs/ ↔ docs-site parallel pairs (DIFF expected for links/depth)
+	$(DOCS_GOFLAGS_GUARD)
 	./scripts/check-docs-sync.sh
 
 .PHONY: docs-lint
 docs-lint: ## Docs-site link/anchor/Class A/table-structure lint
+	$(DOCS_GOFLAGS_GUARD)
 	./scripts/check-docs-lint.sh
 
 .PHONY: docs-lint-soft

@@ -25,7 +25,7 @@ Do not debug `unauthorized_client` or hunt client secrets for API calls.
 
 | Need | Read |
 |------|------|
-| Which production plugins exist | `internal/plugins/plugins.go` (blank imports; example plugin is excluded on purpose) |
+| Which production plugins exist | `internal/plugins/import_*.go` blank imports (one per plugin) + `KnownPlugins` in `internal/plugin/catalog.go`; example plugin is excluded on purpose |
 | HTTP routes | `internal/api` server wiring |
 | Plugin design | `docs-site/architecture/plugin-architecture.md` |
 | List/pagination helpers | `internal/api` listoptions |

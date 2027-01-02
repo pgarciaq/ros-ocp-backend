@@ -357,6 +357,8 @@ func checklist(o Options) string {
 	b.WriteString("  3. Add migrations under migrations/ with `-- plugin: " + o.Name + "` when you own tables.\n")
 	b.WriteString("  4. Document HTTP routes in openapi.json with x-plugin-required: " + strconv.Quote(o.Name) + ".\n")
 	b.WriteString("  5. Enable locally: ROS_ENABLED_PLUGINS=...," + o.Name + "\n")
+	b.WriteString("     " + importFileName(o.Name) + " compiles it into full builds; for a\n")
+	b.WriteString("     ros_plugins_minimal build, add -tags " + importTagName(o.Name) + ".\n")
 	b.WriteString("  6. Add docs-site/plugin-reference/" + o.Name + ".md and mkdocs.yml nav when ready.\n")
 	b.WriteString("  7. IQE / UI follow-ups as needed for the new recommendation type.\n")
 	b.WriteString("\nTrait reference: https://pgarciaq.github.io/ros-ocp-backend/plugin-reference/traits/\n")

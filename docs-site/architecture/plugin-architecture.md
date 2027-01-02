@@ -244,21 +244,18 @@ Env semantics (**[`EnabledFor`](https://github.com/pgarciaq/ros-ocp-backend/blob
 
 - **Ordering** — [`Enabled()`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) returns plugins sorted by **execution phase** (1→2→3), then **priority** ascending within a phase, then **name** ascending for ties. Registration order and `ROS_ENABLED_PLUGINS` list order do not affect execution. See **[`plugin-phases.md`](plugin-phases.md)** (priority table and examples). [`ExecuteInPhases`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/phases.go) runs callbacks with barriers between phases; retention sweeps and [`ByTrait`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/registry.go) use this ordering.
 
-**Blank imports:** [`cmd/start.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/cmd/start.go) imports **`_ ".../internal/plugins"`**, which loads **[`internal/plugins/plugins.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/plugins.go)** — that file aggregates **`init()`** registration via blank imports of each plugin package:
+**Blank imports:** [`cmd/start.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/cmd/start.go) imports **`_ ".../internal/plugins"`**, the aggregator package. It has one `import_<name>.go` file per production plugin; `container` and `namespace` are unconditional and therefore always compiled, including in minimal builds, and the other eight carry a `//go:build ros_plugin_<name> || !ros_plugins_minimal` constraint, so a minimal build compiles that fixed pair plus only the plugins among the other eight whose tags are set:
 
 ```go
-import (
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/cluster-quota"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/container"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/gpu"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/namespace"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/node"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/pvc"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/quota"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/snapshot"
-	_ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/vm"
-)
+// internal/plugins/import_vm.go
+//go:build ros_plugin_vm || !ros_plugins_minimal
+
+package plugins
+
+import _ "github.com/redhatinsights/ros-ocp-backend/internal/plugins/vm"
 ```
+
+The two unconditional files also call `plugin.MarkAggregatorLinked()`; that flag is what turns on compiled-presence behavior (`EnabledFor` for known-but-omitted plugins, and the allowlist fatal that points operators at `rosocp plugins`). The buildable universe is `KnownPlugins` in [`internal/plugin/catalog.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugin/catalog.go).
 
 (The `example` plugin is intentionally **not** blank-imported here — it is an authoring template with `Enabled()` always false, imported explicitly only in tests.)
 
@@ -485,10 +482,13 @@ Plugins implementing **`TermProvider`** declare their domain-specific default re
 ## 10. Adding a new plugin (example: OpenShift Virtualization VMs)
 
 **Preferred:** `make new-plugin NAME=vm` (or `go run ./cmd/newplugin -name vm`) to scaffold
-`plugin.go` / `plugin_test.go` and a sorted blank import in `internal/plugins/plugins.go`.
-`NAME` must be a valid Go package identifier once hyphens are removed (lowercase, not a
-Go keyword such as `type`); the registration block is edited through `go/ast`, so imports
-the scaffolder does not recognize survive the run.
+`plugin.go` / `plugin_test.go`, write the per-plugin blank import file
+`internal/plugins/import_vm.go`, and insert `vm` into `KnownPlugins`
+(`internal/plugin/catalog.go`) in sorted order. `NAME` must be a valid Go package
+identifier once hyphens are removed (lowercase, not a Go keyword such as `type`);
+names whose generated filename would end in `_test`, `_<GOOS>`, or `_<GOARCH>`
+are rejected because Go would treat those files specially. The catalog edit is
+located through `go/ast`, so unrelated declarations survive the run.
 See [Local Development](../development.md#adding-a-plugin).
 
 Manual outline:
@@ -502,7 +502,7 @@ Manual outline:
    - **`MigrationProvider`** is reserved (DDL stays under central `migrations/` with `-- plugin:` headers).
    - **`TermProvider`** (optional) if recommendations are parameterized by configurable time windows. Implement `DefaultTerms()` (3 terms) and `MaxWindowDays()`. See [`internal/plugins/example/plugin.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/example/plugin.go) for a template.
 4. **Add SQL** as the next sequential migration(s) under the central **`migrations/`** directory with a **`-- plugin: vm`** (or matching name) header comment—no **`internal/plugins/vm/migrations/`** subtree.
-5. **Blank-import** `_ ".../internal/plugins/vm"` from [`internal/plugins/plugins.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/plugins.go) (not `registry.go`).
+5. **Blank-import** `_ ".../internal/plugins/vm"` from a per-plugin [`internal/plugins/import_vm.go`](https://github.com/pgarciaq/ros-ocp-backend/blob/{{ git_branch }}/internal/plugins/import_vm.go) (generated by the scaffolder, not `registry.go`), and add the name to `KnownPlugins` in `internal/plugin/catalog.go`.
 6. **Update operator / ingest documentation** so the correct files arrive on Kafka when the plugin is enabled.
 
 No edits to `server.go`’s route list should be required beyond the generic registrar loop for **`APIProvider`** surfaces.

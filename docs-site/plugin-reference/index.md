@@ -10,8 +10,10 @@ and committed to git. Edit them directly — do **not** expect `make docs-build`
 regenerate them from Go source. The exception is a marked `docsgen` region — the
 [trait matrix](#trait-matrix) below and each plugin page's notification-code table — which
 `cmd/docsgen` renders from the plugin registry and the notification catalog
-(`make docs-generate`). A plugin added to `internal/plugins/plugins.go` appears in both
-without a hand edit; a code added to a plugin's `filter[plugin]` set appears in its table.
+(`make docs-generate`). A plugin added through a new
+`internal/plugins/import_<name>.go` blank import and listed in `KnownPlugins`
+appears in both without a hand edit; a code added to a plugin's `filter[plugin]`
+set appears in its table.
 
 For product behavior (capabilities, algorithms, configuration), prefer:
 
