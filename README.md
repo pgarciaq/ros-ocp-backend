@@ -15,7 +15,15 @@ There is no external recommendation-engine mode.
 
 ## Plugins
 
-ros-ocp-backend uses a plugin architecture for recommendation domains. Plugins are enabled/disabled via environment variables (see [`internal/plugin/registry.go`](internal/plugin/registry.go)).
+ros-ocp-backend uses a plugin architecture for recommendation domains. The
+production catalog is the per-plugin `internal/plugins/import_*.go` blank
+imports plus `KnownPlugins` in `internal/plugin/catalog.go`; for a built binary,
+`rosocp plugins` is authoritative (`compiled_in` / `unavailable`). Runtime
+enablement is via environment variables (see
+[`internal/plugin/registry.go`](internal/plugin/registry.go)); reduced build
+sets are selected at compile time with `make build PLUGINS=...` or
+`PLUGIN_TAGS=...` (see the
+[configuration reference](docs-site/configuration.md#build-time-plugin-sets-compile-time-enablement)).
 
 **Add a plugin:** `make new-plugin NAME=...` (see [`cmd/newplugin`](cmd/newplugin), [CONTRIBUTING](CONTRIBUTING.md#developing-a-new-plugin), [Local Development](https://pgarciaq.github.io/ros-ocp-backend/development/#adding-a-plugin)).
 

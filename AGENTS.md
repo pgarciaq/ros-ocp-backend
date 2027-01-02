@@ -25,12 +25,14 @@ Do not debug `unauthorized_client` or hunt client secrets for API calls.
 
 | Need | Read |
 |------|------|
-| Which production plugins exist | `internal/plugins/import_*.go` blank imports (one per plugin) + `KnownPlugins` in `internal/plugin/catalog.go`; example plugin is excluded on purpose |
+| Which production plugins exist / are in a binary | `internal/plugins/import_*.go` blank imports (one per plugin) + `KnownPlugins` in `internal/plugin/catalog.go`; `rosocp plugins` reports a built binary's `compiled_in` / `unavailable` sets; example plugin is excluded on purpose |
 | HTTP routes | `internal/api` server wiring |
 | Plugin design | `docs-site/architecture/plugin-architecture.md` |
 | List/pagination helpers | `internal/api` listoptions |
 | Business hours product contract | `docs-site/features/business-hours.md` and `docs/adr/` (ADR-0036). One line: dual **digests**, all-hours **persisted recs**, Peak hours is GET-time **detail** nest. Do not restate the matrix here. |
 | Public docs contracts | `docs-site/` (not `README.md`, not registry error strings) |
+
+**Incremental-only plugin sets (#1239).** Build sets and env sets only ever **gain** plugins. Rollback and disaster-recovery restore require a **compatible build AND env set** — either can shrink effective membership (an older/smaller image or a narrower allowlist). Decremental support (orphan adoption) is [#1260](https://github.com/pgarciaq/ros-ocp-backend/issues/1260), deferred, not part of #1239. Build interface: `make build PLUGINS=...` / `PLUGIN_TAGS=` and the Dockerfile `PLUGIN_TAGS` arg; a per-plugin tag without the `ros_plugins_minimal` base builds the whole catalog. The Makefile docs targets reject a tag-bearing `GOFLAGS` because `cmd/docsgen` would otherwise render a partial matrix.
 
 **GitHub issues.** Never overwrite the issue body. Put lock/implementation notes in comments. Do not file grab-bag issues. The one exception: on explicit owner instruction, a body may be narrowed when its content moves to a linked issue (e.g. a split) — record the move in the body and a comment so history stays traceable.
 **Completion reports (lesson from the #735–#737 audit, 2026-11-01).** When closing an implemented issue, the properly-implement-feature completion-report table posts **with** the close — a bare commit-reference close is not the report, and the per-issue cadence does not waive it. In the table, distinguish **verified from asserted**: any claim without a command's output, a file read, or a live observation behind it is labeled "asserted, not verified" with the next verification step named. The audit found both failure modes live: three closes without tables, and one CI claim ("runs on merge requests") that survived review until the owner questioned it — verification turned out to be a two-minute clone of the CI include's source.

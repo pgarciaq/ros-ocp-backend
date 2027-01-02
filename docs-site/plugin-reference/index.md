@@ -1,6 +1,6 @@
 # Plugin Reference
 
-> **Last verified:** 2027-01-01
+> **Last verified:** 2027-01-02
 
 This section documents each recommendation plugin: endpoints, settings, savings behavior,
 and links to feature docs.
@@ -63,6 +63,70 @@ internal/plugins/
 ├── vm/                   ← OpenShift Virtualization VM right-sizing
 └── example/              ← Authoring template for new plugins
 ```
+
+## Build-time plugin sets (compile-time enablement)
+
+Runtime enablement selects from the plugins **compiled into the binary**. The
+default is the full set: an untagged `go build`, `make build`, or an image built
+without a `PLUGIN_TAGS` build arg links every production plugin and behaves
+exactly as before. A reduced build physically omits plugins; it does not merely
+disable them.
+
+- **Makefile syntax:** `make build PLUGINS=vm,gpu` builds the always-present
+  `container` + `namespace` pair plus `vm` and `gpu`. `PLUGINS=` takes registry
+  names (comma or space separated), is validated by
+  `scripts/expected_plugin_set.sh`, and fails on an unknown name before the
+  compiler runs. `make plugin-tags PLUGINS=cluster-quota,vm` prints the resolved
+  tags. `PLUGIN_TAGS=` is the raw-tag alternative
+  (`make build PLUGIN_TAGS="ros_plugins_minimal ros_plugin_vm"`); set only one
+  of `PLUGINS=` / `PLUGIN_TAGS=`.
+- **Image builds:** the Dockerfile takes the raw tags as
+  `--build-arg PLUGIN_TAGS="ros_plugins_minimal ros_plugin_vm"`; an empty or
+  absent arg is the full build. `make docker-build PLUGINS=vm,gpu` resolves names
+  the same way as `make build`.
+- **Design point 6 — a per-plugin tag alone builds everything.** Every
+  conditional import file is
+  `//go:build ros_plugin_<name> || !ros_plugins_minimal`. Without the
+  `ros_plugins_minimal` base, `!ros_plugins_minimal` is true for every file, so
+  `go build -tags ros_plugin_vm` compiles the whole catalog. Reduced sets must
+  always be `ros_plugins_minimal` **plus** additions; `PLUGINS=` emits that
+  shape for you.
+- **Inspect a binary:** `rosocp plugins` prints
+  `{"compiled_in":[...],"unavailable":[...]}` — sorted arrays, `[]` when empty —
+  without a database and without `Boot`/`Init`, so it works under the same
+  environment whose startup fatal points at it. Startup also logs
+  `Plugin registry: compiled_in_plugins: [...]`.
+- **Known-but-omitted is fatal.** If `ROS_ENABLED_PLUGINS` names a catalog
+  plugin that is not compiled into the binary, startup refuses before any DB
+  access, names every omitted plugin, and points at `rosocp plugins`. An unknown
+  name (a typo) is not this fatal; it follows the existing unknown-name handling
+  above, and a compiled-out name in `ROS_DISABLED_PLUGINS` is benign. Full
+  builds never take this path.
+- **Fallback writers are gated by compiled presence.** The core per-file
+  fallback writers for `pvc`, `snapshot`, `cluster-quota`, and `vm` do not run
+  when their plugin is compiled out. The gate is registration presence, not env
+  enablement: in a full build every plugin is registered, so env-disabling one
+  leaves its previous fallback behavior unchanged; a minimal build stops those
+  writes, so dormant tables stay bounded by the normal retention sweep. The
+  exception is HCP: its SLO and HCP-capacity fallback writers stay alive unconditionally
+  because core sweeps their tables (#1240 ruling 3), so omitting `hcp` is not a
+  feature-wide exclusion of HCP payload ingest.
+- **Incremental-only policy.** Build sets and env sets only ever **gain**
+  plugins. Rollback and disaster-recovery restore require a **compatible build
+  AND env set**: either can shrink effective membership (an older/smaller image
+  or a narrower allowlist). Data written before a shrink is not adopted or
+  migrated; it ages out under the normal retention policy (a bounded
+  `ROS_RETENTION_MONTHS` backlog), and the omitted plugin's own tables stop
+  receiving new rows outside the HCP fallback exception above. Decremental
+  support (orphan adoption) is tracked in
+  [#1260](https://github.com/pgarciaq/ros-ocp-backend/issues/1260), not here.
+- **Docs builds reject tagged `GOFLAGS`.** `make docs-generate`,
+  `make docs-lint`, `make docs-drift`, `make docs-sync-check`,
+  `make docs-check-generated`, and `make docs-pdf-nav-check` fail closed when
+  the effective `GOFLAGS` (from the environment or `go env -w`) carries
+  `-tags`/`--tags`: `cmd/docsgen` links the aggregator and would otherwise
+  render a partial plugin matrix. Unset `GOFLAGS` or remove the tag flag for
+  docs work.
 
 ## Trait Matrix
 

@@ -8,6 +8,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Compile-time plugin build sets, inspection, and incremental-only
+  enablement ([#1239](https://github.com/pgarciaq/ros-ocp-backend/issues/1239)):**
+  the aggregator is now one import file per plugin
+  (`ros_plugin_<name> || !ros_plugins_minimal`). `make build PLUGINS=vm,gpu`,
+  `PLUGIN_TAGS=`, and the Dockerfile `PLUGIN_TAGS` build arg select a reduced
+  set in which excluded plugins are physically absent; `container` and
+  `namespace` are always compiled in. A per-plugin tag without the
+  `ros_plugins_minimal` base builds the full catalog (design point 6), so
+  reduced sets must always pair the base with additions — `PLUGINS=` does that
+  for you. Untagged builds, `make test`, and images built without the arg remain
+  full builds and are non-breaking. New `rosocp plugins` prints
+  `{"compiled_in":[...],"unavailable":[...]}` without a database (and startup
+  logs `compiled_in_plugins`). An allowlist naming a known-but-omitted plugin is
+  fatal before DB access and points at `rosocp plugins`; typos still warn and a
+  compiled-out denylist entry is benign. Per-file core fallback writers for
+  `pvc`, `snapshot`, `cluster-quota`, and `vm` are now suppressed when their
+  plugin is compiled out (full builds are unchanged even when env-disabled); the
+  HCP fallbacks stay unconditional per #1240. Enablement is incremental-only: build
+  and env sets only ever gain plugins; rollback/DR restore require a compatible
+  build AND env set; decremental support is
+  [#1260](https://github.com/pgarciaq/ros-ocp-backend/issues/1260). Docs targets
+  reject a tag-bearing `GOFLAGS` so `cmd/docsgen` cannot emit a partial matrix.
+  The fork's lab-image publish workflow now builds, verifies, and pushes each
+  arch separately, then assembles the multi-arch manifest from verified
+  digests; this verify-then-push redesign drops Buildx's default provenance
+  attestation for those dev-only lab images (accepted), while Konflux/SaaS
+  attestation is unaffected.
+
 - **Quota used presence preserves `omitted`, `null`, and observed zero
   ([#1233](https://github.com/pgarciaq/ros-ocp-backend/issues/1233)):**
   namespace ResourceQuota and ClusterResourceQuota reads, reprojection, grouping,
