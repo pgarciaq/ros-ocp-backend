@@ -9,6 +9,7 @@ on:
       - 'migrations/**'
       - 'CONTRIBUTING.md'
       - 'scripts/check-docs-drift.sh'
+      - 'scripts/plugin-imports/**'
       - 'scripts/check-docs-sync.sh'
       - 'scripts/docs-sync-pairs.txt'
       - '.github/workflows/docs-drift.yml'
@@ -20,6 +21,7 @@ on:
       - 'migrations/**'
       - 'CONTRIBUTING.md'
       - 'scripts/check-docs-drift.sh'
+      - 'scripts/plugin-imports/**'
       - 'scripts/check-docs-sync.sh'
       - 'scripts/docs-sync-pairs.txt'
       - '.github/workflows/docs-drift.yml'
@@ -38,8 +40,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install ripgrep
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
+      # The drift guard parses the aggregator import files with go/parser,
+      # so it needs the toolchain pinned by go.mod (no ripgrep dependency).
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
 
       - name: Check docs drift footguns
         run: ./scripts/check-docs-drift.sh
