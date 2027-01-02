@@ -34,12 +34,51 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/librobne/topology"
 )
 
+// coreFallbackOwner maps a payload type to the plugin whose compiled-in
+// registration owns its legacy per-file fallback writer. Container, namespace,
+// SLO, apitax, nodepool and HCP-capacity are deliberately absent: they are
+// either always compiled in or have no build-set plugin gate. The HCP
+// capacity fallback in particular stays unconditional (#1240 ruling 3).
+func coreFallbackOwner(csvType types.PayloadType) string {
+	switch csvType {
+	case types.PayloadTypeStorage:
+		return "pvc"
+	case types.PayloadTypeSnapshot:
+		return "snapshot"
+	case types.PayloadTypeClusterQuota:
+		return "cluster-quota"
+	case types.PayloadTypeVM, types.PayloadTypeVMGPU, types.PayloadTypeVMPVC:
+		return "vm"
+	default:
+		return ""
+	}
+}
+
+// compiledOutCoreFallback reports the owning plugin when a per-file fallback
+// must be suppressed because its plugin is physically absent from this build.
+// It consults CompiledIn, never EnabledFor: env-disabling a plugin in a full
+// build must leave the legacy fallback byte-identical.
+func compiledOutCoreFallback(csvType types.PayloadType) (string, bool) {
+	owner := coreFallbackOwner(csvType)
+	return owner, owner != "" && !plugin.CompiledIn(owner)
+}
+
 // ingestCSVFromURL downloads a report payload and runs native plugin ingest or a fallback handler.
 func ingestCSVFromURL(
 	ctx context.Context,
 	fileURL, orgID, clusterUUID, csvType string,
 	fallback func(context.Context, *pgxpool.Pool, io.Reader, string, string) error,
 ) error {
+	// Defense in depth for callers that reach a legacy fallback directly:
+	// processNativeFile applies the same compiled-presence gate before it
+	// starts per-file I/O. Keep the writer itself safe as well, so a future
+	// call path cannot resurrect a compiled-out domain.
+	if owner, skip := compiledOutCoreFallback(types.PayloadType(csvType)); skip {
+		logging.ForOrg(orgID, clusterUUID).Warnf(
+			"skipping %s fallback: %s plugin is not compiled into this build", csvType, owner)
+		return nil
+	}
+
 	var body io.ReadCloser
 	if err := metrics.ObservePhase(metrics.PhaseDownload, func() error {
 		var err error

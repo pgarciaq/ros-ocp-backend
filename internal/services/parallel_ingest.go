@@ -849,6 +849,25 @@ func processNativeFile(
 		return nil, false
 	}
 
+	// #1239 owner fallback-writer ruling: when a plugin is compiled out, its
+	// legacy per-file fallback must not keep writing a domain the build does
+	// not contain. This gate is registration-presence based, NOT EnabledFor:
+	// a full build with the plugin env-disabled still takes the fallback and
+	// writes exactly as before. The shared owner map lives beside the
+	// fallback implementations in report_processor.go. VM keeps its existing
+	// EnabledFor gate in the switch below (which already covers compiled-out
+	// builds); the writer-level map still includes VM for direct callers.
+	if csvType != types.PayloadTypeVM && csvType != types.PayloadTypeVMGPU &&
+		csvType != types.PayloadTypeVMPVC {
+		if fallbackOwner, skip := compiledOutCoreFallback(csvType); skip {
+			log.Warnf("skipping %s file %s: %s plugin is not compiled into this build (marking done)",
+				reportType, filename, fallbackOwner)
+			markFileProcessing(ctx, pool, log, kafkaMsg, filename, reportType)
+			markFileDone(ctx, pool, log, manifestID, filename)
+			return nil, false
+		}
+	}
+
 	switch csvType {
 	case types.PayloadTypeContainer:
 		markFileProcessing(ctx, pool, log, kafkaMsg, filename, reportType)

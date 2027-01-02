@@ -9,7 +9,11 @@ ENV GOTOOLCHAIN=auto
 # (librdkafka). CGO_ENABLED=1 is required. Downstream FIPS builds also use
 # CGO=1 (golang-fips → OpenSSL). Do not set CGO_ENABLED=0 here; that flag is
 # only valid for the robne CLI (Makefile `robne` target).
-RUN CGO_ENABLED=1 go build -ldflags="-s -w" -o rosocp rosocp.go && \
+# #1239: empty PLUGIN_TAGS is the full build. A tag set must come from the
+# shared expected-set helper (scripts/expected_plugin_set.sh) so the image,
+# CI, and Makefile agree on what is compiled in.
+ARG PLUGIN_TAGS=""
+RUN CGO_ENABLED=1 go build -ldflags="-s -w" -tags "${PLUGIN_TAGS}" -o rosocp rosocp.go && \
     echo "$(go version)" > go_version_details
 
 FROM registry.access.redhat.com/ubi10/ubi-minimal:latest

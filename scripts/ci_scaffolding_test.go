@@ -352,6 +352,54 @@ func TestImageWorkflowsAgreeOnWhatChangesTheImage(t *testing.T) {
 		"the smoke workflow triggers on different paths for push and pull_request (#1138)")
 }
 
+type workflowDispatchInput struct {
+	Description string `yaml:"description"`
+	Required    bool   `yaml:"required"`
+	Default     any    `yaml:"default"`
+	Type        string `yaml:"type"`
+}
+
+// workflowDispatchInputs returns the manually dispatchable inputs of a
+// workflow. Both image workflows must expose the same build-set interface:
+// a smoke run that cannot select plugin_tags while publish can would test a
+// different artifact from the one it is meant to protect.
+func workflowDispatchInputs(t *testing.T, path string) map[string]workflowDispatchInput {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(path))
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &doc), "parse %s", path)
+
+	on, ok := doc["on"].(map[string]any)
+	require.True(t, ok, "%s must declare triggers under `on`", path)
+	dispatch, ok := on["workflow_dispatch"].(map[string]any)
+	require.True(t, ok, "%s must declare a workflow_dispatch trigger", path)
+	inputs, ok := dispatch["inputs"].(map[string]any)
+	require.True(t, ok, "%s must declare workflow_dispatch inputs", path)
+
+	out := make(map[string]workflowDispatchInput, len(inputs))
+	for name, rawInput := range inputs {
+		body, err := yaml.Marshal(rawInput)
+		require.NoError(t, err)
+		var input workflowDispatchInput
+		require.NoError(t, yaml.Unmarshal(body, &input), "%s input %s", path, name)
+		out[name] = input
+	}
+	return out
+}
+
+func TestImageWorkflowsDispatchInputParity(t *testing.T) {
+	publish := workflowDispatchInputs(t, publishWorkflow)
+	smoke := workflowDispatchInputs(t, smokeWorkflow)
+	assert.Equal(t, publish, smoke,
+		"publish-quay and image-smoke must accept the same dispatch inputs (#1239)")
+	require.Contains(t, smoke, "plugin_tags")
+	assert.Equal(t, "", smoke["plugin_tags"].Default,
+		"the default must preserve today's full-catalog image")
+	assert.Equal(t, "string", smoke["plugin_tags"].Type)
+	assert.False(t, smoke["plugin_tags"].Required)
+}
+
 // `!internal/testutil/**` is only safe while nothing the binary compiles imports
 // it. If a production file ever does, the exclusion becomes a stale-image bug, so
 // the exclusion's own precondition is asserted instead of assumed.

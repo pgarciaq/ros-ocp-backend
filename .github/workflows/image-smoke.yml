@@ -40,6 +40,12 @@ on:
       - '!internal/testutil/**'
       - '!**/testdata/**'
   workflow_dispatch:
+    inputs:
+      plugin_tags:
+        description: 'Space/comma-separated Go build tags (ros_plugins_minimal,ros_plugin_vm). Empty = full build.'
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -50,8 +56,34 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
       - name: Build processor image (no push)
-        run: docker build -t rosocp:ci-smoke .
+        env:
+          PLUGIN_TAGS_INPUT: ${{ inputs.plugin_tags || '' }}
+        run: |
+          set -euo pipefail
+          tags="$(./scripts/expected_plugin_set.sh --normalize-tags "$PLUGIN_TAGS_INPUT")"
+          echo "PLUGIN_TAGS=${tags:-<full catalog>}"
+          docker buildx build --load --build-arg PLUGIN_TAGS="$tags" -t rosocp:ci-smoke .
+          ./scripts/expected_plugin_set.sh "$tags" > /tmp/expected-plugins.json
+          docker run --rm rosocp:ci-smoke /rosocp plugins > /tmp/actual-plugins.json
+          python3 - /tmp/expected-plugins.json /tmp/actual-plugins.json <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as f:
+              expected = json.load(f)
+          with open(sys.argv[2], encoding="utf-8") as f:
+              actual = json.load(f)
+          if actual != expected:
+              raise SystemExit(f"image plugin set mismatch\nexpected: {expected}\nactual:   {actual}")
+          print(f"OK: image compiled_in={actual['compiled_in']} unavailable={actual['unavailable']}")
+          PY
       - name: Assert GLIBC ceiling (ubi10 runtime)
         run: |
           # The runtime base is ubi10 (glibc 2.39): fail if the binary needs

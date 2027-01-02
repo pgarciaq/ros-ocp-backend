@@ -99,6 +99,22 @@ func pluginRegistered(name string) bool {
 	return false
 }
 
+// CompiledIn reports whether a per-file fallback writer for name may run.
+//
+// In an aggregator-linked production process, a catalog name absent from the
+// live registry was compiled out and returns false, regardless of the
+// environment: an env-disabled plugin in a full build is still compiled in and
+// its legacy fallback must stay byte-identical. Non-aggregator processes
+// (stub registries, leaf-direct tests) and non-catalog names return true so
+// their legacy behavior is unchanged; those paths are governed by EnabledFor
+// and the unknown-name warning respectively.
+func CompiledIn(name string) bool {
+	if !aggregatorLinked() || !knownPlugin(name) {
+		return true
+	}
+	return pluginRegistered(name)
+}
+
 // Enabled returns plugins that are active after env filtering, sorted by
 // phase ascending, then priority ascending, then name ascending (see sortPluginsByPhase).
 func Enabled() []Plugin {

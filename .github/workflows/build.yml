@@ -126,5 +126,89 @@ jobs:
         run: go test -race ./internal/kafka/ -count=1
       - name: Check Build
         run: make build
+      - name: Verify compiled plugin sets and negative boot (#1239)
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+
+          CGO_ENABLED=1 go build -o "$work/rosocp-full" rosocp.go
+          CGO_ENABLED=1 go build -tags "ros_plugins_minimal" -o "$work/rosocp-minimal" rosocp.go
+          CGO_ENABLED=1 go build -tags "ros_plugins_minimal ros_plugin_vm ros_plugin_gpu" -o "$work/rosocp-minimal-vm-gpu" rosocp.go
+
+          # The expected sets come from the same helper as the Makefile and
+          # image workflows; comparing parsed JSON catches array order,
+          # missing names, and null-vs-empty drift.
+          check_set() {
+            name="$1"
+            binary="$2"
+            tags="$3"
+            ./scripts/expected_plugin_set.sh "$tags" > "$work/$name.expected.json"
+            "$binary" plugins > "$work/$name.actual.json"
+            python3 - "$name" "$work/$name.expected.json" "$work/$name.actual.json" <<'PY'
+          import json
+          import sys
+
+          name, expected_path, actual_path = sys.argv[1:]
+          with open(expected_path, encoding="utf-8") as f:
+              expected = json.load(f)
+          with open(actual_path, encoding="utf-8") as f:
+              actual = json.load(f)
+          if actual != expected:
+              raise SystemExit(f"{name}: plugin set mismatch\nexpected: {expected}\nactual:   {actual}")
+          print(f"OK: {name}: compiled_in={actual['compiled_in']} unavailable={actual['unavailable']}")
+          PY
+          }
+
+          check_set full "$work/rosocp-full" ""
+          check_set minimal "$work/rosocp-minimal" "ros_plugins_minimal"
+          check_set minimal-vm-gpu "$work/rosocp-minimal-vm-gpu" "ros_plugins_minimal ros_plugin_vm ros_plugin_gpu"
+
+          # The known-but-omitted gate must be observable before any DB
+          # access: point startup at the real command with a bad allowlist,
+          # then prove the inspection command it names still works.
+          set +e
+          boot_out="$(ROS_ENABLED_PLUGINS=container,vm "$work/rosocp-minimal" start api 2>&1)"
+          boot_rc=$?
+          set -e
+          if [ "$boot_rc" -eq 0 ]; then
+            echo "ERROR: minimal binary booted with compiled-out vm allowlisted" >&2
+            exit 1
+          fi
+          for needle in vm "not compiled into this build" "rosocp plugins"; do
+            if ! grep -Fq "$needle" <<<"$boot_out"; then
+              echo "ERROR: negative boot output is missing $needle" >&2
+              printf '%s\n' "$boot_out" >&2
+              exit 1
+            fi
+          done
+          # DB tripwire: internal/db logs "pgxpool initialization complete"
+          # after pgxpool.NewWithConfig, which does not dial (connections are
+          # lazy), so that line appears even with no database reachable. The
+          # generic words below do not catch it — "pgxpool" contains neither
+          # "postgres" nor "database" — so match the db package's pgxpool
+          # token explicitly. This covers both the success line and pool
+          # creation/config failures.
+          if grep -Eiq 'database|postgres|pgxpool|connection refused|dial tcp' <<<"$boot_out"; then
+            echo "ERROR: negative boot reached DB access before the plugin fatal" >&2
+            printf '%s\n' "$boot_out" >&2
+            exit 1
+          fi
+          echo "OK: minimal boot refuses compiled-out vm before DB access"
+
+          ROS_ENABLED_PLUGINS=container,vm "$work/rosocp-minimal" plugins > "$work/negative.actual.json"
+          ./scripts/expected_plugin_set.sh "ros_plugins_minimal" > "$work/negative.expected.json"
+          python3 - "$work/negative.expected.json" "$work/negative.actual.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as f:
+              expected = json.load(f)
+          with open(sys.argv[2], encoding="utf-8") as f:
+              actual = json.load(f)
+          if actual != expected:
+              raise SystemExit(f"rosocp plugins must stay DB-less and usable under the fatal env: expected {expected}, got {actual}")
+          print("OK: rosocp plugins exits 0 and prints the minimal set under the same env")
+          PY
       - name: Check robne build (blessed CGO=0 path)
         run: make robne

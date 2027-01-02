@@ -76,11 +76,42 @@ run-processor:
 run-api-server:
 	PROMETHEUS_PORT=5007 go run rosocp.go start api
 
-.PHONY: build
 LDFLAGS ?= -s -w
 
-build: ## Build rosocp (CGO required: confluent-kafka-go)
-	CGO_ENABLED=1 go build -ldflags="$(LDFLAGS)" -o bin/rosocp rosocp.go
+# #1239: PLUGINS takes registry names (cluster-quota,vm) and PLUGIN_TAGS takes
+# Go build tags (ros_plugins_minimal,ros_plugin_vm). Both are normalized and
+# validated by the same helper the image workflows use, so an unknown name
+# fails before the compiler sees a partial build set. Empty means today's full
+# build, byte-identical.
+PLUGINS ?=
+PLUGIN_TAGS ?=
+
+.PHONY: plugin-tags
+plugin-tags: ## Resolve PLUGINS=/PLUGIN_TAGS= to the validated space-separated build tags
+	@if [ -z "$(strip $(PLUGINS)$(PLUGIN_TAGS))" ]; then \
+		:; \
+	elif [ -n "$(strip $(PLUGINS))" ] && [ -n "$(strip $(PLUGIN_TAGS))" ]; then \
+		echo "set only one of PLUGINS= or PLUGIN_TAGS= (both were provided)" >&2; exit 2; \
+	elif [ -n "$(strip $(PLUGINS))" ]; then \
+		./scripts/expected_plugin_set.sh --make-tags '$(PLUGINS)'; \
+	else \
+		./scripts/expected_plugin_set.sh --normalize-tags '$(PLUGIN_TAGS)'; \
+	fi
+
+.PHONY: build
+build: ## Build rosocp (CGO required: confluent-kafka-go); PLUGINS= or PLUGIN_TAGS= selects the compiled plugin set
+	@set -e; \
+	if [ -z "$(strip $(PLUGINS)$(PLUGIN_TAGS))" ]; then \
+		tags=""; \
+	elif [ -n "$(strip $(PLUGINS))" ] && [ -n "$(strip $(PLUGIN_TAGS))" ]; then \
+		echo "set only one of PLUGINS= or PLUGIN_TAGS= (both were provided)" >&2; exit 2; \
+	elif [ -n "$(strip $(PLUGINS))" ]; then \
+		tags="$$(./scripts/expected_plugin_set.sh --make-tags '$(PLUGINS)')"; \
+	else \
+		tags="$$(./scripts/expected_plugin_set.sh --normalize-tags '$(PLUGIN_TAGS)')"; \
+	fi; \
+	if [ -n "$$tags" ]; then set -- -tags "$$tags"; else set --; fi; \
+	CGO_ENABLED=1 go build -ldflags="$(LDFLAGS)" "$$@" -o bin/rosocp rosocp.go
 
 # Injected only by make robne. go test / go build keep the source default "devel".
 ROBNE_VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo devel)
@@ -290,8 +321,18 @@ IMAGE_TAG ?= latest
 CONTAINER_RUNTIME ?= $(shell command -v podman 2>/dev/null || echo docker)
 
 .PHONY: docker-build
-docker-build: ## Build container image
-	$(CONTAINER_RUNTIME) build -t $(IMAGE_NAME):$(IMAGE_TAG) .
+docker-build: ## Build container image; PLUGINS= or PLUGIN_TAGS= selects the compiled plugin set
+	@set -e; \
+	if [ -z "$(strip $(PLUGINS)$(PLUGIN_TAGS))" ]; then \
+		tags=""; \
+	elif [ -n "$(strip $(PLUGINS))" ] && [ -n "$(strip $(PLUGIN_TAGS))" ]; then \
+		echo "set only one of PLUGINS= or PLUGIN_TAGS= (both were provided)" >&2; exit 2; \
+	elif [ -n "$(strip $(PLUGINS))" ]; then \
+		tags="$$(./scripts/expected_plugin_set.sh --make-tags '$(PLUGINS)')"; \
+	else \
+		tags="$$(./scripts/expected_plugin_set.sh --normalize-tags '$(PLUGIN_TAGS)')"; \
+	fi; \
+	$(CONTAINER_RUNTIME) build --build-arg PLUGIN_TAGS="$$tags" -t $(IMAGE_NAME):$(IMAGE_TAG) .
 
 .PHONY: docker-push
 docker-push: ## Push container image (set IMAGE_REGISTRY)

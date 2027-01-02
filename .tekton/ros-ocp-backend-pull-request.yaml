@@ -30,6 +30,13 @@ spec:
     value: Dockerfile
   - name: path-context
     value: .
+  # #1239: empty preserves the full-catalog image. SaaS opt-in to a smaller
+  # build set is a SaaS-release-engineering values change: set
+  # build-args to ["PLUGIN_TAGS=ros_plugins_minimal[ ros_plugin_<name>...]"]
+  # in the release values, using the same validated tag contract as the
+  # Makefile and image workflows. Do not fork the pipeline definition.
+  - name: build-args
+    value: ["PLUGIN_TAGS="]
   pipelineRef:
     name: docker-build-oci-ta
   taskRunTemplate:
