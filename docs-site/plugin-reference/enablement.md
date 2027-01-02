@@ -123,6 +123,10 @@ or migrated:
 **Verify a lab image before deploying:** run `/rosocp plugins` inside the
 image and compare against the expected set (the fork's publish workflow does
 exactly this, per architecture, before assembling the multi-arch manifest).
+With the robne CLI installed, it is one command:
+`robne plugins --image quay.io/…:<tag> --expect container,namespace,vm`
+(or `--expect-tags "ros_plugins_minimal,ros_plugin_vm"` for the build-tag
+form — the inspected binary is the validity oracle).
 
 **Debug "plugin X will not enable":** the startup fatal names the offending
 entries; `rosocp plugins` shows compiled-in vs unavailable; if the plugin is

@@ -210,5 +210,15 @@ jobs:
               raise SystemExit(f"rosocp plugins must stay DB-less and usable under the fatal env: expected {expected}, got {actual}")
           print("OK: rosocp plugins exits 0 and prints the minimal set under the same env")
           PY
+
+          # #1261: live robne plugins inspection against the same three
+          # binaries — the repeatable CI gate for the CLI's --binary path
+          # and --expect-tags semantics (the inspected binary is the
+          # validity oracle; no catalog is hardcoded here).
+          CGO_ENABLED=0 go build -o "$work/robne" ./cmd/robne
+          "$work/robne" plugins --binary "$work/rosocp-full" --expect-tags "" >/dev/null
+          "$work/robne" plugins --binary "$work/rosocp-minimal" --expect-tags "ros_plugins_minimal" >/dev/null
+          "$work/robne" plugins --binary "$work/rosocp-minimal-vm-gpu" --expect-tags "ros_plugins_minimal,ros_plugin_vm,ros_plugin_gpu" >/dev/null
+          echo "OK: robne plugins --binary asserts all three compiled sets"
       - name: Check robne build (blessed CGO=0 path)
         run: make robne

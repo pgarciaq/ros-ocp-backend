@@ -11,7 +11,7 @@ registry-independent by design (#1239 ruling 3) — it links zero server
 registry code, its table is always full, and plugin build tags do not
 affect it. To read a SERVER's compiled_in/unavailable sets, point at one:
 
-  robne plugins --image quay.io/pgarciaq/ros-ocp-backend:<tag>
+  robne plugins --image quay.io/pgarciaq/ros-ocp-backend:phase17-20270102-075916-520373e
   robne plugins --binary /path/to/rosocp
 
 --image requires podman or docker on PATH (podman preferred; on macOS and
@@ -25,12 +25,19 @@ to stderr, stdout stays parseable.
 host-runnable artifact: realistically a Linux rosocp (the server is
 CGO=1/librdkafka; no macOS or Windows server binaries are built).
 
---expect takes comma-separated plugin NAMES (not build tags) and asserts
-exact compiled_in equality — the verify-a-lab-image recipe in the
-Enablement Guide in one command. Tag-level assertion (translating
-PLUGIN_TAGS to a set) stays repo-side with scripts/expected_plugin_set.sh,
-which can derive the plugin universe; a standalone binary carries no
-second catalog.
+Assertions (require --image or --binary):
+
+  --expect container,namespace,vm
+      Exact compiled_in equality against a plugin-NAME list
+      (order/whitespace-insensitive).
+
+  --expect-tags "ros_plugins_minimal,ros_plugin_vm"
+      PLUGIN_TAGS-style semantics: an explicitly empty value means the
+      full build; ros_plugins_minimal means {container, namespace} plus
+      additions; per-plugin tags without the minimal base mean the full
+      build (the #1239 footgun, asserted); tags naming plugins the
+      inspected binary does not know fail actionably. The inspected
+      binary is the universe oracle — this CLI carries no second catalog.
 
 ```
 robne plugins [flags]
@@ -39,11 +46,12 @@ robne plugins [flags]
 ### Options
 
 ```
-      --binary string   path to a host-runnable rosocp binary (realistically Linux)
-      --expect string   comma-separated plugin names; exit non-zero unless compiled_in matches exactly
-      --format string   output format: text or json (default "text")
-  -h, --help            help for plugins
-      --image string    container image reference to inspect (requires podman or docker on PATH)
+      --binary string        path to a host-runnable rosocp binary (realistically Linux)
+      --expect string        comma-separated plugin names; exit non-zero unless compiled_in matches exactly
+      --expect-tags string   PLUGIN_TAGS-style build tags (empty = full build; ros_plugins_minimal = container+namespace+additions); the inspected binary is the validity oracle
+      --format string        output format: text or json (default "text")
+  -h, --help                 help for plugins
+      --image string         container image reference to inspect (requires podman or docker on PATH)
 ```
 
 

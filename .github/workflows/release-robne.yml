@@ -172,6 +172,9 @@ jobs:
             exit 0
           fi
           # Smoke: the binary must self-identify as this release and compute.
+          # (The darwin leg exited above; both plugins checks below — bare
+          # invocation and --help — share the version check's executability
+          # class and are skipped with it there, by the same rationale.)
           # Take the first line in bash instead of piping into `head -1`: under
           # `set -o pipefail` the producer dies of SIGPIPE as soon as head exits
           # (robne writes `version` in 16 separate writes), and the pipeline then
@@ -195,6 +198,14 @@ jobs:
             echo "$plugins_out" >&2
             exit 1
           fi
+          plugins_help="$(HOME="$(mktemp -d)" "${bin}" plugins --help)"
+          for want in "requires podman or docker" "--expect-tags"; do
+            if ! grep -qF -- "$want" <<<"$plugins_help"; then
+              echo "release-robne: ${bin} plugins --help is missing ${want}:" >&2
+              echo "$plugins_help" >&2
+              exit 1
+            fi
+          done
           smoke_json="$(mktemp)"
           HOME="$(mktemp -d)" "${bin}" recommend \
             --input cmd/robne/testdata/hcp-capacity \
