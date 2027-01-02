@@ -20,6 +20,7 @@ import (
 	"github.com/redhatinsights/ros-ocp-backend/internal/logging"
 	"github.com/redhatinsights/ros-ocp-backend/internal/model"
 	"github.com/redhatinsights/ros-ocp-backend/internal/plugin"
+	"github.com/redhatinsights/ros-ocp-backend/librobne/pgfence"
 )
 
 var validSQLIdentifier = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
@@ -93,18 +94,29 @@ type RetentionTable struct {
 	Table                string
 	DateColumn           string
 	InvalidateFleetCache bool
+	// Fenced tables carry the #1233 quota-used-writer fence's statement
+	// triggers, which reject unattested DELETEs while the fence is active —
+	// the purge must attest transaction-locally (pgfence) or fail closed.
+	Fenced bool
 }
 
 var dateRetainedTables = []RetentionTable{
-	{"historical_namespace_recommendation_sets", "created_at", false},
+	{"historical_namespace_recommendation_sets", "created_at", false, false},
 	// node_recommendations is not partitioned; plugin partition sweeps are a no-op for it.
-	{"node_recommendations", "updated_at", true},
-	{"namespace_recommendation_sets", "updated_at", true},
-	{"pvc_recommendation_sets", "updated_at", true},
+	{"node_recommendations", "updated_at", true, false},
+	{"namespace_recommendation_sets", "updated_at", true, false},
+	{"pvc_recommendation_sets", "updated_at", true, false},
 	// #760 sleep evidence: unpartitioned per-container-day legs — date-based
 	// DELETE keeps the migration's "bounded" claim true (the sleep window is
 	// 14d; the digest-month cutoff is the bound).
-	{"hcp_sleep_evidence", "bucket_date", false},
+	{"hcp_sleep_evidence", "bucket_date", false, false},
+	// #1262: written unconditionally by the namespace ingest path (no plugin
+	// gates its writer) and fenced like every canonical quota authority —
+	// swept at the digest-month cutoff so the table stays bounded; before
+	// this entry it grew forever in every deployment. Deliberately a core
+	// sweep, not a quota/namespace plugin declaration: the writer's
+	// lifecycle is tied to neither plugin's enablement (#1260 lesson).
+	{"daily_namespace_quota_digests", "report_date", false, true},
 }
 
 // RunRetentionSweep drops monthly partitions older than retentionMonths for
@@ -260,7 +272,67 @@ func RunRetentionSweep(ctx context.Context, pool *pgxpool.Pool, retentionMonths 
 	return errors.Join(errs...)
 }
 
+// purgeFencedDateRetainedTable deletes a #1233-fenced table's old rows. The
+// fence's statement triggers reject unattested DELETEs while the fence is
+// active, so the delete runs in a transaction that proves and attests the
+// fence (the pgfence writer API — the same contract the quota plugin's sweep
+// uses). While the fence is INACTIVE the triggers do not block unattested
+// DML, and pgfence deliberately cannot attest before activation, so a plain
+// pool delete is the correct fallback. If the fence activates between the
+// probe and that fallback delete, the statement fails closed (42501) and the
+// next sweep cycle self-heals — the supported #1233 cutover drains retention
+// before activation, so that interleaving is operationally excluded.
+func purgeFencedDateRetainedTable(ctx context.Context, pool *pgxpool.Pool, dt RetentionTable, cutoff time.Time) (int64, error) {
+	tableQuoted := pgx.Identifier{dt.Table}.Sanitize()
+	colQuoted := pgx.Identifier{dt.DateColumn}.Sanitize()
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := pgfence.RequireActiveTx(ctx, tx); err != nil {
+		if errors.Is(err, pgfence.ErrFenceInactive) {
+			// Roll back the probe transaction; the fence being inactive
+			// means unattested deletes are permitted, and attestation is
+			// deliberately impossible in that state.
+			if err := tx.Rollback(ctx); err != nil {
+				return 0, err
+			}
+			tag, err := pool.Exec(ctx,
+				fmt.Sprintf("DELETE FROM %s WHERE %s < $1", tableQuoted, colQuoted),
+				cutoff,
+			)
+			if err != nil {
+				return 0, err
+			}
+			return tag.RowsAffected(), nil
+		}
+		return 0, err
+	}
+
+	tag, err := tx.Exec(ctx,
+		fmt.Sprintf("DELETE FROM %s WHERE %s < $1", tableQuoted, colQuoted),
+		cutoff,
+	)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 func purgeDateRetainedTable(ctx context.Context, pool *pgxpool.Pool, dt RetentionTable, cutoff time.Time) (int64, error) {
+	if dt.Fenced {
+		// Fenced deletes skip the RETURNING-based cache invalidation by
+		// construction: no fenced table sets InvalidateFleetCache today. If
+		// that combination ever appears, this branch must grow the
+		// org-collecting invalidation loop too.
+		return purgeFencedDateRetainedTable(ctx, pool, dt, cutoff)
+	}
 	tableQuoted := pgx.Identifier{dt.Table}.Sanitize()
 	colQuoted := pgx.Identifier{dt.DateColumn}.Sanitize()
 

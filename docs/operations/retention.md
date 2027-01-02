@@ -58,6 +58,7 @@ raise one to fix the other.
 | `namespace_recommendation_sets` | `updated_at` | `ROS_RETENTION_MONTHS` (backstop; the stale purge below usually fires first) |
 | `pvc_recommendation_sets` | `updated_at` | `ROS_RETENTION_MONTHS` |
 | `hcp_sleep_evidence` | `bucket_date` | `ROS_RETENTION_MONTHS` |
+| `daily_namespace_quota_digests` | `report_date` | `ROS_RETENTION_MONTHS` — core sweep, not plugin-gated (its writer is the unconditional namespace ingest path); the #1233 fence is attested when active, plain delete when inactive (#1262) |
 
 Rows deleted from recommendation tables invalidate the per-org fleet summary cache for affected tenants.
 

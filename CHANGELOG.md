@@ -300,6 +300,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`daily_namespace_quota_digests` is now swept at the digest-month cutoff
+  ([#1262](https://github.com/pgarciaq/ros-ocp-backend/issues/1262)):** the
+  table is written unconditionally by the namespace ingest path and, until
+  this fix, was deleted by nothing — unbounded growth in every deployment
+  regardless of plugin enablement. The sweep is a core date-based DELETE
+  (not tied to any plugin's lifecycle) and attests the #1233 quota-used-writer
+  fence when it is active, so it runs under the same contract as the quota
+  plugin's own sweeps; with the fence inactive it falls back to a plain
+  delete, matching the triggers' semantics. The first sweep deletes the
+  accumulated backlog in one transaction; those row counts ride the existing
+  `rosocp_retention_partitions_dropped_total` counter (the shared
+  date-purge series, as `hcp_sleep_evidence` already does). Cost: one DELETE
+  query per retention cycle (processor startup + every 24h).
 - **A later, less-complete digest delivery no longer shrinks a more complete
   day ([#1231](https://github.com/pgarciaq/ros-ocp-backend/issues/1231)):**
   the digest writes are replacements (#1166 PVC, #758/#1005 container and
