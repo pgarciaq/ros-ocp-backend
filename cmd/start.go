@@ -64,8 +64,19 @@ func runServiceStartup(ctx context.Context) {
 	if err := tags.RunStartupHealthCheck(ctx); err != nil {
 		startCmdLog.Fatal(err)
 	}
+	logCompiledInPlugins()
 	logEnabledPlugins()
 	engine.LogSettingsLockedStartup(startCmdLog.Warnf)
+}
+
+// logCompiledInPlugins emits the build-time plugin set. Unlike the enabled
+// list, this is independent of ROS_ENABLED_PLUGINS/ROS_DISABLED_PLUGINS: it
+// answers "what can this binary run?", not "what did this process enable?".
+func logCompiledInPlugins() {
+	logging.GetLogger().Infof(
+		"Plugin registry: compiled_in_plugins: [%s]",
+		strings.Join(compiledInPluginNames(), ", "),
+	)
 }
 
 // logEnabledPlugins emits the enabled-plugin allowlist after registry filtering.

@@ -92,6 +92,14 @@ func TestUnknownPluginNames_noneWhenAllMatch(t *testing.T) {
 // The helper lives in TestMain rather than a test so the only standalone test
 // outcomes are the three cases below.
 func TestMain(m *testing.M) {
+	// #1239: the three-mode registry harness (registry_subprocess_test.go)
+	// re-executes this binary with a deterministic registry. It must dispatch
+	// before the legacy retired-name helper below, which keeps its original
+	// behavior for the #1240 tests.
+	if mode := os.Getenv(registryHelperModeEnv); mode != "" {
+		runRegistryHelperMode(mode)
+		return
+	}
 	if os.Getenv("ROS_PLUGIN_RETIRED_NAME_HELPER") != "1" {
 		os.Exit(m.Run())
 	}

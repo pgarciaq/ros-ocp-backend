@@ -84,6 +84,21 @@ func All() []Plugin {
 	return out
 }
 
+// pluginRegistered reports whether name is in the live registry without
+// copying it. The registry is bounded by the compiled plugin set, so this
+// scan is bounded and allocation-free; hot paths must use it instead of
+// All(), which allocates a copy per call (#1239).
+func pluginRegistered(name string) bool {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	for _, p := range registry {
+		if p.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Enabled returns plugins that are active after env filtering, sorted by
 // phase ascending, then priority ascending, then name ascending (see sortPluginsByPhase).
 func Enabled() []Plugin {
@@ -139,10 +154,20 @@ func APIProviders() []APIProvider {
 // ROS_DISABLED_PLUGINS.
 //
 // Semantics:
+//   - In an aggregator-linked process (a production build), a name in the
+//     KnownPlugins catalog that is absent from the registry was compiled out
+//     and is false regardless of the environment (#1239). Non-catalog names
+//     keep env semantics; the allowlist startup gate handles known-omitted
+//     names. Stub/leaf-direct test binaries never link the aggregator and
+//     never see this arm.
 //   - If ROS_ENABLED_PLUGINS is non-empty: only listed names are enabled (allowlist).
 //   - Otherwise: all plugins are enabled by default, then ROS_DISABLED_PLUGINS
 //     is applied as a blocklist.
 func EnabledFor(name string) bool {
+	if aggregatorLinked() && knownPlugin(name) && !pluginRegistered(name) {
+		return false
+	}
+
 	allow := parsedAllowSet
 	deny := parsedDenySet
 	if allow == nil && deny == nil {
@@ -193,6 +218,42 @@ func fatalOnRetiredPluginNames(allow, deny map[string]bool) {
 	}
 }
 
+// fatalOnOmittedPlugins rejects allowlisted names that exist in the compile-time
+// catalog but are absent from this process's registry. It is the build-set
+// counterpart of the unknown-name warning: "known but not compiled in" is a
+// deployment/build mismatch, while an unknown name is a typo. The gate is
+// allowlist-only (a denylist entry for a compiled-out plugin is harmless) and
+// inert unless the production aggregator linked this process.
+func fatalOnOmittedPlugins(allow map[string]bool) {
+	if !aggregatorLinked() {
+		return
+	}
+
+	registered := make(map[string]struct{}, len(KnownPlugins))
+	for _, p := range All() {
+		registered[p.Name()] = struct{}{}
+	}
+	var omitted []string
+	for _, name := range KnownPlugins {
+		if !allow[name] {
+			continue
+		}
+		if _, ok := registered[name]; !ok {
+			omitted = append(omitted, name)
+		}
+	}
+	if len(omitted) == 0 {
+		return
+	}
+
+	logging.GetLogger().Fatalf(
+		"plugin registry: %s lists %s, which are not compiled into this build; "+
+			"run `rosocp plugins` to list compiled_in and unavailable plugins, "+
+			"then remove the omitted names or rebuild with them compiled in",
+		envEnabledPlugins, strings.Join(omitted, ", "),
+	)
+}
+
 // Boot runs one-time plugin registry startup logic. Safe to call multiple times.
 // It validates plugin configuration (dependency graph, CSV type claims).
 func Boot() {
@@ -205,6 +266,12 @@ func Boot() {
 		// "slo" is no longer registered, so it would otherwise look like a
 		// benign typo while silently dropping the fused claims.
 		fatalOnRetiredPluginNames(parsedAllowSet, parsedDenySet)
+
+		// Known-but-omitted names follow the retired gate and precede the
+		// generic unknown-name warnings. This must stay before the allowlist
+		// non-empty check: a partial build may still have one valid allowlist
+		// entry, but the omitted ones would silently lose their domains.
+		fatalOnOmittedPlugins(parsedAllowSet)
 
 		logging.GetLogger().WithField("registered_plugin_count", len(All())).Info("plugin registry bootstrapped")
 
