@@ -269,7 +269,77 @@ func RunRetentionSweep(ctx context.Context, pool *pgxpool.Pool, retentionMonths 
 		retentionDropped.Add(float64(purged))
 		logging.GetLogger().Infof("retention: purged %d snapshot_inventory rows (older than %dh)", purged, snapRetentionH)
 	}
+
+	// manifest_hcp_snapshots retention (#1263): a reader-aware purge, not a
+	// dateRetainedTables entry — see purgeHCPSnapshots for why.
+	hcpPurged, err := purgeHCPSnapshots(ctx, pool, cutoff, cfg.MaxLookbackDays)
+	if err != nil {
+		logging.GetLogger().Warnf("retention: %v", err)
+		errs = append(errs, fmt.Errorf("purge manifest_hcp_snapshots: %w", err))
+	} else if hcpPurged > 0 {
+		retentionDropped.Add(float64(hcpPurged))
+		logging.GetLogger().Infof("retention: purged %d manifest_hcp_snapshots rows (older than the effective cutoff)", hcpPurged)
+	}
 	return errors.Join(errs...)
+}
+
+// purgeHCPSnapshots bounds manifest_hcp_snapshots (#1263): written
+// per-manifest-delivery by the HCP topology persistence path and, before
+// #1263, deleted by nothing — while migration 000199's comment claimed
+// "swept with digest retention housekeeping". Unbounded growth also
+// inflated the hourly zombie candidate scan (zombieCandidatesSQL's
+// incarnations CTE GROUP BYs the whole table).
+//
+// Reader-aware, unlike a plain dateRetainedTables entry:
+//
+//   - Effective cutoff = the timestamp that keeps the LONGER of the two
+//     retention windows: the EARLIER of the digest-month cutoff and
+//     now - ROS_MAX_LOOKBACK_DAYS. The HCP API's evidence EXISTS, guardrail
+//     routing, and association resolution all read complete snapshots
+//     within the configured lookback, so retention must never cap that
+//     documented window (with the defaults — 6-month retention, 14-day
+//     lookback — the digest-month window dominates; the lookback only
+//     widens the effective window when configured beyond retention).
+//   - Each incarnation group's oldest complete row is NEVER deleted: the
+//     zombie evaluation derives incarnationStart as MIN(observed_at) per
+//     (org_id, cluster_uuid, hosted_cluster_id, hc_uid) group and bounds
+//     its idle-evidence attribution to days after that start (#1069).
+//     Deleting the group minimum — the sparse-snapshot case: one old row,
+//     a gap in management reports, fresh guest digests — would move the
+//     bound to the present and silence a valid advisory. Preserving one
+//     row per group bounds growth by incarnation count, not delivery
+//     count. Incomplete rows are never read (every reader filters
+//     complete = TRUE) and are always deletable past the cutoff.
+func purgeHCPSnapshots(ctx context.Context, pool *pgxpool.Pool, digestCutoff time.Time, maxLookbackDays int) (int64, error) {
+	cutoff := digestCutoff
+	if maxLookbackDays > 0 {
+		// The LONGER window wins: keep everything any reader needs. A
+		// longer window = an EARLIER cutoff timestamp.
+		lookbackCutoff := time.Now().UTC().AddDate(0, 0, -maxLookbackDays)
+		if lookbackCutoff.Before(cutoff) {
+			cutoff = lookbackCutoff
+		}
+	}
+	tag, err := pool.Exec(ctx, `
+		DELETE FROM manifest_hcp_snapshots m
+		WHERE m.observed_at < $1
+		  AND NOT (
+		    m.complete AND NOT EXISTS (
+		      SELECT 1 FROM manifest_hcp_snapshots m2
+		      WHERE m2.complete
+		        AND m2.observed_at < m.observed_at
+		        AND m2.org_id IS NOT DISTINCT FROM m.org_id
+		        AND m2.cluster_uuid = m.cluster_uuid
+		        AND m2.hosted_cluster_id IS NOT DISTINCT FROM m.hosted_cluster_id
+		        AND m2.hc_uid IS NOT DISTINCT FROM m.hc_uid
+		    )
+		  )`,
+		cutoff,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // purgeFencedDateRetainedTable deletes a #1233-fenced table's old rows. The

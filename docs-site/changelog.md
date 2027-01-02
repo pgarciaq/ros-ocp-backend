@@ -300,6 +300,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`manifest_hcp_snapshots` is now swept by a reader-aware purge
+  ([#1263](https://github.com/pgarciaq/ros-ocp-backend/issues/1263)):** the
+  table is written per-manifest-delivery by the HCP topology persistence path
+  and, until this fix, was deleted by nothing — while migration 000199's
+  comment claimed it was "swept with digest retention housekeeping." The
+  unbounded growth also inflated the hourly zombie candidate scan
+  (`zombieCandidatesSQL`'s incarnations CTE reads the whole table). The
+  purge preserves what the readers need: the effective retention window is
+  the **longer** of `ROS_RETENTION_MONTHS` and `ROS_MAX_LOOKBACK_DAYS` (the
+  HCP API's evidence lookback must never be capped by retention), and each
+  incarnation group's oldest complete row is kept forever — the zombie
+  evaluation derives `incarnationStart` as the group's `MIN(observed_at)`
+  and bounds its idle-evidence attribution to days after it, so deleting
+  the group minimum (the sparse-snapshot case: one old row, a gap in
+  management reports, fresh guest digests) would silence a valid advisory.
+  Incomplete rows are always deletable — no reader touches them. Growth is
+  bounded by delivery count within the window plus one row per incarnation
+  ever seen. The first sweep's backlog rides the shared date-purge counter
+  series. Cost: one DELETE query per retention cycle (processor startup +
+  24h).
 - **`daily_namespace_quota_digests` is now swept at the digest-month cutoff
   ([#1262](https://github.com/pgarciaq/ros-ocp-backend/issues/1262)):** the
   table is written unconditionally by the namespace ingest path and, until
