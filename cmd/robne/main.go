@@ -84,6 +84,7 @@ Contract: docs/plans/robne-cli-spec.md`,
 	root.AddCommand(newDiffCmd())
 	root.AddCommand(newExplainCmd())
 	root.AddCommand(newVersionCmd())
+	root.AddCommand(newPluginsCmd())
 	return root
 }
 

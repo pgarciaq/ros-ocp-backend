@@ -89,7 +89,10 @@ $ rosocp plugins
   support (the API-facing view).
 - **robne, the offline CLI, is registry-independent by design** — its
   `robne version` envelope table is always full and unaffected by build
-  tags. Use `rosocp plugins` for a server binary's sets.
+  tags. Use `rosocp plugins` for a server binary's sets — or, from any
+  host with podman or docker, `robne plugins --image <ref>` (or
+  `--binary <path>`), with `--expect container,namespace,vm` to assert
+  the set in one command.
 
 ## The incremental-only policy
 

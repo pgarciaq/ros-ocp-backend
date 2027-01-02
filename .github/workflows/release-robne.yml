@@ -183,6 +183,18 @@ jobs:
             echo "release-robne: ${bin} identifies as '${ident}', expected 'robne ${version}'" >&2
             exit 1
           fi
+          # #1261: bare plugins invocation is pure Go — the same
+          # executability class as version, so it runs on every leg that
+          # runs the block above. Live --image/--binary inspection is
+          # covered in-repo (go test with stub runtimes) and by
+          # publish-quay's per-arch assertion; no CGO=1 server build
+          # belongs in the robne release matrix.
+          plugins_out="$(HOME="$(mktemp -d)" "${bin}" plugins)"
+          if ! grep -q 'registry-independent by design' <<<"$plugins_out"; then
+            echo "release-robne: ${bin} bare plugins output is missing the registry-independence note:" >&2
+            echo "$plugins_out" >&2
+            exit 1
+          fi
           smoke_json="$(mktemp)"
           HOME="$(mktemp -d)" "${bin}" recommend \
             --input cmd/robne/testdata/hcp-capacity \

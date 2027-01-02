@@ -189,6 +189,7 @@ every `--format json` output can be redirected and parsed as one document
 | `robne diff` | 3 ([#480](https://github.com/pgarciaq/ros-ocp-backend/issues/480)) | Compare two recommend JSON envelopes |
 | `robne explain` | 3 ([#480](https://github.com/pgarciaq/ros-ocp-backend/issues/480)) / 3+ ([#490](https://github.com/pgarciaq/ros-ocp-backend/issues/490)) | Why one recommendation is that number (one entity type per run; re-run; not the JSON file) |
 | `robne version` | [#489](https://github.com/pgarciaq/ros-ocp-backend/issues/489) | Binary identity and JSON envelope capability table (not `--version`) |
+| `robne plugins` | [#1261](https://github.com/pgarciaq/ros-ocp-backend/issues/1261) | Inspect a server binary or image's `compiled_in`/`unavailable` plugin sets (`--image` requires podman or docker; `--binary` for a host-runnable rosocp; `--expect` asserts exact equality). Bare: robne's own always-full envelope table — the CLI is registry-independent by design |
 
 ---
 

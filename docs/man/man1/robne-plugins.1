@@ -1,0 +1,76 @@
+.nh
+.TH "ROBNE" "1" "Oct 2026" "ros-ocp-backend devel" "robne CLI"
+
+.SH NAME
+robne-plugins - Inspect a server binary or image's compiled-in plugin set
+
+
+.SH SYNOPSIS
+\fBrobne plugins [flags]\fP
+
+
+.SH DESCRIPTION
+Inspect which plugins a rosocp binary or container image has compiled in.
+
+.PP
+Run bare, this prints robne's own JSON envelope capabilities: robne is
+registry-independent by design (#1239 ruling 3) — it links zero server
+registry code, its table is always full, and plugin build tags do not
+affect it. To read a SERVER's compiled_in/unavailable sets, point at one:
+
+.PP
+robne plugins --image quay.io/pgarciaq/ros-ocp-backend:
+  robne plugins --binary /path/to/rosocp
+
+.PP
+--image requires podman or docker on PATH (podman preferred; on macOS and
+Windows that means podman machine / Docker Desktop / WSL2, as with any
+container workflow). The image is executed with --entrypoint /rosocp, so
+no DB, Kafka, or env is needed — the server's inspection command is
+DB-less by construction. First use may pull the image; progress notes go
+to stderr, stdout stays parseable.
+
+.PP
+--binary executes the given binary directly and therefore needs a
+host-runnable artifact: realistically a Linux rosocp (the server is
+CGO=1/librdkafka; no macOS or Windows server binaries are built).
+
+.PP
+--expect takes comma-separated plugin NAMES (not build tags) and asserts
+exact compiled_in equality — the verify-a-lab-image recipe in the
+Enablement Guide in one command. Tag-level assertion (translating
+PLUGIN_TAGS to a set) stays repo-side with scripts/expected_plugin_set.sh,
+which can derive the plugin universe; a standalone binary carries no
+second catalog.
+
+
+.SH OPTIONS
+\fB--binary\fP=""
+	path to a host-runnable rosocp binary (realistically Linux)
+
+.PP
+\fB--expect\fP=""
+	comma-separated plugin names; exit non-zero unless compiled_in matches exactly
+
+.PP
+\fB--format\fP="text"
+	output format: text or json
+
+.PP
+\fB-h\fP, \fB--help\fP[=false]
+	help for plugins
+
+.PP
+\fB--image\fP=""
+	container image reference to inspect (requires podman or docker on PATH)
+
+
+.SH BUGS
+Bugs are tracked in GitHub Issues:
+https://github.com/pgarciaq/ros-ocp-backend/issues
+.SH COPYRIGHT
+(c) Copyright 2026 Red Hat
+.SH SEE ALSO
+robne(1), robne-diff(1), robne-explain(1), robne-recommend(1), robne-validate(1), robne-version(1)
+Full documentation:
+https://pgarciaq.github.io/ros-ocp-backend/features/robne-cli/

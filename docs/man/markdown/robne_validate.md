@@ -29,7 +29,7 @@ https://github.com/pgarciaq/ros-ocp-backend/issues
 
 ## SEE ALSO
 
-robne(1), robne-diff(1), robne-explain(1), robne-recommend(1), robne-version(1)
+robne(1), robne-diff(1), robne-explain(1), robne-plugins(1), robne-recommend(1), robne-version(1)
 
 Full documentation:
 https://pgarciaq.github.io/ros-ocp-backend/features/robne-cli/

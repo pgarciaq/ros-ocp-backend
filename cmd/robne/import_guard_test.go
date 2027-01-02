@@ -16,6 +16,11 @@ func TestProductionFilesDoNotImportEngineGodPackage(t *testing.T) {
 	banned := []string{
 		"github.com/redhatinsights/ros-ocp-backend/internal/engine",
 		"github.com/redhatinsights/ros-ocp-backend/internal/costdata",
+		// #1261: robne is registry-independent (#1239 ruling 3). The
+		// plugins command EXECUTES a server binary; it must never link the
+		// server registry or aggregator.
+		"github.com/redhatinsights/ros-ocp-backend/internal/plugin",
+		"github.com/redhatinsights/ros-ocp-backend/internal/plugins",
 	}
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)
