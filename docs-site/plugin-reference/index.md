@@ -66,6 +66,10 @@ internal/plugins/
 
 ## Build-time plugin sets (compile-time enablement)
 
+> The consolidated how-to — compiling, enabling, inspecting, and the
+> incremental-only policy — lives in the [Enablement Guide](enablement.md).
+> This section keeps the per-plugin reference view.
+
 Runtime enablement selects from the plugins **compiled into the binary**. The
 default is the full set: an untagged `go build`, `make build`, or an image built
 without a `PLUGIN_TAGS` build arg links every production plugin and behaves
