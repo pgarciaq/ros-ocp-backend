@@ -87,6 +87,9 @@ $ rosocp plugins
 - Startup logs the compiled-in set (`compiled_in_plugins`) once per boot.
 - `/settings/capabilities` reports the compiled-in plugins with their term
   support (the API-facing view).
+- **robne, the offline CLI, is registry-independent by design** — its
+  `robne version` envelope table is always full and unaffected by build
+  tags. Use `rosocp plugins` for a server binary's sets.
 
 ## The incremental-only policy
 
