@@ -227,8 +227,12 @@ disable them.
   leaves its previous fallback behavior unchanged; a minimal build stops those
   writes. Retention is not uniform: digest-class tables are swept by their
   owning plugin's `RetentionProvider`, so an omitted plugin's digest tables
-  freeze (the generic core fallback does not adopt them), while core-owned
-  history tables keep aging unconditionally. The exception is HCP: its SLO and
+  freeze while any retention provider is enabled — `container` and
+  `namespace` both declare one, so this is every default build. Only a
+  zero-provider allowlist (excluding every `RetentionProvider` plugin) falls
+  back to the generic core sweep, whose fixed list includes node and GPU
+  digests regardless of those plugins' presence. Core-owned history tables
+  keep aging unconditionally either way. The exception is HCP: its SLO and
   HCP-capacity fallback writers stay alive unconditionally because core sweeps
   their tables (#1240 ruling 3), so omitting `hcp` is not a feature-wide
   exclusion of HCP payload ingest.
